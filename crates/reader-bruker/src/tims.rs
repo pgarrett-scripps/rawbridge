@@ -195,10 +195,6 @@ pub(crate) struct Tdf {
     /// Per-scan spectra (default mode).
     pub runs: Vec<ScanRun>,
     pub run_total: usize,
-    /// First per-scan spectrum index of a frame without peaks. Whether the SDK lists the
-    /// scans of such frames in per-scan mode is not shown by any oracle output (it drops
-    /// them in combined mode), so spectra from here on fail closed.
-    pub unverified_from: Option<usize>,
     /// Combined spectra / chromatogram points, filtered by preferOnlyMsLevel.
     pub combined: Vec<Combined>,
     mz_models: Mutex<HashMap<u32, MzModel>>,
@@ -444,10 +440,13 @@ impl Tdf {
         // Per-scan spectra: every scan of every frame (empty scans included), except
         // scans outside every isolation window of diaPASEF frames (always, as the oracle
         // omits them) and of other MS/MS frames when allowMsMsWithoutPrecursor is false.
+        // Frames without peaks (NumPeaks = 0) list no scans at all, and the frames after
+        // them list normally (oracle: an empty ddaPASEF frame of PRIDE PXD036134, and one
+        // MS1 and one diaPASEF frame blanked the same way; tests/empty_frames.rs).
         let mut runs = Vec::new();
         let mut total = 0usize;
         for (pos, f) in frames.iter().enumerate() {
-            if !level_ok(f.ms_level) {
+            if !level_ok(f.ms_level) || f.info.peak_count == 0 {
                 continue;
             }
             let n = f.info.scan_count as u32;
@@ -502,16 +501,10 @@ impl Tdf {
             }
         }
 
-        let unverified_from = runs
-            .iter()
-            .find(|r| frames[r.frame as usize].info.peak_count == 0)
-            .map(|r| r.start);
-
         Ok(Tdf {
             reader,
             frames,
             frame_pos,
-            unverified_from,
             runs,
             run_total: total,
             combined,
@@ -522,20 +515,6 @@ impl Tdf {
             dia_windows,
             accumulation_ms,
         })
-    }
-
-    /// Fails closed for per-scan spectra at or after the first frame without peaks.
-    pub fn check_verified(&self, index: usize) -> Result<()> {
-        match self.unverified_from {
-            Some(first) if index >= first => {
-                let (pos, _) = self.scan_at(first).unwrap_or((0, 0));
-                Err(Error::Unsupported(format!(
-                    "[Reader_Bruker] per-scan spectrum {index} lies at or after frame {}, which has no peaks; how the vendor reader lists scans of empty frames is unverified (use --combineIonMobilitySpectra or an index filter that ends before spectrum {first})",
-                    self.frames[pos as usize].info.id
-                )))
-            }
-            _ => Ok(()),
-        }
     }
 
     /// (frame position, 0-based scan) of per-scan spectrum `index`.
