@@ -121,8 +121,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - `--ddaProcessing` (MassLynx DDA processor: merged scans, refined precursors).
 - `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no oracle data). With both
   m/z at 0 the stored spectra are returned, as pwiz does.
-- `peakPicking vendor` on profile spectra (`SpectrumListWaters::spectrum_centroided`): the MassLynx
-  centroider is not reconstructed. Centroid spectra pass through as pwiz passes them. Ion-mobility
+- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). Before that,
+  profile spectra failed closed. Centroid spectra pass through as pwiz passes them. Ion-mobility
   spectra, which pwiz hands to its own picker, fail closed because their m/z are not bit-identical (above).
 - `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).

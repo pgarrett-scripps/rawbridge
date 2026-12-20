@@ -29,11 +29,8 @@ mod baf;
 mod chromatogram_list;
 mod spectrum_list;
 
-mod vendor_centroiding;
-
 pub use chromatogram_list::ChromatogramListBrukerBaf;
 pub use spectrum_list::SpectrumListBrukerBaf;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use baf::BafData;
 use msc_io::{Error, Reader, ReaderConfig, Result};

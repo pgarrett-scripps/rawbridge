@@ -9,6 +9,5 @@ rust-version.workspace = true
 [dependencies]
 msc-cv = { path = "../cv" }
 msc-model = { path = "../model" }
-msc-filters = { path = "../filters" }
 msc-io = { path = "../io" }
 rawbridge-thermo = { path = "../rawbridge-thermo" }

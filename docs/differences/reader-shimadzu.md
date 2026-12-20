@@ -123,7 +123,7 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   per 200 ms scan.
 - No system name in `SystemInformation`.
 
-Each of these needs a fixture with oracle output to be verified. `peakPicking vendor` is exposed as
+Each of these needs a fixture with oracle output to be verified. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). `peakPicking vendor` was exposed as
 `SpectrumListShimadzu::spectrum_centroided` (the same entry point as Thermo). The peak picker in
 `crates/filters` does not yet downcast to it.
 

@@ -10,7 +10,6 @@ rust-version.workspace = true
 msc-cv = { path = "../cv" }
 msc-model = { path = "../model" }
 msc-io = { path = "../io" }
-msc-filters = { path = "../filters" }
 rawbridge-agilent = { path = "../rawbridge-agilent" }
 rawbridge-core = { path = "../rawbridge-core" }
 

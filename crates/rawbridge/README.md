@@ -143,7 +143,7 @@ detected vendor's section matters (`Format::vendor()`).
 | `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below). |
-| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), the picker `peakPicking true` falls back to without vendor centroiding. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
+| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`, also what `peakPicking vendor` runs. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
 
 ### Centroiding profile spectra (`peak_picking`)
@@ -161,9 +161,8 @@ conversion with:
 
 `PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
 it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. This is
-pwiz's own peak picking, not vendor centroiding: msconvert's `peakPicking true`/`vendor` uses the
-same local maximum picker when no vendor centroider applies (e.g. Agilent triple quadrupoles), but
-for Waters profile data it would need the MassLynx centroider, which msconvert-rs does not have.
+pwiz's own peak picking. Vendor peak picking is not supported: `peakPicking vendor` runs the
+local maximum picker and warns (see docs/DIFFERENCES.md for the PSM comparison).
 Thermo is read directly and centroided by `thermo.centroid`; `peak_picking` does not apply to it.
 
 Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Waters MSe_Short,

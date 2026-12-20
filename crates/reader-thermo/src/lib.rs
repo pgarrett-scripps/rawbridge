@@ -27,11 +27,8 @@ pub mod filter;
 pub mod raw;
 pub mod spectrum_list;
 
-mod vendor_centroiding;
-
 pub use chromatogram_list::ChromatogramListThermo;
 pub use spectrum_list::SpectrumListThermo;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use crate::detail::{
     InstrumentModelType, MassAnalyzerType, ScanType, create_instrument_configurations_for_model,

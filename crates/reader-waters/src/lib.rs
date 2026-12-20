@@ -14,11 +14,9 @@ mod chromatogram_list;
 mod detail;
 mod raw;
 mod spectrum_list;
-mod vendor_centroiding;
 
 pub use chromatogram_list::ChromatogramListWaters;
 pub use spectrum_list::SpectrumListWaters;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use msc_filters::spectrum::lockmass_refiner::{
     WatersLockmassSpectrumList, register_waters_lockmass_downcast,

@@ -17,4 +17,4 @@ Once a list is registered as Waters, the filter records `MS:1001485 m/z calibrat
 
 Until the trait method is implemented, its default fails closed with the runtime error `[SpectrumList_LockmassRefiner] Waters lockmass correction is not implemented by this Waters reader`. The pwiz test `SpectrumList_LockmassRefinerTest.cpp` needs Waters raw data and the vendor library, so it is deferred to S4-waters.
 
-`peakPicking` vendor mode 8 (vendor centroiding after lockmass) is in `peak_picking.rs`, outside this unit.
+`peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.

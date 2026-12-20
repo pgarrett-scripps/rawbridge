@@ -34,11 +34,8 @@ pub struct Settings {
 /// reader exactly as `msconvert --filter` applies it. Spectra already centroided pass through
 /// unchanged, as do spectra whose MS level is not in [`PeakPickingSettings::ms_levels`].
 ///
-/// This is pwiz's own (non-vendor) peak picking. msconvert's `peakPicking true` and
-/// `peakPicking vendor` use vendor centroiding where msconvert-rs has it and fall back to the
-/// same local maximum picker otherwise (e.g. Agilent triple-quadrupole data); vendor
-/// centroiding of Waters profile data (the MassLynx centroider) is not available, so
-/// `peakPicking true` refuses Waters profile spectra while this setting centroids them.
+/// This is pwiz's own (open) peak picking. rawbridge has no vendor peak picking:
+/// `peakPicking vendor` runs the default local maximum picker and warns.
 ///
 /// Applies to Waters, Agilent, SCIEX, Shimadzu, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
 /// Thermo `.raw` is read directly and centroided by [`ThermoSettings::centroid`] instead.
@@ -59,8 +56,9 @@ pub struct PeakPickingSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeakPickingAlgorithm {
-    /// pwiz's local maximum picker (window 3): `--filter "peakPicking false <ms_levels>"`, the
-    /// picker `peakPicking true` falls back to when vendor centroiding is unavailable.
+    /// pwiz's local maximum picker (window 3): `--filter "peakPicking false <ms_levels>"`
+    /// (the same picker as rawbridge's `peakPicking true`; the pwiz-equal spelling), the default,
+    /// and the picker `peakPicking vendor` runs.
     #[default]
     LocalMaximum,
     /// pwiz's CantWaiT wavelet picker with its defaults (snr 1.0, peak spacing 0.1):
@@ -99,8 +97,8 @@ impl PeakPickingSettings {
 pub struct ThermoSettings {
     /// Return the instrument's centroid peak list for profile scans (the centroids the
     /// instrument stores beside the profile). Default `true`: sage-plus reads with
-    /// `include_profile = false`; this is also what msconvert's `peakPicking vendor` gives for
-    /// FT scans. `false` returns profile scans as msconvert writes them without peak picking:
+    /// `include_profile = false`; this is also what pwiz msconvert's `peakPicking vendor` gives
+    /// for FT scans (rawbridge's `peakPicking vendor` runs the local maximum picker instead). `false` returns profile scans as msconvert writes them without peak picking:
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,
     /// Decode the peaks of MS1 scans. Default `true`. sage-plus sets this from

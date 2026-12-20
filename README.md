@@ -31,8 +31,8 @@ The options of `rawbridge convert` are pwiz's (`rawbridge convert --help`, `--he
 # Thermo RAW to mzML (default format), 32-bit, zlib
 rawbridge convert sample.raw --32 --zlib -o out
 
-# Centroid with the vendor algorithm, keep MS2 only, write MGF
-rawbridge convert sample.raw --filter "peakPicking vendor msLevel=1-" --filter "msLevel 2" --mgf -o out
+# Centroid (local maximum), keep MS2 only, write MGF
+rawbridge convert sample.raw --filter "peakPicking true 1-" --filter "msLevel 2" --mgf -o out
 
 # Several inputs from a file list, gzipped mzML
 rawbridge convert -f files.txt --gzip -o out
@@ -42,6 +42,12 @@ rawbridge convert sample.d -c options.txt
 ```
 
 Writers: mzML (indexed or `--noindex`), mzXML, MGF, MS1/CMS1, MS2/CMS2, pwiz text, mz5 and mzMLb, with zlib, zstd, numpress, truncation and delta/linear prediction as in pwiz. Spectrum and chromatogram filters are ported one module per pwiz filter (`crates/filters`).
+
+Vendor peak picking is not supported; use `peakPicking true` (local maximum, window 3).
+`--filter "peakPicking vendor ..."` still runs, with the local maximum picker and one warning on
+stderr. On a 1-file Orbitrap HCD comparison searched with sage (1% FDR), local maximum gave 113
+PSMs and 68 peptides in 14 s; CWT gave 0 PSMs in 89 s
+([docs/DIFFERENCES.md](docs/DIFFERENCES.md#vendor-peak-picking)).
 
 ## Extras (not in pwiz)
 
@@ -79,7 +85,7 @@ rawbridge convert sample.raw --mzPeak -o out
 ### `--report <PATH>`: JSON run report
 
 ```sh
-rawbridge convert sample.raw --filter "peakPicking vendor msLevel=1-" -o out --report run.json
+rawbridge convert sample.raw --filter "peakPicking true 1-" -o out --report run.json
 rawbridge convert -f files.txt -o out --report - --report-hash   # report on stdout, with input SHA-256
 ```
 

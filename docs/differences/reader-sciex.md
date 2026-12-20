@@ -107,7 +107,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | cycles with no data, truncated index, sample block not where expected in `.wiff.scan` | sample / cycle |
 | unnamed `MassRangeEx` transitions, transitions without CE | the transition |
 | `srmAsSpectra` with `acceptZeroLengthSpectra` or `ignoreZeroIntensityPoints`; `adjustUnknownTimeZonesToHostTimeZone=false` | the setting |
-| `peakPicking vendor` (`SpectrumListABI::spectrum_centroided` with the level selected) | vendor centroiding of SRM spectra |
+| `peakPicking vendor` (`SpectrumListABI::spectrum_centroided` with the level selected; no longer reached: **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).) | vendor centroiding of SRM spectra |
 
 pwiz's `read(results)` logs a failing sample and continues; here a failing sample fails the input.
 

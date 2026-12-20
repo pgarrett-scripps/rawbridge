@@ -19,11 +19,8 @@ pub mod detail;
 mod spectrum_list;
 mod wiff;
 
-mod vendor_centroiding;
-
 pub use chromatogram_list::ChromatogramListABI;
 pub use spectrum_list::SpectrumListABI;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use detail::{IonSourceType, translate_as_instrument_configuration};
 use msc_io::{Error, Reader, ReaderConfig, Result};

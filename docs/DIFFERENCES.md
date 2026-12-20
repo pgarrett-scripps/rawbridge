@@ -22,12 +22,40 @@ Matrix of 2026-12-16 (candidate `8d1f812ee385`, 1084 cells), with its 54 Thermo 
 | Metadata value, last digit | A | 16 | A float metadata value (CCS, ion mobility limits, lowest observed m/z, msprefix score) prints with a different last digit (1-4 ulp). | [bruker](differences/reader-bruker.md), [thermo](differences/reader-thermo.md), [precursor](differences/filters-precursor.md) |
 | Oracle error reproduced | E | 106 | The oracle exits non-zero without output; the candidate gives the same exit code and stderr. A pass. | [parity README](../parity/README.md#tiers) |
 | Oracle undefined behaviour | UB | 12 | The oracle crashes or writes uninitialised memory (turbocharger divide by zero, MS2Denoise on ion mobility data, zeroSamples `addMissing` heap reads, demux `overlap_only` on MSX). The candidate fails cleanly. | [fixtures.toml](../parity/fixtures.toml), [demux](differences/filters-demux.md) |
-| Thermo: fails closed on unverified scan modes | fail | 16 | Turbo scan rate, source CID, vendor centroiding of ion-trap profile scans. | [thermo](differences/reader-thermo.md) |
+| Thermo: fails closed on unverified scan modes | fail | 16 | Turbo scan rate, source CID, vendor centroiding of ion-trap profile scans (matrix of 2026-12-16; `peakPicking vendor` now runs the local maximum picker, see "Vendor peak picking"). | [thermo](differences/reader-thermo.md) |
 | Thermo: non-MS controller chromatograms | fail | 4 | sage-plus-raw reads only the MS controller, so `Pump Pressure` chromatograms are missing. Spectra match. | [thermo](differences/reader-thermo.md) |
-| Waters: MassLynx centroider | fail | 8 | `peakPicking vendor` on profile spectra fails closed. | [waters](differences/reader-waters.md) |
+| Waters: MassLynx centroider | fail | 8 | `peakPicking vendor` on profile spectra failed closed in the matrix of 2026-12-16; it now runs the local maximum picker (see "Vendor peak picking"), so these cells differ from pwiz by design. | [waters](differences/reader-waters.md) |
 | Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2e-7 relative, so local maximum picking differs. Fails closed since 679cea5. | [waters](differences/reader-waters.md) |
 | Bruker diaPASEF: `WindowGroup` last digit | fail | 6 | 1 of 64 numbers in a text userParam differs by 1 ulp. Spectra match. | [bruker](differences/reader-bruker.md) |
-| Bruker BAF: vendor centroiding | fail | 3 | Unverified, so it fails closed. | [bruker-baf](differences/reader-bruker-baf.md) |
+| Bruker BAF: vendor centroiding | fail | 3 | Unverified, so it failed closed in the matrix of 2026-12-16; `peakPicking vendor` now runs the local maximum picker (see "Vendor peak picking"). | [bruker-baf](differences/reader-bruker-baf.md) |
+
+## Vendor peak picking
+
+Vendor peak picking is not supported; use `peakPicking true` (local maximum, window 3). pwiz's
+`peakPicking vendor` calls the vendor DLLs; rawbridge has no vendor centroider for any format.
+`--filter "peakPicking vendor ..."`, the most common msconvert invocation, still works: it runs
+the local maximum picker, prints `vendor peak picking is not supported; using local maximum peak
+picker` once on stderr, and records `local maximum peak picker` (not a vendor name) in the
+processing method. `peakPicking true` and a bare `peakPicking` (pwiz: vendor when available) also
+run the local maximum picker, without the warning. The output therefore differs from pwiz's
+`peakPicking vendor` on every vendor file with profile data (Thermo FT scans: pwiz returns the
+stored centroid list; rawbridge picks local maxima from the profile).
+
+The default open picker was chosen on one file (2026-12-19): PXD007058
+`SF_200217_pPeptideLibrary_pool1_HCDOT_rep1.raw` (Orbitrap HCD, profile MS1 and 3097 profile
+MS2), converted with `msLevel=1-` and searched with sage 0.14.6 against human Swiss-Prot (20420
+entries, reversed decoys; trypsin, 2 missed cleavages, carbamidomethyl C, phospho STY variable,
+10 ppm precursor, 20 ppm fragment). Summary: `~/.cache/msconvert-rs/pp-compare/summary.txt`.
+
+| Picker | PSMs at 1% FDR | Peptides (incl. modified forms) | Conversion (s) | mzML (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| local maximum (`peakPicking true`) | 113 | 68 | 14.3 | 201 |
+| CWT (`peakPicking cwt`, snr 1, peakSpace 0.1) | 0 | 0 | 88.7 | 59 |
+| pwiz-style vendor (stored Thermo centroids, previous build, reference only) | 117 | 68 | 2.9 | 60 |
+
+Conversions ran side by side under `ajs`, not on an idle machine: times are indicative. CWT with
+its defaults lost every PSM at 1% FDR on this file and was 6x slower, so local maximum is the
+default. One file; a wider comparison may revisit the choice.
 
 ## Extras (not in pwiz)
 
@@ -41,11 +69,11 @@ Each of these fails with an error naming the mode; none writes unverified output
 
 | Reader or filter | Fails closed on | Unlocked by |
 | --- | --- | --- |
-| Thermo RAW ([thermo](differences/reader-thermo.md)) | turbo scan rate; source CID; SIM scans as spectra (`--simAsSpectra`); vendor centroiding of ion-trap profile scans; SRM/CRM/Q1/Q3 and TSQ flat-peak data; supplemental activation (EThcD, ETciD); MSn chains above MS2 without SPS in RAW formats 65-66; neutral loss/gain and parent scans; non-MS controllers other than pump pressure; RAW versions other than 64-66 | sage-plus-raw release after 0.3.0: source CID energy, controller table and InstID API; oracle fixtures for turbo scans and `--simAsSpectra`. SIM chromatograms and ion-trap profiles were unlocked by 0.3.0 |
+| Thermo RAW ([thermo](differences/reader-thermo.md)) | turbo scan rate; source CID; SIM scans as spectra (`--simAsSpectra`); SRM/CRM/Q1/Q3 and TSQ flat-peak data; supplemental activation (EThcD, ETciD); MSn chains above MS2 without SPS in RAW formats 65-66; neutral loss/gain and parent scans; non-MS controllers other than pump pressure; RAW versions other than 64-66 | sage-plus-raw release after 0.3.0: source CID energy, controller table and InstID API; oracle fixtures for turbo scans and `--simAsSpectra`. SIM chromatograms and ion-trap profiles were unlocked by 0.3.0 |
 | Bruker TDF/TSF ([bruker](differences/reader-bruker.md)) | TSF profile spectra with no nonzero sample; frames truncated inside their `NumScans` scans; `--passEntireDiaPasefFrame`; per-scan spectra after an empty frame; TDF schema above 3.x | oracle fixtures for each mode. TSF profiles and frames cut after their scans were unlocked by sage-plus-tdf 0.3.0 |
-| Bruker BAF ([bruker-baf](differences/reader-bruker-baf.md)) | instruments other than apex (micrOTOF, maXis, impact, compact, solariX); TOF calibrations; MS/MS; `peakPicking vendor`; YEP, FID, U2 | OpenReadout: released flex/FID reader; TOF oracle fixtures. Defects to file (WORKBOARD): `records::parse_strings` stops at the first empty string; FT-ICR scan window missing |
-| Waters ([waters](differences/reader-waters.md)) | `peakPicking vendor` on profile and ion mobility spectra; `--ddaProcessing`; `lockmassRefiner` with a reference m/z; `--srmAsSpectra` on MRM; SIR functions; `--reportSonarBins` | MassLynx centroider and lockmass reconstruction (no open source). Defect to file: openreadout-waters 0.4.0 `parse_chroms` returns 1 of 4 records |
-| SCIEX ([sciex](differences/reader-sciex.md)) | `.wiff2` (encrypted); every experiment type except MRM and SWATH (TOF MS + TOF product-ion windows); data-dependent (IDA) TOF; scheduled MRM; negative polarity; `peakPicking vendor` | `.wiff2`: none (encryption). Others: oracle fixtures. Defect to file: openreadout-sciex 0.4.0 misreads the 4th transition value and the start time of samples after the first |
+| Bruker BAF ([bruker-baf](differences/reader-bruker-baf.md)) | instruments other than apex (micrOTOF, maXis, impact, compact, solariX); TOF calibrations; MS/MS; YEP, FID, U2 | OpenReadout: released flex/FID reader; TOF oracle fixtures. Defects to file (WORKBOARD): `records::parse_strings` stops at the first empty string; FT-ICR scan window missing |
+| Waters ([waters](differences/reader-waters.md)) | `--ddaProcessing`; `lockmassRefiner` with a reference m/z; `--srmAsSpectra` on MRM; SIR functions; `--reportSonarBins` | MassLynx centroider and lockmass reconstruction (no open source). Defect to file: openreadout-waters 0.4.0 `parse_chroms` returns 1 of 4 records |
+| SCIEX ([sciex](differences/reader-sciex.md)) | `.wiff2` (encrypted); every experiment type except MRM and SWATH (TOF MS + TOF product-ion windows); data-dependent (IDA) TOF; scheduled MRM; negative polarity | `.wiff2`: none (encryption). Others: oracle fixtures. Defect to file: openreadout-sciex 0.4.0 misreads the 4th transition value and the start time of samples after the first |
 | Agilent ([agilent](differences/reader-agilent.md)) | SIM scans; ion mobility (6560); TOF (device type 4) profile data; Q-TOF (device type 6) without MSProfile.bin, scan types other than MS1 and product ion, or MS/MS precursors 9.79-11.21 ppm apart or chained (MHDAC averages precursors within 10 ppm; the bounds are what one run verifies); scan types other than MS1, MRM, product ion, neutral loss; device signals other than DAD, LowflowPump pressure and flow | oracle fixtures for each mode. Q-TOF profiles, centroids, precursors and pump signals were unlocked by 3T3-L1_LD.d (G6549A, tier A on four 300-spectrum oracle slices). OpenARaw 2.0.0 cannot open the corpus (not a dependency) |
 | Shimadzu ([shimadzu](differences/reader-shimadzu.md)) | files without `QTFL RawData` (IT-TOF, GC-MS, triple and single quadrupole, PDA only); data-dependent MS/MS; more than one scan event | oracle fixtures. OpenSZRaw 0.4.0 does not apply the TOF calibration (not a dependency) |
 | demultiplex ([demux](differences/filters-demux.md)) | `optimization=overlap_only` on MSX data (pwiz reads outside its matrix) | none: pwiz output is undefined |
