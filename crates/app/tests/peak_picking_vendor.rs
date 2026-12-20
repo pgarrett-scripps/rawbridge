@@ -11,8 +11,17 @@ const DEFAULT_FILTER: &str = "peakPicking true 1-";
 const DEFAULT_NAME: &str = "local maximum peak picker";
 
 fn input() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/mini-parity/inputs/DDA_IsolationWindow.mzML")
+    // One component at a time: on Windows a `/` inside the path stops msconvert's file
+    // pattern matching from finding the input.
+    [
+        "tests",
+        "data",
+        "mini-parity",
+        "inputs",
+        "DDA_IsolationWindow.mzML",
+    ]
+    .iter()
+    .fold(PathBuf::from(env!("CARGO_MANIFEST_DIR")), |p, c| p.join(c))
 }
 
 struct Scratch(PathBuf);
