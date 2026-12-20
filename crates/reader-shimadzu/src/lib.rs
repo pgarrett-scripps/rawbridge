@@ -41,11 +41,8 @@ pub mod lcd {
 }
 pub mod spectrum_list;
 
-mod vendor_centroiding;
-
 pub use chromatogram_list::ChromatogramListShimadzu;
 pub use spectrum_list::SpectrumListShimadzu;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use crate::lcd::LcdFile;
 use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};

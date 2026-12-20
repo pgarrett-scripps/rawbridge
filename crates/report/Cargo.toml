@@ -1,17 +1,21 @@
 [package]
 name = "msc-report"
 description = "JSON run report for msconvert (--report; an extra, not in pwiz)"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cli = { path = "../cli-msconvert" }
-msc-convert = { path = "../convert" }
-msc-io = { path = "../io" }
-msc-model = { path = "../model" }
+msc-cli = { version = "0.1.0", path = "../cli-msconvert" }
+msc-convert = { version = "0.1.0", path = "../convert" }
+msc-io = { version = "0.1.0", path = "../io" }
+msc-model = { version = "0.1.0", path = "../model" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"

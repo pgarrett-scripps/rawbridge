@@ -116,13 +116,33 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   conversion factor (QC_LCMS2 ELSD factor 999.999939, values equal the reference). `_CHROMS.INF` records are
   counted by tiling the file (see upstream defects).
 
+- **DDA processing** (`--ddaProcessing`, `GetDDAScanCount`, `GetDDAScanInfo`, `GetDDAScan`,
+  `GetIsolationWindow`): reconstructed from pwiz's three `-ddaProcessing` references, which it matches at
+  the Waters 1e-5 tolerance (ATEHLSTLSEK_LM_684.3469, Minimal_DDA, DDA_IsolationWindow). The lock-mass
+  function is left out. Survey scans stay one spectrum each. In an MS/MS function, a run of consecutive
+  scans with the same stored Set Mass becomes one spectrum with the first scan's metadata and id
+  `merged=<index> function=F process=0 scans=a-b`. Runs continue across survey scans (Minimal_DDA function 3
+  scans 1-3). Spectra are ordered by their first scan's retention time; at equal times the higher function
+  comes first (DDA_IsolationWindow). The precursor is the stored single-precision Set Mass, not its `%g`
+  text (ATEHLSTLSEK: 608.320617675781 where the default output has 608.321). Isolation offsets come from
+  `_dda.inf` `[IsolationWindow]` (DDA_IsolationWindow: 1.05 / 2.3). A merged spectrum is the scans' points
+  sorted by m/z, a point less than 2e-5 above the previous one added to it at its own m/z, intensities summed
+  in single precision, a sum below 2 reported as 0. ATEHLSTLSEK function 2 scans 1-5: 8328 points become
+  8306, all equal to the reference. Both thresholds are bracketed by that one file, not known: merge distance
+  between 1.5e-5 (four pairs merged) and 3.1e-5 (kept apart), intensity floor between 1.33 (one point,
+  reported as 0) and 2.36 (kept). Only the function types of the references are accepted (0 and 18 survey,
+  16 TOF daughter MS/MS). Ion-mobility and SONAR data, other function types and other `_dda.inf` shapes fail
+  closed. Not yet checked on a full peptide DDA run (PXD084819 Xevo G2-XS was chosen; the download is on
+  hold, `~/Data` full).
+
 ## Fail closed (precise errors)
 
-- `--ddaProcessing` (MassLynx DDA processor: merged scans, refined precursors).
+- `--ddaProcessing` on ion-mobility or SONAR data (pwiz: the SDK DDA processor does not support ion
+  mobility), on function types other than 0, 16 and 18, and with an unverified `_dda.inf` shape.
 - `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no oracle data). With both
   m/z at 0 the stored spectra are returned, as pwiz does.
-- `peakPicking vendor` on profile spectra (`SpectrumListWaters::spectrum_centroided`): the MassLynx
-  centroider is not reconstructed. Centroid spectra pass through as pwiz passes them. Ion-mobility
+- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). Before that,
+  profile spectra failed closed. Centroid spectra pass through as pwiz passes them. Ion-mobility
   spectra, which pwiz hands to its own picker, fail closed because their m/z are not bit-identical (above).
 - `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
@@ -149,8 +169,10 @@ The image's msdiff agrees on all 6 cells; `msc-msdiff --strict -p 1e-5` reports 
 location. `tests/reference.rs` ports `Reader_Waters_Test.cpp`: default config on all 13 corpus
 acquisitions (QC_LCMS2 with indexRange 0-9), `globalChromatogramsAreMs1Only`, and
 `combineIonMobilitySpectra` on HDMSe, HDDDA, HDMRM and SONAR, all equal to the references at precision
-1e-5; plus fail-closed checks for ddaProcessing, srmAsSpectra, reportSonarBins and vendor centroiding.
-Not ported: the CWT peak-picking, vendor peak-picking, ddaProcessing and isolation m/z + mobility filter
+1e-5; `ddaProcessing` on ATEHLSTLSEK_LM_684.3469, Minimal_DDA and DDA_IsolationWindow, equal to the
+`-ddaProcessing` references; plus fail-closed checks for ddaProcessing on HDDDA, srmAsSpectra,
+reportSonarBins and vendor centroiding.
+Not ported: the CWT peak-picking, vendor peak-picking and isolation m/z + mobility filter
 cases (the filter is not a `ReaderConfig` option in this build).
 
 ## Upstream defects (openreadout-waters 0.4.0)

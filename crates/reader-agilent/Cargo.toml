@@ -1,18 +1,22 @@
 [package]
 name = "msc-reader-agilent"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "msconvert-compatible Agilent MassHunter .d spectrum lists over rawbridge-agilent (port of pwiz Reader_Agilent)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-io = { path = "../io" }
-msc-filters = { path = "../filters" }
-rawbridge-agilent = { path = "../rawbridge-agilent" }
-rawbridge-core = { path = "../rawbridge-core" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-io = { version = "0.1.0", path = "../io" }
+rawbridge-agilent = { version = "0.1.0", path = "../rawbridge-agilent" }
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 
 [dev-dependencies]
 msc-mzml = { path = "../mzml" }

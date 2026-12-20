@@ -234,7 +234,6 @@ fn cwt_peak_picker(
 ) -> Result<SpectrumListPeakPicker> {
     let simple: SpectrumListPtr = Arc::new(SpectrumListSimple { spectra, dp: None });
     let ms_levels_to_centroid = IntegerSet::parsed("1")?;
-    let prefer_vendor = false;
     let snr = 0.0;
     let mz_tol = 0.05;
     Ok(SpectrumListPeakPicker::new(
@@ -245,7 +244,6 @@ fn cwt_peak_picker(
             mz_tol,
             false,
         ))),
-        prefer_vendor,
         ms_levels_to_centroid,
     ))
 }

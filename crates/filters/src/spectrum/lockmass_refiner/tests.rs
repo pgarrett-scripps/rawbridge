@@ -203,7 +203,6 @@ fn waters_hook_under_peak_picker_passes_ms_levels() {
     let picker: SpectrumListPtr = Arc::new(SpectrumListPeakPicker::new(
         inner,
         None,
-        true,
         IntegerSet::parsed("1-").unwrap(),
     ));
     let lmr = SpectrumListLockmassRefiner::new(picker, 445.12, 445.12, 1.0);

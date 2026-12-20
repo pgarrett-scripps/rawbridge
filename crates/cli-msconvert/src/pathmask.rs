@@ -1,5 +1,6 @@
 // Ported from ProteoWizard pwiz/utility/misc/Filesystem.cpp (expand_pathmask, non-WIN32 branch)
-// at ed8dc8a (Apache-2.0). See NOTICE. The glob(3) matching rules are reimplemented from POSIX.
+// at ed8dc8a (Apache-2.0). See NOTICE. The glob(3) matching rules are reimplemented from POSIX;
+// on Windows the WIN32 branch (FindFirstFileExW) rules are followed instead.
 //! `expand_pathmask`: POSIX `glob(pattern, 0)` keeping matches that are directories or regular
 //! files.
 //!
@@ -196,12 +197,62 @@ fn glob(pattern: &str, base: &Path) -> Result<Vec<String>, String> {
     Ok(prefixes)
 }
 
+/// pwiz's WIN32 branch (`FindFirstFileExW`): `\` and `/` both separate components and nothing
+/// is an escape, so `C:\data\x.raw` is a plain path; only `*` and `?` in the last component
+/// are wildcards, matched case-insensitively; results keep the directory part as written.
+fn glob_win32(pattern: &str, base: &Path) -> Result<Vec<String>, String> {
+    let split = pattern.rfind(['\\', '/']).map_or(0, |i| i + 1);
+    let (dir, name) = pattern.split_at(split);
+    if !name.contains(['*', '?']) {
+        return Ok(if std::fs::symlink_metadata(base.join(pattern)).is_ok() {
+            vec![pattern.to_string()]
+        } else {
+            Vec::new()
+        });
+    }
+    let p: Vec<char> = name.to_lowercase().chars().collect();
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(base.join(if dir.is_empty() { "." } else { dir })) else {
+        return Ok(out);
+    };
+    for e in rd.filter_map(|e| e.ok()) {
+        let entry = e.file_name();
+        let Some(entry) = entry.to_str() else {
+            return Err(format!(
+                "[msconvert] directory entry in \"{dir}\" is not valid UTF-8: {}",
+                entry.to_string_lossy()
+            ));
+        };
+        let s: Vec<char> = entry.to_lowercase().chars().collect();
+        if wildcard_matches(&p, &s) {
+            out.push(format!("{dir}{entry}"));
+        }
+    }
+    out.sort_by_key(|a| a.to_lowercase());
+    Ok(out)
+}
+
+/// `*` and `?` only; every other character, `[` and `\` included, is literal.
+fn wildcard_matches(p: &[char], s: &[char]) -> bool {
+    match p.first() {
+        None => s.is_empty(),
+        Some('*') => (0..=s.len()).any(|k| wildcard_matches(&p[1..], &s[k..])),
+        Some('?') => !s.is_empty() && wildcard_matches(&p[1..], &s[1..]),
+        Some(c) => s.first() == Some(c) && wildcard_matches(&p[1..], &s[1..]),
+    }
+}
+
 /// `expand_pathmask(pathmask, matchingPaths)`: the matching paths, in glob order, that `stat`
 /// as a directory or regular file. Relative masks are resolved against `base` (empty = the
 /// current directory); results are returned as written in the mask. Errors are user errors
 /// (a directory entry that is not UTF-8).
 pub fn expand_pathmask(pathmask: &str, base: &Path) -> Result<Vec<String>, String> {
-    Ok(glob(pathmask, base)?
+    let matches = if cfg!(windows) {
+        glob_win32(pathmask, base)?
+    } else {
+        glob(pathmask, base)?
+    };
+    Ok(matches
         .into_iter()
         .filter(|p| {
             std::fs::metadata(base.join(p))
@@ -231,31 +282,57 @@ mod tests {
     }
 
     #[test]
+    fn win32_masks_have_no_escapes_and_ignore_case() {
+        let dir = std::env::temp_dir().join(format!("msc-cli-win32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["B.mzML", "a.mzml", "c.raw", "[x].raw"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let d = dir.to_str().unwrap();
+        let cwd = Path::new("");
+        let sep = std::path::MAIN_SEPARATOR;
+        let ex = |m: String| glob_win32(&m, cwd).unwrap();
+        // An absolute path without wildcards is itself, whatever its separators.
+        assert_eq!(ex(format!("{d}{sep}c.raw")), vec![format!("{d}{sep}c.raw")]);
+        assert_eq!(
+            ex(format!("{d}{sep}[x].raw")),
+            vec![format!("{d}{sep}[x].raw")]
+        );
+        assert!(ex(format!("{d}{sep}missing.raw")).is_empty());
+        // `*` and `?` match case-insensitively; results keep the directory as written.
+        assert_eq!(
+            ex(format!("{d}/*.MZML")),
+            vec![format!("{d}/a.mzml"), format!("{d}/B.mzML")]
+        );
+        assert_eq!(ex(format!("{d}/?.raw")), vec![format!("{d}/c.raw")]);
+        assert_eq!(glob_win32("*.RAW", &dir).unwrap(), vec!["[x].raw", "c.raw"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn expands_in_a_directory() {
         let dir = std::env::temp_dir().join(format!("msc-cli-glob-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub.d")).unwrap();
         for f in ["b.txt", "a.txt", "list.txt", "c.raw"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
-        // Absolute masks follow the POSIX glob port: on Windows the temp path has a drive
-        // prefix and `\` separators, which this port reads as escapes.
-        if cfg!(unix) {
-            let d = dir.to_str().unwrap();
-            let cwd = Path::new("");
-            let ex = |m: String| expand_pathmask(&m, cwd).unwrap();
-            assert_eq!(
-                ex(format!("{d}/*.txt")),
-                vec![
-                    format!("{d}/a.txt"),
-                    format!("{d}/b.txt"),
-                    format!("{d}/list.txt")
-                ]
-            );
-            assert_eq!(ex(format!("{d}/sub.?")), vec![format!("{d}/sub.d")]);
-            assert_eq!(ex(format!("{d}/c.raw")), vec![format!("{d}/c.raw")]);
-            assert!(ex(format!("{d}/*.nothing")).is_empty());
-            assert!(ex(format!("{d}/missing.raw")).is_empty());
-        }
+        // Absolute masks: POSIX glob on Unix; on Windows the drive path with `\` separators is
+        // read as a path (pwiz's WIN32 branch), not as escapes.
+        let d = dir.to_str().unwrap();
+        let cwd = Path::new("");
+        let ex = |m: String| expand_pathmask(&m, cwd).unwrap();
+        assert_eq!(
+            ex(format!("{d}/*.txt")),
+            vec![
+                format!("{d}/a.txt"),
+                format!("{d}/b.txt"),
+                format!("{d}/list.txt")
+            ]
+        );
+        assert_eq!(ex(format!("{d}/sub.?")), vec![format!("{d}/sub.d")]);
+        assert_eq!(ex(format!("{d}/c.raw")), vec![format!("{d}/c.raw")]);
+        assert!(ex(format!("{d}/*.nothing")).is_empty());
+        assert!(ex(format!("{d}/missing.raw")).is_empty());
         // relative masks against an explicit base directory
         assert_eq!(
             expand_pathmask("*.raw", &dir).unwrap(),

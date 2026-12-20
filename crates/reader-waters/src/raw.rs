@@ -39,6 +39,13 @@ pub(crate) fn malformed(msg: impl Into<String>) -> Error {
     Error::Malformed(msg.into())
 }
 
+/// `--ddaProcessing` merge distance (m/z): between 1.5e-5 (merged) and 3.1e-5 (kept apart) on
+/// ATEHLSTLSEK_LM_684.3469.raw; see `RawData::read_dda_merged_scan`.
+pub(crate) const DDA_MERGE_MZ: f64 = 2e-5;
+/// `--ddaProcessing` intensity floor of merged spectra: between 1.33 (reported as 0) and 2.36
+/// (kept) on ATEHLSTLSEK_LM_684.3469.raw.
+pub(crate) const DDA_MIN_INTENSITY: f32 = 2.0;
+
 /// One acquisition function (an entry of pwiz `FunctionIndexList()`).
 #[derive(Debug)]
 pub(crate) struct Function {
@@ -369,6 +376,57 @@ impl RawData {
             .map(|v| sts_stat_value(v as f32)))
     }
 
+    /// The stored single-precision Set Mass of a scan, as the MassLynx DDA processor reports it
+    /// (`GetDDAScanInfo`): not rounded through `%g` text (ATEHLSTLSEK_LM_684.3469.raw function 2:
+    /// 608.320617675781, where `GetScanStat` gives 608.321). `None` without the item.
+    pub(crate) fn sts_set_mass(&self, function: i32, scan: usize) -> Result<Option<f32>> {
+        let f = self.wf(function)?;
+        let Some(l) = f.stats_layout.as_ref() else {
+            return Ok(None);
+        };
+        let field = l
+            .field("Set Mass")
+            .or_else(|| l.field_by_id(STAT_SET_MASS).filter(|x| x.name.is_empty()));
+        Ok(field
+            .and_then(|x| l.value(&f.stats, scan, x))
+            .map(|v| v as f32))
+    }
+
+    /// `GetIsolationWindow`: the `[IsolationWindow]` `lowerOffset` and `upperOffset` of
+    /// `_dda.inf` (DDA_IsolationWindow.raw: 1.05 and 2.30), `None` without the file or the
+    /// section. A section without both numbers fails closed.
+    pub(crate) fn dda_isolation_window(&self) -> Result<Option<(f32, f32)>> {
+        let Some(path) = find_file(&self.dir, "_dda.inf") else {
+            return Ok(None);
+        };
+        let text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
+        let mut section = String::new();
+        let (mut lower, mut upper, mut seen) = (None, None, false);
+        for line in text.lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = name.to_string();
+                seen |= section == "IsolationWindow";
+            } else if section == "IsolationWindow"
+                && let Some((key, value)) = line.split_once('=')
+            {
+                let value = value.trim().parse::<f32>().ok();
+                match key.trim() {
+                    "lowerOffset" => lower = value,
+                    "upperOffset" => upper = value,
+                    _ => {}
+                }
+            }
+        }
+        match (lower, upper) {
+            (Some(l), Some(u)) => Ok(Some((l, u))),
+            (None, None) if !seen => Ok(None),
+            _ => Err(unsupported(format!(
+                "[Reader_Waters] {}: no lowerOffset and upperOffset under [IsolationWindow]; this _dda.inf shape is unverified",
+                path.display()
+            ))),
+        }
+    }
+
     /// The set mass of a quadrupole product-ion (Daughters) function: the f32 at +0x18 of its
     /// `_FUNCTNS.INF` record, as `%g` text (160109_Mix1_calcurve_070.raw function 17: 602.795).
     pub(crate) fn daughter_set_mass(&self, function: i32) -> Result<f64> {
@@ -421,6 +479,41 @@ impl RawData {
             .decode_points(function, scan)?
             .into_iter()
             .map(|(_, m, i)| (m as f32, i as f32))
+            .unzip())
+    }
+
+    /// `GetDDAScan` of a merged spectrum: scans `first..=last` of `function` summed, as the
+    /// MassLynx DDA processor reports them, reconstructed from ATEHLSTLSEK_LM_684.3469.raw
+    /// function 2 scans 1-5 (8328 points to 8306, all equal to the reference) and Minimal_DDA:
+    /// the scans' points sorted by m/z; a point less than [`DDA_MERGE_MZ`] above the previous one
+    /// is added to it and the sum takes its m/z (four pairs one ulp apart below m/z 256, 1.5e-5;
+    /// pairs 3.1e-5 apart stay separate); intensities are summed in single precision; a summed
+    /// intensity below [`DDA_MIN_INTENSITY`] is reported as 0 (988.508: 1.33 becomes 0, 2.36
+    /// at 870.405 is kept). Both thresholds are bracketed by that one reference, not known.
+    pub(crate) fn read_dda_merged_scan(
+        &self,
+        function: i32,
+        first: usize,
+        last: usize,
+    ) -> Result<Points> {
+        let mut all: Vec<(f32, f32)> = Vec::new();
+        for scan in first..=last {
+            let (mz, intensity) = self.read_scan(function, scan)?;
+            all.extend(mz.into_iter().zip(intensity));
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(all.len());
+        for (mz, intensity) in all {
+            match merged.last_mut() {
+                Some(prev) if f64::from(mz) - f64::from(prev.0) < DDA_MERGE_MZ => {
+                    *prev = (mz, prev.1 + intensity);
+                }
+                _ => merged.push((mz, intensity)),
+            }
+        }
+        Ok(merged
+            .into_iter()
+            .map(|(mz, i)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
             .unzip())
     }
 

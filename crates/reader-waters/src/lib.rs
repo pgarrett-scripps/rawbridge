@@ -14,11 +14,9 @@ mod chromatogram_list;
 mod detail;
 mod raw;
 mod spectrum_list;
-mod vendor_centroiding;
 
 pub use chromatogram_list::ChromatogramListWaters;
 pub use spectrum_list::SpectrumListWaters;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use msc_filters::spectrum::lockmass_refiner::{
     WatersLockmassSpectrumList, register_waters_lockmass_downcast,
@@ -107,12 +105,14 @@ impl Reader for ReaderWaters {
                 "[Reader_Waters::read()] Waters API does not support Unicode in filepaths ('{c}')"
             )));
         }
-        if config.dda_processing {
+        let raw = Arc::new(RawData::open(Path::new(path))?);
+        // pwiz: "The SDK DDA processor doesn't yet support ion mobility data"; what it reports
+        // for drift-resolved or SONAR functions is unverified.
+        if config.dda_processing && (raw.sonar || raw.functions.iter().any(|f| f.drift_bins > 0)) {
             return Err(Error::Unsupported(
-                "[Reader_Waters] --ddaProcessing is not supported: the MassLynx DDA processor (merged scans, refined precursors) is not reconstructed".into(),
+                "[Reader_Waters] --ddaProcessing on ion-mobility or SONAR data is not supported: what the MassLynx DDA processor reports for drift-resolved functions is unverified".into(),
             ));
         }
-        let raw = Arc::new(RawData::open(Path::new(path))?);
         if raw.sonar && config.report_sonar_bins {
             return Err(Error::Unsupported(
                 "[Reader_Waters] --reportSonarBins is not supported: pwiz's bin-number array layout is unverified".into(),

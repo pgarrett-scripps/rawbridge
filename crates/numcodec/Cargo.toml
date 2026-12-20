@@ -1,10 +1,15 @@
 [package]
 name = "msc-numcodec"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "Binary data array codecs (zlib, MS-Numpress, zstd) shared by the rawbridge mzML, mzMLb and mzXML readers and writers"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

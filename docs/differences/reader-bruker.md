@@ -105,6 +105,8 @@ is worse, so the SDK does not compute the closed form exactly.
 
 ## Vendor peak picking
 
+**Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+
 TDF data are always centroided, so `peakPicking vendor` gives the stored data. For TSF, pwiz's vendor
 centroiding reads the line spectra; `SpectrumListBruker::spectrum_centroided` is that entry point (pwiz
 `spectrum(index, detailLevel, msLevelsToCentroid)`); wiring it into the peakPicking filter belongs to the

@@ -58,7 +58,7 @@ with "apex" (the verified fixture). Anything else fails closed naming its writer
   present.
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):
-  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids.
+  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 - YEP (`Analysis.yep`, esquire/HCT): no open decoder. FID (flex MALDI `fid` + `acqus`): OpenReadout's flex reader
   is not in a released crate and no FID oracle cell exists. U2 and BAF+U2: no open decoder. All three are
   identified with pwiz's type names ("Bruker YEP", "Bruker FID", "Bruker U2"; BAF+U2 is "Bruker BAF") and

@@ -15,11 +15,8 @@ mod spectrum;
 mod spectrum_list;
 mod tims;
 
-mod vendor_centroiding;
-
 pub use chromatogram_list::ChromatogramListBruker;
 pub use spectrum_list::SpectrumListBruker;
-pub use vendor_centroiding::register_vendor_centroiding;
 
 use msc_io::{Error, Reader, ReaderConfig, Result};
 use msc_model::*;

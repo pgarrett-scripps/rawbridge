@@ -1452,7 +1452,6 @@ version = "0.1.0"
 dependencies = [
  "msc-cv",
  "msc-diff",
- "msc-filters",
  "msc-io",
  "msc-model",
  "msc-mzml",
@@ -1466,7 +1465,6 @@ version = "0.1.0"
 dependencies = [
  "msc-cv",
  "msc-diff",
- "msc-filters",
  "msc-io",
  "msc-model",
  "msc-mzml",
@@ -1480,7 +1478,6 @@ version = "0.1.0"
 dependencies = [
  "msc-cv",
  "msc-diff",
- "msc-filters",
  "msc-io",
  "msc-model",
  "msc-mzml",
@@ -1494,7 +1491,6 @@ version = "0.1.0"
 dependencies = [
  "msc-cv",
  "msc-diff",
- "msc-filters",
  "msc-io",
  "msc-model",
  "msc-mzml",
@@ -1510,7 +1506,6 @@ version = "0.1.0"
 dependencies = [
  "msc-cv",
  "msc-diff",
- "msc-filters",
  "msc-io",
  "msc-model",
  "msc-mzml",
@@ -1522,7 +1517,6 @@ name = "msc-reader-thermo"
 version = "0.1.0"
 dependencies = [
  "msc-cv",
- "msc-filters",
  "msc-io",
  "msc-model",
  "rawbridge-thermo",

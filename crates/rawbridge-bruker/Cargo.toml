@@ -7,7 +7,10 @@ description = "Bruker readers for rawbridge: timsTOF TDF/TSF/miniTDF (feature `t
 authors = ["Sage Plus contributors"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-publish = false
+repository = "https://github.com/pgarrett-scripps/rawbridge"
+keywords = ["mass-spectrometry", "proteomics", "bruker", "timstof", "baf"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
 
 [features]
 default = ["tdf", "baf"]
@@ -17,8 +20,8 @@ baf = ["dep:rawbridge-bruker-baf"]
 minitdf = ["tdf", "rawbridge-bruker-tdf/minitdf"]
 
 [dependencies]
-rawbridge-bruker-tdf = { path = "../rawbridge-bruker-tdf", optional = true }
-rawbridge-bruker-baf = { path = "../rawbridge-bruker-baf", optional = true }
+rawbridge-bruker-tdf = { version = "0.1.0", path = "../rawbridge-bruker-tdf", optional = true }
+rawbridge-bruker-baf = { version = "0.1.0", path = "../rawbridge-bruker-baf", optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,7 +1,6 @@
 [package]
 name = "rawbridge-bruker-tdf"
 version = "0.1.0"
-publish = false
 edition = "2024"
 rust-version = "1.97"
 readme = "README.md"
@@ -9,6 +8,8 @@ license = "Apache-2.0 AND MIT"
 description = "Read-only pure Rust reader for Bruker timsTOF TDF and TSF acquisitions and ProteoScape miniTDF spectra (formerly sage-plus-tdf)."
 keywords = ["mass-spectrometry", "bruker", "timstof", "tdf", "proteomics"]
 categories = ["science", "parser-implementations"]
+repository = "https://github.com/pgarrett-scripps/rawbridge"
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
 
 
 [dependencies]

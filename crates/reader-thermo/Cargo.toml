@@ -1,14 +1,18 @@
 [package]
 name = "msc-reader-thermo"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "msconvert-compatible Thermo RAW spectrum and chromatogram lists over rawbridge-thermo (port of pwiz Reader_Thermo)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-filters = { path = "../filters" }
-msc-io = { path = "../io" }
-rawbridge-thermo = { path = "../rawbridge-thermo" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-io = { version = "0.1.0", path = "../io" }
+rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo" }

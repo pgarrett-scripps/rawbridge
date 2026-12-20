@@ -58,6 +58,16 @@ jobs:
           cargo run --locked --release -p rawbridge-cli --bin rawbridge -- convert crates/app/tests/data/mini-parity/inputs/BSA-FT-HCD.mzML --mgf -o smoke-out
           test -s smoke-out/BSA-FT-HCD.mgf
           cargo run --locked --release -p rawbridge-cli --bin rawbridge -- info crates/app/tests/data/mini-parity/inputs/BSA-FT-HCD.mzML
+  # Every crate rawbridge-cli and rawbridge need still packages for crates.io (metadata, path
+  # dependency versions, no fixtures). --no-verify keeps it cheap; docs/rawbridge/PUBLISH.md has
+  # the full dry run.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo package --locked --workspace --exclude msc-diff --no-verify
   advisories:
     runs-on: ubuntu-latest
     steps:

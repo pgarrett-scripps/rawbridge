@@ -49,7 +49,7 @@ observed m/z and TOF calibration), so `tests/reference.rs` diffs against the cac
 instead; the pwiz reference `GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML`
 still matches and is tested.
 
-(1) With `msc_reader_agilent::register_vendor_centroiding()` (src/vendor_centroiding.rs, mode 4,
+(1) Measured with the vendor centroiding wiring since removed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). At measurement time: `msc_reader_agilent::register_vendor_centroiding()` (src/vendor_centroiding.rs, mode 4,
 "Agilent/MassHunter peak picking"). Centroid-only TOF data returns the stored MSPeak.bin centroids;
 triple-quadrupole data comes back profile (MHDAC cannot centroid it), so the peak picker falls back to the
 local maximum picker with pwiz's warning, as the oracle does. The MRM Neg C5 cell is tier A because the

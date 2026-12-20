@@ -7,7 +7,10 @@ description = "Pure-Rust reader for Thermo Fisher RAW mass spectrometry files (f
 authors = ["Nathan Riley <git@nathanriley.com>", "Sage Plus contributors"]
 license = "Apache-2.0"
 readme = "README.md"
-publish = false
+repository = "https://github.com/pgarrett-scripps/rawbridge"
+keywords = ["mass-spectrometry", "proteomics", "thermo", "raw", "orbitrap"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
 
 [lib]
 name = "rawbridge_thermo"

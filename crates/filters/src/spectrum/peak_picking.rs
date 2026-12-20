@@ -4,17 +4,14 @@
 
 //! `peakPicking`: replaces profile data with picked peaks (centroiding).
 //!
-//! Picker types: no type or legacy `true`/`false` (local maximum, window 3),
-//! `cwt` (CantWaiT wavelet picker) and `vendor`. pwiz uses vendor centroiding
-//! only when the list directly below the filter is a vendor reader's list
-//! (Thermo, Bruker, ABI, Agilent, ABI T2D, Waters, Shimadzu, UNIFI, or the
-//! lockmass refiner); otherwise `vendor` falls back to the local maximum
-//! picker with no warning. Vendor reader crates plug in through
-//! [`register_vendor_centroiding`] (see [`vendor`]).
+//! Picker types: no type or legacy `true`/`false` (local maximum, window 3)
+//! and `cwt` (CantWaiT wavelet picker). rawbridge has no vendor peak picking
+//! (pwiz calls the vendor DLLs): `vendor`, msconvert's most common spelling,
+//! runs the default open picker ([`DEFAULT_PICKER`]) and prints one warning
+//! naming it; the processing method records that picker.
 
 mod cwt;
 mod local_maximum;
-pub mod vendor;
 mod zero_sample_filler;
 
 #[cfg(test)]
@@ -22,10 +19,6 @@ mod tests;
 
 pub use cwt::CwtPeakDetector;
 pub use local_maximum::LocalMaximumPeakDetector;
-pub use vendor::{
-    VendorCentroiding, VendorCentroidingDowncast, VendorCentroidingKind,
-    register_vendor_centroiding,
-};
 
 use crate::args::parse_key_value_pair;
 use crate::error::{FilterError, Result};
@@ -33,7 +26,6 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::istream::is_space;
 use crate::peak_filter::append_processing_method;
-use crate::spectrum::lockmass_refiner::SpectrumListLockmassRefiner;
 use msc_model::{
     CVParam, DetailLevel, LexicalCast, MS_centroid_spectrum, MS_ms_level, MS_peak_picking,
     MS_profile_spectrum, MS_spectrum_representation, SpectrumIdentity, SpectrumList,
@@ -84,62 +76,24 @@ pub struct SpectrumListPeakPicker {
     base: SpectrumListWrapper,
     algorithm: Option<PeakDetectorPtr>,
     ms_levels_to_peak_pick: IntegerSet,
-    /// pwiz `noVendorCentroidingWarningMessage_` (only printed in vendor modes).
-    no_vendor_centroiding_warning_message: String,
     /// pwiz `mutable minDetailLevel_`.
     min_detail_level: AtomicU8,
-    /// pwiz `mode_`: 0 = pwiz algorithm; 1-9 = vendor centroiding.
-    mode: i32,
-    /// Vendor reader list below the filter (modes 1-7 and 9).
-    vendor: Option<VendorCentroidingKind>,
 }
 
 impl SpectrumListPeakPicker {
-    /// pwiz constructor. `prefer_vendor_peak_picking` selects vendor
-    /// centroiding when the list directly below is a registered vendor
-    /// reader's list or the lockmass refiner (pwiz `dynamic_cast` on
-    /// `&*inner`; lists further down are not searched).
+    /// pwiz constructor, pwiz algorithm mode (`mode_` 0) only: rawbridge has no
+    /// vendor centroiding.
     pub fn new(
         inner: SpectrumListPtr,
         algorithm: Option<PeakDetectorPtr>,
-        prefer_vendor_peak_picking: bool,
         ms_levels_to_peak_pick: IntegerSet,
     ) -> Self {
-        let mut mode = 0;
-        let mut vendor = None;
-        if prefer_vendor_peak_picking {
-            vendor = vendor::detect(inner.as_ref());
-            if let Some(kind) = vendor {
-                mode = kind.mode();
-            }
-            if inner
-                .downcast_ref::<SpectrumListLockmassRefiner>()
-                .is_some()
-            {
-                mode = 8;
-            }
-        }
-
         let mut base = SpectrumListWrapper::new(inner);
         let ms_levels_str = ms_levels_to_peak_pick.to_string();
         append_processing_method(base.dp_mut(), |method| {
             method.set_cv(MS_peak_picking);
-            match vendor {
-                Some(kind) if mode != 8 => {
-                    method
-                        .user_params
-                        .push(UserParam::named(kind.processing_method_name()));
-                }
-                _ if mode == 8 && algorithm.is_none() => {
-                    method
-                        .user_params
-                        .push(UserParam::named("Waters/MassLynx peak picking"));
-                }
-                _ => {
-                    if let Some(a) = &algorithm {
-                        method.user_params.push(UserParam::named(a.name()));
-                    }
-                }
+            if let Some(a) = &algorithm {
+                method.user_params.push(UserParam::named(a.name()));
             }
             if ms_levels_str != "1-" {
                 method.user_params.push(UserParam::new(
@@ -151,22 +105,11 @@ impl SpectrumListPeakPicker {
             }
         });
 
-        let no_vendor_centroiding_warning_message = match &algorithm {
-            Some(a) => format!(
-                "[SpectrumList_PeakPicker]: vendor centroiding requested but not available for this file (non-vendor, UNIFI, Agilent or Waters IMS format); falling back to {}",
-                a.name()
-            ),
-            None => String::new(),
-        };
-
         SpectrumListPeakPicker {
             base,
             algorithm,
             ms_levels_to_peak_pick,
-            no_vendor_centroiding_warning_message,
             min_detail_level: AtomicU8::new(detail_to_u8(DetailLevel::InstantMetadata)),
-            mode,
-            vendor,
         }
     }
 
@@ -175,23 +118,10 @@ impl SpectrumListPeakPicker {
         true
     }
 
-    /// pwiz `spectrum(index, detailLevel)` source switch on `mode_`.
-    fn fetch(&self, index: usize, detail_level: DetailLevel) -> msc_model::Result<SpectrumPtr> {
-        if self.mode == 8
-            && let Some(lockmass) = self
-                .base
-                .inner
-                .downcast_ref::<SpectrumListLockmassRefiner>()
-        {
-            return lockmass.spectrum_centroided(index, detail_level, &self.ms_levels_to_peak_pick);
-        }
-        if let Some(kind) = self.vendor
-            && let Some(v) = vendor::as_vendor(kind, self.base.inner.as_ref())
-        {
-            return v.spectrum_centroided(index, detail_level, &self.ms_levels_to_peak_pick);
-        }
-        // mode 0; pwiz notes "you'd think this would be detailLevel instead of
-        // true but that breaks SpectrumListFactoryTest"
+    /// pwiz `spectrum(index, detailLevel)` source, mode 0.
+    fn fetch(&self, index: usize, _detail_level: DetailLevel) -> msc_model::Result<SpectrumPtr> {
+        // pwiz notes "you'd think this would be detailLevel instead of true but
+        // that breaks SpectrumListFactoryTest"
         self.base.inner.spectrum(index, true)
     }
 
@@ -371,9 +301,6 @@ impl SpectrumList for SpectrumListPeakPicker {
             // As with VendorOnlyPeakPicker
             return Err(wrap("[PeakDetector::NoVendorPeakPickingException]"));
         };
-        if self.mode != 0 {
-            self.warn_once(&self.no_vendor_centroiding_warning_message);
-        }
 
         if !has_arrays {
             // pwiz dereferences a null array pointer here (crash)
@@ -443,20 +370,29 @@ impl SpectrumList for SpectrumListPeakPicker {
     }
 
     fn benefits_from_worker_threads(&self) -> bool {
-        if self.mode == 0 {
-            true
-        } else {
-            self.base.inner_benefits_from_worker_threads()
-        }
+        true
     }
 }
 
-/// pwiz `filterCreator_nativeCentroid`.
-fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<SpectrumListPtr> {
+/// The open picker `peakPicking vendor` runs: rawbridge has no vendor peak picking.
+/// Chosen on a 1-file PSM comparison (docs/DIFFERENCES.md, "Peak picking").
+pub const DEFAULT_PICKER: OpenPicker = OpenPicker::LocalMaximum;
+
+/// The open peak pickers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenPicker {
+    /// Local maximum, window 3 (`peakPicking true`).
+    LocalMaximum,
+    /// CantWaiT wavelet picker (`peakPicking cwt`).
+    Cwt,
+}
+
+/// pwiz `filterCreator_nativeCentroid`, without vendor centroiding.
+fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<SpectrumListPtr> {
     // by default assume we are using the low-quality localMax code unless explicitly told otherwise
 
     // default values for CWT
-    let prefer_vendor;
+    let mut vendor_requested = false;
     let mut prefer_cwt = false;
     let mut mz_tol = 0.1; // minimum spacing between peaks
     let mut min_snr = 1.0;
@@ -474,8 +410,9 @@ fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spec
     let backwards_compatible = picker_type == "true" || picker_type == "false";
 
     if !picker_type.is_empty() && !backwards_compatible {
-        prefer_vendor = picker_type.eq_ignore_ascii_case("vendor");
-        prefer_cwt = picker_type.eq_ignore_ascii_case("cwt");
+        vendor_requested = picker_type.eq_ignore_ascii_case("vendor");
+        prefer_cwt = picker_type.eq_ignore_ascii_case("cwt")
+            || (vendor_requested && DEFAULT_PICKER == OpenPicker::Cwt);
 
         for next_str in tokens {
             let Some(eq) = next_str.rfind('=') else {
@@ -511,27 +448,16 @@ fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spec
                 )));
             }
         }
-
-        if prefer_cwt && prefer_vendor {
-            return Err(FilterError::user(
-                "[SpectrumList_PeakPicker] Cannot request both cwt and vendor peak-picking.",
-            ));
-        }
     } else {
-        // pwiz lexical_cast<bool>: false only for "0" and "false" (so "" is true)
-        prefer_vendor = bool::lexical_cast(picker_type)?;
+        // pwiz lexical_cast<bool> (false only for "0" and "false", so "" is true) picks
+        // vendor or not; both run the local maximum picker here
+        bool::lexical_cast(picker_type)?;
         if let Some(t) = tokens.next() {
             ms_level_sets = t.to_string();
         }
     }
 
     let ms_levels_to_centroid = IntegerSet::parsed(&ms_level_sets)?;
-
-    if prefer_vendor && ctx.msd.count_filters_applied() != 0 {
-        eprintln!(
-            "[SpectrumList_PeakPicker] Warning: vendor peakPicking requested, but peakPicking is not the first filter.  Since the vendor DLLs can only operate directly on raw data, this filter will likely not have any effect."
-        );
-    }
 
     let algorithm: PeakDetectorPtr = if prefer_cwt {
         Arc::new(CwtPeakDetector::new(
@@ -543,10 +469,15 @@ fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spec
     } else {
         Arc::new(LocalMaximumPeakDetector::new(3))
     };
+    if vendor_requested {
+        eprintln!(
+            "vendor peak picking is not supported; using {}",
+            algorithm.name()
+        );
+    }
     Ok(Arc::new(SpectrumListPeakPicker::new(
         inner,
         Some(algorithm),
-        prefer_vendor,
         ms_levels_to_centroid,
     )))
 }

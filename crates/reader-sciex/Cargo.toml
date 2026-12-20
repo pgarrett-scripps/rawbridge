@@ -1,19 +1,23 @@
 [package]
 name = "msc-reader-sciex"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "msconvert-compatible SCIEX WIFF spectrum lists over rawbridge-sciex (port of pwiz Reader_ABI)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-filters = { path = "../filters" }
-msc-io = { path = "../io" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-io = { version = "0.1.0", path = "../io" }
 sha1 = "0.11"
-rawbridge-sciex = { path = "../rawbridge-sciex" }
-rawbridge-core = { path = "../rawbridge-core" }
+rawbridge-sciex = { version = "0.1.0", path = "../rawbridge-sciex" }
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 serde_json = "1"
 
 [dev-dependencies]
