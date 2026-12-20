@@ -3,7 +3,7 @@
 
 //! Write/read round trips of the tiny example document, compared with the pwiz Diff port.
 
-use crate::{mz5, mzmlb};
+use crate::{mz5, mzmlb, verify};
 use msc_diff::{DiffConfig, diff_msdata};
 use msc_io::{Format, NoProgress, WriteConfig};
 use msc_model::*;
@@ -191,4 +191,72 @@ fn readers_identify_by_content() {
     assert_eq!(r5.identify(b.to_str().unwrap(), &hb), Some("MZ5"));
     assert_eq!(r5.identify(a.to_str().unwrap(), &ha), None);
     assert_eq!(rb.identify("x", b"<?xml"), None);
+}
+
+/// The guard catches hdf5-pure's dangling-reference class of bug: a compound with a
+/// variable-length member written by hdf5-pure from raw bytes keeps heap ids that name no
+/// object, and must not read as an empty string.
+#[test]
+fn guard_rejects_dangling_heap_references() {
+    use hdf5_pure::{CharacterSet, CompoundTypeBuilder, Datatype, StringPadding};
+    let vstr = Datatype::VariableLength(hdf5_pure::VariableLengthType::string(
+        StringPadding::NullTerminate,
+        CharacterSet::Ascii,
+    ));
+    let t = CompoundTypeBuilder::new()
+        .u32_field("index")
+        .field("id", vstr)
+        .build()
+        .unwrap();
+    // index 7, then a vlen string of 3 bytes at global heap collection 2048, object 1
+    let mut raw = 7u32.to_le_bytes().to_vec();
+    raw.extend_from_slice(&3u32.to_le_bytes());
+    raw.extend_from_slice(&2048u64.to_le_bytes());
+    raw.extend_from_slice(&1u32.to_le_bytes());
+    let mut b = hdf5_pure::FileBuilder::new();
+    b.create_dataset("Run").with_raw_data(t, raw, 1);
+    let path = scratch("dangling.h5");
+    b.write(&path).unwrap();
+    let e = verify::read_pure(path.to_str().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("dangling"), "{e}");
+    std::fs::remove_file(&path).ok();
+}
+
+/// A Blosc-compressed array (filter 32001, as mzdata can write) is read through hdf5-pure's
+/// chunk list and decoded with blosc-decode. `tests/data/blosc.mzMLb` holds blosc-decode's
+/// c-blosc reference chunk (LZ4 + shuffle, 365 int32 values); see
+/// `tests/data/make_blosc_mzmlb.py`.
+#[test]
+fn mzmlb_reads_blosc_arrays() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/blosc.mzMLb");
+    // the stored chunk, decoded independently of the reader
+    let f = hdf5_pure::File::open(&path).unwrap();
+    let ds = f.dataset("spectrum_MS_1000515_blosc").unwrap();
+    let filters: Vec<u16> = ds.filters().unwrap().into_iter().map(|f| f.get()).collect();
+    assert_eq!(filters, vec![crate::pure::FILTER_BLOSC]);
+    let c = &ds.chunks().unwrap()[0];
+    let bytes = std::fs::read(&path).unwrap();
+    let stored = &bytes[c.address as usize..(c.address + c.storage_size) as usize];
+    let want: Vec<f64> = blosc_decode::decompress(stored)
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| i32::from_le_bytes(*b) as f64)
+        .collect();
+    assert_eq!(want.len(), 365);
+    assert_eq!(&want[..4], &[999.0, 998.0, 1000.0, 999.0]);
+
+    let msd = mzmlb::read_mzmlb(&path, false).unwrap();
+    let list = msd.run.spectrum_list_ptr.as_ref().unwrap();
+    let s = list.spectrum(0, true).unwrap();
+    assert_eq!(s.default_array_length, 365);
+    let mz = s.get_mz_array().unwrap();
+    assert_eq!(mz.data, (0..365).map(f64::from).collect::<Vec<_>>());
+    assert_eq!(s.get_intensity_array().unwrap().data, want);
+    // the guard's reading goes through the same Blosc path
+    let dump = verify::read_pure(path.to_str().unwrap()).unwrap();
+    assert_eq!(dump.datasets["spectrum_MS_1000515_blosc"].values.len(), 365);
 }
