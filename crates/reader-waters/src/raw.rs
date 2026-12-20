@@ -482,39 +482,52 @@ impl RawData {
             .unzip())
     }
 
-    /// `GetDDAScan` of a merged spectrum: scans `first..=last` of `function` summed, as the
-    /// MassLynx DDA processor reports them, reconstructed from ATEHLSTLSEK_LM_684.3469.raw
-    /// function 2 scans 1-5 (8328 points to 8306, all equal to the reference) and Minimal_DDA:
-    /// the scans' points sorted by m/z; a point less than [`DDA_MERGE_MZ`] above the previous one
-    /// is added to it and the sum takes its m/z (four pairs one ulp apart below m/z 256, 1.5e-5;
-    /// pairs 3.1e-5 apart stay separate); intensities are summed in single precision; a summed
-    /// intensity below [`DDA_MIN_INTENSITY`] is reported as 0 (988.508: 1.33 becomes 0, 2.36
-    /// at 870.405 is kept). Both thresholds are bracketed by that one reference, not known.
-    pub(crate) fn read_dda_merged_scan(
+    /// `GetDDAScan`: scans `first..=last` of `function` as the MassLynx DDA processor reports
+    /// them. Several scans are merged, reconstructed from ATEHLSTLSEK_LM_684.3469.raw function
+    /// 2 scans 1-5 (8328 points to 8306, all equal to the reference) and Minimal_DDA: the scans'
+    /// points sorted by m/z; a point less than [`DDA_MERGE_MZ`] above the previous one is added
+    /// to it and the sum takes its m/z (four pairs one ulp apart below m/z 256, 1.5e-5; pairs
+    /// 3.1e-5 apart stay separate); intensities are summed in single precision. Then the floor
+    /// [`DDA_MIN_INTENSITY`] applies to every spectrum, merged or not: in centroid data a value
+    /// below it is reported as 0 (ATEHLSTLSEK 988.508: 1.33 becomes 0, 2.36 at 870.405 is
+    /// kept); in profile data see [`dda_profile_floor`]. Both thresholds are bracketed, not known.
+    pub(crate) fn read_dda_scan(
         &self,
         function: i32,
         first: usize,
         last: usize,
+        continuum: bool,
     ) -> Result<Points> {
         let mut all: Vec<(f32, f32)> = Vec::new();
         for scan in first..=last {
             let (mz, intensity) = self.read_scan(function, scan)?;
             all.extend(mz.into_iter().zip(intensity));
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(all.len());
-        for (mz, intensity) in all {
-            match merged.last_mut() {
-                Some(prev) if f64::from(mz) - f64::from(prev.0) < DDA_MERGE_MZ => {
-                    *prev = (mz, prev.1 + intensity);
+        let points = if last > first {
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::with_capacity(all.len());
+            for (mz, intensity) in all {
+                match merged.last_mut() {
+                    Some(prev) if f64::from(mz) - f64::from(prev.0) < DDA_MERGE_MZ => {
+                        *prev = (mz, prev.1 + intensity);
+                    }
+                    _ => merged.push((mz, intensity)),
                 }
-                _ => merged.push((mz, intensity)),
             }
+            merged
+        } else {
+            all
+        };
+        Ok(if continuum {
+            dda_profile_floor(points)
+        } else {
+            points
+                .into_iter()
+                .map(|(mz, i)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
+                .collect()
         }
-        Ok(merged
-            .into_iter()
-            .map(|(mz, i)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
-            .unzip())
+        .into_iter()
+        .unzip())
     }
 
     /// `GetDriftTime(function, bin)` in milliseconds: the bin number times the pusher period
@@ -986,6 +999,51 @@ pub(crate) struct AnalogChannel {
     pub units: String,
     pub times: Vec<f32>,
     pub values: Vec<f32>,
+}
+
+/// The DDA processor's intensity floor on a profile spectrum (public PXD084819, Xevo G2-XS,
+/// pwiz 3.0.26121 `--ddaProcessing`: 1899 of 1899 spectra equal): each run of non-zero points
+/// between zero-intensity points loses its points below [`DDA_MIN_INTENSITY`], and what is left
+/// of the run is padded again with the run's own neighbouring points as zeros, so a dropped edge
+/// point becomes the zero and the old zero goes; a dropped inner point becomes a zero between
+/// the two parts; a run with nothing left goes with its zeros. The first and last points (the
+/// mass-range edges) always stay, a value below the floor as 0.
+fn dda_profile_floor(points: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    let n = points.len();
+    let mut keep = vec![false; n];
+    if n > 0 {
+        keep[0] = true;
+        keep[n - 1] = true;
+    }
+    let mut k = 0;
+    while k < n {
+        if points[k].1 == 0.0 {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < n && points[k].1 != 0.0 {
+            k += 1;
+        }
+        // run start..k: a kept point keeps its neighbours, inside the run or its zeros
+        for j in start..k {
+            if points[j].1 >= DDA_MIN_INTENSITY {
+                keep[j] = true;
+                if j > 0 {
+                    keep[j - 1] = true;
+                }
+                if j + 1 < n {
+                    keep[j + 1] = true;
+                }
+            }
+        }
+    }
+    points
+        .into_iter()
+        .zip(keep)
+        .filter(|&(_, k)| k)
+        .map(|((mz, i), _)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
+        .collect()
 }
 
 /// Index-held scan statistics.
