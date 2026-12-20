@@ -1,0 +1,602 @@
+//! A malformed vendor file must return an error: never panic, hang or allocate unbounded memory.
+//!
+//! Each test takes a small real fixture, copies it to a temporary directory and, one file of it
+//! at a time, truncates it at many offsets and overwrites bytes at many positions (densely over
+//! the first bytes, where headers, offsets, lengths and counts live, then at seeded random
+//! positions). Every mutated copy is opened with `rawbridge::open`, every spectrum is read, and
+//! the msconvert adapter's chromatograms are read. Each case runs on its own thread with a
+//! timeout (a hang fails the test), panics are caught (a panic fails the test), and a counting
+//! global allocator flags any single allocation over [`FLAG_BYTES`] and refuses any over
+//! [`DENY_BYTES`] (the process then aborts with "memory allocation of N bytes failed").
+//!
+//! The fixtures are the pwiz vendor-reader test data under `~/.cache/msconvert-rs`; a test whose
+//! fixture is absent prints "skipped" and passes. `ROBUSTNESS_CASES=N` changes the cases per
+//! fixture (default per test, sized to run in about 20 s in a debug build);
+//! `ROBUSTNESS_TRACE=1` prints each case before it runs; `ROBUSTNESS_SEED=S` changes the random positions.
+
+#![allow(missing_docs)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// One allocation above this many bytes fails the case: no fixture here needs that much.
+const FLAG_BYTES: usize = 256 << 20;
+/// One allocation above this many bytes is refused outright, before overcommit hides it.
+const DENY_BYTES: usize = 4 << 30;
+
+struct Counting;
+
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// Set while a huge allocation's backtrace is captured (which allocates itself).
+    static IN_TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Flag a huge allocation, print where it came from (straight to stderr: the test harness's
+/// capture is lost if the refusal aborts), and say whether to allow it.
+fn note(size: usize) -> bool {
+    if size > FLAG_BYTES {
+        LARGEST.fetch_max(size, Ordering::Relaxed);
+        if !IN_TRACE.with(|t| t.replace(true)) {
+            let trace = std::backtrace::Backtrace::force_capture();
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("allocation of {size} bytes at:\n{trace}\n").as_bytes(),
+            );
+            IN_TRACE.with(|t| t.set(false));
+        }
+    }
+    size <= DENY_BYTES
+}
+
+// SAFETY: every call forwards to `System` with the caller's layout; refusing returns null, which
+// `GlobalAlloc` allows.
+#[allow(unsafe_code)]
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !note(layout.size()) {
+            return std::ptr::null_mut();
+        }
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !note(layout.size()) {
+            return std::ptr::null_mut();
+        }
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if !note(new_size) {
+            return std::ptr::null_mut();
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+/// The cases are serialised: the allocation flag is process-wide.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const CASE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Spectra and chromatograms read per case (a mutated count can claim millions).
+const MAX_ITEMS: usize = 400;
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// A pwiz vendor-reader fixture, from the pwiz checkout or the extracted fixture cache.
+fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
+    let Some(home) = home() else {
+        eprintln!("skipped: fixture {vendor}/{name}: no HOME or USERPROFILE");
+        return None;
+    };
+    let candidates = [
+        home.join(format!(
+            ".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers/{vendor}/Reader_{vendor}_Test.data/{name}"
+        )),
+        home.join(format!(
+            ".cache/msconvert-rs/fixtures/Reader_{vendor}_Test.data/{name}"
+        )),
+    ];
+    let found = candidates.into_iter().find(|p| p.exists());
+    if found.is_none() {
+        eprintln!("skipped: fixture {vendor}/{name} is not under ~/.cache/msconvert-rs");
+    }
+    found
+}
+
+/// SplitMix64: deterministic positions and bytes without a dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            (self.next() % n as u64) as usize
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Mutation {
+    Truncate(usize),
+    Overwrite(usize, Vec<u8>),
+}
+
+impl Mutation {
+    fn apply(&self, original: &[u8]) -> Vec<u8> {
+        match self {
+            Mutation::Truncate(n) => original[..(*n).min(original.len())].to_vec(),
+            Mutation::Overwrite(at, bytes) => {
+                let mut out = original.to_vec();
+                for (i, b) in bytes.iter().enumerate() {
+                    if let Some(slot) = out.get_mut(at + i) {
+                        *slot = *b;
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
+/// Values that turn a little-endian offset, length or count field into something hostile.
+const PATTERNS: [&[u8]; 6] = [
+    &[0xFF, 0xFF, 0xFF, 0xFF],
+    &[0xFF, 0xFF, 0xFF, 0x7F],
+    &[0x00, 0x00, 0x00, 0x00],
+    &[0x00, 0x00, 0x00, 0x80],
+    &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+    &[0x00, 0x00, 0x00, 0x40],
+];
+
+/// The mutations of one file of `len` bytes, `cases` of them, deterministic for `seed`.
+fn mutations(len: usize, cases: usize, rng: &mut Rng) -> Vec<Mutation> {
+    let mut out = Vec::new();
+    // Truncations: the first bytes one by one in powers of two, then spread over the file.
+    let truncations = (cases / 6).max(4);
+    let mut n = 0;
+    while n < len && out.len() < truncations / 2 {
+        out.push(Mutation::Truncate(n));
+        n = if n == 0 { 1 } else { n * 2 };
+    }
+    while out.len() < truncations {
+        out.push(Mutation::Truncate(rng.below(len)));
+    }
+    // Overwrites: every 4 bytes over the first 512 (headers), then random positions.
+    let dense = (cases / 2).min(len.div_ceil(4).min(128));
+    for i in 0..dense {
+        let pattern = PATTERNS[i % PATTERNS.len()];
+        out.push(Mutation::Overwrite(i * 4, pattern.to_vec()));
+    }
+    while out.len() < cases {
+        let at = rng.below(len);
+        let bytes = if rng.next().is_multiple_of(2) {
+            PATTERNS[rng.below(PATTERNS.len())].to_vec()
+        } else {
+            (0..1 + rng.below(8)).map(|_| rng.next() as u8).collect()
+        };
+        out.push(Mutation::Overwrite(at, bytes));
+    }
+    out
+}
+
+/// The msconvert adapter for the detected format, to read chromatograms too.
+fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn msc_io::Reader>> {
+    use rawbridge::Format as F;
+    Some(match format {
+        F::Thermo => Box::new(msc_reader_thermo::ReaderThermo),
+        F::BrukerTdf | F::BrukerTsf => Box::new(msc_reader_bruker::ReaderBruker),
+        F::BrukerBaf => Box::new(msc_reader_bruker_baf::ReaderBrukerBaf),
+        F::Waters => Box::new(msc_reader_waters::ReaderWaters),
+        F::SciexWiff => Box::new(msc_reader_sciex::ReaderABI),
+        F::Agilent => Box::new(msc_reader_agilent::ReaderAgilent),
+        F::Shimadzu => Box::new(msc_reader_shimadzu::ReaderShimadzu),
+        _ => return None,
+    })
+}
+
+/// Open `path` and read everything; errors are fine, the caller watches for panics and hangs.
+fn read_all(path: &Path) -> (usize, usize) {
+    let mut ok = 0;
+    let mut err = 0;
+    match rawbridge::open(path) {
+        Ok(run) => {
+            for i in 0..run.len().min(MAX_ITEMS) {
+                match run.get(i) {
+                    Ok(_) => ok += 1,
+                    Err(_) => err += 1,
+                }
+            }
+        }
+        Err(_) => err += 1,
+    }
+    let Ok(format) = rawbridge::detect(path) else {
+        return (ok, err + 1);
+    };
+    let Some(reader) = msc_reader(format) else {
+        return (ok, err);
+    };
+    let Some(text) = path.to_str() else {
+        return (ok, err);
+    };
+    let Ok(head) = msc_io::read_head(text, 512) else {
+        return (ok, err + 1);
+    };
+    match reader.read(text, &head, 0, &msc_io::ReaderConfig::default()) {
+        Ok(msd) => {
+            if let Some(list) = msd.run.chromatogram_list_ptr.as_ref() {
+                for i in 0..list.size().min(MAX_ITEMS) {
+                    match list.chromatogram(i, true) {
+                        Ok(_) => ok += 1,
+                        Err(_) => err += 1,
+                    }
+                }
+            }
+        }
+        Err(_) => err += 1,
+    }
+    (ok, err)
+}
+
+enum Outcome {
+    Done,
+    Panic(String),
+    Hang,
+    HugeAlloc(usize),
+}
+
+fn run_case(path: &Path) -> Outcome {
+    LARGEST.store(0, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    let owned = path.to_path_buf();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(|| read_all(&owned));
+        let _ = tx.send(result.map_err(|p| {
+            p.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "non-string panic".into())
+        }));
+    });
+    match rx.recv_timeout(CASE_TIMEOUT) {
+        Ok(Ok(_)) => match LARGEST.load(Ordering::Relaxed) {
+            0 => Outcome::Done,
+            n => Outcome::HugeAlloc(n),
+        },
+        Ok(Err(message)) => Outcome::Panic(message),
+        Err(_) => Outcome::Hang,
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy_tree(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
+/// Copy the file `source` into `dir` with its siblings that extend its name (a `.wiff`'s
+/// `.wiff.scan`).
+fn copy_with_siblings(source: &Path, dir: &Path) {
+    let stem = source.file_name().unwrap().to_string_lossy().to_string();
+    for entry in std::fs::read_dir(source.parent().unwrap()).unwrap() {
+        let p = entry.unwrap().path();
+        let n = p.file_name().unwrap().to_string_lossy().to_string();
+        if n.starts_with(&stem) && p.is_file() {
+            std::fs::copy(&p, dir.join(&n)).unwrap();
+        }
+    }
+}
+
+fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
+    if root.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for e in entries {
+            files_under(&e, out);
+        }
+    } else {
+        out.push(root.to_path_buf());
+    }
+}
+
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+/// Mutate `fixture` (a file, or a directory with the files `targets` names relative to it, or
+/// every file when `targets` is empty) and read every mutated copy.
+fn mutate(vendor: &str, name: &str, targets: &[&str], default_cases: usize) {
+    let Some(source) = fixture(vendor, name) else {
+        return;
+    };
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let cases = env_usize("ROBUSTNESS_CASES", default_cases);
+    let seed = env_usize("ROBUSTNESS_SEED", 0x5EED) as u64;
+    let scratch = tempfile::tempdir().unwrap();
+    // Siblings (a .wiff's .wiff.scan) come along when the fixture is a file.
+    let open_path = scratch.path().join(source.file_name().unwrap());
+    copy_tree(&source, &open_path);
+    if source.is_file() {
+        copy_with_siblings(&source, scratch.path());
+    }
+    let files: Vec<PathBuf> = if targets.is_empty() {
+        let mut all = Vec::new();
+        files_under(&open_path, &mut all);
+        all
+    } else {
+        targets
+            .iter()
+            .map(|t| {
+                if t.is_empty() {
+                    open_path.clone()
+                } else if source.is_file() {
+                    scratch.path().join(t)
+                } else {
+                    open_path.join(t)
+                }
+            })
+            .filter(|p| p.exists())
+            .collect()
+    };
+    let started = std::time::Instant::now();
+    let baseline = read_all(&open_path);
+    let mut failures = Vec::new();
+    let mut run = 0;
+    let per_file = (cases / files.len().max(1)).max(8);
+    let mut rng = Rng(seed);
+    for file in &files {
+        let original = std::fs::read(file).unwrap();
+        if original.is_empty() {
+            continue;
+        }
+        for m in mutations(original.len(), per_file, &mut rng) {
+            std::fs::write(file, m.apply(&original)).unwrap();
+            run += 1;
+            let label = format!(
+                "{} {:?}",
+                file.strip_prefix(scratch.path()).unwrap().display(),
+                m
+            );
+            if std::env::var_os("ROBUSTNESS_TRACE").is_some() {
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    format!("case {label}\n").as_bytes(),
+                );
+            }
+            match run_case(&open_path) {
+                Outcome::Done => {}
+                Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
+                Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),
+                Outcome::Hang => {
+                    failures.push(format!("HANG (>{CASE_TIMEOUT:?}) {label}"));
+                    // The hung thread keeps the file; stop this fixture.
+                    std::fs::write(file, &original).unwrap();
+                    break;
+                }
+            }
+        }
+        std::fs::write(file, &original).unwrap();
+    }
+    eprintln!(
+        "{vendor}/{name}: {run} mutated cases over {} files (baseline ok/err {baseline:?}), {} failures, {:.1?}",
+        files.len(),
+        failures.len(),
+        started.elapsed()
+    );
+    assert!(
+        failures.is_empty(),
+        "{vendor}/{name}: {} of {run} mutated cases failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn thermo_raw() {
+    mutate("Thermo", "FT-HCD-MSX.raw", &[""], 160);
+}
+
+#[test]
+fn thermo_raw_isolation_offsets() {
+    mutate(
+        "Thermo",
+        "IsolationMzOffset-ReportedMassOffset.raw",
+        &[""],
+        160,
+    );
+}
+
+#[test]
+fn bruker_tdf() {
+    mutate(
+        "Bruker",
+        "Hela_QC_PASEF_Slot1-first-6-frames.d",
+        &["analysis.tdf_bin", "analysis.tdf"],
+        160,
+    );
+}
+
+#[test]
+fn bruker_tsf() {
+    mutate(
+        "Bruker",
+        "20percLaser_100fold_1_0_H6_MS.d",
+        &["analysis.tsf_bin", "analysis.tsf"],
+        160,
+    );
+}
+
+#[test]
+fn bruker_baf() {
+    mutate("Bruker", "CsI_Pos_0_G1_000003.d", &["analysis.baf"], 160);
+}
+
+#[test]
+fn waters_raw() {
+    mutate("Waters", "Minimal_DDA.raw", &[], 160);
+}
+
+#[test]
+fn waters_raw_ion_mobility() {
+    mutate("Waters", "HDMRM_Short_noLM.raw", &[], 160);
+}
+
+#[test]
+fn sciex_wiff() {
+    mutate(
+        "ABI",
+        "PressureTrace1.wiff",
+        &["", "PressureTrace1.wiff.scan"],
+        160,
+    );
+}
+
+#[test]
+fn agilent_d() {
+    mutate(
+        "Agilent",
+        "TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSPeak.bin",
+            "AcqData/MSTS.xml",
+            "AcqData/Contents.xml",
+            "AcqData/MSMassCal.bin",
+            "AcqData/DAD1.sd",
+            "AcqData/TCC1.cg",
+        ],
+        160,
+    );
+}
+
+#[test]
+fn shimadzu_lcd() {
+    mutate("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd", &[""], 16);
+}
+
+/// Overwrite header-sized fields at the start of each OLE stream of `fixture` whose path starts
+/// with one of `prefixes` (record headers sit mid-file in a compound file, out of reach of the
+/// file-level dense overwrites), `cases` cases spread over the streams.
+fn mutate_streams(vendor: &str, name: &str, prefixes: &[&str], default_cases: usize) {
+    let Some(source) = fixture(vendor, name) else {
+        return;
+    };
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let cases = env_usize("ROBUSTNESS_CASES", default_cases);
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(source.file_name().unwrap());
+    copy_with_siblings(&source, scratch.path());
+    let streams: Vec<String> = {
+        let file = cfb::open(&path).unwrap();
+        file.walk()
+            .filter(|e| e.is_stream() && e.len() >= 8)
+            .map(|e| e.path().to_string_lossy().replace('\\', "/"))
+            .filter(|p| prefixes.iter().any(|x| p.starts_with(x)))
+            .collect()
+    };
+    let started = std::time::Instant::now();
+    let per_stream = (cases / streams.len().max(1)).max(2);
+    let mut failures = Vec::new();
+    let mut run = 0;
+    for stream in &streams {
+        let original = {
+            let mut file = cfb::open(&path).unwrap();
+            let mut s = file.open_stream(stream).unwrap();
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut s, &mut b).unwrap();
+            b
+        };
+        for i in 0..per_stream.min(original.len() / 4) {
+            let at = (i * 4) % 128;
+            let pattern = PATTERNS[i % 2];
+            let mut bytes = original.clone();
+            for (k, b) in pattern.iter().enumerate() {
+                if let Some(slot) = bytes.get_mut(at + k) {
+                    *slot = *b;
+                }
+            }
+            write_stream(&path, stream, &bytes);
+            run += 1;
+            let label = format!("{stream} @{at} {pattern:?}");
+            match run_case(&path) {
+                Outcome::Done => {}
+                Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
+                Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),
+                Outcome::Hang => {
+                    failures.push(format!("HANG (>{CASE_TIMEOUT:?}) {label}"));
+                    break;
+                }
+            }
+        }
+        write_stream(&path, stream, &original);
+    }
+    eprintln!(
+        "{vendor}/{name}: {run} stream-header cases over {} streams, {} failures, {:.1?}",
+        streams.len(),
+        failures.len(),
+        started.elapsed()
+    );
+    assert!(
+        failures.is_empty(),
+        "{vendor}/{name}: {} of {run} stream-header cases failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn write_stream(path: &Path, stream: &str, bytes: &[u8]) {
+    let mut file = cfb::open_rw(path).unwrap();
+    let mut s = file.open_stream(stream).unwrap();
+    std::io::Write::write_all(&mut s, bytes).unwrap();
+    std::io::Write::flush(&mut s).unwrap();
+    drop(s);
+    file.flush().unwrap();
+}
+
+#[test]
+fn shimadzu_lcd_stream_headers() {
+    mutate_streams(
+        "Shimadzu",
+        "10nmol_Negative_MS_ID_ON_055.lcd",
+        &["/QTFL RawData/Centroid Data", "/QTFL RawData/Profile Data"],
+        16,
+    );
+}
+
+#[test]
+fn sciex_wiff_stream_headers() {
+    mutate_streams("ABI", "PressureTrace1.wiff", &["/"], 48);
+}

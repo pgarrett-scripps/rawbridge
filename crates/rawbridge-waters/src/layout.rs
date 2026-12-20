@@ -573,10 +573,10 @@ pub fn parse_extern(text: &str) -> ExternInfo {
         // `Created by Masslynx v4.1` (MassLynx 4.1) or `Created by 4.2 SCN1028` (4.2)
         if let Some(v) = line.strip_prefix("Created by") {
             let v = v.trim();
-            let v = if v.len() >= 8 && v[..8].eq_ignore_ascii_case("masslynx") {
-                v[8..].trim()
-            } else {
-                v
+            // `get`: a corrupt line can put a multi-byte character across byte 8.
+            let v = match v.get(..8) {
+                Some(head) if head.eq_ignore_ascii_case("masslynx") => v[8..].trim(),
+                _ => v,
             };
             let v = v.trim_start_matches(['v', 'V']).trim();
             if v.starts_with(|c: char| c.is_ascii_digit()) {
@@ -687,6 +687,16 @@ pub fn header_datetime(date: &str, time: &str) -> Option<String> {
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extern_version_with_multibyte_char_at_byte_8_does_not_panic() {
+        // A corrupt `_extern.inf` (bytes 16..24 overwritten with 0xFF, read as Latin-1) put
+        // 'ÿ' across byte 8 of the version text; slicing `v[..8]` panicked.
+        let info = parse_extern("Created by Masslÿÿÿÿÿÿÿÿ SDK\r\n");
+        assert_eq!(info.software_version, None);
+        let info = parse_extern("Created by Masslynx v4.1\r\n");
+        assert_eq!(info.software_version.as_deref(), Some("4.1"));
+    }
 
     #[test]
     fn packed_values() {

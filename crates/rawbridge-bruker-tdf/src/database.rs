@@ -255,12 +255,20 @@ impl MetadataDatabase {
     }
 
     fn query(&self, sql: &str) -> Result<Vec<MetadataRow>> {
-        self.query_inner(sql).map_err(|error| {
-            error.with_context(ErrorContext {
-                path: Some(self.path.clone()),
-                ..Default::default()
+        // turso_core asserts on some corrupt schemas (a negative root page) instead of
+        // returning an error; a malformed file must not panic the reader.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.query_inner(sql)))
+            .unwrap_or_else(|_| {
+                Err(invalid(
+                    "the SQLite engine rejected a corrupt metadata database",
+                ))
             })
-        })
+            .map_err(|error| {
+                error.with_context(ErrorContext {
+                    path: Some(self.path.clone()),
+                    ..Default::default()
+                })
+            })
     }
 
     fn query_inner(&self, sql: &str) -> Result<Vec<MetadataRow>> {
@@ -411,6 +419,28 @@ impl MetadataDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_root_page_is_an_error_not_a_panic() {
+        // A one-byte overwrite in a timsTOF analysis.tdf set a table's sqlite_master root
+        // page to a negative integer; turso_core panicked ("root page should be non
+        // negative") on the first query of that table.
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables.d/analysis.tdf");
+        let mut bytes = std::fs::read(fixture).unwrap();
+        let record = b"tableFramesFrames\x04CREATE";
+        let at = bytes
+            .windows(record.len())
+            .position(|w| w == record)
+            .expect("the Frames schema record")
+            + b"tableFramesFrames".len();
+        bytes[at] = 0xE0; // root page 4 -> -32 (serial type 1, a signed byte)
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("analysis.tdf");
+        std::fs::write(&path, bytes).unwrap();
+        let database = MetadataDatabase::open(&path).unwrap();
+        assert!(database.table("Frames").is_err());
+    }
 
     #[test]
     fn reading_every_table_issues_one_schema_query() {
