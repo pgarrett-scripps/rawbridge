@@ -156,3 +156,21 @@ RAWBRIDGE_PUBLISH_CONFIRM=yes scripts/publish.sh --for-real         # owner only
 
 The HDF5 C library builds from source for rawbridge-msc-hdf5fmt, so the publishing machine needs a C
 compiler and CMake for the verify step.
+
+## Release binaries
+
+Prebuilt `rawbridge` binaries (and the parity harness candidate) are built with the two C features
+of rawbridge-cli, which are off for `cargo install rawbridge-cli` (branch `rb/c-features`):
+
+```sh
+cargo build --release --locked -p rawbridge-cli --features mzmlb,pwiz-zlib-bytes
+# parity harness / drop-in: add msconvert-bin
+cargo build --release --locked -p rawbridge-cli --features mzmlb,pwiz-zlib-bytes,msconvert-bin
+```
+
+- `mzmlb`: mzMLb and mz5 input and output (HDF5 from source: C compiler and CMake).
+- `pwiz-zlib-bytes`: C zlib, so zlib-compressed output is byte-identical to pwiz's.
+
+CI (`.github/workflows/ci.yml`) builds and smoke-tests the release binary this way on Linux,
+macOS and Windows. There is no release or dist workflow yet; a future one must pass these features.
+

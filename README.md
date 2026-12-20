@@ -21,7 +21,27 @@ cargo build --release --locked -p rawbridge-cli --features msconvert-bin
 ./target/release/msconvert --help
 ```
 
-On Windows the binary is `.\target\release\rawbridge.exe`. Building needs crates.io access once; conversion runs offline. `crates/hdf5fmt` (mz5, mzMLb) builds HDF5 from source, so a C compiler and CMake are required.
+On Windows the binary is `.\target\release\rawbridge.exe`. Building needs crates.io access once; conversion runs offline.
+
+### Features
+
+The default build needs no CMake and no system library: everything is Rust except libzstd (bundled
+C, built by `cc`, for zstd array writing and mzPeak's Parquet). Two cargo features of `rawbridge-cli`
+add C code; release binaries are built with both:
+
+| feature | default | adds | without it |
+|---|---|---|---|
+| `mzmlb` | off | mzMLb and mz5 input and output (`--mzMLb`, `--mz5`). Builds HDF5 1.14 from source: needs a C compiler and CMake. | mzMLb/mz5 input or output stops with an error naming the feature. |
+| `pwiz-zlib-bytes` | off | C zlib for every zlib stream, so compressed arrays are byte-identical to pwiz's. | zlib-rs: decoded values are identical; compressed bytes and `encodedLength` can differ from pwiz. |
+| `msconvert-bin` | off | a second binary named `msconvert` | |
+
+```sh
+# What the release binaries are (and what the parity harness uses)
+cargo build --release --locked -p rawbridge-cli --features mzmlb,pwiz-zlib-bytes,msconvert-bin
+```
+
+The `rawbridge` library's default features build no C at all (zstd arrays are read with ruzstd).
+Its own features are listed in [crates/rawbridge/README.md](crates/rawbridge/README.md).
 
 ## Usage
 
