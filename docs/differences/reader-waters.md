@@ -43,8 +43,10 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   (MSe_Short, HDMSe, ATEHLSTLSEK_*, 091204 function 10). Used by the MSe heuristic and
   `--ignoreCalibrationScans`.
 - **Profile or centroid** (`IsContinuum`): from (bytes per value, index record length, index flags):
-  12/22/0x130 and 0x020, 12/30/0x120, 8/22/0x020 are centroid; 8/30/0x060, 8/30/0x101, 6/22/0x060 are
-  profile (091204, ATEHLSTLSEK_LM, QC_LCMS2, MSe/HDMSe/profile, DDA/Minimal_DDA, 160109). Other
+  12/22/0x130 and 0x020, 12/30/0x120 and 0x020, 8/22/0x020 are centroid; 8/30/0x060, 8/30/0x101,
+  8/30/0x170, 6/22/0x060 are profile (091204, ATEHLSTLSEK_LM, QC_LCMS2, MSe/HDMSe/profile,
+  DDA/Minimal_DDA, 160109; 8/30/0x170 and 12/30/0x020 from the public PXD084819 Xevo G2-XS DDA and
+  PXD026505 Xevo G2-S MSe runs, CC0, data functions profile and lock-mass function centroid). Other
   combinations fail closed when the function would produce spectra. `_extern.inf` "Data Format" is not
   used: ATEHLSTLSEK_LM says "Continuum" for a function msconvert reports as centroid.
 - **Points** (`ReadScan`): openreadout-waters' decoding with the `Cal Function n` polynomial unless the index
@@ -57,7 +59,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   16-bit intensity base), the mass calibrated like the points (MSe_Short: 785.834961, 328.999817,
   341.014862). Functions stored as 6-byte values carry 8 more fraction bits (x256: 160109 function 13,
   QC_LCMS2 function 3). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
-  (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). A negative stored base peak
+  (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). The docker oracle (pwiz under
+  wine) rounds such ties up instead (PXD084819 function 9: 769760.5 -> 769761; PXD026505 function 3:
+  97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
   intensity fails closed.
 - **STS scan statistics** (Collision Energy, Set Mass, Pusher Frequency): `_FUNCnnn.STS` items by name;
   Set Mass falls back to the unnamed item 77 of SDK-written files (DDA_IsolationWindow: 500). Values travel
@@ -127,13 +131,17 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   text (ATEHLSTLSEK: 608.320617675781 where the default output has 608.321). Isolation offsets come from
   `_dda.inf` `[IsolationWindow]` (DDA_IsolationWindow: 1.05 / 2.3). A merged spectrum is the scans' points
   sorted by m/z, a point less than 2e-5 above the previous one added to it at its own m/z, intensities summed
-  in single precision, a sum below 2 reported as 0. ATEHLSTLSEK function 2 scans 1-5: 8328 points become
-  8306, all equal to the reference. Both thresholds are bracketed by that one file, not known: merge distance
-  between 1.5e-5 (four pairs merged) and 3.1e-5 (kept apart), intensity floor between 1.33 (one point,
-  reported as 0) and 2.36 (kept). Only the function types of the references are accepted (0 and 18 survey,
+  in single precision. ATEHLSTLSEK function 2 scans 1-5: 8328 points become 8306, all equal to the
+  reference. Every spectrum, merged or not, then gets an intensity floor of 2. In centroid data a value
+  below it is reported as 0 (ATEHLSTLSEK). In profile data a point below it is removed and its run of
+  non-zero points is padded again with zeros, so a dropped edge point becomes the run's zero and the old
+  zero goes, and the scan's first and last points stay (below the floor as 0). On the public PXD084819
+  (Xevo G2-XS DDA, CC0) this makes all 1899 spectra and 6 chromatograms equal to the oracle (function 1
+  scan 1: 10376 stored points become 10005). The merge distance is bracketed by ATEHLSTLSEK only, between
+  1.5e-5 (four pairs merged) and 3.1e-5 (kept apart): PXD084819 has no merged spectra. The floor lies
+  between 1.33 (reported as 0) and 2 (PXD084819 keeps every point of intensity 2). Only the function types of the references are accepted (0 and 18 survey,
   16 TOF daughter MS/MS). Ion-mobility and SONAR data, other function types and other `_dda.inf` shapes fail
-  closed. Not yet checked on a full peptide DDA run (PXD084819 Xevo G2-XS was chosen; the download is on
-  hold, `~/Data` full).
+  closed.
 
 ## Fail closed (precise errors)
 

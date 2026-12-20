@@ -582,10 +582,15 @@ impl SpectrumListWaters {
                     }
                     None => {
                         let points = match ie.last_scan {
-                            Some(last) if last > ie.scan => raw
-                                .read_dda_merged_scan(ie.function, ie.scan, last)
+                            Some(last) => raw
+                                .read_dda_scan(
+                                    ie.function,
+                                    ie.scan,
+                                    last,
+                                    f.continuum == Some(true),
+                                )
                                 .map_err(io_err)?,
-                            _ => raw.read_scan(ie.function, ie.scan).map_err(io_err)?,
+                            None => raw.read_scan(ie.function, ie.scan).map_err(io_err)?,
                         };
                         result.default_array_length = points.0.len();
                         points
