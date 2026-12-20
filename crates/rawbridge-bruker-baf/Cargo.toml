@@ -2,7 +2,7 @@
 name = "rawbridge-bruker-baf"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.91"
 description = "Pure-Rust reader for Bruker BAF (.d) acquisitions (formerly sage-plus-baf, forked from the OpenReadout BAF decoder)."
 authors = ["The OpenReadout Authors <openreadout@gmail.com>", "Sage Plus contributors"]
 license = "MIT OR Apache-2.0"
