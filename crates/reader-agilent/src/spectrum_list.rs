@@ -228,7 +228,7 @@ impl SpectrumListAgilent {
                 (x, y, true)
             }
             // getPeakSpectrumByRow, and getProfileSpectrumByRow without an MSProfile.bin
-            BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile => {
+            BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
                 let (x, y) = data.peaks(ie.row_number).map_err(read_err)?;
                 (x, y, false)
             }

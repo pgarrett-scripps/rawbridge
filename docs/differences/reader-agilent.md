@@ -74,11 +74,15 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | Q-TOF profile spectra | MSProfile.bin block (LZF, i32 counts on a flight-time grid), DefaultMassCal.xml calibration | MHDAC returns every bin of the block calibrated (`mz(first + k * step)`) plus one zero bin at k = n: the scan window is m/z(bin 0) to m/z(bin n) (equal to the block's MaxX) and spectra whose last stored bin is non-zero end with that zero; pwiz's zero-run trimming does the rest. m/z within 2e-11 relative |
 | Q-TOF centroids (`peakPicking vendor`) | MSPeak.bin block | as stored; a scan whose centroid block holds 0 points gives an empty centroid spectrum with scan window 0-0 and `centroided min/max` |
 | Q-TOF TIC, base peak intensity | MSScan `TIC`, `BasePeakValue` times `ChromScaleFactor` (as f32) | spectra and the TIC chromatogram (factors 1.648, 5.363, 2.687 on 3T3-L1_LD.d); the precursor intensity stays the unscaled TIC |
-| Q-TOF precursor | MSScan `DDScanID`, `ChargeState`, `MzOfInterest` | spectrumRef `scanId=<DDScanID>`, charge state when > 0. The selected ion and isolation target m/z is the mean `MzOfInterest` of every MS/MS scan of the file within 10 ppm of the scan's, whatever its time, survey scan or charge (354 precursors of the oracle slices: groups of up to 3 scans, grouped up to 9.787 ppm, separate from 11.215 ppm; a charge 3 and a charge 2 precursor 7 ppm apart share one mean) |
+| Q-TOF precursor | MSScan `DDScanID`, `ChargeState`, `MzOfInterest` | spectrumRef `scanId=<DDScanID>`, charge state when > 0. The selected ion and isolation target m/z: all MS/MS `MzOfInterest` values of the file, sorted ascending, are split wherever a value lies more than 10 ppm above the previous one, and every scan reports the mean of its run (summed in row order), whatever its time, survey scan or charge. Exact on every MS/MS scan of 3T3-L1_LD.d's oracle slices (354), PXD007772 (578), PXD020215 (699), PXD020434 (1296) and PXD032664 (105): neighbours chained up to 9.889 ppm, split from 10.094 ppm; runs chain across more than 14 ppm end to end, and values 0.1 ppm apart in different runs stay apart. (The earlier rule, "every scan within 10 ppm of this one", fails on 55 of these 2678 scans.) |
+| Q-TOF centroid-only records | MSScan record with a single centroid block (format 2) and no profile block | MSPeak.bin centroids as stored, `centroid spectrum`, scan window = first/last point with `centroided min/max`; the file content is centroid only. An MSProfile.bin beside them that no record names is ignored (PXD020215, PXD020434, PXD032664 hold one; PXD007772 does not) |
+| TOF profile spectra | MSProfile.bin block (device type 4) with MSMassCal.bin | as the Q-TOF profiles, except the extra zero bin past the last stored one: MHDAC appends it (and the scan window reaches m/z(bin n)) only when the last stored bin is non-zero; otherwise the window ends at m/z(bin n-1) (PXD073416, G6230B: 201 and 96 of 297 scans). File content mixed; 57 scans with an empty centroid block |
 | sample | sample_info.xml `Sample Name` | `<sample id="<name>" name="">` with `sample name` = the name (3T3-L1_LD.d: "01", blank Sample ID) |
-| LowflowPump signal chromatograms | `LowflowPump1.cd`/`.cg` | `A:  Pressure` (pressure chromatogram, bar x 1e5 written as pascal) and `B:  Flow` (flow rate chromatogram, stored value x 1e-6, labelled µL/min as pwiz does); solvent ratios, piston directions and the MicroHiP-ALS temperature are not written |
+| pump signal chromatograms | `LowflowPump<n>`, `BinPump<n>`, `IsoPump<n>` `.cd`/`.cg` | `A:  Pressure` (pressure chromatogram, bar x 1e5 written as pascal) and `B:  Flow` (flow rate chromatogram, stored value x 1e-6 whether stored in µL/min (LowflowPump) or mL/min (BinPump, IsoPump), labelled µL/min as pwiz does); solvent ratios, piston directions, tuning curves and the HiP-ALS/MicroHiP-ALS temperature are not written (3T3-L1_LD.d, PXD007772, PXD020215, PXD032664, PXD073416) |
+| VWD signal chromatograms | `VWD1.cd`/`.cg` | the detector signals (kind 1: `VWD1 A: Wavelength=214 nm`, `B: Wavelength=280 nm`) as absorption chromatograms, values as stored; its reference, lamp and temperature curves (kind 2) are not written (PXD073416) |
+| signal chromatogram order | Devices.xml | by device in Devices.xml order (the n-th device of a name owns `<Name><n>.cd`), signals in file order within a device: IsoPump before BinPump (PXD020215), BinPump before LowflowPump (PXD032664), VWD, BinPump 1, BinPump 2 (PXD073416) |
 | instrument serial number | Devices.xml `<SerialNumber>` of the MS device | "0" (TOF), "USxxxxxxxx"; written only when non-blank (Thyrxox has none) |
-| ionization source | MSScan `IonMode` | 64 -> ESI (microelectrospray + electrospray inlet), 32 -> APCI (+ direct inlet), 1 -> multimode: no source and so no componentList (RS080906_MMI) |
+| ionization source | MSScan `IonMode` | 64 -> ESI (microelectrospray + electrospray inlet), 512 -> nanoESI (nanoelectrospray + nanospray inlet, PXD032664), 32 -> APCI (+ direct inlet), 1 -> multimode: no source and so no componentList (RS080906_MMI) |
 | scan type | MSScan `ScanType` | 1 scan (MS1 spectrum), 256 MRM (SRM spectrum), 512 product ion (MSn spectrum), 2048 neutral loss (constant neutral loss spectrum), 2 SIM (fails closed) |
 | polarity | MSScan `IonPolarity` | 0 positive, 1 negative |
 | spectra format (fileContent) | per scan: quadrupole profile = profile; point list / TOF centroids = peak; TOF scans declare both | Mixed (GFb, Thyrxox, TOF), Profile (APCI, NL, MMI) |
@@ -94,7 +98,7 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | DAD signal chromatogram | `DAD1.cd`/`DAD1.cg` signal A | id `DAD1 A: Sig=272,16 Ref=360,100` (file stem, signal name, description), times `t0 + k * dt` in minutes, values as stored (no scale), absorbance unit; the TCC1 readings are not written |
 | DAD spectra | `DAD1.sd` index + `DAD1.sp` values | ids `merged=<index> row=<row>` after the MS spectra, wavelength `first + k * step` nm, values as f32 |
 | MassHunter software version | constant "8.0" | identical for the 2006 QQQ and 2007 TOF acquisitions: the data-access library's version, not the acquisition software's |
-| startTimeStamp | Contents.xml `AcquiredTime` + "Z" | zone-less `YYYY-MM-DDTHH:MM:SS` on the pwiz fixtures; with a fraction and offset (`2024-06-26T20:31:03.5335585+09:00`) converted to UTC with the fraction dropped (`2024-06-26T11:31:03Z`, 3T3-L1_LD.d) |
+| startTimeStamp | Contents.xml `AcquiredTime` + "Z" | zone-less `YYYY-MM-DDTHH:MM:SS` on the pwiz fixtures; already ending in `Z`, written as is (PXD007772, PXD020215, PXD020434); with a fraction and offset (`2024-06-26T20:31:03.5335585+09:00`) converted to UTC with the fraction dropped (`2024-06-26T11:31:03Z`, 3T3-L1_LD.d) |
 | sourceFile list | every file of AcqData except .mzxml/.mzdata/.mgf/.ms2/.txt, NTFS order (upper-cased ordinal); default = last `.bin` | |
 | `globalChromatogramsAreMs1Only` | TIC of the rows with MS level 1 | pwiz reference GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML (Reader::Config only; msconvert has no option for it) |
 
@@ -107,18 +111,16 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
   observed m/z loop reads indexes 0..9 regardless of the array size, so the value it writes is undefined (MRM
   Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra, nothing for 13, 2.2e-308 for 2). Same for DAD spectra.
 - Ion-mobility data (`IMSFrame.bin`, Agilent 6560): out of scope.
-- Devices.xml type codes other than 4, 5, 6, 14, 22, 35, 40 (single quadrupole, ion trap, other pumps and
-  detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
-- TOF (device type 4) acquisitions with an MSProfile.bin: TOF profiles (and MHDAC's centroid and mass-range
-  answers next to them) have no oracle fixture. Only centroid-only TOF data is verified; TOF scan types other
-  than 1.
-- Q-TOF (device type 6): data without MSProfile.bin; scan types other than 1 and 512 (all-ions, targeted
-  MS/MS); MS/MS precursors 9.79-11.21 ppm apart (between the grouped and separate distances observed), or
-  chains of precursors each within 10 ppm of the next but not of each other; `ChromScaleFactor` not positive.
-  Only DefaultMassCal.xml calibration was exercised by the Q-TOF profiles (MSMassCal.bin per-scan calibration
-  is verified on TOF centroids only).
+- Devices.xml type codes other than 4, 5, 6, 14, 15, 21, 22, 30, 31, 35, 40 (single quadrupole, ion trap,
+  other pumps and detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
+- TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
+  MSProfile.bin. TOF profiles are verified on one G6230B acquisition (PXD073416) only.
+- Q-TOF (device type 6): records with a profile block but no MSProfile.bin; centroid-only records with an
+  empty centroid block or more than one block; scan types other than 1 and 512 (all-ions, targeted MS/MS);
+  neighbouring MS/MS precursors 9.89-10.09 ppm apart (between the chained and split gaps observed);
+  `ChromScaleFactor` not positive. The Q-TOF profile rule (extra zero bin always) is from 3T3-L1_LD.d alone.
 - `ScanType` codes other than 1, 256, 512, 2048 (precursor ion, neutral gain, total ion, ...); MS levels that
-  do not match the scan type; `IonMode` codes other than 1, 32, 64, or more than one per file; polarity codes
+  do not match the scan type; `IonMode` codes other than 1, 32, 64, 512, or more than one per file; polarity codes
   other than 0 and 1.
 - MS1 scans with a non-zero collision energy (pwiz's all-ions MS2 path), negative collision energies in
   positive scans, MS/MS scans without an m/z of interest, records with parent scan or precursor charge fields
@@ -129,12 +131,38 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
   (format 2, 8 + 4n bytes) and point lists (format 3, or format 1 of 8n bytes), empty spectra.
 - MRM: two groups giving the same (Q1, Q3); transitions of both polarities; a group whose rows hold
   different product counts (order and merging unverified).
-- Device signals other than DAD detector signals and LowflowPump pressure (bar) and flow (µL/min), DAD
-  instrument curves (signal kind other than 1), unnamed signals, more than one DAD signal or `.sd` file, DAD
-  and pump signals in one acquisition (order unverified).
-- Contents.xml `AcquiredTime` in a form other than the two above; `sample_info.xml` with both a Sample Name
+- Device signals other than DAD and VWD detector signals and pump (LowflowPump, BinPump, IsoPump) pressure
+  (bar) and flow (µL/min or mL/min), DAD instrument curves (signal kind other than 1), unnamed signals, more
+  than one DAD signal, detector or `.sd` file, DAD and pump signals in one acquisition, a pump or detector
+  file that names no Devices.xml device (order unverified).
+- Chip-cube acquisitions without an MSPeak.bin (PXD031927 SNT_Rat_1_2.d): pwiz fails on them too ("Could
+  not find file ...MSPeak.bin"); the reader reports why it cannot read the file.
+- Contents.xml `AcquiredTime` in a form other than the three above; `sample_info.xml` with both a Sample Name
   and a Sample ID.
 - A file path (`.d/AcqData/MSPeak.bin`) instead of the `.d` directory (pwiz's `fillInMetadata` fails on it too).
+
+## Public data
+
+Six public PRIDE acquisitions (downloaded 2026-12-19, all CC0 except PXD007772, "EBI terms of use"),
+unzipped under `~/Data/public/rawbridge/agilent/<accession>/` with their oracle default output under
+`oracle/<accession>/`; `crates/reader-agilent/tests/public_data.rs` diffs spectra and chromatograms in full and
+skips a case whose files are missing (`RAWBRIDGE_PUBLIC_DATA` overrides the root). None is committed: the
+smallest `.d` is 7 MB unzipped.
+
+| Accession | File (SHA-256 of the zip) | Instrument, mode | Result |
+| --- | --- | --- | --- |
+| PXD007772 | 160915KatESPsample11.d.zip (f0e6ce68...6e366d) | G6550A Q-TOF, peptide DDA, centroids only, no MSProfile.bin, MSMassCal.bin, BinPump | matches the oracle (866 spectra, 578 MS/MS) |
+| PXD020215 | MC2.d.zip (1015274d...130c98) | 6550 Q-TOF, peptide DDA, centroids only, unreferenced MSProfile.bin, IsoPump + BinPump | matches (4150 spectra, 699 MS/MS) |
+| PXD020434 | FliMn-100-MS2.d.zip (9ec0be7e...049455) | 6550 Q-TOF, peptide DDA, as PXD020215 | matches (4595 spectra, 1296 MS/MS) |
+| PXD032664 | 210217_SEC4_AspN.zip (b0f90ffd...762cc3) | 6550 Q-TOF, peptide DDA (AspN), nanoESI, BinPump + LowflowPump | matches (16200 spectra, 105 MS/MS) |
+| PXD073416 | 240725BP42568-1.zip (a985d729...bb1051) | G6230B TOF, profile + centroids, MSMassCal.bin, VWD + 2 BinPumps (intact protein) | matches (297 profile spectra) |
+| PXD031927 | SNT_Rat_1_2.d.zip (9b4d6f94...6a0661) | 6550A Q-TOF Chip-cube, profile only, no MSPeak.bin | fails closed; pwiz fails too |
+
+Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD007772/`, `2021/09/PXD020215/`,
+`2020/09/PXD020434/`, `2023/01/PXD031927/`, `2023/11/PXD032664/`, `2026/09/PXD073416/` + the file name.
+Not found as small public files: 6545 peptide DDA with a complete `.d` (PXD066660 ships the AcqData files
+flattened, without Devices.xml or Contents.xml), and a Q-TOF peptide DDA profile acquisition other than
+3T3-L1_LD.d (every small 6550 file found stores centroids only).
 
 ## Upstream notes
 
