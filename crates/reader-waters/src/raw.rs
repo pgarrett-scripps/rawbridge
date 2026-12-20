@@ -1035,6 +1035,53 @@ mod tests {
     }
 
     #[test]
+    fn dda_profile_floor_drops_points_before_zero_padding() {
+        // PXD084819 function 1 scan 1 under --ddaProcessing (pwiz 3.0.26121): a stored point
+        // below the floor is dropped and its run is padded again, so the zero moves inward. The
+        // first and last points (the mass-range edges) stay, a value below the floor as 0
+        // (functions 3, 5 and 7: 199.99994 kept as 0).
+        let stored = vec![
+            (200.0, 1.0),
+            (204.7145, 0.0),
+            (204.7174, 5.0),
+            (204.7203, 28.0),
+            (204.7232, 0.0),
+            (205.5383, 0.0),
+            (205.5412, 1.0),
+            (205.5442, 11.0),
+            (205.5471, 15.0),
+            (205.55, 0.0),
+            (210.0, 0.0),
+            (210.003, 1.0),
+            (210.006, 0.0),
+            (220.0, 0.0),
+            (220.003, 5.0),
+            (220.006, 1.0),
+            (220.009, 7.0),
+            (220.012, 0.0),
+            (2000.0, 0.0),
+        ];
+        let expected = vec![
+            (200.0, 0.0),
+            (204.7145, 0.0),
+            (204.7174, 5.0),
+            (204.7203, 28.0),
+            (204.7232, 0.0),
+            (205.5412, 0.0),
+            (205.5442, 11.0),
+            (205.5471, 15.0),
+            (205.55, 0.0),
+            (220.0, 0.0),
+            (220.003, 5.0),
+            (220.006, 0.0),
+            (220.009, 7.0),
+            (220.012, 0.0),
+            (2000.0, 0.0),
+        ];
+        assert_eq!(dda_profile_floor(stored), expected);
+    }
+
+    #[test]
     fn continuum_of_public_xevo_g2_layouts() {
         // PXD084819 (Xevo G2-XS DDA) and PXD026505 (Xevo G2-S MSe), CC0: pwiz 3.0.26121 writes
         // every data function as profile and the lock-mass function as centroid.
