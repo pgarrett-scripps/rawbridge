@@ -1,5 +1,5 @@
 [package]
-name = "msc-numcodec"
+name = "rawbridge-msc-numcodec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,9 @@ readme = "README.md"
 keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
+
+[lib]
+name = "msc_numcodec"
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

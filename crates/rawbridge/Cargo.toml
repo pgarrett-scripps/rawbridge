@@ -50,28 +50,28 @@ cfb = "0.16"
 rayon = { version = "1.10", optional = true }
 rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo", optional = true }
 rawbridge-bruker = { version = "0.1.0", path = "../rawbridge-bruker", optional = true, default-features = false, features = ["tdf"] }
-msc-io = { version = "0.1.0", path = "../io", optional = true }
-msc-model = { version = "0.1.0", path = "../model", optional = true }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io", optional = true }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model", optional = true }
 # msconvert's --filter peakPicking (Settings.peak_picking).
-msc-filters = { version = "0.1.0", path = "../filters", optional = true }
-msc-reader-thermo = { version = "0.1.0", path = "../reader-thermo", optional = true }
-msc-reader-bruker = { version = "0.1.0", path = "../reader-bruker", optional = true }
-msc-reader-bruker-baf = { version = "0.1.0", path = "../reader-bruker-baf", optional = true }
-msc-reader-waters = { version = "0.1.0", path = "../reader-waters", optional = true }
-msc-reader-sciex = { version = "0.1.0", path = "../reader-sciex", optional = true }
-msc-reader-agilent = { version = "0.1.0", path = "../reader-agilent", optional = true }
-msc-reader-shimadzu = { version = "0.1.0", path = "../reader-shimadzu", optional = true }
-msc-mzml = { version = "0.1.0", path = "../mzml", optional = true }
-msc-mgf = { version = "0.1.0", path = "../mgf", optional = true }
-msc-hdf5fmt = { version = "0.1.0", path = "../hdf5fmt", optional = true }
+msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters", optional = true }
+msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", version = "0.1.0", path = "../reader-thermo", optional = true }
+msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", version = "0.1.0", path = "../reader-bruker", optional = true }
+msc-reader-bruker-baf = { package = "rawbridge-msc-reader-bruker-baf", version = "0.1.0", path = "../reader-bruker-baf", optional = true }
+msc-reader-waters = { package = "rawbridge-msc-reader-waters", version = "0.1.0", path = "../reader-waters", optional = true }
+msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", version = "0.1.0", path = "../reader-sciex", optional = true }
+msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", version = "0.1.0", path = "../reader-agilent", optional = true }
+msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", version = "0.1.0", path = "../reader-shimadzu", optional = true }
+msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml", optional = true }
+msc-mgf = { package = "rawbridge-msc-mgf", version = "0.1.0", path = "../mgf", optional = true }
+msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt", optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
 # The msconvert conversion the equality tests compare against.
-msc-io = { path = "../io" }
-msc-model = { path = "../model" }
-msc-filters = { path = "../filters" }
-msc-reader-thermo = { path = "../reader-thermo" }
+msc-io = { package = "rawbridge-msc-io", path = "../io" }
+msc-model = { package = "rawbridge-msc-model", path = "../model" }
+msc-filters = { package = "rawbridge-msc-filters", path = "../filters" }
+msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", path = "../reader-thermo" }
 # Typed Thermo error sources (tests downcast to rawbridge_thermo::Error).
 rawbridge-thermo = { path = "../rawbridge-thermo" }
 rayon = "1.10"

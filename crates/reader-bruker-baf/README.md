@@ -1,4 +1,6 @@
-# msc-reader-bruker-baf
+# rawbridge-msc-reader-bruker-baf
+
+Rust library name `msc_reader_bruker_baf`.
 
 Msconvert-compatible Bruker BAF spectrum lists over rawbridge-bruker-baf (port of pwiz Reader_Bruker BAF path).
 

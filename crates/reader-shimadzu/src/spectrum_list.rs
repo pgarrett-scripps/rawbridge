@@ -136,7 +136,29 @@ impl SpectrumListShimadzu {
         }
         result.scan_list.scans.push(scan);
 
-        // no precursor information: MS/MS files are refused when the file is opened
+        if ms_level > 1 {
+            // pwiz writes the SDK's precursor m/z as both the isolation window target and the
+            // selected ion, with beam-type CID; the decoder takes it from `QTFL RawData/DDA`.
+            // pwiz's charge (13 of 814 MS2 scans in the DDA runs) is not reproducible and is
+            // left out (docs/differences/reader-shimadzu.md).
+            let precursor_mz = spectrum.precursor_mz.ok_or_else(|| {
+                runtime(format!(
+                    "[SpectrumList_Shimadzu::spectrum()] MS{ms_level} scan {} has no precursor",
+                    ie.scan_number
+                ))
+            })?;
+            let mut precursor = Precursor::default();
+            precursor
+                .isolation_window
+                .set(MS_isolation_window_target_m_z, precursor_mz, MS_m_z);
+            let mut ion = SelectedIon::default();
+            ion.set(MS_selected_ion_m_z, precursor_mz, MS_m_z);
+            precursor.selected_ions.push(ion);
+            precursor
+                .activation
+                .set_cv(MS_beam_type_collision_induced_dissociation);
+            result.precursors.push(precursor);
+        }
 
         let has_profile = !spectrum.profile.0.is_empty();
         let must_centroid = !do_centroid && !has_profile;

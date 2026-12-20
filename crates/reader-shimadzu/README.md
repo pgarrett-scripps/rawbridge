@@ -1,4 +1,6 @@
-# msc-reader-shimadzu
+# rawbridge-msc-reader-shimadzu
+
+Rust library name `msc_reader_shimadzu`.
 
 Msconvert-compatible Shimadzu LabSolutions .lcd spectrum lists over rawbridge-shimadzu (port of pwiz Reader_Shimadzu).
 

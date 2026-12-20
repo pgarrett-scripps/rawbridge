@@ -35,6 +35,16 @@ binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `Spe
   calibration. All 51 profile spectra of the urine (50) and MALDI (1) references match point for point
   (intensity exact, m/z within 2e-15 relative). The `getProfileDataSize` the metadata level asks for is not
   visible in any reference; the reader gives the length of the data, so both levels agree.
+- **Frames without peaks** (`NumPeaks = 0`, stored as an 8-byte header with no Zstandard payload; timsTOF
+  Pro 2 and HT acquisitions have them). These frames have no per-scan spectra, and the frames after them are
+  listed normally. In combined mode they have no spectrum. Shown by an empty ddaPASEF frame as acquired (PRIDE
+  PXD036134, frame 341), and by one MS1 frame and one diaPASEF frame blanked the same way in public slices.
+  The per-scan oracles match strictly. Test: `crates/reader-bruker/tests/public_slices.rs`.
+- **Public timsTOF Ultra and SCP slices.** Committed CC0 slices of PRIDE PXD070049 (timsTOF Ultra
+  ddaPASEF), PXD039066 (timsTOF SCP ddaPASEF) and PXD036134 (timsTOF Pro 2) match the oracle per-scan and
+  combined (`tests/fixtures/README.md`). A 2 MB local slice of the timsTOF Ultra 2 diaPASEF run in PXD070049 also
+  matches. The text of its `WindowGroup` userParams differs from the oracle in the last bits of 1/K0, as for
+  `pwiz-bruker-diapasef`.
 - **Truncated frames.** The pwiz copy of Hela_QC_PASEF cuts `analysis.tdf_bin` inside frame 6 (MS1, LZF,
   `NumScans` 100): the frame declares 1697220 bytes at offset 249856 of a 400000-byte file. sage-plus-tdf's
   `read_frame_allow_truncation` decodes its first 312 whole scans; the reference lists the first 100 (1391
@@ -87,8 +97,6 @@ is worse, so the SDK does not compute the closed form exactly.
 
 - `--passEntireDiaPasefFrame` (isolation arrays of whole diaPASEF frames), and `sortAndJitter` with
   `--combineIonMobilitySpectra`: no oracle output to verify against.
-- Per-scan spectra at or after a frame with `NumPeaks = 0` (none of the corpus oracles show how the SDK lists
-  them; combined mode drops such frames). An index filter that ends before them converts normally.
 - MS/MS frames without the isolation their type implies: MsMsType 8 without PasefFrameMsMsInfo rows,
   MsMsType 9 without DiaFrameMsMsInfo, MsMsType 2 (TDF or TSF) without a FrameMsMsInfo row. No oracle shows
   what the SDK reports for them, so they are refused rather than dropped or written without a precursor.

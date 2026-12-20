@@ -537,11 +537,16 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
 /// seconds since the Unix epoch of its wall-clock value, or `None` when absent or zero.
 fn parse_analysis_date(b: &[u8]) -> Option<i64> {
     let text: String = b.iter().map(|&c| c as char).collect();
+    // LabSolutions writes each 32-bit half as a signed decimal (MTBLS13204 positive DDA run:
+    // dwLowDateTime -1485319222), so parse as i64 and keep the low 32 bits.
     let field = |name: &str| -> Option<u64> {
         let open = format!("<{name}>");
         let start = text.find(&open)? + open.len();
         let end = start + text[start..].find('<')?;
-        text[start..end].trim().parse().ok()
+        let v: i64 = text[start..end].trim().parse().ok()?;
+        (i64::from(i32::MIN)..=i64::from(u32::MAX))
+            .contains(&v)
+            .then_some(u64::from(v as u32))
     };
     let ft = (field("dwHighDateTime")? << 32) | field("dwLowDateTime")?;
     if ft == 0 {
@@ -923,6 +928,15 @@ impl LcdFile {
         let mut s = c
             .open_stream(stream)
             .map_err(|e| malformed(format!("cannot open stream {stream}: {e}")))?;
+        // Check the header's claimed size against the stream before allocating for it.
+        if offset
+            .checked_add(len as u64)
+            .is_none_or(|end| end > s.len())
+        {
+            return Err(malformed(format!(
+                "{stream}: scan record past end of stream ({len} bytes at {offset})"
+            )));
+        }
         s.seek(SeekFrom::Start(offset))
             .map_err(|e| malformed(format!("cannot seek in {stream}: {e}")))?;
         let mut b = vec![0u8; len];
@@ -1324,6 +1338,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn read_at_past_end_of_stream_is_an_error_without_allocating_the_claim() {
+        // A corrupt scan header (payload size 0xFFFFFFFF at 0x18) made `read_at` allocate
+        // 4 GiB before finding the stream too short.
+        let path = std::env::temp_dir().join(format!("rb-lcd-read-at-{}.lcd", std::process::id()));
+        {
+            let mut c = cfb::create(&path).unwrap();
+            let mut s = c.create_stream("/Data").unwrap();
+            std::io::Write::write_all(&mut s, &[7u8; 64]).unwrap();
+        }
+        let lcd = LcdFile {
+            cfb: Mutex::new(cfb::open(&path).unwrap()),
+            system_name: String::new(),
+            analysis_date: None,
+            scans: Vec::new(),
+            sum_tic: Vec::new(),
+            tic_verified: false,
+            calibrations: (None, None),
+            events: Vec::new(),
+        };
+        assert!(lcd.read_at("/Data", 32, u32::MAX as usize).is_err());
+        assert!(lcd.read_at("/Data", u64::MAX, 2).is_err());
+        assert_eq!(lcd.read_at("/Data", 60, 4).unwrap(), vec![7u8; 4]);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn round4_matches_oracle_bits() {
         assert_eq!(round4(102.95100000000001), 102.95100000000001);
         assert_eq!(round4(102.951_000_3), 0.0001 * 1_029_510.0);
@@ -1374,6 +1414,13 @@ mod tests {
                 b"<dwLowDateTime>0</dwLowDateTime><dwHighDateTime>0</dwHighDateTime>"
             ),
             None
+        );
+        // a negative low half (MTBLS13204 QC_2_1_DDA_pos_P2_pos_047): 2024-02-16T09:51:03
+        assert_eq!(
+            parse_analysis_date(
+                b"<dwLowDateTime>-1485319222</dwLowDateTime><dwHighDateTime>31088829</dwHighDateTime>"
+            ),
+            Some(1_708_077_063)
         );
     }
 

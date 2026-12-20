@@ -1,5 +1,5 @@
 [package]
-name = "msc-ms12"
+name = "rawbridge-msc-ms12"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,17 +11,20 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_ms12"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-numcodec = { version = "0.1.0", path = "../numcodec" }
-msc-io = { version = "0.1.0", path = "../io" }
-msc-mzml = { version = "0.1.0", path = "../mzml" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
-msc-diff = { path = "../diff" }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 serde_json = { workspace = true }
 
 [features]

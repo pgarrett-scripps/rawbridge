@@ -1,0 +1,52 @@
+{
+  "about": "Public Bruker Q-TOF BAF acquisitions used by tests/public_data.rs. Not committed: fetch.py downloads each archive, checks its SHA-256 and builds the directory the tests read (<root>/baf/<dir>). tree_sha256 is the parity harness's tree hash of that directory (parity/parity fixtures hash) and the first half of its oracle cache key.",
+  "fixtures": [
+    {
+      "id": "public-baf-maxisplus-pxd078006",
+      "accession": "PXD078006",
+      "licence": "CC0 (PRIDE)",
+      "instrument": "maXis plus",
+      "mode": "direct-infusion MS/MS (CID) of one peptide, 58 profile MS2 spectra, TOF calibration kind 10, Calibrator.ami without a matching calibration",
+      "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/05/PXD078006/20240312_002b.d.rar",
+      "archive_sha256": "21d71b4f00e1dc71cdc490700f1358ff90b37f8d3dc140298f00b41104febe35",
+      "dir": "PXD078006/20240312_002b.d",
+      "members": {
+        "20240312_002b.d/S_Trp_CID.baf": "analysis.baf",
+        "20240312_002b.d/analysis.baf_idx": "analysis.baf_idx",
+        "20240312_002b.d/analysis.baf_xtr": "analysis.baf_xtr",
+        "20240312_002b.d/Calibrator.ami": "Calibrator.ami",
+        "20240312_002b.d/calib.bin": "calib.bin"
+      },
+      "note": "The deposit stores analysis.baf as S_Trp_CID.baf (renamed back here); its other files (DataAnalysis results, an empty mzML export) are left out.",
+      "tree_sha256": "59d5b0d3f1925761133b5275e2ad54046c5a9a0626f3996f62d43c2bf67b90fa",
+      "oracle_cell": "default (no arguments)"
+    },
+    {
+      "id": "public-baf-compact-pxd073886",
+      "accession": "PXD073886",
+      "licence": "CC0 (PRIDE)",
+      "instrument": "compact",
+      "mode": "nano-LC DDA, 26604 spectra (7923 MS1, 18681 MS2 with charge states), one packed profile then line spectra, TOF calibration kind 3, nano-ESI, empty HyStar .u2 (BAF+U2)",
+      "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/02/PXD073886/OV-media-1_RA3_01_10237.d.zip",
+      "archive_sha256": "8bef19a885f073452a5e6fc17d836163ace42a65174a452098fd061c51a9a121",
+      "dir": "PXD073886/nosqlite/OV-media-1_RA3_01_10237.d",
+      "members": "all of OV-media-1_RA3_01_10237.d/ except analysis.sqlite and __MACOSX/",
+      "note": "analysis.sqlite (the depositor's BAF2SQL cache) is left out; msconvert's output is the same with it (checked: identical apart from the tree's SHA-1 and location).",
+      "tree_sha256": "fb337e651c71c695b2cc1951a8165431f17d42ee0c4a984cec7e2e3e2c3d7afc",
+      "oracle_cell": "default (no arguments)"
+    },
+    {
+      "id": "public-baf-impact2-pxd071586",
+      "accession": "PXD071586",
+      "licence": "CC0 (PRIDE)",
+      "instrument": "impact II",
+      "mode": "LC DDA, profile MS1 and MS2 (packed coding), TOF calibration kind 10 with a Calibrator.ami recalibration that applies, ESI, empty HyStar .u2 (BAF+U2)",
+      "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/01/PXD071586/4928_QTOF1_32IS_sample_03_BB8_01_63101.d.zip",
+      "archive_sha256": "57e302b836cf5ec5c5ae04102ecfb40a13234a810684d19197157b8ccc75bd3a",
+      "dir": "PXD071586/4928_QTOF1_32IS_sample_03_BB8_01_63101.d",
+      "members": "all of 4928_QTOF1_32IS_sample_03_BB8_01_63101.d/ except __MACOSX/",
+      "tree_sha256": "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28",
+      "oracle_cell": "--32 --zlib --filter \"index 0-499\" (a full profile conversion is several GB)"
+    }
+  ]
+}

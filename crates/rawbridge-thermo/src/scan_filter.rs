@@ -620,6 +620,15 @@ mod tests {
             assert!(!ev.has_supplemental_reaction());
             assert_eq!(ev.qualified_activation(66), Some(Activation::ETD));
         }
+        // PXD070496 (ProteomeTools, Fusion Lumos) scan 416: the supplemental HCD tag carries
+        // flag 0x1000 (4107; instrument filter `766.3613@etd123.04@hcd28.00`): EThcD. ETciD's
+        // flagged CID tag (4097, scan 417) stays ETD, as tag 1 does.
+        let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(0x100B, 28.0)]);
+        assert!(ev.has_supplemental_reaction());
+        assert_eq!(ev.qualified_activation(66), Some(Activation::EThcD));
+        let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(0x1001, 35.0)]);
+        assert!(!ev.has_supplemental_reaction());
+        assert_eq!(ev.qualified_activation(66), Some(Activation::ETD));
         // A non-zero second tag word is not the qualified shape either.
         let mut flagged = rx(11, 27.0);
         flagged.unknown_long2 = 1;

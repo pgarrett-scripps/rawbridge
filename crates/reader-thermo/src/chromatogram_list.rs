@@ -93,8 +93,6 @@ impl ChromatogramListThermo {
         // for certain filter types, support additional chromatograms (pwiz getFilters():
         // the distinct filter strings, here in order of first use)
         let mut seen = std::collections::HashSet::new();
-        // SIM ranges already given a chromatogram, to refuse a range shared by two filters
-        let mut sim_ranges: HashMap<(u64, u64), String> = HashMap::new();
         for scan in raw.first_scan()..=raw.last_scan() {
             let info = raw.scan_info(scan)?;
             let filter = info.filter()?;
@@ -117,9 +115,10 @@ impl ChromatogramListThermo {
                         continue;
                     }
                     // pwiz reads the chromatogram with RawFileReader's partial filter
-                    // "SIM ms [<range>]"; here it is the scans of this one filter, which is the
-                    // same scans only while no other filter has the range and the polarity is
-                    // positive (the one verified case, LTQ Velos).
+                    // "SIM ms [<range>]": every positive MS1 SIM scan with that range, from
+                    // any filter (verified: LTQ Velos, and PXD066444's msx tSIM, where two
+                    // filters share 487.2791-489.2791 and each gets a chromatogram of the
+                    // scans of both). Negative polarity is unverified.
                     if info.ms_order != 1 {
                         return Err(msc_io::Error::Unsupported(format!(
                             "[ChromatogramList_Thermo] scan {scan}: SIM chromatograms of MS{} scans are not supported (only MS1 SIM is verified)",
@@ -134,13 +133,12 @@ impl ChromatogramListThermo {
                     }
                     let polarity = ChromatogramListBase::polarity_string_for_filter(polarity_type);
                     for (lo, hi) in info.scan_ranges() {
-                        if let Some(other) =
-                            sim_ranges.insert((lo.to_bits(), hi.to_bits()), filter.clone())
-                        {
-                            return Err(msc_io::Error::Unsupported(format!(
-                                "[ChromatogramList_Thermo] SIM range {lo}-{hi} is in two filters (\"{other}\", \"{filter}\"); RawFileReader's filter matching across them is not verified"
-                            )));
-                        }
+                        // the range as the filter prints it, as RawFileReader's filter holds it
+                        // (PXD066444: "SIM SIC 353.2183", not the raw 353.21833)
+                        let (lo, hi) = (
+                            round_to(lo, raw.filter_mass_precision)?,
+                            round_to(hi, raw.filter_mass_precision)?,
+                        );
                         let q1 = (lo + hi) / 2.0;
                         let id = format!("{polarity}SIM SIC {}", format_g_msvc(q1, 10));
                         let ci = self.add_chromatogram(id, MS_SIM_chromatogram);
@@ -180,17 +178,33 @@ impl ChromatogramListThermo {
         Ok((t, v, l))
     }
 
-    /// SIM chromatogram data: the time of every scan with `filter` and the summed intensity
-    /// of its centroid peaks inside `[low, high]` (pwiz `getChromatogramData(Type_MassRange,
-    /// ...)`; each point equals the oracle's for LTQ Velos, read with sage-plus-raw 0.3.0's
-    /// multi-range SIM peak lists).
-    fn sim(&self, filter: &str, low: f64, high: f64) -> msc_io::Result<(Vec<f64>, Vec<f64>)> {
+    /// SIM chromatogram data: the time of every MS1 SIM scan with the scan range
+    /// `[low, high]` (compared as the filter string prints it, from any filter: RawFileReader's
+    /// partial filter "SIM ms [<low>-<high>]") and the summed intensity of its peaks inside
+    /// the range (pwiz `getChromatogramData(Type_MassRange, ...)`; each point equals the
+    /// oracle's for LTQ Velos and PXD066444, read with sage-plus-raw 0.3.0's multi-range SIM
+    /// peak lists).
+    fn sim(&self, low: f64, high: f64) -> msc_io::Result<(Vec<f64>, Vec<f64>)> {
         let raw = &*self.raw;
+        let precision = raw.filter_mass_precision;
+        let range = |lo: f64, hi: f64| {
+            (
+                crate::filter::fixed(lo, precision),
+                crate::filter::fixed(hi, precision),
+            )
+        };
+        let wanted = range(low, high);
         let mut t = Vec::new();
         let mut v = Vec::new();
         for scan in raw.first_scan()..=raw.last_scan() {
             let info = raw.scan_info(scan)?;
-            if info.scan_type != ScanType::Sim || info.filter()? != filter {
+            if info.scan_type != ScanType::Sim
+                || info.ms_order != 1
+                || !info
+                    .scan_ranges()
+                    .iter()
+                    .any(|&(lo, hi)| range(lo, hi) == wanted)
+            {
                 continue;
             }
             let packet = raw.with_source(|src| {
@@ -295,7 +309,7 @@ impl ChromatogramList for ChromatogramListThermo {
                 return Ok(Arc::new(result));
             }
             let (t, v) = self
-                .sim(&ci.filter, ci.q1 - ci.q3_offset, ci.q1 + ci.q3_offset)
+                .sim(ci.q1 - ci.q3_offset, ci.q1 + ci.q3_offset)
                 .map_err(|e| wrap(Error::runtime(e.to_string())))?;
             if get_binary_data {
                 result
@@ -311,4 +325,11 @@ impl ChromatogramList for ChromatogramListThermo {
     fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
         self.base.data_processing_ptr()
     }
+}
+
+/// `value` rounded as the filter string prints it.
+fn round_to(value: f64, precision: usize) -> msc_io::Result<f64> {
+    crate::filter::fixed(value, precision)
+        .parse()
+        .map_err(|_| msc_io::Error::Unsupported(format!("unprintable scan range bound {value}")))
 }

@@ -1,8 +1,8 @@
 [package]
-name = "msc-filters"
+name = "rawbridge-msc-filters"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception"
 rust-version.workspace = true
 description = "msconvert spectrum and chromatogram filters (--filter), ported from ProteoWizard spectrum_processing (rawbridge)"
 repository.workspace = true
@@ -11,9 +11,12 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_filters"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -79,8 +79,8 @@ Wherever pwiz relies on `std::sort` (unstable) ordering of equal elements, use `
 - Run through ajs only:
 
   ```
-  ajs submit --cpu 4 --mem 4G -t 20m -T "msc-filters tests" -d "<filter> tests" --meta est=4m -- bash -lc 'cargo test -p msc-filters'
-  ajs submit --cpu 4 --mem 4G -t 20m -T "msc-filters clippy" -d "<filter> lint" --meta est=3m -- bash -lc 'cargo fmt -p msc-filters --check && cargo clippy -p msc-filters --all-targets -- -D warnings'
+  ajs submit --cpu 4 --mem 4G -t 20m -T "msc-filters tests" -d "<filter> tests" --meta est=4m -- bash -lc 'cargo test -p rawbridge-msc-filters'
+  ajs submit --cpu 4 --mem 4G -t 20m -T "msc-filters clippy" -d "<filter> lint" --meta est=3m -- bash -lc 'cargo fmt -p rawbridge-msc-filters --check && cargo clippy -p rawbridge-msc-filters --all-targets -- -D warnings'
   ```
 
   Then `ajs wait <id>; ajs logs <id>`.

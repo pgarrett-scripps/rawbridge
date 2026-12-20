@@ -1,5 +1,5 @@
 [package]
-name = "msc-mgf"
+name = "rawbridge-msc-mgf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,12 +11,15 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_mgf"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-numcodec = { version = "0.1.0", path = "../numcodec" }
-msc-io = { version = "0.1.0", path = "../io" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [dev-dependencies]
-msc-diff = { path = "../diff" }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }

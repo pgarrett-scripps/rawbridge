@@ -1,0 +1,30 @@
+[package]
+name = "rawbridge-robustness"
+description = "Test-only: mutated vendor files (truncated, bytes overwritten) must make the readers return errors, never panic, hang or allocate unbounded memory."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# No library code: the mutation tests live in tests/. A separate crate because the tests install
+# a counting global allocator (unsafe), which the reader crates forbid.
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[dev-dependencies]
+rawbridge = { path = "../rawbridge", features = ["thermo", "bruker", "waters", "sciex", "agilent", "shimadzu"] }
+msc-io = { package = "rawbridge-msc-io", path = "../io" }
+msc-model = { package = "rawbridge-msc-model", path = "../model" }
+msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", path = "../reader-thermo" }
+msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", path = "../reader-bruker" }
+msc-reader-bruker-baf = { package = "rawbridge-msc-reader-bruker-baf", path = "../reader-bruker-baf" }
+msc-reader-waters = { package = "rawbridge-msc-reader-waters", path = "../reader-waters" }
+msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", path = "../reader-sciex" }
+msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", path = "../reader-agilent" }
+msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", path = "../reader-shimadzu" }
+tempfile = "3"
+# Overwrites inside the OLE streams of .lcd and .wiff files (their headers sit mid-file).
+cfb = "0.16"

@@ -58,6 +58,16 @@ impl ChromatogramListShimadzu {
 
     /// pwiz `createIndex`.
     fn create_index(&mut self) -> msc_io::Result<()> {
+        // The vendor TIC of a file with MS2 scans is not reproduced: it is not the smoothed
+        // MS1 SumTIC (which holds whole-cycle sums there) and has points with no scan (13283
+        // for 13073 scans on a DDA run). Leaving it out keeps the spectra readable; the
+        // warning says so (docs/differences/reader-shimadzu.md).
+        if self.rawfile.ms_levels().iter().any(|&l| l > 1) {
+            eprintln!(
+                "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of a file with MS2 scans is not reproduced"
+            );
+            return Ok(());
+        }
         // support file-level TIC for all file types
         self.rawfile
             .tic(self.global_chromatograms_are_ms1_only)

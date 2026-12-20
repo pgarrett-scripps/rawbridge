@@ -1,4 +1,6 @@
-# msc-ms12
+# rawbridge-msc-ms12
+
+Rust library name `msc_ms12`.
 
 MS1, CMS1, MS2, CMS2, BMS1 and BMS2 readers and writers, ports of ProteoWizard Serializer_MSn (rawbridge).
 

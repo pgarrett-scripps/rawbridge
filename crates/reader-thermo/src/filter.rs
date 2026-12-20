@@ -5,8 +5,9 @@
 //! Thermo scan filter strings.
 //!
 //! Grammar, in the order the oracle writes the tokens:
-//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t] [d] [cv=<voltage>] <scan type>
-//! [msx] ms[<n>] [<precursor>@<activation><energy> ...] [<low>-<high>[, ...]]`.
+//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t|r] [cv=<voltage>] [d] [sa]
+//! <scan type> [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+//! [<low>-<high>[, ...]]`.
 //! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
 //! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
 //! wideband "w", ultra "u", lock mass "lock") are never written.
@@ -120,26 +121,45 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if info.source_cid_on() {
         let _ = write!(out, " sid={}", fixed(info.source_offset_voltage()?, 2));
     }
+    let rapid = info.rapid_scan()?;
+    if info.turbo_scan() && rapid {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {}: both turbo and rapid scan rate are set",
+            info.scan
+        )));
+    }
+    let faims_cv = if info.faims_on() {
+        info.compensation_voltage()
+    } else {
+        None
+    };
+    // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
+    // "NSI d sa Full"; where "cv=" goes against "t", "r" and "sa" is not observed
+    if faims_cv.is_some()
+        && (info.turbo_scan()
+            || rapid
+            || info.supplemental_activation_type != crate::detail::activation::UNKNOWN)
+    {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against a scan-rate or \"sa\" token is not verified",
+            info.scan
+        )));
+    }
     if info.turbo_scan() {
         out.push_str(" t");
+    }
+    if rapid {
+        out.push_str(" r");
+    }
+    if let Some(cv) = faims_cv {
+        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     if info.is_dependent() {
         out.push_str(" d");
     }
     if info.supplemental_activation_type != crate::detail::activation::UNKNOWN {
         // observed for EThcD: "FTMS + c NSI d sa Full ms2 ..."
-        if info.faims_on() {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {}: the filter order of \"sa\" and \"cv=\" is not verified",
-                info.scan
-            )));
-        }
         out.push_str(" sa");
-    }
-    if info.faims_on()
-        && let Some(cv) = info.compensation_voltage()
-    {
-        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     out.push(' ');
     out.push_str(match info.scan_type {
@@ -167,13 +187,12 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     };
     for r in reactions {
         let token = crate::raw::PrecursorInfo::token(r.unknown_long1);
-        let _ = write!(
-            out,
-            " {}@{}{}",
-            fixed(r.precursor_mz, precision),
-            token,
-            fixed(r.energy, 2)
-        );
+        // a chained activation (EThcD/ETciD supplemental step, validated when the precursors
+        // were built) continues the previous token: "766.3613@etd123.04@hcd28.00"
+        if !crate::raw::is_chained(r.unknown_long1) {
+            let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
+        }
+        let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));
     }
     let ranges = info.scan_ranges();
     if !ranges.is_empty() {

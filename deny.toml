@@ -54,3 +54,13 @@ allow-git = []
 crate = "hdf5-metno-src"
 expression = "BSD-3-Clause"
 license-files = []
+
+# Our own mixed-licence crates (docs/rawbridge/PUBLISH.md, "Licence expressions"): only these
+# may carry MPL-2.0 (Eigen NNLS port) and CC-BY-4.0 (PSI-MS and UO term data).
+[[licenses.exceptions]]
+crate = "rawbridge-msc-filters"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "rawbridge-msc-cv"
+allow = ["CC-BY-4.0"]

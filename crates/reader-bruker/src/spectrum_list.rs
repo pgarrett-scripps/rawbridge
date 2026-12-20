@@ -109,15 +109,6 @@ impl SpectrumListBruker {
             .map_err(|e| Error::Runtime(e.to_string()))
     }
 
-    fn check_verified(&self, index: usize) -> Result<()> {
-        match &self.data.backend {
-            Backend::Tdf(t) if !self.data.combine => t
-                .check_verified(index)
-                .map_err(|e| Error::Runtime(e.to_string())),
-            _ => Ok(()),
-        }
-    }
-
     pub(crate) fn config(&self) -> &ReaderConfig {
         &self.config
     }
@@ -137,7 +128,6 @@ impl SpectrumList for SpectrumListBruker {
                 "[SpectrumList_Bruker::spectrumIdentity()] Bad index: {index}"
             )));
         }
-        self.check_verified(index)?;
         Ok(&self.chunk(index / CHUNK)[index % CHUNK])
     }
 
