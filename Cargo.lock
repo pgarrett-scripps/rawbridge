@@ -1485,7 +1485,9 @@ dependencies = [
  "msc-model",
  "msc-mzml",
  "rawbridge-bruker-baf",
+ "serde_json",
  "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]

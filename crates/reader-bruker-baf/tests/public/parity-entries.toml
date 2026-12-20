@@ -1,0 +1,46 @@
+# Proposed parity/fixtures.toml entries for the public BAF fixtures (for sageplus-msconvert to
+# integrate; parity/fixtures.toml is shared). Paths assume fetch.py's default root.
+
+[[fixture]]
+id = "public-baf-compact-pxd073886-nosqlite"
+path = "~/.cache/rawbridge-public/baf/PXD073886/nosqlite/OV-media-1_RA3_01_10237.d"
+sha256 = "fb337e651c71c695b2cc1951a8165431f17d42ee0c4a984cec7e2e3e2c3d7afc"
+size = 392523827
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF compact DDA, analysis.sqlite removed"
+licence = "CC0 (PRIDE PXD073886)"
+cellsets = ["vendor"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-baf-maxisplus-pxd078006"
+path = "~/.cache/rawbridge-public/baf/PXD078006/20240312_002b.d"
+sha256 = "59d5b0d3f1925761133b5275e2ad54046c5a9a0626f3996f62d43c2bf67b90fa"
+size = 3662333
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF maXis plus MS/MS profile (analysis.baf = S_Trp_CID.baf of the deposit)"
+licence = "CC0 (PRIDE PXD078006)"
+cellsets = ["vendor"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-baf-impact2-pxd071586"
+path = "~/.cache/rawbridge-public/baf/PXD071586/4928_QTOF1_32IS_sample_03_BB8_01_63101.d"
+sha256 = "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28"
+size = 457874086
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF impact II DDA, Calibrator.ami, .u2"
+licence = "CC0 (PRIDE PXD071586)"
+cellsets = ["vendor-first500"]
+tags = ["public"]
+
+
+# Profile conversions of the impact II file are several GB per cell; this cell keeps it to the
+# first 500 spectra.
+[cellset.vendor-first500]
+cells = [
+  { id = "32-zlib-first500", args = ["--32", "--zlib", "--filter", "index 0-499"] },
+]

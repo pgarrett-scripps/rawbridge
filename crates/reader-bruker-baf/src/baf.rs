@@ -2,8 +2,10 @@
 // reconstructed on the open BAF decoder `sage-plus-baf` (a fork of OpenReadout
 // `openreadout-bruker-tims`, MIT OR Apache-2.0; module `baf`, layout in its
 // docs/formats/bruker-baf.md). No vendor binary or vendor API source was consulted; every rule
-// below that is not a direct decoder value was observed on the pwiz corpus fixture
-// CsI_Pos_0_G1_000003.d against msconvert 3.0.26121 output (docs/differences/reader-bruker-baf.md).
+// below that is not a direct decoder value was observed against msconvert 3.0.26121 output on
+// the pwiz corpus fixture CsI_Pos_0_G1_000003.d (apex FT-ICR) and on three public Q-TOF
+// acquisitions: maXis plus PXD078006, compact PXD073886, impact II PXD071586
+// (docs/differences/reader-bruker-baf.md).
 
 //! The catalog of one `analysis.baf` and the gates that keep output inside what an oracle
 //! fixture verified.
@@ -12,8 +14,8 @@ use msc_io::{Error, Result};
 use rawbridge_bruker_baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker_baf::baf::dataset::BafDataset;
 use rawbridge_bruker_baf::baf::records::{
-    AcquisitionHeader, TAG_ACQUISITION, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY, TAG_TRAILER,
-    TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
+    AcquisitionHeader, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY,
+    TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
 };
 use rawbridge_bruker_baf::baf::spectrum::{parse_spectrum, variable};
 use rawbridge_bruker_baf::common::source::Input;
@@ -23,11 +25,23 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The writer id of the only BAF verified against oracle output (fixture CsI_Pos_0_G1_000003.d).
-pub(crate) const VERIFIED_WRITER: &str = "BCC4_3_72_0";
+/// The writer id of the FT-ICR BAF verified against oracle output (fixture CsI_Pos_0_G1_000003.d).
+pub(crate) const VERIFIED_FTMS_WRITER: &str = "BCC4_3_72_0";
 /// The instrument serial number the vendor API reports for that writer and an apex instrument.
 /// Its source in the file is unknown (no field holds it); see the differences file.
-pub(crate) const OBSERVED_SERIAL: &str = "-1.3";
+pub(crate) const OBSERVED_FTMS_SERIAL: &str = "-1.3";
+/// The writer id of the Q-TOF (maXis, impact, compact) BAFs verified against oracle output
+/// (otofControl 4.0; PXD078006, PXD073886, PXD071586).
+pub(crate) const VERIFIED_QTOF_WRITER: &str = "AIDA5.2.0.3";
+/// Tag of the instrument record (serial number, instrument name, second number) that Q-TOF
+/// writers put after the compressor record.
+const TAG_INSTRUMENT: u32 = 0xBFA0_0024;
+/// SHA-256 of the `<name>.u2` HyStar writes beside analysis.baf when no LC detector trace was
+/// recorded (7168 bytes, "#BFALCCHROM#", unit mAU, "Dionex System"). Byte-identical in the
+/// compact (PXD073886) and impact II (PXD071586) deposits, from two laboratories; the vendor
+/// API reports no LC spectra for it. Any other `.u2` fails closed (no open U2 decoder).
+pub(crate) const EMPTY_U2_SHA256: &str =
+    "0bf051e30b5bf0d92ca1adea1246af0cde6b6baf3e88795ed180a478869cef33";
 
 /// Largest record read whole.
 const MAX_RECORD: u64 = 1 << 30;
@@ -57,8 +71,45 @@ pub(crate) struct BafSpectrum {
     pub positive: bool,
     pub tic: f64,
     pub bpi: f64,
-    /// Number of profile samples (`getProfileDataSize`).
-    pub profile_size: usize,
+    /// Number of profile samples (`getProfileDataSize`), or of lines (`getLineDataSize`) for a
+    /// spectrum without a profile.
+    pub data_size: usize,
+    /// No profile block: the vendor API returns the line (centroid) data.
+    pub centroid: bool,
+    /// What `getFragmentationData`/`getIsolationData` report for an MS2 spectrum.
+    pub precursor: Option<BafPrecursor>,
+}
+
+/// The precursor of an MS2 spectrum as the vendor API reports it. Activation is always CID
+/// (`MSMS_FragmentationMode_Act` 0; other modes fail closed).
+#[derive(Clone, Debug)]
+pub(crate) struct BafPrecursor {
+    /// The record's (float32) isolation m/z: both the selected ion and the isolation target.
+    pub mz: f64,
+    /// `Quadrupole_IsolationResolution_Act`, the isolation width.
+    pub isolation_width: f64,
+    /// `Collision_Energy_Act`.
+    pub collision_energy: f64,
+    /// `MSMS_PreCursorChargeState` (0: not determined).
+    pub charge: i32,
+}
+
+/// pwiz vendor_api `InstrumentFamily` of the acquisitions this reader admits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Family {
+    /// apex FT-ICR.
+    Ftms,
+    /// maXis, impact and compact Q-TOFs (one CV series and component list in pwiz).
+    MaxisImpactCompact,
+}
+
+/// pwiz vendor_api `InstrumentSource` values observed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IonSource {
+    /// `Source_Type`/`SourceType` 1.
+    Esi,
+    /// `Source_Type` 11 (the compact of PXD073886; BAF2SQL's InstrumentSourceType 11).
+    NanoEsi,
 }
 
 /// pwiz `CompassData` for one BAF acquisition.
@@ -70,6 +121,12 @@ pub(crate) struct BafData {
     pub acquisition_software_version: String,
     /// `getAnalysisDateTime`, already as pwiz writes it.
     pub start_time_stamp: String,
+    pub family: Family,
+    pub source: IonSource,
+    /// `getInstrumentSerialNumber`.
+    pub serial_number: String,
+    /// File name of the empty `<name>.u2` of a BAF+U2 acquisition.
+    pub u2_name: Option<String>,
     dataset: Mutex<BafDataset>,
 }
 
@@ -180,30 +237,79 @@ pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
     }
 }
 
+/// Where the ion source of an acquisition comes from.
+#[derive(Clone, Copy)]
+enum SourceRule {
+    /// apex: the `SourceType` variable of every spectrum (must be 1, ESI).
+    FtmsSource(u16),
+    /// Q-TOF: `Source_Type` of the segment variable lists.
+    QtofSource(IonSource),
+}
+use SourceRule::{FtmsSource, QtofSource};
+
+/// `getInstrumentSerialNumber` of a Q-TOF: the instrument record holds three strings, a
+/// number, the instrument name and a second number; the vendor API reports
+/// "<first>.<third>". Observed: "1822843", "maXis plus", "20208" -> "1822843.20208";
+/// "8255754", "compact", "20128" -> "8255754.20128"; "1825265", "impact II", "10020" ->
+/// "1825265.10020".
+pub(crate) fn qtof_serial(rec: &[u8], instrument: &str) -> Result<String> {
+    let body = rec.get(40..).unwrap_or(&[]);
+    let parts: Vec<&[u8]> = body.split(|&b| b == 0).collect();
+    let text = |p: &[u8]| std::str::from_utf8(p).ok().map(str::to_string);
+    let (Some(a), Some(name), Some(c)) = (
+        parts.first().and_then(|p| text(p)),
+        parts.get(1).and_then(|p| text(p)),
+        parts.get(2).and_then(|p| text(p)),
+    ) else {
+        return Err(unsupported("the instrument record is not three strings"));
+    };
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    if name != instrument || !digits(&a) || !digits(&c) {
+        return Err(unsupported(format!(
+            "the instrument record holds {a:?}, {name:?}, {c:?} for instrument {instrument:?}; only two numbers around the instrument name are verified"
+        )));
+    }
+    Ok(format!("{a}.{c}"))
+}
+
+/// `getInstrumentSource` of a Q-TOF from `Source_Type` in the segment variable lists (the
+/// decoder's vendor metadata): 1 is ESI (maXis plus PXD078006, impact II PXD071586), 11 is
+/// nano-ESI (compact PXD073886). Other values, or lists that disagree, fail closed.
+pub(crate) fn qtof_source(meta: &serde_json::Value) -> Result<IonSource> {
+    let mut values = Vec::new();
+    for seg in meta["segments"].as_array().into_iter().flatten() {
+        for list in seg["lists"].as_array().into_iter().flatten() {
+            if let Some(v) = list["values"]["Source_Type"].as_f64() {
+                values.push(v);
+            }
+        }
+    }
+    values.dedup();
+    match values.as_slice() {
+        [v] if *v == 1.0 => Ok(IonSource::Esi),
+        [v] if *v == 11.0 => Ok(IonSource::NanoEsi),
+        other => Err(unsupported(format!(
+            "Source_Type {other:?}; only one value, 1 (ESI) or 11 (nano-ESI), is verified"
+        ))),
+    }
+}
+
 impl BafData {
     /// Open `analysis.baf` in `dir` and check that everything pwiz would report lies inside
     /// what an oracle fixture verified.
     pub(crate) fn open(dir: &Path) -> Result<BafData> {
         let baf = find_ci(dir, "analysis.baf")
             .ok_or_else(|| malformed(format!("{} holds no analysis.baf", dir.display())))?;
-        for (name, why) in [
-            (
-                "Calibrator.ami",
-                "a recalibration (Calibrator.ami) is present; whether the vendor API applies it to FT-ICR m/z is unverified",
-            ),
-            (
-                "chromatography-data.sqlite",
+        if find_ci(dir, "chromatography-data.sqlite").is_some() {
+            return Err(unsupported(
                 "chromatography-data.sqlite traces of BAF acquisitions are unverified",
-            ),
-        ] {
-            if find_ci(dir, name).is_some() {
-                return Err(unsupported(why));
-            }
+            ));
         }
         let mut file = File::open(&baf)?;
         let len = file.metadata()?.len();
 
-        // Leading records: the pointer record, then the writer and the acquisition header.
+        // Leading records: the pointer record, then the writer, the instrument record (Q-TOF
+        // writers) and the acquisition header.
         let (tag, first) = read_record(&mut file, &baf, 0, len)?;
         let pointers = (tag == 0xBFA0_0009)
             .then(|| parse_pointers(&first))
@@ -215,6 +321,7 @@ impl BafData {
             ));
         }
         let mut writer = String::new();
+        let mut instrument_record = None;
         let mut acquisition = None;
         let mut at = first.len() as u64;
         while at < len && acquisition.is_none() {
@@ -222,6 +329,8 @@ impl BafData {
             if tag == TAG_WRITER {
                 let r = read_at(&mut file, &baf, at, rlen)?;
                 writer = cstr(&r, 8, 40);
+            } else if tag == TAG_INSTRUMENT {
+                instrument_record = Some(read_at(&mut file, &baf, at, rlen)?);
             } else if tag == TAG_ACQUISITION {
                 acquisition = Some(read_at(&mut file, &baf, at, rlen)?);
             }
@@ -233,17 +342,45 @@ impl BafData {
         let string = |k: usize| strings.get(k).cloned().unwrap_or_default();
         let instrument = string(1);
 
-        // Metadata gate: the vendor API's instrument description, serial number and family
-        // come from places the open decoder does not read; they are known only for the
-        // verified writer and an apex instrument.
-        if writer != VERIFIED_WRITER || !instrument.to_ascii_lowercase().starts_with("apex") {
+        // Metadata gate: the vendor API's instrument family, description and serial number come
+        // from places the open decoder does not read, so they are reconstructed only for the
+        // writers and instruments an oracle verified.
+        let lower = instrument.to_ascii_lowercase();
+        let family = if writer == VERIFIED_FTMS_WRITER && lower.starts_with("apex") {
+            Family::Ftms
+        } else if writer == VERIFIED_QTOF_WRITER
+            && ["maxis", "impact", "compact"]
+                .iter()
+                .any(|p| lower.starts_with(p))
+        {
+            Family::MaxisImpactCompact
+        } else {
             return Err(unsupported(format!(
-                "only FT-ICR apex acquisitions written by {VERIFIED_WRITER} are verified (fixture CsI_Pos_0_G1_000003.d); this one was written by {writer:?} on instrument {instrument:?}, for which the vendor API's instrument family, description and serial number are unknown"
+                "only FT-ICR apex acquisitions written by {VERIFIED_FTMS_WRITER} and maXis/impact/compact acquisitions written by {VERIFIED_QTOF_WRITER} are verified; this one was written by {writer:?} on instrument {instrument:?}, for which the vendor API's instrument family, description and serial number are unknown"
             )));
-        }
-        let source_type = header
-            .variable_id("SourceType")
-            .ok_or_else(|| unsupported("no SourceType variable: the ion source is unknown"))?;
+        };
+        let (serial_number, source) = match family {
+            Family::Ftms => {
+                if find_ci(dir, "Calibrator.ami").is_some() {
+                    return Err(unsupported(
+                        "a recalibration (Calibrator.ami) is present; whether the vendor API applies it to FT-ICR m/z is unverified",
+                    ));
+                }
+                let id = header.variable_id("SourceType").ok_or_else(|| {
+                    unsupported("no SourceType variable: the ion source is unknown")
+                })?;
+                (OBSERVED_FTMS_SERIAL.to_string(), FtmsSource(id))
+            }
+            Family::MaxisImpactCompact => {
+                let rec = instrument_record.ok_or_else(|| {
+                    unsupported("no instrument record (serial number): the vendor API's serial number is unknown")
+                })?;
+                let serial = qtof_serial(&rec, &instrument)?;
+                let dataset = BafDataset::open(&Input::local(dir)).map_err(decoder)?;
+                let source = qtof_source(&dataset.vendor_metadata().map_err(decoder)?)?;
+                (serial, QtofSource(source))
+            }
+        };
 
         let (started, offset) = header
             .started_utc
@@ -261,6 +398,7 @@ impl BafData {
         }
         let mut spectra_at: BTreeMap<u32, u64> = BTreeMap::new();
         let mut profiles_at: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut lines_at: BTreeMap<u32, u64> = BTreeMap::new();
         for (id, off) in parse_trailer(&trailer) {
             if off.saturating_add(8) > len {
                 continue;
@@ -272,6 +410,9 @@ impl BafData {
                     }
                     TAG_PROFILE => {
                         profiles_at.insert(id, off);
+                    }
+                    TAG_LINES => {
+                        lines_at.insert(id, off);
                     }
                     _ => {}
                 }
@@ -289,7 +430,8 @@ impl BafData {
             .map(|e| (e.id, e))
             .collect();
 
-        // The decoder's scan window (MW_low/MW_high as stored for FT-ICR acquisitions).
+        // The decoder's scan window (Mode_ScanBegin/Mode_ScanEnd of TOF segments,
+        // MW_low/MW_high of FT-ICR acquisitions).
         let mut dataset = BafDataset::open(&Input::local(dir)).map_err(decoder)?;
         let mut windows: BTreeMap<u64, Option<[f64; 2]>> = BTreeMap::new();
         dataset
@@ -298,6 +440,13 @@ impl BafData {
                 true
             })
             .map_err(decoder)?;
+        let var = |name: &str| header.variable_id(name);
+        let msms_vars = [
+            var("Quadrupole_IsolationResolution_Act"),
+            var("Collision_Energy_Act"),
+            var("MSMS_PreCursorChargeState"),
+            var("MSMS_FragmentationMode_Act"),
+        ];
         let mut spectra = Vec::with_capacity(spectra_at.len());
         for (n, (&id, &off)) in spectra_at.iter().enumerate() {
             // pwiz numbers spectra 1..N (`scan=` ids); the vendor API's numbering of files
@@ -316,26 +465,23 @@ impl BafData {
                     s.id
                 )));
             }
-            if !s.precursors.is_empty() {
-                return Err(unsupported(format!(
-                    "spectrum {id} is MS{} (precursors, isolation and activation of BAF MS/MS spectra are unverified)",
-                    s.ms_level()
-                )));
-            }
-            match s.calibration.as_deref().map(parse_payload) {
-                Some(Ok(Calibration::Ft(_))) => {}
-                Some(Ok(c)) => {
+            let calibration = s.calibration.as_deref().map(parse_payload);
+            match (family, calibration) {
+                (Family::Ftms, Some(Ok(Calibration::Ft(_)))) => {}
+                (Family::MaxisImpactCompact, Some(Ok(Calibration::Tof(t))))
+                    if matches!(t.kind, 3 | 10) => {}
+                (_, Some(Ok(c))) => {
                     return Err(unsupported(format!(
-                        "spectrum {id} has a {} calibration; only FT-ICR m/z are verified (time-of-flight m/z from the open decoder can differ from the vendor API by more than 1 ppm)",
+                        "spectrum {id} has a {} calibration; only FT-ICR calibrations of apex acquisitions and time-of-flight kinds 3 and 10 of maXis/impact/compact acquisitions are verified",
                         c.name()
                     )));
                 }
-                Some(Err(e)) => {
+                (_, Some(Err(e))) => {
                     return Err(unsupported(format!(
                         "spectrum {id}: calibration not readable by the open decoder ({e})"
                     )));
                 }
-                None => return Err(unsupported(format!("spectrum {id} has no calibration"))),
+                (_, None) => return Err(unsupported(format!("spectrum {id} has no calibration"))),
             }
             if s.scan_type[0] != 0 {
                 return Err(unsupported(format!(
@@ -343,32 +489,99 @@ impl BafData {
                     s.scan_type[0]
                 )));
             }
-            if s.rt_ms != 0 {
+            if family == Family::Ftms && s.rt_ms != 0 {
                 return Err(unsupported(format!(
-                    "spectrum {id} has retention time {} ms; only spectra at retention time 0 are verified (the vendor API's time for others is unverified)",
+                    "spectrum {id} has retention time {} ms; only FT-ICR spectra at retention time 0 are verified (the vendor API's time for others is unverified)",
                     s.rt_ms
                 )));
             }
-            let source = variable(&s.variables, &header.variables, Some(source_type));
-            if source != Some(1.0) {
-                return Err(unsupported(format!(
-                    "spectrum {id} has SourceType {source:?}; only 1 (ESI) is verified"
-                )));
+            if let FtmsSource(source_type) = source {
+                let v = variable(&s.variables, &header.variables, Some(source_type));
+                if v != Some(1.0) {
+                    return Err(unsupported(format!(
+                        "spectrum {id} has SourceType {v:?}; only 1 (ESI) is verified"
+                    )));
+                }
             }
-            // Profile data: the verified spectrum has a float32 profile block.
-            let poff = profiles_at.get(&id).copied().ok_or_else(|| {
-                unsupported(format!(
-                    "spectrum {id} has no profile block; centroid-only (line) spectra are unverified"
-                ))
-            })?;
-            let h = read_at(&mut file, &baf, poff, 28)?;
-            if h.get(20..24) != Some(&[0x09, 0x04, 0xFF, 0x00][..]) {
+            let precursor = match s.precursors.len() {
+                0 => None,
+                1 if family == Family::MaxisImpactCompact => {
+                    let get = |k: usize| variable(&s.variables, &header.variables, msms_vars[k]);
+                    let mode = get(3);
+                    if mode != Some(0.0) {
+                        return Err(unsupported(format!(
+                            "spectrum {id} has MSMS_FragmentationMode_Act {mode:?}; only 0 (CID) is verified"
+                        )));
+                    }
+                    let (Some(width), Some(ce), Some(charge)) = (get(0), get(1), get(2)) else {
+                        return Err(unsupported(format!(
+                            "spectrum {id} lacks Quadrupole_IsolationResolution_Act, Collision_Energy_Act or MSMS_PreCursorChargeState: its isolation window, collision energy or charge is unknown"
+                        )));
+                    };
+                    if width.is_nan()
+                        || width <= 0.0
+                        || charge < 0.0
+                        || charge.fract() != 0.0
+                        || charge > 1e6
+                    {
+                        return Err(unsupported(format!(
+                            "spectrum {id}: isolation width {width} or charge {charge} outside what an oracle verified"
+                        )));
+                    }
+                    Some(BafPrecursor {
+                        mz: f64::from(s.precursors[0]),
+                        isolation_width: width,
+                        collision_energy: ce,
+                        charge: charge as i32,
+                    })
+                }
+                k => {
+                    return Err(unsupported(format!(
+                        "spectrum {id} is MS{}; only MS2 spectra of maXis/impact/compact acquisitions are verified (precursors, isolation and activation of other BAF MS/MS spectra are unverified)",
+                        k + 1
+                    )));
+                }
+            };
+            // Data: the profile when there is one (float32 verified on the apex fixture, the
+            // packed coding on the Q-TOFs), else the line (centroid) data (Q-TOFs only).
+            let (data_size, centroid) = if let Some(&poff) = profiles_at.get(&id) {
+                let h = read_at(&mut file, &baf, poff, 28)?;
+                let coding = h.get(20..24).unwrap_or(&[]);
+                let size = match coding {
+                    [0x09, 0x04, 0xFF, 0x00] => le_u32(&h, 24).unwrap_or(0) as usize,
+                    [_, 0x01, c, _] if family == Family::MaxisImpactCompact && *c != 9 => {
+                        let hdr = u64::from(le_u32(&h, 8).unwrap_or(0));
+                        let p = read_at(&mut file, &baf, poff + hdr, 8)?;
+                        le_u32(&p, 4).unwrap_or(0) as usize
+                    }
+                    _ => {
+                        return Err(unsupported(format!(
+                            "spectrum {id}: profile coding {coding:02x?}; only float32 profiles (09 04 ff 00) of apex acquisitions and the packed coding of maXis/impact/compact acquisitions are verified"
+                        )));
+                    }
+                };
+                if size == 0 {
+                    return Err(unsupported(format!(
+                        "spectrum {id}: empty profile (the vendor API then returns line data, which is unverified for this case)"
+                    )));
+                }
+                (size, false)
+            } else if family == Family::MaxisImpactCompact
+                && let Some(&loff) = lines_at.get(&id)
+            {
+                let h = read_at(&mut file, &baf, loff, 28)?;
+                if le_u32(&h, 20) != Some(3) {
+                    return Err(unsupported(format!(
+                        "spectrum {id}: line block element code {:?}; only code 3 (f64 positions, f32 intensities) is verified",
+                        le_u32(&h, 20)
+                    )));
+                }
+                (le_u32(&h, 24).unwrap_or(0) as usize, true)
+            } else {
                 return Err(unsupported(format!(
-                    "spectrum {id}: profile coding {:02x?}; only float32 profiles (09 04 ff 00) are verified",
-                    h.get(20..24).unwrap_or(&[])
+                    "spectrum {id} has no profile block; line-only spectra are verified only for maXis/impact/compact acquisitions"
                 )));
-            }
-            let profile_size = le_u32(&h, 24).unwrap_or(0) as usize;
+            };
             let sm = summary.get(&id).ok_or_else(|| {
                 unsupported(format!(
                     "spectrum {id} has no summary-table entry: its TIC and base peak intensity are unknown"
@@ -376,39 +589,73 @@ impl BafData {
             })?;
             let Some(Some([low, high])) = windows.get(&u64::from(id)).copied() else {
                 return Err(unsupported(format!(
-                    "spectrum {id} lacks MW_low/MW_high: the scan window is unknown"
+                    "spectrum {id} lacks a scan range (Mode_ScanBegin/Mode_ScanEnd or MW_low/MW_high): the scan window is unknown"
                 )));
+            };
+            let (low_name, high_name) = match family {
+                Family::Ftms => ("MW_low", "MW_high"),
+                Family::MaxisImpactCompact => ("Mode_ScanBegin", "Mode_ScanEnd"),
             };
             spectra.push(BafSpectrum {
                 id,
-                ms_level: 1,
+                ms_level: 1 + i32::from(precursor.is_some()),
                 retention_time: f64::from(s.rt_ms) / 1000.0,
-                scan_range: (scan_bound("MW_low", low)?, scan_bound("MW_high", high)?),
+                scan_range: (scan_bound(low_name, low)?, scan_bound(high_name, high)?),
                 positive: true,
                 tic: f64::from(sm.stats[4]),
                 bpi: f64::from(sm.stats[3]),
-                profile_size,
+                data_size,
+                centroid,
+                precursor,
             });
         }
+
+        // BAF+U2: only the empty HyStar trace file is verified (no LC spectra).
+        let u2_name = match dir.file_name().map(|n| Path::new(n).with_extension("u2")) {
+            Some(n) if dir.join(&n).exists() => {
+                let bytes = std::fs::read(dir.join(&n))?;
+                use sha2::{Digest, Sha256};
+                let h: String = Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if h != EMPTY_U2_SHA256 {
+                    return Err(unsupported(format!(
+                        "{} is not the empty HyStar trace file (SHA-256 {h}); LC traces of BAF+U2 acquisitions are unverified (no open U2 decoder)",
+                        n.display()
+                    )));
+                }
+                Some(n.to_string_lossy().into_owned())
+            }
+            _ => None,
+        };
 
         Ok(BafData {
             spectra,
             acquisition_software: string(3),
             acquisition_software_version: string(4),
             start_time_stamp,
+            family,
+            source: match source {
+                FtmsSource(_) => IonSource::Esi,
+                QtofSource(s) => s,
+            },
+            serial_number,
+            u2_name,
             dataset: Mutex::new(dataset),
         })
     }
 
-    /// `getProfileData`: m/z and intensities of spectrum `index` (0-based).
-    pub(crate) fn profile_data(&self, index: usize) -> Result<(Vec<f64>, Vec<f64>)> {
+    /// `getProfileData`, or `getLineData` for a spectrum without a profile: m/z and
+    /// intensities of spectrum `index` (0-based).
+    pub(crate) fn data(&self, index: usize) -> Result<(Vec<f64>, Vec<f64>)> {
         let want = &self.spectra[index];
         let mut ds = self
             .dataset
             .lock()
             .map_err(|_| malformed("decoder lock poisoned"))?;
         let sp = ds.read_spectrum(0, index as u64).map_err(decoder)?;
-        if sp.scan_number != u64::from(want.id) || sp.centroided {
+        if sp.scan_number != u64::from(want.id) || sp.centroided != want.centroid {
             return Err(malformed(format!(
                 "the decoder returned spectrum {} ({}) for id {}",
                 sp.scan_number,
@@ -416,11 +663,11 @@ impl BafData {
                 want.id
             )));
         }
-        if sp.mz.len() != want.profile_size {
+        if sp.mz.len() != want.data_size {
             return Err(malformed(format!(
-                "spectrum {}: the profile block declares {} samples, the decoder returned {}",
+                "spectrum {}: the block declares {} points, the decoder returned {}",
                 want.id,
-                want.profile_size,
+                want.data_size,
                 sp.mz.len()
             )));
         }
@@ -464,6 +711,46 @@ mod tests {
             Some("2024-02-29T00:30:00Z")
         );
         assert_eq!(local_time_stamp("bad", 0), None);
+    }
+
+    fn instrument_record(strings: &[&str]) -> Vec<u8> {
+        let mut r = vec![0u8; 40];
+        for t in strings {
+            r.extend(t.as_bytes());
+            r.push(0);
+        }
+        r
+    }
+
+    #[test]
+    fn qtof_serial_is_first_dot_third() {
+        for (a, name, c, want) in [
+            ("1822843", "maXis plus", "20208", "1822843.20208"),
+            ("8255754", "compact", "20128", "8255754.20128"),
+            ("1825265", "impact II", "10020", "1825265.10020"),
+        ] {
+            let r = instrument_record(&[a, name, c]);
+            assert_eq!(qtof_serial(&r, name).unwrap(), want);
+        }
+        // the record names another instrument, or holds no numbers: fail closed
+        let r = instrument_record(&["1822843", "maXis plus", "20208"]);
+        assert!(qtof_serial(&r, "compact").is_err());
+        let r = instrument_record(&["", "compact", "20128"]);
+        assert!(qtof_serial(&r, "compact").is_err());
+        assert!(qtof_serial(&[0u8; 20], "compact").is_err());
+    }
+
+    #[test]
+    fn qtof_source_from_segment_lists() {
+        let meta = |vals: &[f64]| serde_json::json!({"segments": [{"lists": vals.iter().map(|v| serde_json::json!({"values": {"Source_Type": v}})).collect::<Vec<_>>()}]});
+        assert_eq!(qtof_source(&meta(&[1.0])).unwrap(), IonSource::Esi);
+        assert_eq!(
+            qtof_source(&meta(&[11.0, 11.0])).unwrap(),
+            IonSource::NanoEsi
+        );
+        assert!(qtof_source(&meta(&[2.0])).is_err());
+        assert!(qtof_source(&meta(&[1.0, 11.0])).is_err());
+        assert!(qtof_source(&meta(&[])).is_err());
     }
 
     #[test]

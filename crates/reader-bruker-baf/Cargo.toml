@@ -12,6 +12,8 @@ msc-model = { path = "../model" }
 msc-filters = { path = "../filters" }
 msc-io = { path = "../io" }
 sha1 = "0.11"
+sha2 = "0.11"
+serde_json.workspace = true
 rawbridge-bruker-baf = { path = "../rawbridge-bruker-baf" }
 
 [dev-dependencies]

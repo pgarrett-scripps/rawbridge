@@ -20,10 +20,12 @@
 //! pwiz registers `Reader_Bruker_BAF` first among the Bruker readers and its `identify`
 //! recognises every Bruker format. This reader identifies BAF, BAF+U2, YEP, FID and U2 sources
 //! with pwiz's names and leaves TDF and TSF to `msc-reader-bruker` (whose `identify` claims only
-//! those two), so the two readers never claim the same input. Only BAF is read; YEP, FID and U2
-//! fail closed (no open decoder verified against oracle output). Within BAF, only what the
-//! oracle fixture CsI_Pos_0_G1_000003.d verified is written; everything else fails closed with
-//! the reason (docs/differences/reader-bruker-baf.md).
+//! those two), so the two readers never claim the same input. BAF is read, and BAF+U2 when the
+//! `.u2` is the empty HyStar trace file; YEP, FID and U2 traces fail closed (no open decoder
+//! verified against oracle output). Within BAF, only what the oracle fixtures verified is
+//! written (the apex FT-ICR CsI_Pos_0_G1_000003.d, and maXis plus, compact and impact II DDA
+//! from PRIDE PXD078006, PXD073886 and PXD071586); everything else fails closed with the reason
+//! (docs/differences/reader-bruker-baf.md).
 
 mod baf;
 mod chromatogram_list;
@@ -178,7 +180,8 @@ impl Reader for ReaderBrukerBaf {
         }
         let fmt = format(path);
         match fmt {
-            BrukerFormat::Baf => {}
+            // BAF+U2: read when the .u2 is the empty HyStar trace file (BafData::open checks).
+            BrukerFormat::Baf | BrukerFormat::BafAndU2 => {}
             BrukerFormat::Unknown => {
                 return Err(Error::Unsupported(format!(
                     "[Reader_Bruker::read] Path given ('{path}') is not a recognized Bruker format"
@@ -199,7 +202,7 @@ impl Reader for ReaderBrukerBaf {
                     "[Reader_Bruker::read] Bruker YEP (esquire/HCT ion trap) is not supported: no open YEP decoder exists".into(),
                 ));
             }
-            BrukerFormat::U2 | BrukerFormat::BafAndU2 => {
+            BrukerFormat::U2 => {
                 return Err(Error::Unsupported(
                     "[Reader_Bruker::read] Bruker U2 (LC trace) sources are not supported: no open U2 decoder exists".into(),
                 ));
@@ -250,6 +253,21 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     let sf = Arc::new(sf);
     msd.file_description.source_file_ptrs.push(sf.clone());
     msd.run.default_source_file_ptr = Some(sf);
+    // BAF+U2: pwiz adds `change_extension(rootpath, ".u2")`, i.e. `<parent>/<name>.u2` beside
+    // the .d (not the file inside it), with the .d's parent as location; createIndex then
+    // declares EMR spectra in the file content (the empty trace file has no LC spectra).
+    if let Some(u2) = &data.u2_name {
+        let parent = abs.parent().unwrap_or(Path::new(""));
+        let mut sf = SourceFile::new(
+            u2.clone(),
+            u2.clone(),
+            format!("file://{}", parent.display()),
+        );
+        sf.set_cv(MS_Bruker_U2_nativeID_format);
+        sf.set_cv(MS_Bruker_U2_format);
+        msd.file_description.source_file_ptrs.push(Arc::new(sf));
+        msd.file_description.file_content.set_cv(MS_EMR_spectrum);
+    }
 
     // fillInMetadata
     msd.cvs = default_cv_list();
@@ -303,25 +321,45 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         }
     }
 
-    // initializeInstrumentConfigurationPtrs. The open data gate (BafData::open) admits only
-    // apex acquisitions, which the vendor API reports as InstrumentFamily_FTMS with an empty
-    // instrument description; the ion source is SourceType 1 (ESI).
+    // initializeInstrumentConfigurationPtrs. BafData::open admits apex acquisitions (vendor API
+    // InstrumentFamily_FTMS) and maXis/impact/compact ones; the instrument description is empty
+    // for all of them (no `instrument model` userParam in any oracle output).
+    let family = match data.family {
+        baf::Family::Ftms => InstrumentFamily::Ftms,
+        baf::Family::MaxisImpactCompact => InstrumentFamily::MaXis,
+    };
     let mut common = ParamGroup::new("CommonInstrumentParams");
-    common.set_cv(translate_as_instrument_series(InstrumentFamily::Ftms));
+    common.set_cv(translate_as_instrument_series(family));
     let common = Arc::new(common);
     msd.param_group_ptrs.push(common.clone());
 
+    // createInstrumentConfigurations: the source, then the family's analyzers and detectors.
     let mut ic = InstrumentConfiguration::new("IC1");
-    let mut source = Component::from_cvid(MS_ESI, 1).map_err(Error::Model)?;
-    source.set_cv(MS_electrospray_inlet);
+    let (source_cvid, inlet) = match data.source {
+        baf::IonSource::Esi => (MS_ESI, MS_electrospray_inlet),
+        baf::IonSource::NanoEsi => (MS_nanoelectrospray, MS_nanospray_inlet),
+    };
+    let mut source = Component::from_cvid(source_cvid, 1).map_err(Error::Model)?;
+    source.set_cv(inlet);
     ic.component_list.push(source);
-    for (cvid, order) in [(MS_FT_ICR, 2), (MS_inductive_detector, 3)] {
+    let rest: &[(CVID, i32)] = match family {
+        InstrumentFamily::Ftms => &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)],
+        _ => &[
+            (MS_quadrupole, 2),
+            (MS_time_of_flight, 3),
+            (MS_multichannel_plate, 4),
+            (MS_photomultiplier, 5),
+        ],
+    };
+    for &(cvid, order) in rest {
         ic.component_list
             .push(Component::from_cvid(cvid, order).map_err(Error::Model)?);
     }
     ic.params.param_group_ptrs.push(common);
     ic.software_ptr = Some(acq);
-    ic.set_value(MS_instrument_serial_number, baf::OBSERVED_SERIAL);
+    if !data.serial_number.is_empty() {
+        ic.set_value(MS_instrument_serial_number, data.serial_number.as_str());
+    }
     let ic = Arc::new(ic);
     msd.instrument_configuration_ptrs.push(ic.clone());
     msd.run.default_instrument_configuration_ptr = Some(ic.clone());
@@ -489,10 +527,15 @@ mod tests {
         );
         // a fid beside analysis.baf is not an FID source
         assert_eq!(r.identify(&format!("{baf}/fid"), &[]), None);
-        for p in [&yep, &fid, &baf_u2] {
+        for p in [&yep, &fid] {
             let e = r.read(p, &[], 0, &ReaderConfig::default()).unwrap_err();
             assert!(matches!(e, Error::Unsupported(_)), "{e}");
         }
+        // BAF+U2 is read like BAF (here an empty analysis.baf, so it fails as malformed).
+        let e = r
+            .read(&baf_u2, &[], 0, &ReaderConfig::default())
+            .unwrap_err();
+        assert!(matches!(e, Error::Malformed(_)), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
