@@ -74,6 +74,8 @@ pub enum IonizationMode {
     Apci,
     /// 64: electrospray.
     Esi,
+    /// 512: nanoelectrospray (PXD032664: pwiz writes nanoelectrospray, nanospray inlet).
+    NanoEsi,
 }
 
 impl IonizationMode {
@@ -83,6 +85,7 @@ impl IonizationMode {
             1 => Some(IonizationMode::MultiMode),
             32 => Some(IonizationMode::Apci),
             64 => Some(IonizationMode::Esi),
+            512 => Some(IonizationMode::NanoEsi),
             _ => None,
         }
     }
@@ -207,6 +210,7 @@ pub fn translate_as_ionization_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
         IonizationMode::Apci => Some(MS_atmospheric_pressure_chemical_ionization),
         IonizationMode::Esi => Some(MS_microelectrospray),
+        IonizationMode::NanoEsi => Some(MS_nanoelectrospray),
         IonizationMode::MultiMode => None,
     }
 }
@@ -216,6 +220,7 @@ pub fn translate_as_inlet_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
         IonizationMode::Apci => Some(MS_direct_inlet),
         IonizationMode::Esi => Some(MS_electrospray_inlet),
+        IonizationMode::NanoEsi => Some(MS_nanospray_inlet),
         IonizationMode::MultiMode => None,
     }
 }
