@@ -10,7 +10,7 @@
 //! MRM cycle values and LC device (ADC) traces. Anything outside the verified acquisitions is
 //! refused when the file is opened.
 
-use crate::detail::InstrumentModel;
+use crate::detail::{InstrumentModel, Polarity};
 use msc_io::{Error, Result};
 use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32};
 use rawbridge_core::cfb::Cfb;
@@ -20,7 +20,7 @@ use rawbridge_sciex::layout::{
     IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
     SCAN_TYPE_MRM, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, expand_zero_runs,
     index_trailing, parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    sample_strings, utf16_runs,
+    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings, utf16_runs,
 };
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
@@ -73,6 +73,8 @@ pub(crate) struct Experiment {
     /// 1-based (`getExperimentNumber`).
     pub number: i32,
     pub targets: Vec<Target>,
+    /// Scheduled MRM (`sMRM` flag set): each transition is acquired only inside its window.
+    pub scheduled: bool,
 }
 
 /// One LC device channel (pwiz `getADCTraceName` / `getADCTrace`).
@@ -81,6 +83,20 @@ pub(crate) struct AdcTrace {
     pub name: String,
     pub rate_hz: f64,
     pub values: Vec<f64>,
+}
+
+impl Sample {
+    /// Whether scheduled transition `k` is acquired in index record `i`: the record's time lies
+    /// inside the transition's stored window, both ends included. pwiz keeps the record at a
+    /// window's exact start or end even when its TIC is 0 (MTBLS6084 SL_ST_Blank2.wiff: 17 of
+    /// 165 transitions end or start on such a record; the decoder's spectra leave it out).
+    pub(crate) fn scheduled_active(&self, k: usize, i: usize) -> bool {
+        let (Some(&(start, end)), Some(rec)) = (self.scheduled_windows.get(k), self.index.get(i))
+        else {
+            return false;
+        };
+        f64::from(start) <= rec.time_ms && rec.time_ms <= f64::from(end)
+    }
 }
 
 /// One sample (a run).
@@ -93,32 +109,56 @@ pub(crate) struct Sample {
     /// Acquisition start as pwiz writes it: the local clock marked `Z`.
     pub start_time_stamp: String,
     pub adc: Vec<AdcTrace>,
+    /// `DDERealTimeData` of a data-dependent sample (empty otherwise): one 32-byte precursor
+    /// slot per cycle and product-ion experiment.
+    dependent_precursors: Vec<u8>,
+    /// Scheduled MRM: each transition's acquisition window (start ms, end ms) from
+    /// `SampleDAM/sMRMPro_adw1/sMRMPro_adw_Times`; empty otherwise.
+    scheduled_windows: Vec<(u32, u32)>,
     scan_base: u64,
     rows: OnceLock<std::result::Result<Vec<Vec<f32>>, String>>,
 }
 
-/// One experiment of a SWATH (data-independent TOF) method.
+/// One experiment of a TOF method: SWATH (data-independent) or data-dependent (IDA).
 #[derive(Clone, Debug)]
 pub(crate) struct SwathExperiment {
     /// 1-based (`getExperimentNumber`).
     pub number: i32,
-    /// 1 for the TOF MS survey, 2 for a TOF product-ion window.
+    /// 1 for the TOF MS survey, 2 for a TOF product-ion experiment.
     pub ms_level: i32,
+    /// The method polarity (`ExperimentHeader`, as the decoder reports it).
+    pub polarity: Polarity,
     /// `getAcquisitionMassRange`: the scan window (`ExperimentHeaderEx` f64 at 0x42 and 0x4A).
     pub scan_window: (f64, f64),
-    /// The isolation window (start, end) of a product-ion experiment (`SWATHMethod`).
+    /// The isolation window (start, end) of a SWATH product-ion experiment (`SWATHMethod`);
+    /// `None` for a data-dependent one, whose precursor changes every cycle.
     pub isolation: Option<(f64, f64)>,
-    /// The method collision energy of a product-ion experiment.
+    /// The method collision energy of a product-ion experiment; `None` when the method's is 0
+    /// (rolling collision energy, not stored per scan).
     pub collision_energy: Option<f64>,
 }
 
-/// A SWATH method: one TOF MS experiment then TOF product-ion experiments with fixed isolation
-/// windows, read through the open decoder.
+/// A TOF method read through the open decoder: one TOF MS experiment then TOF product-ion
+/// experiments, either SWATH windows (`SWATHMethod`) or data-dependent (IDA) scans whose
+/// precursors are in each sample's `DDERealTimeData`.
 #[derive(Debug)]
 pub(crate) struct Swath {
     pub experiments: Vec<SwathExperiment>,
+    /// Data-dependent (IDA): the product-ion experiments' precursors come from
+    /// `DDERealTimeData`.
+    pub data_dependent: bool,
+    /// Written by Analyst TF (not SCIEX OS): pwiz's BPC is 0 at index records without data,
+    /// whatever base peak intensity they store (1 on every such record of the 5600+ and 6600
+    /// IDA files). Under SCIEX OS it is the stored value (the ZenoTOF 7600 IDA file's last
+    /// cycle stores 1 and pwiz reports 1; T24_WT_1_cj.wiff).
+    pub empty_records_bpc_zero: bool,
     decoder: Mutex<SciexDataset>,
 }
+
+/// pwiz's isolation window offsets of a data-dependent precursor: 0.5 m/z either side of the
+/// precursor m/z on every MS2 spectrum of the three IDA oracle files (TripleTOF 5600+, TripleTOF
+/// 6600, ZenoTOF 7600). No stream of the files holds a per-scan isolation width.
+pub(crate) const DEPENDENT_ISOLATION_OFFSET: f64 = 0.5;
 
 /// A TOF scan as the decoder reads it.
 pub(crate) struct TofScan {
@@ -128,6 +168,30 @@ pub(crate) struct TofScan {
 }
 
 impl Swath {
+    /// The precursor m/z of index record `record` of a data-dependent `sample`: slot
+    /// (cycle - 1) x products + (product position - 1) of `DDERealTimeData` (the decoder's
+    /// rule, which gives pwiz's selected ion on every MS2 spectrum of the IDA oracle slices).
+    pub(crate) fn dependent_precursor(&self, sample: &Sample, record: usize) -> Result<f64> {
+        let n_exp = self.experiments.len();
+        let (cycle, position) = (record / n_exp, record % n_exp);
+        if !self.data_dependent || position == 0 {
+            return Err(malformed(format!(
+                "index record {record} is not a data-dependent product-ion scan"
+            )));
+        }
+        let slot = cycle * (n_exp - 1) + position - 1;
+        precursor_slot(&sample.dependent_precursors, slot)
+            .map(|(mz, _)| mz)
+            .ok_or_else(|| {
+                malformed(format!(
+                    "sample {}: no precursor in DDERealTimeData slot {slot} for cycle {} experiment {}",
+                    sample.number,
+                    cycle + 1,
+                    position + 1
+                ))
+            })
+    }
+
     /// The decoder's spectrum `decoder_index` of sample `sample` (0-based), which must be index
     /// record `record`, with the empty step the decoder adds before the first point and after
     /// the last one removed: the vendor library leaves them out (observed on every spectrum of
@@ -179,14 +243,22 @@ fn open_swath(
             exps.len()
         )));
     }
-    let windows = read_stream(cfb, f, path, &format!("{METHOD}/SWATHMethod"))
-        .ok_or_else(|| {
-            unsupported(format!(
-                "methods with {experiments} experiments are supported only as SWATH (one TOF MS experiment then TOF product-ion windows with a SWATHMethod table); this method has no SWATHMethod table (data-dependent and other multi-experiment methods are not verified)"
-            ))
-        })
-        .and_then(|b| parse_swath_windows(&b))?;
-    if windows.len() + 1 != experiments {
+    let table = read_stream(cfb, f, path, &format!("{METHOD}/SWATHMethod")).ok_or_else(|| {
+        unsupported(format!(
+            "methods with {experiments} experiments are supported only as SWATH or data-dependent TOF (one TOF MS experiment then TOF product-ion experiments, with a SWATHMethod table); this method has no SWATHMethod table"
+        ))
+    })?;
+    // Data-dependent (IDA): a `DDE` method storage and a SWATHMethod table with no windows:
+    // 38 bytes ending before the count (TripleTOF 5600+ and 6600, Analyst TF) or 40 with count
+    // 0 at 0x26 (ZenoTOF 7600, SCIEX OS 3.4).
+    let no_windows = table.len() <= 0x28 && table.get(0x26..0x28).is_none_or(|c| c == [0, 0]);
+    let data_dependent = has_entry(cfb, &format!("{METHOD}/DDE")) && no_windows;
+    let windows = if data_dependent {
+        Vec::new()
+    } else {
+        parse_swath_windows(&table)?
+    };
+    if !data_dependent && windows.len() + 1 != experiments {
         return Err(unsupported(format!(
             "the SWATH table lists {} windows for {} product-ion experiments",
             windows.len(),
@@ -203,32 +275,65 @@ fn open_swath(
         };
         if code != Some(u64::from(want)) {
             return Err(unsupported(format!(
-                "experiment {} has scan type {} ({:?}); only SWATH methods (experiment 1 TOF MS, then TOF product ion) are verified",
+                "experiment {} has scan type {} ({:?}); only SWATH and data-dependent TOF methods (experiment 1 TOF MS, then TOF product ion) are verified",
                 i + 1,
                 e["scan_type"].as_str().unwrap_or("unknown"),
                 code
             )));
         }
-        if e["polarity"].as_str() != Some("positive") {
+        // Positive SWATH (T24_WT_1_cj.wiff) and IDA in both polarities (negative: TripleTOF
+        // 6600, MTBLS11360 Col-0-1_N.wiff).
+        let polarity = match e["polarity"].as_str() {
+            Some("positive") => Polarity::Positive,
+            Some("negative") if data_dependent => Polarity::Negative,
+            other => {
+                return Err(unsupported(format!(
+                    "experiment {} polarity {other:?} is not supported (positive SWATH and positive or negative data-dependent TOF are verified)",
+                    i + 1
+                )));
+            }
+        };
+        if out
+            .first()
+            .is_some_and(|first: &SwathExperiment| first.polarity != polarity)
+        {
             return Err(unsupported(format!(
-                "experiment {} polarity {:?} is not supported (only positive SWATH is verified)",
-                i + 1,
-                e["polarity"]
+                "experiment {} polarity differs from experiment 1 (polarity switching is not verified)",
+                i + 1
             )));
         }
         let ranges = e["mass_ranges"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let [range] = ranges else {
+        // SWATH: one mass range per experiment. IDA: one to three (the scan window comes from
+        // ExperimentHeaderEx either way).
+        let ranges_ok = if data_dependent {
+            !ranges.is_empty()
+        } else {
+            ranges.len() == 1
+        };
+        if !ranges_ok {
             return Err(unsupported(format!(
-                "experiment {}: {} mass ranges (one is verified)",
+                "experiment {}: {} mass ranges are not verified",
                 i + 1,
                 ranges.len()
             )));
-        };
+        }
+        let range = &ranges[0];
         let param = |k: &str| range["parameters"][k].as_f64();
-        if param("CES").is_some_and(|v| v != 0.0) {
+        if ranges
+            .iter()
+            .any(|r| r["parameters"]["CE"].as_f64() != param("CE"))
+        {
+            return Err(unsupported(format!(
+                "experiment {}: mass ranges with different collision energies are not verified",
+                i + 1
+            )));
+        }
+        // pwiz reports no collision energy spread; on SWATH a spread was never observed, on IDA
+        // (spread 5 on the 5600+, 15 on the 6600) pwiz reports the method collision energy.
+        if !data_dependent && param("CES").is_some_and(|v| v != 0.0) {
             return Err(unsupported(format!(
                 "experiment {}: a collision energy spread is not verified",
                 i + 1
@@ -254,6 +359,14 @@ fn open_swath(
         };
         let (isolation, collision_energy) = if i == 0 {
             (None, None)
+        } else if data_dependent {
+            // The method CE as an absolute value (pwiz reports 30 for the negative 6600's -30);
+            // a method CE of 0 is a rolling collision energy, of which pwiz reports none
+            // (ZenoTOF 7600, PXD070374).
+            let ce = param("CE")
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| malformed(format!("experiment {}: no collision energy", i + 1)))?;
+            (None, (ce != 0.0).then(|| decimal(ce.abs() as f32)))
         } else {
             let ce = param("CE").filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| {
                 unsupported(format!(
@@ -272,15 +385,28 @@ fn open_swath(
         out.push(SwathExperiment {
             number: i as i32 + 1,
             ms_level: if i == 0 { 1 } else { 2 },
+            polarity,
             scan_window,
             isolation,
             collision_energy,
         });
     }
+    let software = meta["software"].as_str().unwrap_or("");
+    let empty_records_bpc_zero = if software.starts_with("Analyst TF") {
+        true
+    } else if software.starts_with("SCIEX OS") {
+        false
+    } else {
+        return Err(unsupported(format!(
+            "TOF data written by {software:?} are not verified (Analyst TF and SCIEX OS are)"
+        )));
+    };
     let starts = sample_starts(&meta);
     Ok((
         Swath {
             experiments: out,
+            data_dependent,
+            empty_records_bpc_zero,
             decoder: Mutex::new(ds),
         },
         starts,
@@ -390,8 +516,16 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "4000 Q TRAP" => Some(InstrumentModel::API4000QTrap),
         // pwiz-sciex-pressuretrace-srm: "QTRAP 6500"
         "QTRAP 6500" => Some(InstrumentModel::API6500QTrap),
+        // MTBLS6084 SL_ST_Blank2.wiff: "QTRAP 6500"
+        "QTRAP 6500+" => Some(InstrumentModel::API6500QTrap),
+        // PXD069939 20221129_DDA_PBQC_HF75_9_uL.wiff: "TripleTOF 5600"
+        "TripleTOF 5600+" => Some(InstrumentModel::API5600TripleTOF),
+        // MTBLS11360 Col-0-1_N.wiff: "TripleTOF 6600"
+        "TripleTOF 6600" => Some(InstrumentModel::API6600TripleTOF),
         // T24_WT_1_cj.wiff (SCIEX OS 3.0): "ZenoTOF 7600"
         "ZenoTOF 7600 System" => Some(InstrumentModel::ZenoTOF7600),
+        // PXD070374 (SCIEX OS 3.4.5): "ZenoTOF 7600"
+        "ZenoTOF 7600+ system" => Some(InstrumentModel::ZenoTOF7600),
         _ => None,
     }
 }
@@ -447,6 +581,25 @@ const SWATH_SAMPLE_CHILDREN: &[&str] = &[
     "Wiff2SampleInfo",
 ];
 
+/// The sample children of the verified data-dependent TOF files (TripleTOF 5600+ and 6600 under
+/// Analyst TF, ZenoTOF 7600 under SCIEX OS 3.4).
+const DEPENDENT_SAMPLE_CHILDREN: &[&str] = &[
+    "DDERealTimeData",
+    "Devices",
+    "Idx",
+    "Itc",
+    "Log",
+    "PeakFinder",
+    "RealTimeSettings",
+    "Rsrc",
+    "SampleDABE",
+    "SampleDAMEx",
+    "TDCInfo",
+    "TDCStatistics",
+    "TOFCalibrationData",
+    "Wiff2SampleInfo",
+];
+
 impl WiffFile {
     /// `WiffFile::create`: open the `.wiff` and check that every sample is a verified acquisition.
     pub(crate) fn open(path: &Path) -> Result<WiffFile> {
@@ -493,6 +646,7 @@ impl WiffFile {
             let experiment = Experiment {
                 number: 1,
                 targets: Vec::new(),
+                scheduled: false,
             };
             (Layout::MassRangeEx, experiment, Some(swath), starts)
         };
@@ -521,12 +675,15 @@ impl WiffFile {
                     continue;
                 };
                 let child = rest.split('/').next().unwrap_or("");
-                let allowed = if swath.is_some() {
-                    SWATH_SAMPLE_CHILDREN
-                } else {
-                    SAMPLE_CHILDREN
+                let allowed = match &swath {
+                    Some(t) if t.data_dependent => DEPENDENT_SAMPLE_CHILDREN,
+                    Some(_) => SWATH_SAMPLE_CHILDREN,
+                    None => SAMPLE_CHILDREN,
                 };
-                if !allowed.iter().any(|c| c.eq_ignore_ascii_case(child)) {
+                // A scheduled MRM sample also holds its windows (SampleDAM).
+                let scheduled_child =
+                    experiment.scheduled && child.eq_ignore_ascii_case("SampleDAM");
+                if !scheduled_child && !allowed.iter().any(|c| c.eq_ignore_ascii_case(child)) {
                     return Err(unsupported(format!(
                         "sample {n} holds {sdir}/{child}, which is not part of a verified acquisition (e.g. DAD data or scheduled-MRM windows)"
                     )));
@@ -539,8 +696,18 @@ impl WiffFile {
                     "sample {n}: the scan index ends part-way through a record (truncated)"
                 )));
             }
-            let index = parse_index(&idx);
-            if swath.is_some() {
+            let mut index = parse_index(&idx);
+            if swath.as_ref().is_some_and(|t| t.data_dependent) {
+                // An acquisition stopped mid-cycle leaves a partial last cycle; pwiz lists
+                // neither its spectra nor its TIC/BPC points (MTBLS11360 Col-0-1_N.wiff: 13768
+                // records, 1059 whole cycles of 13, TIC 13767 points, last spectrum cycle 1059).
+                index.truncate(index.len() / experiments * experiments);
+                if index.is_empty() {
+                    return Err(malformed(format!(
+                        "sample {n}: no whole cycle of {experiments} experiments in the scan index"
+                    )));
+                }
+            } else if swath.is_some() {
                 if index.is_empty() || !index.len().is_multiple_of(experiments) {
                     return Err(unsupported(format!(
                         "sample {n}: {} index records are not whole cycles of {experiments} experiments",
@@ -576,12 +743,45 @@ impl WiffFile {
             }
             let start_time_stamp = start_time_stamp(starts[n as usize - 1].as_deref(), n)?;
             let adc = read_adc(&cfb, &mut f, path, &sdir)?;
+            let dependent_precursors = if swath.as_ref().is_some_and(|t| t.data_dependent) {
+                read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeData")).ok_or_else(
+                    || {
+                        unsupported(format!(
+                            "sample {n} of a data-dependent method has no DDERealTimeData (no precursors)"
+                        ))
+                    },
+                )?
+            } else {
+                Vec::new()
+            };
+            let scheduled_windows = if experiment.scheduled {
+                let w = read_stream(
+                    &cfb,
+                    &mut f,
+                    path,
+                    &format!("{sdir}/SampleDAM/sMRMPro_adw1/sMRMPro_adw_Times"),
+                )
+                .map(|b| parse_windows(&b))
+                .unwrap_or_default();
+                if w.len() != experiment.targets.len() {
+                    return Err(unsupported(format!(
+                        "sample {n}: {} scheduled windows for {} transitions (windows derived from the method are not verified)",
+                        w.len(),
+                        experiment.targets.len()
+                    )));
+                }
+                w
+            } else {
+                Vec::new()
+            };
             samples.push(Sample {
                 number: n,
                 name,
                 index,
                 start_time_stamp,
                 adc,
+                dependent_precursors,
+                scheduled_windows,
                 scan_base: 0,
                 rows: OnceLock::new(),
             });
@@ -708,12 +908,16 @@ fn open_mrm(
             header.polarity
         )));
     }
-    // Scheduled MRM: sMRM flag (u32 at 0x24) or DynaMRM flag (u32 at 0x20) set.
-    if let Some(b) = read_stream(cfb, f, path, &format!("{dir}/sMRM"))
-        && le_u32(&b, 0x24) != Some(0)
+    // Scheduled MRM: sMRM flag (u32 at 0x24) 1 with a detection window in seconds at 0x28
+    // (MTBLS6084 SL_ST_Blank2.wiff: 120 s). Any other set flag is refused, as is DynaMRM.
+    let smrm = read_stream(cfb, f, path, &format!("{dir}/sMRM"));
+    let window_s = smrm.as_deref().and_then(parse_smrm_window_s);
+    if window_s.is_none()
+        && let Some(b) = &smrm
+        && le_u32(b, 0x24) != Some(0)
     {
         return Err(unsupported(
-            "scheduled MRM (sMRM) acquisitions are not supported",
+            "scheduled MRM (sMRM) with this flag or without a detection window is not verified",
         ));
     }
     if let Some(b) = read_stream(cfb, f, path, &format!("{dir}/DynaMRM"))
@@ -738,11 +942,23 @@ fn open_mrm(
             ranges.len()
         )));
     }
+    if window_s.is_some() && layout != Layout::MassRangeEx {
+        return Err(unsupported(
+            "scheduled MRM in the MassRange layout is not verified",
+        ));
+    }
     let targets = ranges
         .iter()
-        .map(|r| target(layout, r))
+        .map(|r| match window_s {
+            Some(w) => scheduled_target(r, w),
+            None => target(layout, r),
+        })
         .collect::<Result<Vec<_>>>()?;
-    let experiment = Experiment { number: 1, targets };
+    let experiment = Experiment {
+        number: 1,
+        targets,
+        scheduled: window_s.is_some(),
+    };
     Ok((layout, experiment, starts))
 }
 
@@ -797,6 +1013,40 @@ fn target(layout: Layout, r: &MassRange) -> Result<Target> {
         start_time,
         end_time,
         compound_id,
+    })
+}
+
+/// The pwiz `Target` of a scheduled transition: start and end = the expected retention time
+/// -+ half the detection window (minutes), dwell time -1 (MTBLS6084 SL_ST_Blank2.wiff: expected
+/// 7.7, window 120 s -> "start=6.7 end=8.7", MS_dwell_time -0.001).
+fn scheduled_target(r: &MassRange, window_s: u32) -> Result<Target> {
+    let ce = r.parameter("CE").ok_or_else(|| {
+        unsupported(format!(
+            "transition {}/{} has no CE parameter",
+            r.first_mz, r.second_mz
+        ))
+    })?;
+    let rt = f64::from(r.expected_rt_min);
+    if !rt.is_finite() || rt <= 0.0 {
+        return Err(unsupported(format!(
+            "scheduled transition {}/{} has no expected retention time (unscheduled transitions in a scheduled method are not verified)",
+            r.first_mz, r.second_mz
+        )));
+    }
+    if r.name.is_empty() {
+        return Err(unsupported(
+            "unnamed transitions in the MassRangeEx layout are not verified",
+        ));
+    }
+    let half = f64::from(window_s) / 120.0;
+    Ok(Target {
+        q1: decimal(r.first_mz),
+        q3: decimal(r.second_mz),
+        dwell_time: -1.0,
+        collision_energy: f64::from(ce),
+        start_time: rt - half,
+        end_time: rt + half,
+        compound_id: r.name.clone(),
     })
 }
 

@@ -7,11 +7,13 @@
 //! the open decoder `sage-plus-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
 //! vendor-API calls with the SCIEX WIFF SDK; [`wiff`] reconstructs those answers from the file's
 //! streams and from black-box comparison with msconvert output, for the acquisitions verified
-//! against oracle fixtures only: unscheduled, single-period, single-experiment, positive MRM
-//! from Analyst QTRAP instruments, with LC pressure and flow traces; and positive SWATH
-//! (one TOF MS experiment then TOF product-ion windows, ZenoTOF 7600, SCIEX OS), in profile.
-//! Everything else (data-dependent TOF, ion trap and quadrupole scans, SIM, scheduled MRM,
-//! vendor centroiding of TOF data, `.wiff2`) fails closed with the mode named.
+//! against oracle fixtures only: single-period, single-experiment, positive MRM from Analyst
+//! QTRAP instruments, unscheduled or scheduled (sMRM), with LC pressure and flow traces;
+//! positive SWATH (one TOF MS experiment then TOF product-ion windows, ZenoTOF 7600, SCIEX OS);
+//! and data-dependent (IDA) TOF in either polarity (TripleTOF 5600+ and 6600, ZenoTOF 7600), in
+//! profile. Everything else (ion trap and quadrupole scans, SIM, DynaMRM, negative MRM,
+//! polarity switching, vendor centroiding of TOF data, `.wiff2`) fails closed with the mode
+//! named.
 //! See docs/differences/reader-sciex.md.
 
 mod chromatogram_list;
