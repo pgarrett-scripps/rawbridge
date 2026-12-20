@@ -459,7 +459,11 @@ fn metadata_limits_and_invalid_database_have_actionable_locations() {
         Err(error) => error,
     };
     assert_eq!(error.kind(), ErrorKind::CorruptData);
-    assert!(matches!(error.root_error(), Error::DatabaseSource(_)));
+    // Rejected by the structural check before the SQLite engine opens it.
+    assert!(
+        matches!(error.root_error(), Error::Invalid(message) if message.contains("header magic")),
+        "{error}"
+    );
     assert!(
         error
             .contexts()

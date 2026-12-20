@@ -13,6 +13,9 @@
 //! fixture is absent prints "skipped" and passes. `ROBUSTNESS_CASES=N` changes the cases per
 //! fixture (default per test, sized to run in about 20 s in a debug build);
 //! `ROBUSTNESS_TRACE=1` prints each case before it runs; `ROBUSTNESS_SEED=S` changes the random positions.
+//! `ROBUSTNESS_PANIC_ABORTS=1` models a `panic = "abort"` build: a panic fails its case even when
+//! a reader catches it internally (the panic hook fires in either case), so a reader that relies
+//! on `catch_unwind` shows up. Under it the hook counts instead of aborting, so every case runs.
 
 #![allow(missing_docs)]
 
@@ -266,7 +269,26 @@ enum Outcome {
     HugeAlloc(usize),
 }
 
+/// Panic hook invocations, counted when `ROBUSTNESS_PANIC_ABORTS` is set.
+static HOOK_PANICS: AtomicUsize = AtomicUsize::new(0);
+static HOOK_MESSAGE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn install_abort_model() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if std::env::var_os("ROBUSTNESS_PANIC_ABORTS").is_none() {
+        return;
+    }
+    ONCE.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            HOOK_PANICS.fetch_add(1, Ordering::SeqCst);
+            *HOOK_MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = info.to_string();
+        }));
+    });
+}
+
 fn run_case(path: &Path) -> Outcome {
+    install_abort_model();
+    let hook_panics = HOOK_PANICS.load(Ordering::SeqCst);
     LARGEST.store(0, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     let owned = path.to_path_buf();
@@ -279,7 +301,15 @@ fn run_case(path: &Path) -> Outcome {
                 .unwrap_or_else(|| "non-string panic".into())
         }));
     });
-    match rx.recv_timeout(CASE_TIMEOUT) {
+    let result = rx.recv_timeout(CASE_TIMEOUT);
+    if HOOK_PANICS.load(Ordering::SeqCst) != hook_panics {
+        let message = HOOK_MESSAGE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        return Outcome::Panic(format!("would abort under panic = \"abort\": {message}"));
+    }
+    match result {
         Ok(Ok(_)) => match LARGEST.load(Ordering::Relaxed) {
             0 => Outcome::Done,
             n => Outcome::HugeAlloc(n),

@@ -52,6 +52,7 @@ mod mobility;
 #[allow(missing_docs)]
 mod reader;
 mod schema;
+mod sqlite_guard;
 #[allow(missing_docs)]
 mod tables;
 #[allow(missing_docs)]
