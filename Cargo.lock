@@ -1943,7 +1943,9 @@ dependencies = [
  "rawbridge-msc-io",
  "rawbridge-msc-model",
  "rawbridge-msc-mzml",
+ "serde_json",
  "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]

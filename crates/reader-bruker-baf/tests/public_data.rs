@@ -1,0 +1,194 @@
+// Oracle tests on public Bruker Q-TOF BAF acquisitions (maXis, impact II, compact), each compared
+// with msconvert 3.0.26121 (ed8dc8a) output of the same directory. The data are not committed
+// (hundreds of MB each); `crates/reader-bruker-baf/tests/public/fixtures.json` names the
+// deposit, file, licence and SHA-256 of each, and `scripts/fetch_baf_public.py` fetches them.
+// A missing directory or oracle output skips its case (printed on stderr).
+
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_msdata, diff_spectrum_list};
+use msc_io::{Reader, ReaderConfig};
+use msc_model::*;
+use msc_reader_bruker_baf::ReaderBrukerBaf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+}
+
+/// Where the public acquisitions are: `$RAWBRIDGE_PUBLIC_DATA`, else
+/// `~/Data/public/rawbridge`, else `~/.cache/rawbridge-public` (each `<root>/baf/<accession>/`).
+fn public(rel: &str) -> PathBuf {
+    let roots = std::env::var("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain([
+            home().join("Data/public/rawbridge"),
+            home().join(".cache/rawbridge-public"),
+        ]);
+    let mut first = None;
+    for r in roots {
+        let p = r.join("baf").join(rel);
+        if p.exists() {
+            return p;
+        }
+        first.get_or_insert(p);
+    }
+    first.unwrap_or_default()
+}
+
+/// msconvert 3.0.26121 output in the parity oracle cache (`<input tree sha256>/<cell hash>`).
+fn oracle(key: &str, name: &str) -> PathBuf {
+    home()
+        .join(".cache/msconvert-rs/oracle")
+        .join(key)
+        .join("out")
+        .join(name)
+}
+
+fn present(paths: &[&Path]) -> bool {
+    let ok = paths.iter().all(|p| p.exists());
+    if !ok {
+        eprintln!("skipping: missing {paths:?}");
+    }
+    ok
+}
+
+fn diff_config() -> DiffConfig {
+    DiffConfig {
+        ignore_versions: true,
+        ignore_data_processing: true,
+        ..DiffConfig::strict()
+    }
+}
+
+fn read(d: &Path) -> MSData {
+    ReaderBrukerBaf
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap_or_else(|e| panic!("{}: {e}", d.display()))
+}
+
+/// Our source files carry the oracle's locations (the oracle ran in docker under `Z:\in`), so
+/// that the whole document can be diffed.
+fn with_oracle_locations(ours: &mut MSData, theirs: &MSData) {
+    let theirs = &theirs.file_description.source_file_ptrs;
+    assert_eq!(
+        ours.file_description.source_file_ptrs.len(),
+        theirs.len(),
+        "source file count"
+    );
+    for (a, b) in ours
+        .file_description
+        .source_file_ptrs
+        .iter_mut()
+        .zip(theirs)
+    {
+        let mut sf = (**a).clone();
+        sf.location = b.location.clone();
+        *a = Arc::new(sf);
+    }
+    ours.run.default_source_file_ptr = ours.file_description.source_file_ptrs.first().cloned();
+}
+
+/// The whole document (file description, instrument configuration, software, run, every
+/// spectrum and both chromatograms) equals the oracle's.
+fn assert_document_matches(d: &Path, reference: &Path) {
+    let mut ours = read(d);
+    let theirs = msc_mzml::read::read_mzml(reference).expect("read oracle");
+    with_oracle_locations(&mut ours, &theirs);
+    let report = diff_msdata(&ours, &theirs, &diff_config()).unwrap();
+    assert!(
+        !report.is_different(),
+        "{} differs from {}:\n{report}",
+        d.display(),
+        reference.display()
+    );
+}
+
+/// maXis plus, otofControl (writer AIDA5.2.0.3), direct-infusion MS/MS of one peptide: 58
+/// profile MS2 spectra in the packed coding, TOF calibration kind 10, a Calibrator.ami that
+/// holds no calibration of the spectra's kind. PRIDE PXD078006 (CC0); the deposit's
+/// `20240312_002b.d` stores analysis.baf as `S_Trp_CID.baf`, renamed back here.
+#[test]
+fn maxis_plus_msms_matches_oracle() {
+    let d = public("PXD078006/20240312_002b.d");
+    let reference = oracle(
+        "59d5b0d3f1925761133b5275e2ad54046c5a9a0626f3996f62d43c2bf67b90fa/f8d32037b0e9316f",
+        "20240312_002b.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_document_matches(&d, &reference);
+    }
+}
+
+/// compact, otofControl, nano-LC DDA (Top-N CID with charge states), 26604 spectra: one packed
+/// profile, the rest line (centroid) spectra, TOF calibration kind 3, nanoelectrospray, an
+/// empty HyStar `.u2` beside analysis.baf (BAF+U2 format). PRIDE PXD073886 (CC0),
+/// `OV-media-1_RA3_01_10237.d` without the depositor's BAF2SQL cache analysis.sqlite (its
+/// oracle output is the same with and without it).
+#[test]
+fn compact_dda_matches_oracle() {
+    let d = public("PXD073886/nosqlite/OV-media-1_RA3_01_10237.d");
+    let reference = oracle(
+        "fb337e651c71c695b2cc1951a8165431f17d42ee0c4a984cec7e2e3e2c3d7afc/5d67b92a71e5a348",
+        "OV-media-1_RA3_01_10237.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_document_matches(&d, &reference);
+    }
+}
+
+/// impact II, otofControl, LC DDA with profile MS1 and MS2, a Calibrator.ami recalibration
+/// that applies, BAF+U2. PRIDE PXD071586 (CC0). The oracle cell is
+/// `--32 --zlib --filter "index 0-499"` (a full profile conversion is several GB), so the
+/// first 500 spectra are compared at the 32-bit precision pwiz wrote.
+#[test]
+fn impact_ii_dda_first_500_match_oracle() {
+    let d = public("PXD071586/4928_QTOF1_32IS_sample_03_BB8_01_63101.d");
+    let reference = oracle(
+        "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28/09d79eeecbc658e4",
+        "4928_QTOF1_32IS_sample_03_BB8_01_63101.mzML",
+    );
+    if !present(&[&d, &reference]) {
+        return;
+    }
+    let ours = read(&d);
+    let theirs = msc_mzml::read::read_mzml(&reference).expect("read oracle");
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(b.size(), 500);
+    let mut first = SpectrumListSimple::default();
+    for i in 0..b.size() {
+        first.spectra.push(a.spectrum(i, true).unwrap());
+    }
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(&first, b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{} of 500 spectra differ, first {:?}",
+        ab.spectra.len(),
+        ab.spectra.first().map(|s| s.identity.id.clone())
+    );
+    // File-level metadata: everything but the spectrum list (filtered in the oracle) and the
+    // chromatograms (whole run in both, compared below).
+    let mut ours_meta = read(&d);
+    with_oracle_locations(&mut ours_meta, &theirs);
+    let config = DiffConfig {
+        ignore_spectra: true,
+        ..diff_config()
+    };
+    let report = diff_msdata(&ours_meta, &theirs, &config).unwrap();
+    assert!(!report.is_different(), "metadata differs:\n{report}");
+    let (mut ab, mut ba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(
+        ours.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &diff_config(),
+    )
+    .unwrap();
+    assert!(ab.chromatograms.is_empty() && ba.chromatograms.is_empty());
+}

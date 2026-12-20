@@ -115,7 +115,44 @@ impl SpectrumListBrukerBaf {
             result.scan_list.scans.push(scan);
             return Ok(result);
         }
-        // msLevel > 1: precursors. BafData::open admits only MS1 spectra.
+        // msLevel > 1: getFragmentationData/getIsolationData (one CID precursor; BafData::open
+        // admits nothing else).
+        if ms_level > 1
+            && let Some(p) = &v.precursor
+        {
+            let mut precursor = Precursor::default();
+            if p.mz > 0.0 {
+                let mut selected_ion = SelectedIon::new(p.mz);
+                if p.charge > 0 {
+                    selected_ion.set(MS_charge_state, p.charge, CVID_Unknown);
+                }
+                precursor.activation.set_cv(MS_CID);
+                precursor.selected_ions.push(selected_ion);
+                // isolationInfo.isolationMz is the same value as the selected ion here.
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_target_m_z, p.mz, MS_m_z);
+                if p.isolation_width > 0.0 {
+                    let half = p.isolation_width / 2.0;
+                    precursor
+                        .isolation_window
+                        .set(MS_isolation_window_lower_offset, half, MS_m_z);
+                    precursor
+                        .isolation_window
+                        .set(MS_isolation_window_upper_offset, half, MS_m_z);
+                }
+                if p.collision_energy.abs() > 0.0 {
+                    precursor.activation.set(
+                        MS_collision_energy,
+                        p.collision_energy.abs(),
+                        CVID_Unknown,
+                    );
+                }
+            }
+            if !precursor.selected_ions.is_empty() || !precursor.isolation_window.empty() {
+                result.precursors.push(precursor);
+            }
+        }
         if detail_level == DetailLevel::FastMetadata {
             result.scan_list.scans.push(scan);
             return Ok(result);
@@ -131,28 +168,25 @@ impl SpectrumListBrukerBaf {
             )));
         }
         if detail_level == DetailLevel::FullData {
-            // getProfileData; BafData::open admits only spectra with a profile.
-            let (mz, intensity) = self.data.profile_data(index)?;
-            if mz.is_empty() {
-                return Err(msc_io::Error::Unsupported(format!(
-                    "[SpectrumList_Bruker] {}: empty profile (the vendor API then returns line data, which is unverified)",
-                    si.id
-                )));
-            }
-            result.set_cv(MS_profile_spectrum);
+            // getProfileData, or getLineData when there is no profile; BafData::open admits
+            // only spectra with a non-empty profile or a line block.
+            let (mz, intensity) = self.data.data(index)?;
+            result.set_cv(if v.centroid {
+                MS_centroid_spectrum
+            } else {
+                MS_profile_spectrum
+            });
             result
                 .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
                 .map_err(|e| msc_io::Error::Malformed(e.to_string()))?;
             result.default_array_length = mz.len();
         } else if detail_level == DetailLevel::FullMetadata {
-            if v.profile_size == 0 {
-                return Err(msc_io::Error::Unsupported(format!(
-                    "[SpectrumList_Bruker] {}: empty profile (the vendor API then returns line data, which is unverified)",
-                    si.id
-                )));
-            }
-            result.default_array_length = v.profile_size;
-            result.set_cv(MS_profile_spectrum);
+            result.default_array_length = v.data_size;
+            result.set_cv(if v.centroid {
+                MS_centroid_spectrum
+            } else {
+                MS_profile_spectrum
+            });
         }
         Ok(result)
     }

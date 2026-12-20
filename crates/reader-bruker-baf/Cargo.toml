@@ -19,6 +19,8 @@ msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 sha1 = "0.11"
+sha2 = "0.11"
+serde_json.workspace = true
 rawbridge-bruker-baf = { version = "0.1.0", path = "../rawbridge-bruker-baf" }
 
 [dev-dependencies]
