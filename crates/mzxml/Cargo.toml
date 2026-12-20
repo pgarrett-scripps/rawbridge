@@ -1,18 +1,23 @@
 [package]
 name = "msc-mzxml"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "mzXML reader and writer, a port of ProteoWizard Serializer_mzXML (rawbridge)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-numcodec = { path = "../numcodec" }
-msc-io = { path = "../io" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-numcodec = { version = "0.1.0", path = "../numcodec" }
+msc-io = { version = "0.1.0", path = "../io" }
 # pwiz minimxml::XMLWriter (+ SHA1OutputObserver) and getSoftwarePwiz live in the mzML writer.
-msc-mzml = { path = "../mzml" }
+msc-mzml = { version = "0.1.0", path = "../mzml" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [dev-dependencies]

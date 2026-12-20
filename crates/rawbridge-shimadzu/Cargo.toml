@@ -7,7 +7,10 @@ description = "Pure-Rust reader for Shimadzu LabSolutions .lcd (LCMS-9030 Q-TOF)
 authors = ["Patrick Garrett", "Sage Plus contributors"]
 license = "Apache-2.0"
 readme = "README.md"
-publish = false
+repository = "https://github.com/pgarrett-scripps/rawbridge"
+keywords = ["mass-spectrometry", "proteomics", "shimadzu", "labsolutions"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
 
 [lints.rust]
 unsafe_code = "forbid"

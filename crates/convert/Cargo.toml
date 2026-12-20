@@ -1,18 +1,23 @@
 [package]
 name = "msc-convert"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "msconvert conversion driver: reader and writer registries and the per-file conversion loop (rawbridge)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cli = { path = "../cli-msconvert" }
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-io = { path = "../io" }
-msc-numcodec = { path = "../numcodec" }
-msc-filters = { path = "../filters" }
+msc-cli = { version = "0.1.0", path = "../cli-msconvert" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-io = { version = "0.1.0", path = "../io" }
+msc-numcodec = { version = "0.1.0", path = "../numcodec" }
+msc-filters = { version = "0.1.0", path = "../filters" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 quick-xml = "0.41"
 sha1 = "0.11"
