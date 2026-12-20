@@ -1,4 +1,6 @@
-# msc-mzpeak
+# rawbridge-msc-mzpeak
+
+Rust library name `msc_mzpeak`.
 
 Experimental mzPeak (HUPO-PSI, Parquet-based) writer and reader; an extra, not in pwiz.
 

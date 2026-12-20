@@ -1,5 +1,5 @@
 [package]
-name = "msc-report"
+name = "rawbridge-msc-report"
 description = "JSON run report for msconvert (--report; an extra, not in pwiz)"
 version.workspace = true
 edition.workspace = true
@@ -11,11 +11,14 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_report"
+
 [dependencies]
-msc-cli = { version = "0.1.0", path = "../cli-msconvert" }
-msc-convert = { version = "0.1.0", path = "../convert" }
-msc-io = { version = "0.1.0", path = "../io" }
-msc-model = { version = "0.1.0", path = "../model" }
+msc-cli = { package = "rawbridge-msc-cli", version = "0.1.0", path = "../cli-msconvert" }
+msc-convert = { package = "rawbridge-msc-convert", version = "0.1.0", path = "../convert" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"

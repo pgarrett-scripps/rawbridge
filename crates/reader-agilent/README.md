@@ -1,4 +1,6 @@
-# msc-reader-agilent
+# rawbridge-msc-reader-agilent
+
+Rust library name `msc_reader_agilent`.
 
 Msconvert-compatible Agilent MassHunter .d spectrum lists over rawbridge-agilent (port of pwiz Reader_Agilent).
 

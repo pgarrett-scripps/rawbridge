@@ -1,4 +1,6 @@
-# msc-text
+# rawbridge-msc-text
+
+Rust library name `msc_text`.
 
 Msconvert --text output, a port of ProteoWizard TextWriter (rawbridge).
 

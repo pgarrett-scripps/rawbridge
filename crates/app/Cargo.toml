@@ -38,32 +38,32 @@ msconvert-bin = []
 # pwiz links C zlib; enabling flate2's C backend here (feature unification) makes every crate's
 # zlib streams byte-identical to the oracle's. Do not remove: see docs/differences/numcodec.md.
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
-msc-cli = { version = "0.1.0", path = "../cli-msconvert" }
-msc-convert = { version = "0.1.0", path = "../convert" }
-msc-filters = { version = "0.1.0", path = "../filters" }
-msc-io = { version = "0.1.0", path = "../io" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-mzml = { version = "0.1.0", path = "../mzml" }
-msc-mgf = { version = "0.1.0", path = "../mgf" }
-msc-ms12 = { version = "0.1.0", path = "../ms12" }
-msc-text = { version = "0.1.0", path = "../text" }
-msc-mzxml = { version = "0.1.0", path = "../mzxml" }
-msc-report = { version = "0.1.0", path = "../report" }
-msc-hdf5fmt = { version = "0.1.0", path = "../hdf5fmt" }
-msc-mzpeak = { version = "0.1.0", path = "../mzpeak" }
-msc-reader-thermo = { version = "0.1.0", path = "../reader-thermo" }
-msc-reader-bruker = { version = "0.1.0", path = "../reader-bruker" }
-msc-reader-bruker-baf = { version = "0.1.0", path = "../reader-bruker-baf" }
-msc-reader-sciex = { version = "0.1.0", path = "../reader-sciex" }
-msc-reader-shimadzu = { version = "0.1.0", path = "../reader-shimadzu" }
-msc-reader-waters = { version = "0.1.0", path = "../reader-waters" }
-msc-reader-agilent = { version = "0.1.0", path = "../reader-agilent" }
+msc-cli = { package = "rawbridge-msc-cli", version = "0.1.0", path = "../cli-msconvert" }
+msc-convert = { package = "rawbridge-msc-convert", version = "0.1.0", path = "../convert" }
+msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
+msc-mgf = { package = "rawbridge-msc-mgf", version = "0.1.0", path = "../mgf" }
+msc-ms12 = { package = "rawbridge-msc-ms12", version = "0.1.0", path = "../ms12" }
+msc-text = { package = "rawbridge-msc-text", version = "0.1.0", path = "../text" }
+msc-mzxml = { package = "rawbridge-msc-mzxml", version = "0.1.0", path = "../mzxml" }
+msc-report = { package = "rawbridge-msc-report", version = "0.1.0", path = "../report" }
+msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt" }
+msc-mzpeak = { package = "rawbridge-msc-mzpeak", version = "0.1.0", path = "../mzpeak" }
+msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", version = "0.1.0", path = "../reader-thermo" }
+msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", version = "0.1.0", path = "../reader-bruker" }
+msc-reader-bruker-baf = { package = "rawbridge-msc-reader-bruker-baf", version = "0.1.0", path = "../reader-bruker-baf" }
+msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", version = "0.1.0", path = "../reader-sciex" }
+msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", version = "0.1.0", path = "../reader-shimadzu" }
+msc-reader-waters = { package = "rawbridge-msc-reader-waters", version = "0.1.0", path = "../reader-waters" }
+msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", version = "0.1.0", path = "../reader-agilent" }
 # `rawbridge info`: format detection and spectrum count.
 rawbridge = { version = "0.1.0", path = "../rawbridge", features = ["all-formats"] }
 
 [dev-dependencies]
 # Mini parity set (tests/mini_parity.rs): semantic compare with msc-diff strict.
-msc-diff = { path = "../diff" }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 regex = "1"
 # preserve_order: JSON maps (mzPeak metadata, vendor metadata) keep insertion order in the
 # converter output. Only this binary crate may enable it; tests/feature_hygiene.rs in rawbridge.

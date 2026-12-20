@@ -1,4 +1,6 @@
-# msc-report
+# rawbridge-msc-report
+
+Rust library name `msc_report`.
 
 JSON run report for msconvert (--report; an extra, not in pwiz).
 

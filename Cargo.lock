@@ -1273,294 +1273,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "msc-cli"
-version = "0.1.0"
-dependencies = [
- "msc-io",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-convert"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-cli",
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "msc-numcodec",
- "quick-xml",
- "sha1",
-]
-
-[[package]]
-name = "msc-cv"
-version = "0.1.0"
-
-[[package]]
-name = "msc-diff"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-io",
- "msc-mgf",
- "msc-model",
- "msc-ms12",
- "msc-mzml",
- "msc-mzxml",
- "msc-text",
- "serde_json",
-]
-
-[[package]]
-name = "msc-filters"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-model",
- "serde_json",
-]
-
-[[package]]
-name = "msc-hdf5fmt"
-version = "0.1.0"
-dependencies = [
- "hdf5-metno-sys",
- "libc",
- "msc-cli",
- "msc-convert",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "msc-numcodec",
- "parking_lot",
- "quick-xml",
- "tempfile",
-]
-
-[[package]]
-name = "msc-io"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-mgf"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-model"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
-]
-
-[[package]]
-name = "msc-ms12"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "flate2",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "msc-numcodec",
- "serde_json",
-]
-
-[[package]]
-name = "msc-mzml"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-numcodec",
- "quick-xml",
- "roxmltree",
- "sha1",
- "tempfile",
-]
-
-[[package]]
-name = "msc-mzpeak"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-buffer",
- "arrow-schema",
- "bytes",
- "crc32fast",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "msc-numcodec",
- "parquet",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
-]
-
-[[package]]
-name = "msc-mzxml"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "msc-numcodec",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "msc-numcodec"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "msc-reader-agilent"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-agilent",
- "rawbridge-core",
-]
-
-[[package]]
-name = "msc-reader-bruker"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-bruker-tdf",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-bruker-baf"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-bruker-baf",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-sciex"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-core",
- "rawbridge-sciex",
- "serde_json",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-shimadzu"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-shimadzu",
-]
-
-[[package]]
-name = "msc-reader-thermo"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-io",
- "msc-model",
- "rawbridge-thermo",
-]
-
-[[package]]
-name = "msc-reader-waters"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-diff",
- "msc-filters",
- "msc-io",
- "msc-model",
- "msc-mzml",
- "rawbridge-waters",
-]
-
-[[package]]
-name = "msc-report"
-version = "0.1.0"
-dependencies = [
- "libc",
- "msc-cli",
- "msc-convert",
- "msc-io",
- "msc-model",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "windows-sys",
-]
-
-[[package]]
-name = "msc-text"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-io",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1908,20 +1620,20 @@ name = "rawbridge"
 version = "0.1.0"
 dependencies = [
  "cfb",
- "msc-filters",
- "msc-hdf5fmt",
- "msc-io",
- "msc-mgf",
- "msc-model",
- "msc-mzml",
- "msc-reader-agilent",
- "msc-reader-bruker",
- "msc-reader-bruker-baf",
- "msc-reader-sciex",
- "msc-reader-shimadzu",
- "msc-reader-thermo",
- "msc-reader-waters",
  "rawbridge-bruker",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-hdf5fmt",
+ "rawbridge-msc-io",
+ "rawbridge-msc-mgf",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-reader-agilent",
+ "rawbridge-msc-reader-bruker",
+ "rawbridge-msc-reader-bruker-baf",
+ "rawbridge-msc-reader-sciex",
+ "rawbridge-msc-reader-shimadzu",
+ "rawbridge-msc-reader-thermo",
+ "rawbridge-msc-reader-waters",
  "rawbridge-thermo",
  "rayon",
  "serde",
@@ -1981,28 +1693,28 @@ name = "rawbridge-cli"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "msc-cli",
- "msc-convert",
- "msc-diff",
- "msc-filters",
- "msc-hdf5fmt",
- "msc-io",
- "msc-mgf",
- "msc-model",
- "msc-ms12",
- "msc-mzml",
- "msc-mzpeak",
- "msc-mzxml",
- "msc-reader-agilent",
- "msc-reader-bruker",
- "msc-reader-bruker-baf",
- "msc-reader-sciex",
- "msc-reader-shimadzu",
- "msc-reader-thermo",
- "msc-reader-waters",
- "msc-report",
- "msc-text",
  "rawbridge",
+ "rawbridge-msc-cli",
+ "rawbridge-msc-convert",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-hdf5fmt",
+ "rawbridge-msc-io",
+ "rawbridge-msc-mgf",
+ "rawbridge-msc-model",
+ "rawbridge-msc-ms12",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-mzpeak",
+ "rawbridge-msc-mzxml",
+ "rawbridge-msc-reader-agilent",
+ "rawbridge-msc-reader-bruker",
+ "rawbridge-msc-reader-bruker-baf",
+ "rawbridge-msc-reader-sciex",
+ "rawbridge-msc-reader-shimadzu",
+ "rawbridge-msc-reader-thermo",
+ "rawbridge-msc-reader-waters",
+ "rawbridge-msc-report",
+ "rawbridge-msc-text",
  "regex",
  "serde_json",
 ]
@@ -2019,6 +1731,294 @@ dependencies = [
  "tempfile",
  "thiserror",
  "xxhash-rust",
+]
+
+[[package]]
+name = "rawbridge-msc-cli"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-io",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-convert"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "quick-xml",
+ "rawbridge-msc-cli",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-cv"
+version = "0.1.0"
+
+[[package]]
+name = "rawbridge-msc-diff"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-mgf",
+ "rawbridge-msc-model",
+ "rawbridge-msc-ms12",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-mzxml",
+ "rawbridge-msc-text",
+ "serde_json",
+]
+
+[[package]]
+name = "rawbridge-msc-filters"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-model",
+ "serde_json",
+]
+
+[[package]]
+name = "rawbridge-msc-hdf5fmt"
+version = "0.1.0"
+dependencies = [
+ "hdf5-metno-sys",
+ "libc",
+ "parking_lot",
+ "quick-xml",
+ "rawbridge-msc-cli",
+ "rawbridge-msc-convert",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-numcodec",
+ "tempfile",
+]
+
+[[package]]
+name = "rawbridge-msc-io"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-mgf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-model"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+]
+
+[[package]]
+name = "rawbridge-msc-ms12"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-numcodec",
+ "serde_json",
+]
+
+[[package]]
+name = "rawbridge-msc-mzml"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "quick-xml",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+ "roxmltree",
+ "sha1",
+ "tempfile",
+]
+
+[[package]]
+name = "rawbridge-msc-mzpeak"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-schema",
+ "bytes",
+ "crc32fast",
+ "parquet",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-numcodec",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
+name = "rawbridge-msc-mzxml"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-msc-numcodec",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
+name = "rawbridge-msc-numcodec"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-agilent"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-agilent",
+ "rawbridge-core",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-bruker"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-bruker-tdf",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-bruker-baf"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-bruker-baf",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-sciex"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-core",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-sciex",
+ "serde_json",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-shimadzu"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-shimadzu",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-thermo"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-thermo",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-waters"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-diff",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
+ "rawbridge-waters",
+]
+
+[[package]]
+name = "rawbridge-msc-report"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rawbridge-msc-cli",
+ "rawbridge-msc-convert",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "windows-sys",
+]
+
+[[package]]
+name = "rawbridge-msc-text"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
 ]
 
 [[package]]

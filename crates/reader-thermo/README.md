@@ -1,4 +1,6 @@
-# msc-reader-thermo
+# rawbridge-msc-reader-thermo
+
+Rust library name `msc_reader_thermo`.
 
 Msconvert-compatible Thermo RAW spectrum and chromatogram lists over rawbridge-thermo (port of pwiz Reader_Thermo).
 

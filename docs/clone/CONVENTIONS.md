@@ -35,7 +35,7 @@ Read this, `docs/CLONE-PLAN.md` and your work-unit brief before writing code.
 - **Heavy work goes through the `ajs` scheduler:** `cargo build`, `cargo test`, `cargo clippy` across crates, conversions of real data, Docker oracle runs. Example:
 
   ```
-  ajs submit --cpu 6 --mem 6G -t 30m -T "msc-model tests" -d "unit tests for model crate, gates S0" --meta est=5m -- bash -lc 'cargo test -p msc-model'
+  ajs submit --cpu 6 --mem 6G -t 30m -T "msc-model tests" -d "unit tests for model crate, gates S0" --meta est=5m -- bash -lc 'cargo test -p rawbridge-msc-model'
 
   ajs wait <id>; ajs logs <id>
   ```

@@ -9,10 +9,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-msc-model = { path = "../crates/model" }
-msc-filters = { path = "../crates/filters" }
-msc-mzml = { path = "../crates/mzml" }
-msc-mgf = { path = "../crates/mgf" }
+msc-model = { package = "rawbridge-msc-model", path = "../crates/model" }
+msc-filters = { package = "rawbridge-msc-filters", path = "../crates/filters" }
+msc-mzml = { package = "rawbridge-msc-mzml", path = "../crates/mzml" }
+msc-mgf = { package = "rawbridge-msc-mgf", path = "../crates/mgf" }
 tempfile = "3"
 
 [workspace]

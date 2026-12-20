@@ -1,5 +1,5 @@
 [package]
-name = "msc-mzpeak"
+name = "rawbridge-msc-mzpeak"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,11 +11,14 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_mzpeak"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-numcodec = { version = "0.1.0", path = "../numcodec" }
-msc-io = { version = "0.1.0", path = "../io" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 # Parquet/Arrow without default features: only the Arrow bridge and the zstd codec. The
 # default features would switch flate2 to zlib-rs for the whole build (see crates/app).
 parquet = { version = "60.2", default-features = false, features = ["arrow", "zstd"] }
@@ -29,5 +32,5 @@ serde_json = { workspace = true }
 tempfile = "3"
 
 [dev-dependencies]
-msc-diff = { path = "../diff" }
-msc-mzml = { path = "../mzml" }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
+msc-mzml = { package = "rawbridge-msc-mzml", path = "../mzml" }

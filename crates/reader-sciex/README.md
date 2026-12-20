@@ -1,4 +1,6 @@
-# msc-reader-sciex
+# rawbridge-msc-reader-sciex
+
+Rust library name `msc_reader_sciex`.
 
 Msconvert-compatible SCIEX WIFF spectrum lists over rawbridge-sciex (port of pwiz Reader_ABI).
 

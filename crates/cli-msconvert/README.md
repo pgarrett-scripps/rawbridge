@@ -1,4 +1,6 @@
-# msc-cli
+# rawbridge-msc-cli
+
+Rust library name `msc_cli`.
 
 Msconvert-compatible command line parsing, help text, output naming and exit codes for rawbridge.
 

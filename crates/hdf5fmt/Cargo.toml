@@ -1,5 +1,5 @@
 [package]
-name = "msc-hdf5fmt"
+name = "rawbridge-msc-hdf5fmt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,12 +11,15 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_hdf5fmt"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-numcodec = { version = "0.1.0", path = "../numcodec" }
-msc-io = { version = "0.1.0", path = "../io" }
-msc-mzml = { version = "0.1.0", path = "../mzml" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
 # HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed).
 hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"] }
 libc = "0.2"
@@ -25,6 +28,6 @@ tempfile = "3"
 quick-xml = "0.41"
 
 [dev-dependencies]
-msc-diff = { path = "../diff" }
-msc-cli = { path = "../cli-msconvert" }
-msc-convert = { path = "../convert" }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
+msc-cli = { package = "rawbridge-msc-cli", path = "../cli-msconvert" }
+msc-convert = { package = "rawbridge-msc-convert", path = "../convert" }

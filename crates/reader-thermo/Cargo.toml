@@ -1,5 +1,5 @@
 [package]
-name = "msc-reader-thermo"
+name = "rawbridge-msc-reader-thermo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,11 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_reader_thermo"
+
 [dependencies]
-msc-cv = { version = "0.1.0", path = "../cv" }
-msc-model = { version = "0.1.0", path = "../model" }
-msc-io = { version = "0.1.0", path = "../io" }
+msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
+msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo" }
