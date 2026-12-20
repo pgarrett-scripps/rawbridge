@@ -1288,6 +1288,7 @@ version = "0.1.0"
 dependencies = [
  "cfb",
  "rawbridge",
+ "rawbridge-msc-hdf5fmt",
  "rawbridge-msc-io",
  "rawbridge-msc-model",
  "rawbridge-msc-reader-agilent",

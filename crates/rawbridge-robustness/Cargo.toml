@@ -15,7 +15,7 @@ test = false
 doctest = false
 
 [dev-dependencies]
-rawbridge = { path = "../rawbridge", features = ["thermo", "bruker", "waters", "sciex", "agilent", "shimadzu"] }
+rawbridge = { path = "../rawbridge", features = ["thermo", "bruker", "waters", "sciex", "agilent", "shimadzu", "mzmlb"] }
 msc-io = { package = "rawbridge-msc-io", path = "../io" }
 msc-model = { package = "rawbridge-msc-model", path = "../model" }
 msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", path = "../reader-thermo" }
@@ -25,6 +25,8 @@ msc-reader-waters = { package = "rawbridge-msc-reader-waters", path = "../reader
 msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", path = "../reader-sciex" }
 msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", path = "../reader-agilent" }
 msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", path = "../reader-shimadzu" }
+# mzMLb and mz5 through hdf5-pure (no C library).
+msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", path = "../hdf5fmt" }
 tempfile = "3"
 # Overwrites inside the OLE streams of .lcd and .wiff files (their headers sit mid-file).
 cfb = "0.16"
