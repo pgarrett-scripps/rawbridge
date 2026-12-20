@@ -216,6 +216,8 @@ impl ScanEvent {
     ///   al. 2021 Herceptin acquisitions store EThcD this way (instrument
     ///   filter `FTMS + c NSI d sa Full ms2 449.3022@etd150.00
     ///   449.3022@hcd27.00`); the HCD reaction holds the supplemental energy.
+    ///   The HCD tag may carry flag 0x1000 (4107): ProteomeTools PXD070496,
+    ///   instrument filter `766.3613@etd123.04@hcd28.00`.
     ///
     /// The Orbitrap Velos Pro ETD files store one reaction per event and stay
     /// ETD.
@@ -231,7 +233,7 @@ impl ScanEvent {
         let shared_precursor = matches!(
             &self.reactions[..],
             [etd, hcd] if etd.unknown_long1 == 9
-                && hcd.unknown_long1 == 11
+                && (hcd.unknown_long1 == 11 || hcd.unknown_long1 == 0x100B)
                 && etd.unknown_long2 == 0
                 && hcd.unknown_long2 == 0
                 && etd.precursor_mz > 0.0

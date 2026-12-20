@@ -64,12 +64,33 @@ fn bsa_ft_hcd_matches_oracle() {
 
 #[test]
 #[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
-fn ion_trap_profile_and_turbo_fail_closed() {
+fn ion_trap_turbo_sps_ms3_matches_oracle() {
+    // turbo scan rate ("t") ion-trap profile SPS MS3; values from the oracle's conversion
     let path = fixture("IT-HCD-SPS.raw");
-    let err = ReaderThermo
+    let msd = ReaderThermo
         .read(&path, &[], 0, &ReaderConfig::default())
-        .unwrap_err();
-    assert!(err.to_string().contains("turbo"), "{err}");
+        .unwrap();
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 1);
+    let s = sl.spectrum(0, true).unwrap();
+    assert_eq!(s.default_array_length, 3984);
+    assert_eq!(s.cv_param(MS_ms_level).value, "3");
+    assert!(s.has_cv_param(MS_profile_spectrum));
+    let scan = &s.scan_list.scans[0];
+    assert_eq!(
+        scan.cv_param(MS_filter_string).value,
+        "ITMS + p NSI t Full ms3 599.77@hcd27.00 677.31@cid33.00 [107.00-605.00]"
+    );
+    assert_eq!(s.precursors.len(), 5);
+    let p = &s.precursors[0];
+    assert_eq!(
+        p.isolation_window
+            .cv_param(MS_isolation_window_target_m_z)
+            .value_as::<f64>()
+            .unwrap(),
+        996.46
+    );
+    assert!(p.activation.has_cv_param(MS_collision_induced_dissociation));
 }
 
 #[test]
@@ -115,4 +136,56 @@ fn ltqvelos_sim_chromatograms_and_ion_trap_profiles_match_oracle() {
     // oracle (32-bit): first and last points of "SIM SIC 433"
     assert_eq!(f64::from(v.data[0] as f32), 1_945_253.375);
     assert_eq!(f64::from(v.data[13] as f32), 1_568_452.125);
+}
+
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn ltqvelos_sim_as_spectra_matches_oracle() {
+    // simAsSpectra: the 14 multi-range SIM scans become SIM spectra; oracle: 99 spectra,
+    // scan 7 at index 6 with three scan windows and 27 centroid points
+    let path = fixture("090701-LTQVelos-unittest-01.raw");
+    let config = ReaderConfig {
+        sim_as_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 99);
+    let s = sl.spectrum(6, true).unwrap();
+    assert_eq!(s.identity.id, "controllerType=0 controllerNumber=1 scan=7");
+    assert!(s.has_cv_param(MS_SIM_spectrum));
+    assert!(s.has_cv_param(MS_centroid_spectrum));
+    assert_eq!(s.default_array_length, 27);
+    let scan = &s.scan_list.scans[0];
+    assert_eq!(
+        scan.cv_param(MS_filter_string).value,
+        "ITMS + c NSI SIM ms [428.00-438.00, 646.50-651.50, 669.50-684.50]"
+    );
+    let w: Vec<(f64, f64)> = scan
+        .scan_windows
+        .iter()
+        .map(|w| {
+            (
+                w.cv_param(MS_scan_window_lower_limit)
+                    .value_as::<f64>()
+                    .unwrap(),
+                w.cv_param(MS_scan_window_upper_limit)
+                    .value_as::<f64>()
+                    .unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(w, [(428.0, 438.0), (646.5, 651.5), (669.5, 684.5)]);
+    // scan 94 (index 93) takes charge 2 from zoom scan 24 [459-469]: with every scan in the
+    // index, pwiz's index+1 scan lookup finds the right zoom scan
+    let s = sl.spectrum(93, true).unwrap();
+    assert_eq!(
+        s.precursors[0].selected_ions[0]
+            .cv_param(MS_charge_state)
+            .value,
+        "2"
+    );
+    // only the TIC is left as a chromatogram
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 1);
 }

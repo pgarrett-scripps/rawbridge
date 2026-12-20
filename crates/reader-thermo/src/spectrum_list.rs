@@ -162,13 +162,8 @@ impl SpectrumListThermo {
                     "[SpectrumList_Thermo::createIndex] scan {scan}: {scan_type:?} scans are not supported"
                 )));
             }
-            // SIM scans become SIM chromatograms (verified on LTQ Velos); as spectra
-            // (simAsSpectra) no oracle fixture verifies them yet.
-            if scan_type == ScanType::Sim && self.config.sim_as_spectra {
-                return Err(msc_io::Error::Unsupported(format!(
-                    "[SpectrumList_Thermo::createIndex] scan {scan}: SIM scans as spectra (simAsSpectra) are not supported (no oracle fixture verifies their scan ranges and arrays)"
-                )));
-            }
+            // SIM scans become SIM chromatograms, or SIM spectra with simAsSpectra (both
+            // verified on LTQ Velos multi-range SIM scans).
             self.spectra_by_ms_order[(ms_order + 3) as usize] += 1;
             self.spectra_by_scan_type[scan_type_slot(scan_type)] += 1;
             self.max_ms_level = self.max_ms_level.max(ms_order + 3);
@@ -670,7 +665,10 @@ impl SpectrumListThermo {
                         .raw
                         .isolation_width_from_method(scan_segment, scan_event)
                         / 2.0;
-                    if isolation_width == 0.0 {
+                    // neither: no isolation offsets, as the oracle writes them (PXD021708,
+                    // Fusion Lumos MS2-MS3 crosslink: no "MS3 Isolation Width:" value, no
+                    // method width). Verified for MS3 only; an MS2 without either is refused.
+                    if isolation_width == 0.0 && ms_level < 3 {
                         return Err(runtime(format!(
                             "[SpectrumList_Thermo] no \"{tag}\" trailer value and no isolation width in the instrument method; the isolation window cannot be verified"
                         )));
