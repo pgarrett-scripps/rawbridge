@@ -300,7 +300,7 @@ dependencies = [
  "libfuzzer-sys",
  "rawbridge",
  "rawbridge-agilent",
- "rawbridge-bruker-baf",
+ "rawbridge-bruker",
  "rawbridge-msc-filters",
  "rawbridge-msc-mgf",
  "rawbridge-msc-model",
@@ -378,14 +378,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "rawbridge-bruker-baf"
+name = "rawbridge-bruker"
 version = "0.1.0"
 dependencies = [
  "flate2",
  "rawbridge-core",
  "serde",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]

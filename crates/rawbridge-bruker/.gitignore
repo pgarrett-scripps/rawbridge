@@ -1,0 +1,9 @@
+/target/
+/target
+/corpus/
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+.DS_Store

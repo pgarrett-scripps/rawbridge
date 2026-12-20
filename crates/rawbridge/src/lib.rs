@@ -51,7 +51,7 @@ pub use spectrum::{
 use report::Recorder;
 use std::path::{Path, PathBuf};
 
-/// timsTOF frame-level access: the `rawbridge-bruker-tdf` reader (formerly sage-plus-tdf),
+/// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`, formerly sage-plus-tdf),
 /// re-exported whole. `TdfReader` is `Send + Sync` and reads frames through `&self`.
 ///
 /// sage-plus builds its spectra from these frames with its own `BrukerProcessingConfig`

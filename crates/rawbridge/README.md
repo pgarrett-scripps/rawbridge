@@ -193,7 +193,7 @@ Thermo defaults differ from msconvert, and why, is measured in `docs/rawbridge/P
   points match msconvert's. File structure is parsed once; each thread
   borrows its own file handle from a pool, so reads run in parallel without a lock around
   decoding.
-- **timsTOF**: frames directly from rawbridge-bruker-tdf (`Run::tdf`, `rawbridge::bruker`), the
+- **timsTOF**: frames directly from rawbridge-bruker's `tdf` module (`Run::tdf`, `rawbridge::bruker`), the
   reader sage-plus-tdf became, re-exported whole. sage-plus keeps its own `BrukerProcessingConfig`
   processing (DDA-PASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding,
   calibrated vs linear 1/K0, dnoise) on top of these frames: that processing is search-engine

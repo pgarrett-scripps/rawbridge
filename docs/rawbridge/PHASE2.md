@@ -30,6 +30,11 @@ crate could not keep both "exactly as today". Merging would also have meant rewr
 depend on, with features `tdf` and `baf` that re-export `rawbridge-bruker-tdf` (`rawbridge_bruker::tdf`)
 and `rawbridge-bruker-baf` (`rawbridge_bruker::baf`); a BAF-only build does not compile the TDF SQLite reader.
 
+Superseded on branch `rb/bruker-merge`: the two decoders are now modules of rawbridge-bruker itself
+(`src/tdf/`, `src/baf/`, the `crate::` paths rewritten), with package licence `Apache-2.0 AND MIT`,
+which the BAF code's `MIT OR Apache-2.0` satisfies. The public paths `rawbridge_bruker::tdf::*` and
+`rawbridge_bruker::baf::*` did not change.
+
 Library names changed with the crates (`sage_plus_raw` -> `rawbridge_thermo`, and so on); every
 `.rs` file, test and fuzz target was updated. The two cargo-fuzz projects
 (`crates/rawbridge-thermo/fuzz`, `crates/rawbridge-bruker-tdf/fuzz`) stay standalone and are

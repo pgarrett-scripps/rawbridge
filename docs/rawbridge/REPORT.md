@@ -13,9 +13,7 @@ Details per phase: [IMPORT.md](IMPORT.md) (P1), [PHASE2.md](PHASE2.md) (P2),
 | `rawbridge-cli` | Binary `rawbridge`: `convert` (msconvert 3.0.26121 flags and output), `info` | crates/app, was package `msconvert` (P4) |
 | `rawbridge-core` | Shared reader core (bytes, CFB, errors, provenance, model) | four vendored openreadout-core 0.5.0 copies |
 | `rawbridge-thermo` | Thermo RAW | sage-plus-raw |
-| `rawbridge-bruker` | Facade, features `tdf`, `baf`, `minitdf` | new |
-| `rawbridge-bruker-tdf` | Bruker TDF, TSF, miniTDF | sage-plus-tdf |
-| `rawbridge-bruker-baf` | Bruker BAF | sage-plus-baf |
+| `rawbridge-bruker` | Bruker TDF, TSF, miniTDF (module `tdf`) and BAF (module `baf`); features `tdf`, `baf`, `minitdf` | sage-plus-tdf and sage-plus-baf, merged on `rb/bruker-merge` |
 | `rawbridge-waters` | Waters MassLynx `.raw` | sage-plus-waters |
 | `rawbridge-sciex` | SCIEX `.wiff` | sage-plus-sciex |
 | `rawbridge-agilent` | Agilent MassHunter `.d` | sage-plus-agilent |

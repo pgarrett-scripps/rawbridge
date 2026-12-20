@@ -3,6 +3,11 @@
 Status 2026-12-19 (branch `rb/publish-ready`). Nothing has been published. Versions, tags and
 the publish itself are the owner's call.
 
+Update (branch `rb/bruker-merge`): rawbridge-bruker-tdf and rawbridge-bruker-baf are merged into
+rawbridge-bruker (modules `tdf` and `baf`, features `tdf`, `baf`, `minitdf`), so 31 crates are
+published, not 33. The counts and checks below are those of `rb/publish-ready`; the order and the
+table above it are current.
+
 ## What is published
 
 The command line `rawbridge-cli` (binary `rawbridge`), the library `rawbridge`, and every crate
@@ -22,7 +27,7 @@ Crates flipped from `publish = false`, and why each is needed:
 | rawbridge-msc-cli, rawbridge-msc-convert, rawbridge-msc-text, rawbridge-msc-ms12, rawbridge-msc-mzxml, rawbridge-msc-mzpeak, rawbridge-msc-report | rawbridge-cli |
 | rawbridge-msc-mzml, rawbridge-msc-mgf, rawbridge-msc-hdf5fmt | rawbridge (features `mzml`, `mgf`, `mzmlb`) and rawbridge-cli |
 | rawbridge-msc-reader-thermo, -bruker, -bruker-baf, -waters, -sciex, -agilent, -shimadzu | rawbridge (vendor features) and rawbridge-cli |
-| rawbridge-thermo, rawbridge-bruker, rawbridge-bruker-tdf, rawbridge-bruker-baf | rawbridge, rawbridge-msc-reader-* |
+| rawbridge-thermo, rawbridge-bruker | rawbridge, rawbridge-msc-reader-* |
 | rawbridge-core, rawbridge-waters, rawbridge-sciex, rawbridge-agilent, rawbridge-shimadzu | rawbridge-msc-reader-* |
 
 ## Publish order
@@ -30,9 +35,9 @@ Crates flipped from `publish = false`, and why each is needed:
 Dependencies first. `cargo publish --workspace --exclude rawbridge-msc-diff` (cargo 1.90 or newer) works the
 order out itself; done by hand it is:
 
-1. rawbridge-msc-cv, rawbridge-msc-numcodec, rawbridge-core, rawbridge-bruker-tdf, rawbridge-shimadzu, rawbridge-thermo
-2. rawbridge-msc-model, rawbridge-agilent, rawbridge-bruker-baf, rawbridge-sciex, rawbridge-waters
-3. rawbridge-msc-io, rawbridge-msc-filters, rawbridge-bruker
+1. rawbridge-msc-cv, rawbridge-msc-numcodec, rawbridge-core, rawbridge-shimadzu, rawbridge-thermo
+2. rawbridge-msc-model, rawbridge-agilent, rawbridge-bruker, rawbridge-sciex, rawbridge-waters
+3. rawbridge-msc-io, rawbridge-msc-filters
 4. rawbridge-msc-cli, rawbridge-msc-mzml, rawbridge-msc-mgf, rawbridge-msc-text, rawbridge-msc-mzpeak, rawbridge-msc-reader-thermo, rawbridge-msc-reader-bruker,
    rawbridge-msc-reader-bruker-baf, rawbridge-msc-reader-waters, rawbridge-msc-reader-sciex, rawbridge-msc-reader-agilent,
    rawbridge-msc-reader-shimadzu

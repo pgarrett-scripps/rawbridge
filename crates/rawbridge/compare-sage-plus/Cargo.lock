@@ -1176,17 +1176,9 @@ dependencies = [
 name = "rawbridge-bruker"
 version = "0.1.0"
 dependencies = [
- "rawbridge-bruker-tdf",
-]
-
-[[package]]
-name = "rawbridge-bruker-tdf"
-version = "0.1.0"
-dependencies = [
  "lzf",
  "ruzstd",
  "thiserror",
- "turso_core",
 ]
 
 [[package]]

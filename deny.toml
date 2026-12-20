@@ -11,7 +11,7 @@ version = 2
 yanked = "deny"
 ignore = [
     # chrono unmaintained: a notice, not a vulnerability, with no fixed release. Reached via
-    # parquet (rawbridge-bruker-tdf `minitdf`, mzpeak) and by msc-ms12's
+    # parquet (rawbridge-bruker `minitdf`, mzpeak) and by msc-ms12's
     # ctime_now(). Same entry as .cargo/audit.toml.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed release" },
 ]

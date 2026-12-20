@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "msconvert-compatible Bruker BAF spectrum lists over rawbridge-bruker-baf (port of pwiz Reader_Bruker BAF path)"
+description = "msconvert-compatible Bruker BAF spectrum lists over rawbridge-bruker (port of pwiz Reader_Bruker BAF path)"
 repository.workspace = true
 readme = "README.md"
 keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
@@ -21,7 +21,7 @@ msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 sha1 = "0.11"
 sha2 = "0.11"
 serde_json.workspace = true
-rawbridge-bruker-baf = { version = "0.1.0", path = "../rawbridge-bruker-baf" }
+rawbridge-bruker = { version = "0.1.0", path = "../rawbridge-bruker", default-features = false, features = ["baf"] }
 
 [dev-dependencies]
 msc-mzml = { package = "rawbridge-msc-mzml", path = "../mzml" }

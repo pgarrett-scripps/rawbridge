@@ -2,26 +2,48 @@
 name = "rawbridge-bruker"
 version = "0.1.0"
 edition = "2024"
+# The stricter of the two merged crates (rawbridge-bruker-tdf 1.97, rawbridge-bruker-baf 1.91).
 rust-version = "1.97"
-description = "Bruker readers for rawbridge: timsTOF TDF/TSF/miniTDF (feature `tdf`) and BAF (feature `baf`)."
-authors = ["Sage Plus contributors"]
-license = "MIT OR Apache-2.0"
+description = "Pure-Rust Bruker readers for rawbridge: timsTOF TDF/TSF/miniTDF (feature `tdf`) and BAF (feature `baf`), with format detection."
+authors = ["The OpenReadout Authors <openreadout@gmail.com>", "Sage Plus contributors"]
+# The TDF code (from timsrust, Sage and tdfpy) needs both licences; the BAF code (from
+# OpenReadout) is MIT OR Apache-2.0, which this expression satisfies. See NOTICE.md.
+license = "Apache-2.0 AND MIT"
 readme = "README.md"
 repository = "https://github.com/pgarrett-scripps/rawbridge"
 keywords = ["mass-spectrometry", "proteomics", "bruker", "timstof", "baf"]
 categories = ["science", "parser-implementations"]
-exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "corpus/", "CLAUDE.md", "rustfmt.toml"]
 
 [features]
 default = ["tdf", "baf"]
-tdf = ["dep:rawbridge-bruker-tdf"]
-baf = ["dep:rawbridge-bruker-baf"]
+# timsTOF TDF frames and TSF spectra: rawbridge_bruker::tdf (formerly rawbridge-bruker-tdf).
+tdf = ["dep:ruzstd", "dep:lzf", "dep:thiserror"]
 # ProteoScape miniTDF spectra (Parquet precursor tables).
-minitdf = ["tdf", "rawbridge-bruker-tdf/minitdf"]
+minitdf = ["tdf", "dep:parquet"]
+# BAF acquisitions: rawbridge_bruker::baf (formerly rawbridge-bruker-baf).
+baf = ["dep:rawbridge-core", "dep:flate2", "dep:serde", "dep:serde_json"]
 
 [dependencies]
-rawbridge-bruker-tdf = { version = "0.1.0", path = "../rawbridge-bruker-tdf", optional = true }
-rawbridge-bruker-baf = { version = "0.1.0", path = "../rawbridge-bruker-baf", optional = true }
+# tdf
+ruzstd = { version = "0.9.1", optional = true }
+lzf = { version = "=1.0.0", optional = true }
+thiserror = { version = "2", optional = true }
+parquet = { version = "60", default-features = false, features = ["snap", "zstd"], optional = true }
+# baf
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core", optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+sha2 = "0.10"
+
+[[example]]
+name = "inspect"
+required-features = ["tdf"]
 
 [lints.rust]
 unsafe_code = "forbid"

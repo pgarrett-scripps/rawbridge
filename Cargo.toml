@@ -28,9 +28,8 @@ members = [
     # rawbridge readers (docs/rawbridge/PHASE2.md): one crate per vendor plus the shared core.
     "crates/rawbridge-core",
     "crates/rawbridge-thermo",
+    # Bruker TDF/TSF/miniTDF (module `tdf`) and BAF (module `baf`) in one crate.
     "crates/rawbridge-bruker",
-    "crates/rawbridge-bruker-tdf",
-    "crates/rawbridge-bruker-baf",
     "crates/rawbridge-waters",
     "crates/rawbridge-sciex",
     "crates/rawbridge-agilent",
@@ -43,7 +42,7 @@ members = [
 # Standalone cargo-fuzz projects inside reader crates.
 exclude = [
     "crates/rawbridge-thermo/fuzz",
-    "crates/rawbridge-bruker-tdf/fuzz",
+    "crates/rawbridge-bruker/fuzz",
     # Checks rawbridge against the crates.io readers sage-plus pins; keeps them out of the lockfile.
     "crates/rawbridge/compare-sage-plus",
 ]

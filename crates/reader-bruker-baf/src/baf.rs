@@ -11,14 +11,14 @@
 //! fixture verified.
 
 use msc_io::{Error, Result};
-use rawbridge_bruker_baf::baf::calibration::{Calibration, parse_payload};
-use rawbridge_bruker_baf::baf::dataset::BafDataset;
-use rawbridge_bruker_baf::baf::records::{
+use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
+use rawbridge_bruker::baf::baf::dataset::BafDataset;
+use rawbridge_bruker::baf::baf::records::{
     AcquisitionHeader, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY,
     TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
 };
-use rawbridge_bruker_baf::baf::spectrum::{parse_spectrum, variable};
-use rawbridge_bruker_baf::common::source::Input;
+use rawbridge_bruker::baf::baf::spectrum::{parse_spectrum, variable};
+use rawbridge_bruker::baf::common::source::Input;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -54,7 +54,7 @@ fn malformed(what: impl std::fmt::Display) -> Error {
     Error::Malformed(format!("[Reader_Bruker] Bruker BAF: {what}"))
 }
 
-fn decoder(e: rawbridge_bruker_baf::Error) -> Error {
+fn decoder(e: rawbridge_bruker::baf::Error) -> Error {
     malformed(format!("the BAF decoder (sage-plus-baf) failed: {e}"))
 }
 
