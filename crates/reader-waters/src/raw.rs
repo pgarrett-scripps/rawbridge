@@ -1027,4 +1027,13 @@ mod tests {
         assert_eq!(scan_stat_value(328.999_82), 328.999817);
         assert_eq!(scan_stat_value(3_286_253.0), 3_286_253.0);
     }
+
+    #[test]
+    fn continuum_of_public_xevo_g2_layouts() {
+        // PXD084819 (Xevo G2-XS DDA) and PXD026505 (Xevo G2-S MSe), CC0: pwiz 3.0.26121 writes
+        // every data function as profile and the lock-mass function as centroid.
+        assert_eq!(continuum_of(8, 30, 0x170), Some(true));
+        assert_eq!(continuum_of(12, 30, 0x020), Some(false));
+        assert_eq!(continuum_of(8, 30, 0x171), None);
+    }
 }
