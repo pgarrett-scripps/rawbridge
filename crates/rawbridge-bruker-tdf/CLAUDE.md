@@ -24,7 +24,8 @@ first. Prefer additive changes, and say in the commit message what a caller must
 
 `src/` is flat, one concern per file, and the layering is the repository's main invariant:
 
-- `database.rs` opens `analysis.tdf` through `turso_core` read-only and enforces
+- `database.rs` reads `analysis.tdf` through `sqlite.rs` (pages, b-trees, records) and
+  `sql_ddl.rs` (column lists of `CREATE TABLE`), read-only, and enforces
   `MetadataLimits`, `schema.rs` interprets columns, `tables.rs` exposes typed rows. Keep
   that order: no SQL above `database.rs`, no column names above `schema.rs`.
 - `reader.rs` (`TdfReader`), `tsf.rs` (`TsfReader`) and `minitdf.rs` (`MiniTdfReader`) are

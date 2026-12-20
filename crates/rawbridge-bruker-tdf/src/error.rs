@@ -70,10 +70,6 @@ pub enum Error {
     /// missing table, an unexpected column type, a failed query.
     #[error("database: {0}")]
     Database(String),
-    /// The SQLite engine failed. A corrupt or non-database file reports
-    /// [`ErrorKind::CorruptData`], anything else [`ErrorKind::Database`].
-    #[error("database: {0}")]
-    DatabaseSource(#[source] Box<turso_core::LimboError>),
     /// A metadata value that must be an integer is not one.
     #[error(transparent)]
     ParseInteger(#[from] std::num::ParseIntError),
@@ -130,31 +126,7 @@ impl Error {
                 ErrorKind::CorruptData
             }
             Self::Io(_) => ErrorKind::Io,
-            Self::DatabaseSource(error)
-                if matches!(
-                    error.as_ref(),
-                    turso_core::LimboError::Corrupt(_) | turso_core::LimboError::NotADB
-                ) =>
-            {
-                ErrorKind::CorruptData
-            }
-            Self::DatabaseSource(error)
-                if matches!(
-                    error.as_ref(),
-                    turso_core::LimboError::UnsupportedEncoding(_)
-                ) =>
-            {
-                ErrorKind::Unsupported
-            }
-            Self::DatabaseSource(error)
-                if matches!(
-                    error.as_ref(),
-                    turso_core::LimboError::TooBig | turso_core::LimboError::OutOfMemory
-                ) =>
-            {
-                ErrorKind::ResourceLimit
-            }
-            Self::Database(_) | Self::DatabaseSource(_) => ErrorKind::Database,
+            Self::Database(_) => ErrorKind::Database,
             Self::ParseInteger(_) | Self::Invalid(_) | Self::Lzf(_) | Self::Decoder { .. } => {
                 ErrorKind::CorruptData
             }

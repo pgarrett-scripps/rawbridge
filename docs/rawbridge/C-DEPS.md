@@ -16,8 +16,8 @@ default features.
 - rawbridge CLI (`rawbridge-cli`): zstd, C zlib, and HDF5 1.14 built from source with CMake.
 - sage-plus `sage-cli`, default features (`mzmlb`, `cloud`): zstd, C zlib, HDF5 (old 0.8 bindings),
   blosc, LZF, SQLite (bundled), aws-lc.
-- turso_core compiles no C in our build. It is still 193 of the 262 crates in the rawbridge
-  library's default tree.
+- turso_core is gone (rb/bruker-sqlite): rawbridge-bruker-tdf has its own read-only SQLite
+  reader.
 - No vendor reader needs HDF5. Agilent MassHunter `.d` is read from its own binary files
   (`crates/rawbridge-agilent`). HDF5 is only for the mzMLb and mz5 formats.
 
@@ -34,7 +34,7 @@ Effort is in agent-hours for the replacement itself, excluding parity reruns on 
 | zlib (`libz-sys`, cc, static or system) | rawbridge: `rawbridge-cli` enables `flate2/zlib`; feature unification switches every `flate2` user in the binary to C zlib. Also `hdf5-metno-sys`/`-src`. sage-plus: `mzdata` feature `zlib` -> `flate2/zlib` (same unification, so rawbridge's msc crates get C zlib too); `hdf5-sys`/`hdf5-src`. | Library: no (msc crates ask for `zlib-rs`; BAF uses `rust_backend`). CLI: yes. sage-plus: yes, with `mzmlb`. | `zlib-rs` (already the backend for every msc crate) or `miniz_oxide`. | Drop-in API (flate2 backend switch). zlib-rs is about as fast as C zlib. Cost: compressed bytes differ from pwiz in 8 of 10 encoder cases (`docs/differences/numcodec.md`); decoded values are identical. The CLI keeps C zlib on purpose for byte parity. HDF5 also needs C zlib, so zlib only goes when HDF5 goes. sage-plus: switch mzdata `zlib` to `zlib-rs`, 0.5 h. |
 | zstd (`zstd-sys`, cc) | rawbridge: `rawbridge-msc-numcodec` -> `zstd` 0.13 (non-optional; read and write of zstd mzML arrays); `rawbridge-msc-mzpeak` and `rawbridge-bruker-tdf` feature `minitdf` -> `parquet` 60 feature `zstd` -> `zstd` 0.14. sage-plus: msc-numcodec via rawbridge; `sage-cli` and `sage-cloudpath` -> `parquet` feature `zstd` (Parquet output). | Yes, everywhere: the rawbridge library default reaches numcodec through msc-io. | Decode: `ruzstd` 0.9 (already in the tree, used by `rawbridge-bruker-tdf`). Encode: `ruzstd` has an encoder but only low levels, and its bytes differ from libzstd. Parquet 60 has no pure-Rust zstd backend. | numcodec decode on ruzstd: 2-3 h, slower than libzstd (roughly 1.5-3x on decode, unmeasured here). numcodec encode: loses the 6/6 byte match with pwiz zstd; keep libzstd behind a feature. Parquet: write with snappy (`snap` is pure Rust) or uncompressed; reading third-party zstd Parquet (miniTDF) still needs libzstd or a parquet codec patch, 6-10 h. Hardest to remove fully. |
 | SQLite (`libsqlite3-sys`, `bundled`, cc) | sage-plus: `sage-cloudpath` -> `rusqlite` 0.41 (`bundled`) -> `libsqlite3-sys`. Used read-only in `src/denoise.rs` (TDF `Frames`, `GlobalMetadata`, `PRAGMA table_info`). Tests also write `analysis.tdf` fixtures with it. | Yes (non-optional). | The planned rawbridge read-only SQLite table reader, exposed from `rawbridge-bruker-tdf`. Tests: keep rusqlite as a dev-dependency (not shipped) or commit fixture files. | Covered by the planned reader. Port of denoise.rs to it: 2-3 h once the reader exists. |
-| SQLite engine (`turso_core` 0.8.2) | rawbridge: `rawbridge-bruker-tdf` -> `turso_core` (`fs`, `uuid`, `json`, `pure-rust-crypto`, default features off). Reached by `rawbridge` default feature `bruker`. | Yes. | Planned: own read-only SQLite reader (decided by Ty, not started). | turso_core is pure Rust. With our features it compiles no C: `pure-rust-crypto` sets `aegis/pure-rust` (aegis's build.rs returns early; on macOS and Android turso forces it anyway); `simsimd` (C) sits behind the `simd` feature, which is off; `libloading` only calls the system `dlopen`. Remaining costs: `cc` is still built as aegis's build-dependency, turso's build.rs shells out to `git`, it pins `=0.8.2`, and it brings 193 crates. Read-only reader (file header, B-tree table pages, overflow pages, record format, `sqlite_schema`; no WAL, no indexes): 10-16 h. |
+| SQLite engine (was `turso_core` 0.8.2) | rawbridge: none since branch `rb/bruker-sqlite`. `rawbridge-bruker-tdf` reads `analysis.tdf`/`.tsf` with its own read-only reader (`src/sqlite.rs`, `src/sql_ddl.rs`): pages, table and `WITHOUT ROWID` b-trees, overflow chains, records, `CREATE TABLE` column lists, `SELECT * FROM table` views and Bruker's `Properties` view; no SQL engine, no WAL. | No. | Done (rb/bruker-sqlite). | Pure Rust, no C, no build script. Dependency lines (`cargo tree -e normal --prefix none \| sort -u \| wc -l`): `-p rawbridge-bruker-tdf` 185 -> 12, `-p rawbridge --features bruker` 249 -> 91; Cargo.lock loses 127 packages. Cold `cargo build --release -p rawbridge-bruker-tdf` (fresh target dir, 8 jobs, ajs exclusive): 36.4 s -> 2.3 s. Same rows as turso on 14 files (6,731,362 rows). Equal to python3's sqlite3 value for value on every table and the `Properties` view of 6 files (16,076,739 rows). Other views return `Unsupported`. |
 | AWS-LC (`aws-lc-sys`, CMake + cc) | sage-plus: `sage-cli` feature `cloud` -> `sage-cloudpath/cloud` -> `object_store` 0.14.1 (`aws`, `gcp`, `azure`) -> `aws-lc-rs` -> `aws-lc-sys`. The same features turn on `reqwest/rustls`, and rustls uses aws-lc-rs as its provider. | Yes (`cloud` is in sage-cli default). | `rustls-rustcrypto` provider (pure Rust, young, not audited). `ring` is not a replacement: it also compiles C and assembly. object_store's `aws-base`/`gcp-base`/`azure-base` features omit aws-lc-rs, but then the TLS provider and GCP request signing must be supplied by us. | Largest build cost after HDF5 (CMake, needs a C compiler; on Windows also NASM or the prebuilt path). Swapping crypto: 8-12 h plus risk on GCP service-account signing. Cheaper: make `cloud` default-off, 0.5 h. |
 | ring (C + asm) | sage-plus `Cargo.lock` only (via `rustls-webpki`, `quinn-proto`). | No: `cargo tree -i ring --target all` prints nothing for sage-cli, so it is not built. | Not needed. | None. It returns if someone picks rustls's `ring` provider. |
 | Target-only build scripts | `generator` (cc; via `loom`/`shuttle` under `cfg(loom)`/`cfg(shuttle)`), `iana-time-zone-haiku` (Haiku only), `errno-dragonfly` (sage-plus, DragonFly only). | No on Linux, macOS, Windows. | Not needed. | None. |
@@ -58,15 +58,14 @@ no C (the last two bind macOS system frameworks).
 4. sage-plus (proposal only, its owners decide): `mzmlb` and `cloud` default-off in
    `sage-cli`. Without `mzmlb`: no mzMLb input. Without `cloud`: no `s3://`, `gs://`,
    `az://` paths; local files only. Also switch mzdata's `zlib` feature to `zlib-rs`.
-5. `rawbridge-bruker-tdf`: no feature needed for turso; it is pure Rust today. The planned
-   reader replaces it outright.
+5. `rawbridge-bruker-tdf`: nothing to gate; turso_core is replaced by the crate's own reader.
 
 ## Plan, in priority order
 
 1. Feature-gate HDF5 in `rawbridge-cli` (step 1 above). Removes CMake and the HDF5 build from
    the default CLI. 1-2 h.
-2. Build the read-only SQLite table reader and drop `turso_core`. Removes 190-odd crates and
-   the `=0.8.2` pin; sage-plus can then drop `rusqlite`. 10-16 h, plus 2-3 h for sage-plus.
+2. Done on rb/bruker-sqlite: own read-only SQLite reader, `turso_core` dropped (127 lock
+   packages, the `=0.8.2` pin). sage-plus can then drop `rusqlite`. 10-16 h, plus 2-3 h for sage-plus.
 3. Gate C zlib in the CLI (step 2 above). With step 1, a default CLI build compiles only
    zstd. 0.5 h.
 4. Decode zstd with ruzstd in numcodec; keep libzstd behind `zstd-c` for writing and for

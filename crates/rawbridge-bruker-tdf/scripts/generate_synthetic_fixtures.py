@@ -197,6 +197,27 @@ def main():
     connection.execute("INSERT INTO MzCalibration SELECT * FROM MzCalibration")
     connection.commit()
     connection.close()
+    # The metadata limits without SQL views: the reader evaluates only
+    # `SELECT * FROM table` views, so the limit tests read tables.
+    (root / "limits.d").mkdir()
+    shutil.copy(root / "metadata.d/analysis.tdf", root / "limits.d/analysis.tdf")
+    connection = sqlite3.connect(root / "limits.d/analysis.tdf")
+    statements = [
+        "DROP VIEW Oversized",
+        "DROP VIEW Expensive",
+        "DROP VIEW ManyRows",
+        "CREATE TABLE Oversized(Data BLOB)",
+        "INSERT INTO Oversized VALUES (zeroblob(2048))",
+        "CREATE TABLE ManyRows(x INTEGER)",
+        "INSERT INTO ManyRows WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) SELECT x FROM n",
+        "CREATE TABLE Expensive(x INTEGER)",
+        "INSERT INTO Expensive WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<20000) SELECT x FROM n",
+    ]
+    for statement in statements:
+        connection.execute(statement)
+    connection.commit()
+    connection.execute("VACUUM")
+    connection.close()
     tables(root / "tables.d", root / "synthetic.d/analysis.tdf_bin")
     tsf(root / "tsf.d")
     (root / "checksum.zstd").write_bytes(zstandard(shuffled, checksum=True))

@@ -13,7 +13,7 @@ Derived from MannLabs timsrust 0.6.6 at `80e235a`, with upstream history retaine
 
 ## What it reads
 
-- `analysis.tdf` through the Rust Turso SQLite engine (`turso_core`, pinned to `0.8.2`), opened read-only. No C SQLite.
+- `analysis.tdf` through the crate's own read-only SQLite file reader (`src/sqlite.rs`): no SQL engine and no C SQLite. Tables, `WITHOUT ROWID` tables, `SELECT * FROM table` views and Bruker's `Properties` view (computed in code, in SQLite's row order) are read whole; any other view returns `Unsupported`. A file with a non-empty `-wal` or `-journal` sidecar is refused.
 - `analysis.tdf_bin` frames, Zstandard (compression 2) and LZF (compression 1), with positional reads so one `&TdfReader` can be shared across threads.
 - Raw frame coordinates: original frame IDs, scan offsets, TOF indices and detector intensities. Nothing is rescaled.
 - Typed tables: `Frames`, `GlobalMetadata`, `PasefFrameMsMsInfo`, `Precursors`, `DiaFrameMsMsInfo`, `DiaFrameMsMsWindows`, `DiaFrameMsMsWindowGroups`, `TimsCalibration` and `MzCalibration`. Any other table is available as raw `SqlValue` rows through `TdfReader::metadata`.
