@@ -55,10 +55,10 @@ fi
 
 # Dependency order (docs/rawbridge/PUBLISH.md). Each crate's normal dependencies come earlier.
 ORDER=(
-    rawbridge-msc-cv rawbridge-msc-numcodec rawbridge-core rawbridge-bruker-tdf rawbridge-shimadzu
+    rawbridge-msc-cv rawbridge-msc-numcodec rawbridge-core rawbridge-shimadzu
     rawbridge-thermo
-    rawbridge-msc-model rawbridge-agilent rawbridge-bruker-baf rawbridge-sciex rawbridge-waters
-    rawbridge-msc-io rawbridge-msc-filters rawbridge-bruker
+    rawbridge-msc-model rawbridge-agilent rawbridge-bruker rawbridge-sciex rawbridge-waters
+    rawbridge-msc-io rawbridge-msc-filters
     rawbridge-msc-cli rawbridge-msc-mzml rawbridge-msc-mgf rawbridge-msc-text rawbridge-msc-mzpeak
     rawbridge-msc-reader-thermo rawbridge-msc-reader-bruker rawbridge-msc-reader-bruker-baf
     rawbridge-msc-reader-waters rawbridge-msc-reader-sciex rawbridge-msc-reader-agilent

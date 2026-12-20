@@ -47,16 +47,17 @@ repository, commit and SPDX licence.
 - crates/rawbridge-*: the rawbridge instrument-file readers, imported with history from the sage-plus reader
   repositories (docs/rawbridge/IMPORT.md, PHASE2.md). Each crate keeps its own licence and notice files:
   rawbridge-thermo (from sage-plus-raw, fork of Sigilweaver OpenTFRaw; Apache-2.0; NOTICE, ATTRIBUTION.md),
-  rawbridge-bruker-tdf (from sage-plus-tdf; Apache-2.0 AND MIT; NOTICE.md, LICENSE-MIT-SAGE, LICENSE-MIT-TDFPY),
-  rawbridge-bruker-baf, rawbridge-waters, rawbridge-sciex, rawbridge-agilent (from sage-plus-baf, -waters, -sciex,
-  -agilent, forks of OpenReadout v0.5.0 commit f529b57, https://github.com/openreadout/openreadout;
+  rawbridge-bruker (Apache-2.0 AND MIT; NOTICE.md): its module tdf is from sage-plus-tdf (Apache-2.0 AND MIT;
+  LICENSE, LICENSE-MIT-SAGE, LICENSE-MIT-TDFPY) and its module baf from sage-plus-baf (MIT OR Apache-2.0;
+  NOTICE-OPENREADOUT); the BAF module, rawbridge-waters, rawbridge-sciex and rawbridge-agilent (from sage-plus-baf,
+  -waters, -sciex, -agilent) are forks of OpenReadout v0.5.0 commit f529b57, https://github.com/openreadout/openreadout;
   MIT OR Apache-2.0, Copyright (c) 2026 The OpenReadout Authors; NOTICE), rawbridge-shimadzu (from
   sage-plus-shimadzu; Apache-2.0; NOTICE) and rawbridge-core (the one shared copy of openreadout-core 0.5.0 used
   by the four OpenReadout forks; MIT OR Apache-2.0; NOTICE). rawbridge-core depends on xxhash-rust (BSL-1.0).
 - crates/reader-waters, reader-sciex, reader-agilent, reader-bruker-baf: adapters over rawbridge-waters,
-  -sciex, -agilent and -bruker-baf. reader-waters' SDK first-point handling and reader-agilent's quadrupole
+  -sciex, -agilent and rawbridge-bruker (module baf). reader-waters' SDK first-point handling and reader-agilent's quadrupole
   profile m/z grid (src/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
-- crates/reader-thermo, reader-bruker, reader-shimadzu: adapters over rawbridge-thermo, rawbridge-bruker-tdf and
+- crates/reader-thermo, reader-bruker, reader-shimadzu: adapters over rawbridge-thermo, rawbridge-bruker (module tdf) and
   rawbridge-shimadzu.
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of

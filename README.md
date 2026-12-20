@@ -109,8 +109,7 @@ The statistics come from the spectra the writer pulls (a pass-through spectrum l
 | mzML, mzXML, MGF, MS1/MS2, mz5, mzMLb (and gzip) | project readers |
 | mzPeak (extra, experimental: point layout without transforms) | `crates/mzpeak` |
 | Thermo RAW | `crates/rawbridge-thermo` |
-| Bruker TDF/TSF (timsTOF), miniTDF | `crates/rawbridge-bruker-tdf` |
-| Bruker BAF | `crates/rawbridge-bruker-baf` |
+| Bruker TDF/TSF (timsTOF), miniTDF, BAF | `crates/rawbridge-bruker` (features `tdf`, `minitdf`, `baf`) |
 | Agilent MassHunter `.d` | `crates/rawbridge-agilent` |
 | Waters MassLynx `.raw` | `crates/rawbridge-waters` |
 | SCIEX `.wiff` | `crates/rawbridge-sciex` |
