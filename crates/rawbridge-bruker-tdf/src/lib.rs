@@ -39,6 +39,8 @@
 mod compression;
 #[allow(missing_docs)]
 mod database;
+#[cfg(test)]
+mod database_turso;
 mod error;
 #[allow(missing_docs)]
 mod mass;
@@ -52,7 +54,8 @@ mod mobility;
 #[allow(missing_docs)]
 mod reader;
 mod schema;
-mod sqlite_guard;
+mod sql_ddl;
+mod sqlite;
 #[allow(missing_docs)]
 mod tables;
 #[allow(missing_docs)]
@@ -93,7 +96,7 @@ pub struct Limits {
     /// frame header carries, which may exceed `Frames.NumScans`.
     pub max_scans: usize,
     /// Ceilings for the SQLite metadata: rows, columns, value and result
-    /// sizes, virtual-machine steps and the query timeout.
+    /// sizes, pages read and the read timeout.
     pub metadata: MetadataLimits,
 }
 impl Default for Limits {

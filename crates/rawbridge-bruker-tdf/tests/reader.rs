@@ -163,14 +163,14 @@ fn mobility_matches_sage_plus_sdk_reference_including_boundaries() {
 }
 
 #[test]
-fn metadata_limits_stop_large_values_rows_and_recursive_queries() {
+fn metadata_limits_stop_large_values_rows_and_long_reads() {
     use rawbridge_bruker_tdf::MetadataLimits;
-    let path = fixture().parent().unwrap().join("metadata.d/analysis.tdf");
+    let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
     let db = MetadataDatabase::with_limits(
         &path,
         MetadataLimits {
             max_value_bytes: 1024,
-            max_vm_operations: 10_000,
+            max_pages_read: 8,
             ..MetadataLimits::default()
         },
     )
@@ -302,9 +302,9 @@ fn inverse_mobility_matches_bruker_sdk() {
 #[test]
 fn concurrent_metadata_queries_keep_independent_budgets() {
     let db = MetadataDatabase::with_limits(
-        fixture().parent().unwrap().join("metadata.d/analysis.tdf"),
+        fixture().parent().unwrap().join("limits.d/analysis.tdf"),
         rawbridge_bruker_tdf::MetadataLimits {
-            max_vm_operations: 10_000,
+            max_pages_read: 8,
             ..Default::default()
         },
     )
@@ -414,12 +414,12 @@ fn contextual_errors_distinguish_limits_from_corruption_and_keep_sources() {
 #[test]
 fn metadata_limits_and_invalid_database_have_actionable_locations() {
     use rawbridge_bruker_tdf::{Error, ErrorKind, MetadataLimits};
-    let path = fixture().parent().unwrap().join("metadata.d/analysis.tdf");
+    let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
     let db = MetadataDatabase::with_limits(
         &path,
         MetadataLimits {
             max_value_bytes: 1024,
-            max_vm_operations: 10_000,
+            max_pages_read: 8,
             ..Default::default()
         },
     )
@@ -446,7 +446,7 @@ fn metadata_limits_and_invalid_database_have_actionable_locations() {
     assert!(matches!(
         execution_error.root_error(),
         Error::ResourceLimit {
-            resource: "vm_operations",
+            resource: "pages_read",
             ..
         }
     ));
