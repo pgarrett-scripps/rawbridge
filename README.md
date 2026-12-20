@@ -146,9 +146,9 @@ exceptions are the timsTOF slices in `crates/reader-bruker/tests/fixtures`.
 | Bruker BAF | maXis, compact, impact II Q-TOF DDA (otofControl 4.0), BAF+U2 | reads and matches pwiz | `crates/reader-bruker-baf/tests/public_data.rs` |
 | Bruker BAF | micrOTOF, solariX, amaZon, older otofControl, ETD, MS3, negative polarity | fails closed | none |
 | Bruker | YEP, FID, U2 alone | unsupported | `crates/reader-bruker-baf/tests/reference.rs` |
-| Waters | MSe, DDA, MRM, files with lock mass scans, profile and centroid | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
+| Waters | MSe, DDA, MRM, files with lock mass scans, profile and centroid, public Xevo G2-S (PXD026505) and G2-XS (PXD084819) layouts | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
 | Waters | HDMSe, HDDDA, HDMRM, SONAR, `--combineIonMobilitySpectra` | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
-| Waters | `--ddaProcessing` (no ion mobility) | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
+| Waters | `--ddaProcessing` (no ion mobility), incl. Xevo G2-XS peptide DDA (PXD084819, 1899 spectra) | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
 | Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins` | fails closed | `crates/reader-waters/tests/reference.rs` |
 | Waters | SIR functions, `lockmassRefiner` with a reference m/z | fails closed | none |
 | SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/reader-sciex/tests/reference.rs` |
