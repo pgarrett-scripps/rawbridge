@@ -19,8 +19,12 @@ msc-cli = { package = "rawbridge-msc-cli", version = "0.1.0", path = "../cli-msc
 msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
 msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 quick-xml = "0.41"
 sha1 = "0.11"
+
+[dev-dependencies]
+# Tests write zstd arrays (the library build above leaves libzstd out).
+msc-numcodec = { package = "rawbridge-msc-numcodec", path = "../numcodec", features = ["zstd-encode"] }

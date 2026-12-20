@@ -43,6 +43,9 @@ msc-convert = { package = "rawbridge-msc-convert", version = "0.1.0", path = "..
 msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters" }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+# `--zstd` / `--zstdShuffle` / `--zstdDict` output: libzstd, so the bytes match pwiz's. (mzPeak's
+# Parquet writer links libzstd anyway.)
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", features = ["zstd-encode"] }
 msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
 msc-mgf = { package = "rawbridge-msc-mgf", version = "0.1.0", path = "../mgf" }
 msc-ms12 = { package = "rawbridge-msc-ms12", version = "0.1.0", path = "../ms12" }

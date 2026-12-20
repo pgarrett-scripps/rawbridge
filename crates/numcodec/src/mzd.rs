@@ -29,24 +29,56 @@ fn err(msg: impl Into<String>) -> ZstdError {
     ZstdError(msg.into())
 }
 
-/// Compress bytes as one Zstandard frame.
+/// Compress bytes as one Zstandard frame, with libzstd (the C library pwiz links, so the
+/// bytes match pwiz's). Needs cargo feature `zstd-encode`.
+#[cfg(feature = "zstd-encode")]
 pub fn compress(bytes: &[u8]) -> Result<Vec<u8>, ZstdError> {
     zstd::bulk::compress(bytes, ZSTD_LEVEL).map_err(|e| err(e.to_string()))
 }
 
-/// Decompress all Zstandard frames in `bytes`. An empty input decodes to nothing. With
-/// `limit`, output beyond that many bytes is an error and is never materialised.
+/// Without cargo feature `zstd-encode` (no libzstd): writing zstd arrays is an error.
+#[cfg(not(feature = "zstd-encode"))]
+pub fn compress(_bytes: &[u8]) -> Result<Vec<u8>, ZstdError> {
+    Err(err(
+        "writing zstd-compressed arrays needs the C libzstd: rebuild with cargo feature \
+         `zstd-encode` of rawbridge-msc-numcodec",
+    ))
+}
+
+/// libzstd's default decoder window limit (`ZSTD_WINDOWLOG_LIMIT_DEFAULT` = 27, plus one byte):
+/// frames that need a larger window fail here as they do in pwiz.
+const MAX_WINDOW: u64 = (1 << 27) + 1;
+
+/// Decompress all Zstandard frames in `bytes` (skippable frames are skipped), with ruzstd (pure
+/// Rust). An empty input decodes to nothing. With `limit`, output beyond that many bytes is an
+/// error and is never materialised.
 pub fn decompress(bytes: &[u8], limit: Option<usize>) -> Result<Vec<u8>, ZstdError> {
+    use ruzstd::decoding::StreamingDecoder;
+    use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
     use std::io::Read;
-    if bytes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let decoder = zstd::stream::read::Decoder::new(bytes).map_err(|e| err(e.to_string()))?;
+    // One byte past the limit, so overflow is detected without decoding the rest.
+    let cap = limit.map_or(u64::MAX, |l| l as u64 + 1);
     let mut out = Vec::with_capacity(limit.unwrap_or(bytes.len() * 4));
-    decoder
-        .take(limit.map_or(u64::MAX, |l| l as u64 + 1))
-        .read_to_end(&mut out)
-        .map_err(|e| err(e.to_string()))?;
+    let mut input = bytes;
+    while !input.is_empty() && (out.len() as u64) < cap {
+        let decoder = match StreamingDecoder::new_with_max_window_size(&mut input, MAX_WINDOW) {
+            Ok(d) => d,
+            Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
+                length,
+                ..
+            })) => {
+                input = input
+                    .get(length as usize..)
+                    .ok_or_else(|| err("skippable frame runs past the end of the data"))?;
+                continue;
+            }
+            Err(e) => return Err(err(e.to_string())),
+        };
+        decoder
+            .take(cap - out.len() as u64)
+            .read_to_end(&mut out)
+            .map_err(|e| err(e.to_string()))?;
+    }
     if let Some(l) = limit
         && out.len() > l
     {

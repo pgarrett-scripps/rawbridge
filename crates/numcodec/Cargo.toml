@@ -14,6 +14,16 @@ exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 [lib]
 name = "msc_numcodec"
 
+[features]
+# Writing zstd arrays (MS:1003780-1003782 and numpress+zstd) through the C libzstd, which pwiz
+# also links: the compressed bytes match pwiz's. Reading never needs it (ruzstd, pure Rust).
+# Read-only users (the rawbridge library) depend on this crate with default-features = false
+# and build no C.
+default = ["zstd-encode"]
+zstd-encode = ["dep:zstd"]
+
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-zstd = { version = "0.13", default-features = false }
+# Decoding. Same version as rawbridge-bruker (tdf).
+ruzstd = "0.9.1"
+zstd = { version = "0.13", default-features = false, optional = true }

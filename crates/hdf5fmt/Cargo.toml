@@ -17,7 +17,7 @@ name = "msc_hdf5fmt"
 [dependencies]
 msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
 # HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed).
@@ -28,6 +28,8 @@ tempfile = "3"
 quick-xml = "0.41"
 
 [dev-dependencies]
+# Tests write zstd arrays (the library build above leaves libzstd out).
+msc-numcodec = { package = "rawbridge-msc-numcodec", path = "../numcodec", features = ["zstd-encode"] }
 msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 msc-cli = { package = "rawbridge-msc-cli", path = "../cli-msconvert" }
 msc-convert = { package = "rawbridge-msc-convert", path = "../convert" }
