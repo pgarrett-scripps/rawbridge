@@ -8,8 +8,8 @@
 //! oracle for Q-TOF data (OpenSZRaw 0.4.0 decodes centroid times as m/z and has no profile
 //! decoder; OpenReadout refuses profile LC-MS), so [`lcd`] is a clean-room decoder written from
 //! observing the fixture's data streams next to the oracle's output. It accepts only what was
-//! verified: LCMS-9030 Q-TOF (`QTFL RawData`), one scan event, MS1, negative polarity. Every
-//! other .lcd fails with a precise reason. Rules and their provenance are in
+//! verified: LCMS-9030 Q-TOF (`QTFL RawData`), MS1 and data-dependent MS/MS, either
+//! polarity. Every other .lcd fails with a precise reason. Rules and their provenance are in
 //! `docs/differences/reader-shimadzu.md`.
 //!
 //! | pwiz | here |
@@ -213,13 +213,15 @@ fn fill_in_metadata(
 ) -> IoResult<()> {
     msd.cvs = default_cv_list();
 
-    // no SRM transitions (Q-TOF data only), so the content follows the MS levels
+    // no SRM transitions (Q-TOF data only), so the content follows the MS levels. The oracle
+    // writes only "MS1 spectrum" for the DDA runs, which also hold MS2 scans: the SDK's
+    // getMSLevels reports the survey level alone there. MSn is written only for a file with
+    // no MS1 scans, which was never observed.
     let ms_levels = rawfile.ms_levels();
     let fc = &mut msd.file_description.file_content;
     if ms_levels.contains(&1) {
         fc.set_cv(MS_MS1_spectrum);
-    }
-    if ms_levels.contains(&2) {
+    } else if ms_levels.contains(&2) {
         fc.set_cv(MS_MSn_spectrum);
     }
     if fc.empty() {

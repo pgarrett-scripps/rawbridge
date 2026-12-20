@@ -30,6 +30,18 @@ Extra checks in `crates/reader-shimadzu/tests/reference.rs`:
 
 - pwiz `Reader_Shimadzu_Test.data` references: `10nmol_Negative_MS_ID_ON_055.mzML` (profile spectra and TIC)
   and `-centroid.mzML` (vendor centroiding). Both match.
+- Data-dependent MS/MS and multiple scan events (`crates/reader-shimadzu/tests/dda.rs`): MetaboLights
+  MTBLS13204 (CC0) `QC_2_1_DDA_pos_P2_pos_047.lcd` (13,073 scans, 330 MS2) and `QC_2_1_DDA_P2_neg_095.lcd`
+  (13,104 scans, 484 MS2), LCMS-9030, one MS1 and one MS2 event, up to three dependent scans per survey. Every
+  spectrum is diffed against pwiz 3.0.26121 output, default and `peakPicking vendor msLevel=1-`, with the
+  differences below removed. The files are not committed (52 MB each); the test reads them, and the oracle
+  mzML beside them, from `$RAWBRIDGE_SHIMADZU_DATA` or `~/Data/public/rawbridge/shimadzu/MTBLS13204` and skips
+  when they are missing. The decoder rules for DDA (scan events, mass correction, precursor m/z) are in
+  `crates/rawbridge-shimadzu/docs/differences.md`.
+- MS2 precursor, as pwiz writes it: the precursor m/z as both `isolation window target m/z` and `selected ion
+  m/z`, activation `beam-type collision-induced dissociation`, no isolation offsets and no collision energy.
+- fileContent: the oracle writes only `MS1 spectrum` for the DDA runs although they hold MS2 scans; the clone
+  does the same (`MSn spectrum` only for a file without MS1 scans, never observed).
 - An extra oracle cell, `--filter "peakPicking vendor msLevel=1-"`, kept out of the committed manifest. It was
   produced with `parity oracle --manifest <copy with a shimadzu-extra cellset>`, and the test reads it from the
   oracle cache when present. All 150 centroided spectra are bit-identical, 64-bit m/z included.
@@ -94,7 +106,13 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   a UTC host, where the stored wall-clock time is written unchanged. The clone always writes it unchanged, so
   on a non-UTC host pwiz may write a different instant.
 - **Missing TIC.** pwiz silently omits the TIC when the SDK cannot give one. The clone fails instead when it
-  cannot verify the TIC (see below), so a missing TIC never looks like the vendor case.
+  cannot verify the TIC (see below), so a missing TIC never looks like the vendor case. Exception: a file with
+  MS2 scans gets no TIC, with a warning on stderr, so its spectra stay readable. The oracle writes one (13283
+  points for 13073 scans on the positive DDA run: one smoothed series per scan event, merged by time, plus MS2
+  points with no scan), but in DDA files `Centroid SumTIC` holds whole-cycle sums and the smoothing differs
+  from the MS1-only rule, so it is not reproduced.
+- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere.
+  Which scans get it is not derivable from the streams, so the clone reports no charge.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
 
@@ -104,11 +122,9 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - triple-quadrupole SRM and single-quadrupole files (for example the pwiz `20140312_六mix_column_1 (scheduled)
     一个试.lcd`, whose 144 SRM chromatograms are therefore not produced);
   - PDA-only files.
-- Data-dependent MS/MS (a non-empty `DDA` stream), so no MS2 spectra and no precursors.
-- More than one scan event, or an index record with event ≠ 1.
-- Scan header codes other than (1, 1, 2, 1/0): other segments, events, MS levels and positive polarity.
-- Profile value width ≠ 3, or centroid intensity width ≠ 4.
-- A number of negative-mode calibration tables other than 3, or fewer than 2 calibrant points.
+- MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
+  decoder has not verified, and the other decoder conditions listed in
+  `crates/rawbridge-shimadzu/docs/differences.md`.
 - An even intensity divisor D: raw·100/D could then end in exactly .5, and the vendor's rounding of ties is
   unknown.
 - Within a scan, each of these was never observed:
