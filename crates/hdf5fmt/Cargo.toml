@@ -14,16 +14,29 @@ exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 [lib]
 name = "msc_hdf5fmt"
 
+[features]
+default = []
+# mz5 output (`--mz5`): links the HDF5 C library (1.14, bundled source built with CMake; no
+# system libhdf5-dev needed), because hdf5-pure cannot write compound types with
+# variable-length members. Also the independent reader of the round-trip tests.
+mz5-write = ["dep:hdf5-sys", "dep:parking_lot"]
+
 [dependencies]
 msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
 msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
-# HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed).
-hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"] }
-libc = "0.2"
-parking_lot = "0.12"
+# Pure-Rust HDF5: mzMLb read and write, mz5 read. Pinned: young crate with frequent releases,
+# and the round-trip tests (src/verify.rs) are the check on each upgrade.
+hdf5-pure = { version = "=0.48.0", default-features = false, features = ["std", "checksum", "deflate"] }
+# Blosc chunks (HDF5 filter 32001) in third-party mzMLb, read chunk by chunk.
+blosc-decode = "=0.3.0"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed), feature
+# `mz5-write` only.
+hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"], optional = true }
+parking_lot = { version = "0.12", optional = true }
 tempfile = "3"
 quick-xml = "0.41"
 

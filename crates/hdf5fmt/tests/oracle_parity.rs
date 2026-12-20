@@ -15,6 +15,12 @@
 //!    candidate file, made by `scripts/candidate_back.sh` through ajs), it is compared with
 //!    `back/`: pwiz must read our file exactly as it reads its own.
 //!
+//! Every HDF5 file involved (oracle and candidate) also goes through the round-trip guard:
+//! hdf5-pure reads every dataset, attribute and variable-length member, and with feature
+//! `mz5-write` the HDF5 C library reads it too and the two readings must be value-equal.
+//! Without `mz5-write` the mz5 cells check only the reading of the oracle's files (there is
+//! no mz5 writer).
+//!
 //! Normalised before comparing: source file locations, SHA-1 checksums and the
 //! MS:1001885 command line (they encode paths), as `docs/clone/research/output-formats.md`
 //! prescribes. The test passes vacuously when no oracle cache exists.
@@ -151,6 +157,27 @@ fn convert(input: &Path, flags: &str, outdir: &Path) -> i32 {
     code
 }
 
+/// The round-trip guard (see the module comment); returns a failure message.
+fn guard(path: &Path) -> Option<String> {
+    let p = path.to_str().unwrap();
+    let pure = match msc_hdf5fmt::verify::read_pure(p) {
+        Ok(d) => d,
+        Err(e) => return Some(format!("hdf5-pure cannot read {p}: {e}")),
+    };
+    #[cfg(feature = "mz5-write")]
+    {
+        let c = match msc_hdf5fmt::verify::read_libhdf5(p) {
+            Ok(d) => d,
+            Err(e) => return Some(format!("libhdf5 cannot read {p}: {e}")),
+        };
+        if let Some(d) = msc_hdf5fmt::verify::compare(&pure, &c) {
+            return Some(format!("hdf5-pure and libhdf5 read {p} differently: {d}"));
+        }
+    }
+    let _ = pure;
+    None
+}
+
 fn diff_report(a: &MSData, b: &MSData) -> Option<String> {
     let d = match diff_msdata(a, b, &DiffConfig::strict()) {
         Ok(d) => d,
@@ -169,7 +196,8 @@ fn oracle_cells_are_tier_a() {
     }
     let mut failures = Vec::new();
     let mut checked = 0;
-    let (mut back_checked, mut cand_back_checked) = (0, 0);
+    let (mut back_checked, mut cand_back_checked, mut guarded) = (0, 0, 0);
+    let mut cand_back_unreadable: Vec<String> = Vec::new();
     for fixture in std::fs::read_dir(&out).unwrap().flatten() {
         if !fixture.path().is_dir() {
             continue;
@@ -187,6 +215,27 @@ fn oracle_cells_are_tier_a() {
                 continue;
             };
             let what = format!("{name}/{cell}");
+            if let Some(g) = guard(&oracle_file) {
+                failures.push(format!("{what}: oracle file: {g}"));
+            }
+            guarded += 1;
+            if ext == "mz5" && !cfg!(feature = "mz5-write") {
+                // no mz5 writer: check our reading of the oracle's file only
+                let mut a = read_any(&oracle_file);
+                normalize(&mut a);
+                if let Some(back) = find_output(&cdir.join("back"), "mzML") {
+                    back_checked += 1;
+                    let mut c = msc_mzml::read::read_mzml(&back).unwrap();
+                    normalize(&mut c);
+                    if let Some(d) = diff_report(&c, &a) {
+                        failures.push(format!(
+                            "{what}: oracle reading vs our reading of the oracle file:\n{d}"
+                        ));
+                    }
+                }
+                checked += 1;
+                continue;
+            }
             let cand_dir = base.join("candidate").join(&name).join(cell);
             let code = convert(&input, flags, &cand_dir);
             if code != 0 {
@@ -194,6 +243,10 @@ fn oracle_cells_are_tier_a() {
                 continue;
             }
             let cand_file = find_output(&cand_dir, ext).expect("candidate output");
+            if let Some(g) = guard(&cand_file) {
+                failures.push(format!("{what}: candidate file: {g}"));
+            }
+            guarded += 1;
 
             if ext == "mzMLb" && !cell.contains("numpress") {
                 let (x, y) = (embedded_xml(&oracle_file), embedded_xml(&cand_file));
@@ -228,6 +281,11 @@ fn oracle_cells_are_tier_a() {
                     ));
                 }
                 let cb = base.join("candidate-back").join(&name).join(cell);
+                if cb.is_dir() && find_output(&cb, "mzML").is_none() {
+                    // pwiz 3.0.26121 links HDF5 1.8.7, which cannot open the HDF5 1.10 format
+                    // hdf5-pure writes (docs/differences/hdf5.md): known, reported, not failed
+                    cand_back_unreadable.push(what.clone());
+                }
                 if let Some(cand_back) = find_output(&cb, "mzML") {
                     cand_back_checked += 1;
                     let mut e = msc_mzml::read::read_mzml(&cand_back).unwrap();
@@ -244,9 +302,23 @@ fn oracle_cells_are_tier_a() {
     }
     eprintln!(
         "checked {checked} cells ({back_checked} against the oracle's reading of its file, \
-         {cand_back_checked} against the oracle's reading of ours), {} failures",
+         {cand_back_checked} against the oracle's reading of ours), {guarded} files through \
+         the round-trip guard ({}), {} failures",
+        if cfg!(feature = "mz5-write") {
+            "hdf5-pure vs libhdf5"
+        } else {
+            "hdf5-pure"
+        },
         failures.len()
     );
+    if !cand_back_unreadable.is_empty() {
+        eprintln!(
+            "pwiz could not read {} candidate files (HDF5 1.10 format, see \
+             docs/differences/hdf5.md): {}",
+            cand_back_unreadable.len(),
+            cand_back_unreadable.join(", ")
+        );
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 

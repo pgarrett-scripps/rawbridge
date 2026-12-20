@@ -235,7 +235,7 @@ const NOT_MZMLB_OR_MZ5: &str =
     "an HDF5 file with neither an mzML dataset (mzMLb) nor mz5's FileInformation/Run datasets";
 
 /// An HDF5 file: mzMLb when it has an `mzML` dataset, mz5 when it has mz5's datasets. With the
-/// HDF5 library (feature `mzmlb`) the readers' own checks decide.
+/// HDF5 reader (feature `mzmlb`, pure Rust) the readers' own checks decide.
 #[cfg(feature = "mzmlb")]
 fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
     use msc_io::Reader;
@@ -259,7 +259,7 @@ fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
     Err(unknown(path, NOT_MZMLB_OR_MZ5))
 }
 
-/// An HDF5 file, without the HDF5 library: the root group's link names, which HDF5 stores as
+/// An HDF5 file, without the HDF5 reader (feature `mzmlb` off): the root group's link names, which HDF5 stores as
 /// plain bytes near the start of the file. `FileInformation` (mz5's first dataset) is mz5;
 /// otherwise `mzML` is mzMLb. Opening either then needs the `mzmlb` feature.
 #[cfg(not(feature = "mzmlb"))]
@@ -442,7 +442,7 @@ mod tests {
         );
     }
 
-    /// With the HDF5 library: real files written by msconvert-rs's writers.
+    /// With the HDF5 reader: real files written by msconvert-rs's writers.
     #[cfg(feature = "mzmlb")]
     #[test]
     fn hdf5_datasets_decide_mzmlb_or_mz5() {
@@ -450,14 +450,9 @@ mod tests {
         let dir = scratch_dir("hdf5-real");
         let mut msd = msc_model::MSData::new();
         msc_model::examples::initialize_tiny(&mut msd);
-        let mz5 = dir.join("x.mz5");
-        msc_hdf5fmt::mz5::write_mz5(
-            &msd,
-            mz5.to_str().unwrap(),
-            &WriteConfig::default(),
-            &mut NoProgress,
-        )
-        .unwrap();
+        // mz5 written by libhdf5 (msc-hdf5fmt's committed fixture; writing mz5 needs the C
+        // library, which this crate does not build)
+        let mz5 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hdf5fmt/tests/data/tiny.mz5");
         assert_eq!(detect(&mz5).unwrap(), Format::Mz5);
         let mzmlb = dir.join("x.mzMLb");
         msc_hdf5fmt::mzmlb::write_mzmlb(

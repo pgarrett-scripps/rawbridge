@@ -19,7 +19,7 @@
 //! docs/differences/hdf5.md for pwiz's spotID index quirk, which is not reproduced).
 
 use super::connection::ConnectionMzMLb;
-use crate::h5::HDF5_SIGNATURE;
+use crate::pure::HDF5_SIGNATURE;
 use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use msc_model::cv::{
     CVID, MS_binary_data_compression_type, MS_binary_data_type, MS_external_HDF5_dataset,

@@ -2,12 +2,24 @@
 // Translator_mz5.cpp at ed8dc8a (Apache-2.0). See NOTICE.
 
 //! `Configuration_mz5`, `Connection_mz5` and `Translator_mz5`.
+//!
+//! Reading ([`ConnectionRead`]) goes through `hdf5-pure`; writing ([`Connection`], feature
+//! `mz5-write`) through the HDF5 C library, because `hdf5-pure` cannot write compound types
+//! with variable-length members.
 
-use super::types::{FileInformationMZ5, Types};
+// The writer (feature `mz5-write`) uses the rest.
+#![cfg_attr(not(feature = "mz5-write"), allow(dead_code))]
+
+use super::types::FileInformationMZ5;
+#[cfg(feature = "mz5-write")]
+use super::types::Types;
+#[cfg(feature = "mz5-write")]
 use crate::h5::{self, Dataset, DatasetCreate, File};
+use crate::pure::{H5Dataset, H5File, Value};
 use msc_io::{Error, Result, WriteConfig};
 use msc_numcodec::{Compression, Precision};
 use std::collections::BTreeMap;
+#[cfg(feature = "mz5-write")]
 use std::ffi::c_void;
 
 /// pwiz `MZ5_FILE_MAJOR_VERSION`.
@@ -209,6 +221,7 @@ impl Configuration {
     }
 
     /// Memory/file type of the numeric datasets (pwiz `getDataTypeFor`).
+    #[cfg(feature = "mz5-write")]
     fn numeric_type(&self, v: DataSet) -> hdf5_sys::h5i::hid_t {
         let double = match v {
             DataSet::SpectrumMZ => self.mz_double,
@@ -242,59 +255,50 @@ pub fn reverse_translate_mz(mz: &mut [f64]) {
     }
 }
 
-/// pwiz `Connection_mz5`.
-pub struct Connection {
-    file: File,
+/// pwiz `Connection_mz5` opened `ReadOnly`.
+pub struct ConnectionRead {
+    file: H5File,
+    /// pwiz `Configuration_mz5` (only `translating` is read from the file).
     pub config: Configuration,
-    pub types: Types,
     /// Datasets present and their sizes (pwiz `fields_`).
     pub fields: BTreeMap<DataSet, u64>,
     /// pwiz `fileInfo_`.
     pub file_info: FileInformationMZ5,
-    open: BTreeMap<DataSet, Dataset>,
-    buffers: BTreeMap<DataSet, Vec<f64>>,
+    open: BTreeMap<DataSet, H5Dataset>,
 }
 
-impl Connection {
-    /// pwiz `Connection_mz5(filename, RemoveAndCreate, config)`.
-    pub fn create(path: &str, config: Configuration) -> Result<Connection> {
-        let file = File::create(path, 0, None, 0.75).map_err(|_| {
-            Error::Io(std::io::Error::other(format!(
-                "[Connection_mz5] could not create {path}"
-            )))
-        })?;
-        Ok(Connection {
-            file,
-            config,
-            types: Types::new()?,
-            fields: BTreeMap::new(),
-            file_info: FileInformationMZ5::default(),
-            open: BTreeMap::new(),
-            buffers: BTreeMap::new(),
-        })
-    }
-
+impl ConnectionRead {
     /// pwiz `Connection_mz5(filename, ReadOnly)` + `readFile()`.
-    pub fn open(path: &str) -> Result<Connection> {
-        let file = File::open_read(path, Some((BUFFER_IN_MB * 1024 * 1024, RDCC_SLOTS)))?;
-        let mut c = Connection {
+    pub fn open(path: &str) -> Result<ConnectionRead> {
+        let file = H5File::open(path, Some((BUFFER_IN_MB * 1024 * 1024, RDCC_SLOTS)))?;
+        let mut c = ConnectionRead {
             file,
             config: Configuration::default(),
-            types: Types::new()?,
             fields: BTreeMap::new(),
             file_info: FileInformationMZ5::default(),
             open: BTreeMap::new(),
-            buffers: BTreeMap::new(),
         };
-        for name in h5::root_names(&c.file)? {
+        for name in c.file.root_names()? {
             if let Some(v) = DataSet::from_name(&name) {
-                let d = c.file.open_dataset(&name, false)?;
-                c.fields.insert(v, d.size());
+                let d = c.file.dataset(&name)?;
+                c.fields.insert(v, d.len());
             }
         }
         if let Some(&n) = c.fields.get(&DataSet::FileInformation) {
-            let fi: Vec<FileInformationMZ5> =
-                c.read_dataset(DataSet::FileInformation, c.types.file_information.id())?;
+            let fi: Vec<FileInformationMZ5> = c
+                .read_values(DataSet::FileInformation)?
+                .iter()
+                .map(|v| {
+                    let u = |name| Value::uint(v.member(name), u16::MAX as u64) as u16;
+                    FileInformationMZ5 {
+                        major_version: u("majorVersion"),
+                        minor_version: u("minorVersion"),
+                        did_filtering: u("didFiltering"),
+                        delta_mz: u("deltaMZ"),
+                        translate_inten: u("translateInten"),
+                    }
+                })
+                .collect();
             if n == 1
                 && fi[0].major_version == MZ5_FILE_MAJOR_VERSION
                 && fi[0].minor_version == MZ5_FILE_MINOR_VERSION
@@ -310,6 +314,64 @@ impl Connection {
             ));
         }
         Ok(c)
+    }
+
+    /// pwiz `readDataSet`: every element of a dataset, decoded (variable-length members
+    /// resolved). Empty when the file has no such dataset.
+    pub fn read_values(&self, v: DataSet) -> Result<Vec<Value>> {
+        if !self.fields.contains_key(&v) {
+            return Ok(Vec::new());
+        }
+        let d = self.file.dataset(v.name())?;
+        d.read_values(&self.file)
+            .map_err(|e| Error::Malformed(format!("[Connection_mz5] dataset {}: {e}", v.name())))
+    }
+
+    /// pwiz `getData`: values `[start, end)` of a numeric dataset as doubles, reverse
+    /// translated for m/z when the file is translated.
+    pub fn get_data(&mut self, v: DataSet, start: u64, end: u64) -> Result<Vec<f64>> {
+        let n = end.saturating_sub(start);
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        if !self.open.contains_key(&v) {
+            let d = self.file.dataset(v.name())?;
+            self.open.insert(v, d);
+        }
+        let mut data = self.open[&v].read_f64(start, n)?;
+        if v == DataSet::SpectrumMZ && self.config.translating {
+            reverse_translate_mz(&mut data);
+        }
+        Ok(data)
+    }
+}
+
+/// pwiz `Connection_mz5` opened for writing (`RemoveAndCreate`).
+#[cfg(feature = "mz5-write")]
+pub struct Connection {
+    file: File,
+    pub config: Configuration,
+    pub types: Types,
+    open: BTreeMap<DataSet, Dataset>,
+    buffers: BTreeMap<DataSet, Vec<f64>>,
+}
+
+#[cfg(feature = "mz5-write")]
+impl Connection {
+    /// pwiz `Connection_mz5(filename, RemoveAndCreate, config)`.
+    pub fn create(path: &str, config: Configuration) -> Result<Connection> {
+        let file = File::create(path, 0, None, 0.75).map_err(|_| {
+            Error::Io(std::io::Error::other(format!(
+                "[Connection_mz5] could not create {path}"
+            )))
+        })?;
+        Ok(Connection {
+            file,
+            config,
+            types: Types::new()?,
+            open: BTreeMap::new(),
+            buffers: BTreeMap::new(),
+        })
     }
 
     fn create_dataset(
@@ -390,50 +452,6 @@ impl Connection {
                 data.as_ptr() as *const c_void,
             )
         }
-    }
-
-    /// pwiz `readDataSet`: the whole dataset in memory type `t`. The caller reclaims
-    /// variable-length memory with [`Connection::reclaim`].
-    pub fn read_dataset<T: Copy>(&self, v: DataSet, t: hdf5_sys::h5i::hid_t) -> Result<Vec<T>> {
-        let d = self.file.open_dataset(v.name(), false)?;
-        let n = d.size() as usize;
-        if h5::type_size(t) != std::mem::size_of::<T>() {
-            return Err(Error::Malformed(format!(
-                "[Connection_mz5] memory type size mismatch for {}",
-                v.name()
-            )));
-        }
-        let mut out: Vec<T> = Vec::with_capacity(n);
-        unsafe {
-            std::ptr::write_bytes(out.as_mut_ptr(), 0, n);
-            d.read_raw(t, 0, n as u64, out.as_mut_ptr() as *mut c_void)?;
-            out.set_len(n);
-        }
-        Ok(out)
-    }
-
-    /// pwiz `clean`: free the variable-length memory of a [`Connection::read_dataset`] result.
-    pub fn reclaim<T>(t: hdf5_sys::h5i::hid_t, data: &mut [T]) {
-        unsafe { Dataset::reclaim(t, data.len() as u64, data.as_mut_ptr() as *mut c_void) };
-    }
-
-    /// pwiz `getData`: values `[start, end)` of a numeric dataset as doubles, reverse
-    /// translated for m/z when the file is translated.
-    pub fn get_data(&mut self, v: DataSet, start: u64, end: u64) -> Result<Vec<f64>> {
-        let n = end.saturating_sub(start) as usize;
-        if n == 0 {
-            return Ok(Vec::new());
-        }
-        if !self.open.contains_key(&v) {
-            let d = self.file.open_dataset(v.name(), true)?;
-            self.open.insert(v, d);
-        }
-        let d = &self.open[&v];
-        let mut data = d.read_vec::<f64>(h5::t_double(), start, n)?;
-        if v == DataSet::SpectrumMZ && self.config.translating {
-            reverse_translate_mz(&mut data);
-        }
-        Ok(data)
     }
 
     /// pwiz `close()`: flush the buffers and the file.

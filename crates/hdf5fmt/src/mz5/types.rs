@@ -12,9 +12,16 @@
 //! (`hvl_t`), and cvParam/userParam text is fixed-length (128/256/128/64 bytes). Reading
 //! converts by member name, so files with 64-bit members (pwiz on Linux) read too.
 
+// The writer (feature `mz5-write`) uses the rest.
+#![cfg_attr(not(feature = "mz5-write"), allow(dead_code))]
+
+#[cfg(feature = "mz5-write")]
 use crate::h5::{self, Compound, Hid};
+#[cfg(feature = "mz5-write")]
 use msc_io::Result;
+#[cfg(feature = "mz5-write")]
 use std::ffi::{c_char, c_void};
+#[cfg(feature = "mz5-write")]
 use std::mem::{offset_of, size_of};
 
 /// pwiz `ULONG_MAX` in the reference build: "no reference".
@@ -28,6 +35,7 @@ pub const USRNL: usize = 256;
 /// pwiz `USRTL`: userParam type length.
 pub const USRTL: usize = 64;
 
+#[cfg(feature = "mz5-write")]
 /// HDF5 `hvl_t`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +44,7 @@ pub struct Hvl {
     pub p: *mut c_void,
 }
 
+#[cfg(feature = "mz5-write")]
 impl Default for Hvl {
     fn default() -> Self {
         Hvl {
@@ -45,20 +54,7 @@ impl Default for Hvl {
     }
 }
 
-impl Hvl {
-    /// The elements (empty for a null pointer).
-    ///
-    /// # Safety
-    /// `p` must point to `len` valid `T`s.
-    pub unsafe fn slice<T>(&self) -> &[T] {
-        if self.p.is_null() || self.len == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(self.p as *const T, self.len) }
-        }
-    }
-}
-
+#[cfg(feature = "mz5-write")]
 /// A C string pointer (`char*`, HDF5 variable-length string).
 pub type CStr = *mut c_char;
 
@@ -72,6 +68,7 @@ pub struct FileInformationMZ5 {
     pub translate_inten: u16,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ContVocabMZ5 {
@@ -81,6 +78,7 @@ pub struct ContVocabMZ5 {
     pub version: CStr,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CVRefMZ5 {
@@ -136,6 +134,7 @@ impl ParamListMZ5 {
     }
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ParamGroupMZ5 {
@@ -143,6 +142,7 @@ pub struct ParamGroupMZ5 {
     pub params: ParamListMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SourceFileMZ5 {
@@ -152,6 +152,7 @@ pub struct SourceFileMZ5 {
     pub params: ParamListMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SampleMZ5 {
@@ -160,6 +161,7 @@ pub struct SampleMZ5 {
     pub params: ParamListMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SoftwareMZ5 {
@@ -168,6 +170,7 @@ pub struct SoftwareMZ5 {
     pub params: ParamListMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ScanSettingMZ5 {
@@ -186,6 +189,7 @@ pub struct ComponentMZ5 {
     pub order: u32,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ComponentsMZ5 {
@@ -194,6 +198,7 @@ pub struct ComponentsMZ5 {
     pub detectors: Hvl,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct InstrumentConfigurationMZ5 {
@@ -212,6 +217,7 @@ pub struct ProcessingMethodMZ5 {
     pub order: u32,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DataProcessingMZ5 {
@@ -220,6 +226,7 @@ pub struct DataProcessingMZ5 {
     pub methods: Hvl,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PrecursorMZ5 {
@@ -233,6 +240,7 @@ pub struct PrecursorMZ5 {
     pub source_file_ref_id: RefMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ChromatogramMZ5 {
@@ -244,6 +252,7 @@ pub struct ChromatogramMZ5 {
     pub index: u32,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ScanMZ5 {
@@ -256,6 +265,7 @@ pub struct ScanMZ5 {
     pub spectrum_ref_id: RefMZ5,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScansMZ5 {
@@ -264,6 +274,7 @@ pub struct ScansMZ5 {
     pub scans: Hvl,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SpectrumMZ5 {
@@ -280,6 +291,7 @@ pub struct SpectrumMZ5 {
     pub index: u32,
 }
 
+#[cfg(feature = "mz5-write")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RunMZ5 {
@@ -314,6 +326,7 @@ impl BinaryDataMZ5 {
     }
 }
 
+#[cfg(feature = "mz5-write")]
 /// The HDF5 types of every mz5 struct, built once per file (pwiz `*::getType()`).
 pub struct Types {
     pub file_information: Hid,
@@ -336,6 +349,7 @@ pub struct Types {
     pub binary_data: Hid,
 }
 
+#[cfg(feature = "mz5-write")]
 impl Types {
     pub fn new() -> Result<Types> {
         let ulong = h5::t_ulong();
@@ -639,6 +653,7 @@ impl Types {
     }
 }
 
+#[cfg(feature = "mz5-write")]
 /// Copies `s` into a fixed-length field as pwiz's `strncpy(dst, src, N); dst[N-1] = 0`.
 pub fn fixed<const N: usize>(s: &str) -> [u8; N] {
     let mut out = [0u8; N];
@@ -650,27 +665,7 @@ pub fn fixed<const N: usize>(s: &str) -> [u8; N] {
     out
 }
 
-/// The text of a fixed-length field (up to the first NUL).
-pub fn from_fixed(b: &[u8]) -> String {
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
-}
-
-/// The text of a C string (empty for null).
-///
-/// # Safety
-/// `p` must be null or a valid NUL-terminated string.
-pub unsafe fn from_c(p: *const c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        unsafe { std::ffi::CStr::from_ptr(p) }
-            .to_string_lossy()
-            .into_owned()
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "mz5-write"))]
 mod tests {
     use super::*;
 
@@ -700,7 +695,6 @@ mod tests {
     fn fixed_strings_truncate_like_strncpy() {
         let f: [u8; 4] = fixed("abcdef");
         assert_eq!(&f, b"abc\0");
-        assert_eq!(from_fixed(&f), "abc");
         let f: [u8; 4] = fixed("a");
         assert_eq!(&f, b"a\0\0\0");
     }

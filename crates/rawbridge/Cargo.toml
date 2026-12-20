@@ -33,7 +33,7 @@ agilent = ["msc", "dep:msc-reader-agilent"]
 shimadzu = ["msc", "dep:msc-reader-shimadzu"]
 mzml = ["msc", "dep:msc-mzml"]
 mgf = ["msc", "dep:msc-mgf"]
-# mzMLb links the HDF5 C library (built from source); opt in.
+# mzMLb and mz5 reading (pure Rust: hdf5-pure, no C library).
 mzmlb = ["msc", "dep:msc-hdf5fmt"]
 # Every format.
 all-formats = ["thermo", "thermo-msconvert", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu", "mzml", "mgf", "mzmlb"]

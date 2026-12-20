@@ -8,7 +8,7 @@ use msc_diff::{DiffConfig, diff_msdata};
 use msc_io::{Format, NoProgress, WriteConfig};
 use msc_model::*;
 use msc_numcodec::{Compression, Numpress, Precision, Prediction};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("msc-hdf5fmt-test-{}", std::process::id()));
@@ -22,10 +22,12 @@ fn tiny() -> MSData {
     msd
 }
 
+#[cfg(feature = "mz5-write")]
 fn mz5_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
     let path = scratch(name);
     let p = path.to_str().unwrap();
     mz5::write_mz5(msd, p, config, &mut NoProgress).unwrap();
+    guard(&path);
     let msd2 = mz5::read_mz5(&path).unwrap();
     std::fs::remove_file(&path).ok();
     msd2
@@ -35,9 +37,26 @@ fn mzmlb_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
     let path = scratch(name);
     let p = path.to_str().unwrap();
     mzmlb::write_mzmlb(msd, p, config, &mut NoProgress).unwrap();
+    guard(&path);
     let msd2 = mzmlb::read_mzmlb(&path, false).unwrap();
     std::fs::remove_file(&path).ok();
     msd2
+}
+
+/// The round-trip guard on a written file: hdf5-pure reads every dataset, attribute and
+/// variable-length member (a dangling heap reference fails), and with the C library the
+/// independent libhdf5 reading is value-equal.
+fn guard(path: &Path) -> verify::Dump {
+    let p = path.to_str().unwrap();
+    let pure = verify::read_pure(p).unwrap_or_else(|e| panic!("{p}: hdf5-pure: {e}"));
+    #[cfg(feature = "mz5-write")]
+    {
+        let c = verify::read_libhdf5(p).unwrap_or_else(|e| panic!("{p}: libhdf5: {e}"));
+        if let Some(d) = verify::compare(&pure, &c) {
+            panic!("{p}: hdf5-pure and libhdf5 read differently: {d}");
+        }
+    }
+    pure
 }
 
 fn assert_same(a: &MSData, b: &MSData, config: &DiffConfig, what: &str) {
@@ -45,6 +64,7 @@ fn assert_same(a: &MSData, b: &MSData, config: &DiffConfig, what: &str) {
     assert!(!d.is_different(), "{what}: round trip differs:\n{d}");
 }
 
+#[cfg(feature = "mz5-write")]
 fn set_precision(c: &mut WriteConfig, p: Precision) {
     c.binary_encoder.precision = p;
     for acc in ["MS:1000514", "MS:1000515", "MS:1000595"] {
@@ -53,6 +73,7 @@ fn set_precision(c: &mut WriteConfig, p: Precision) {
 }
 
 /// pwiz Serializer_mz5_Test `testWriteRead`.
+#[cfg(feature = "mz5-write")]
 fn mz5_test_write_read(tag: &str) {
     let msd = tiny();
     let mut config = WriteConfig {
@@ -75,12 +96,14 @@ fn mz5_test_write_read(tag: &str) {
     assert_same(&msd, &back, &DiffConfig::default(), "no compression");
 }
 
+#[cfg(feature = "mz5-write")]
 #[test]
 fn mz5_write_read_tiny() {
     mz5_test_write_read("single");
 }
 
 /// pwiz Serializer_mz5_Test `testThreadSafety` (2, 4 and 8 threads).
+#[cfg(feature = "mz5-write")]
 #[test]
 fn mz5_thread_safety() {
     for n in [2, 4, 8] {
@@ -93,12 +116,42 @@ fn mz5_thread_safety() {
     }
 }
 
+/// `tests/data/tiny.mz5`: the tiny example written by this crate's mz5 writer (libhdf5,
+/// default configuration), so the default build (no C library) tests mz5 reading too.
+/// Regenerate with `cargo test -p rawbridge-msc-hdf5fmt --features mz5-write --
+/// --ignored regenerate_tiny_mz5`.
+fn tiny_mz5() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/tiny.mz5")
+}
+
+#[cfg(feature = "mz5-write")]
+#[test]
+#[ignore = "writes tests/data/tiny.mz5"]
+fn regenerate_tiny_mz5() {
+    let p = tiny_mz5();
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    mz5::write_mz5(
+        &tiny(),
+        p.to_str().unwrap(),
+        &WriteConfig::default(),
+        &mut NoProgress,
+    )
+    .unwrap();
+}
+
+/// The committed mz5 file reads back as the document it was written from.
+#[test]
+fn mz5_reads_committed_tiny() {
+    let back = mz5::read_mz5(&tiny_mz5()).unwrap();
+    assert_same(&tiny(), &back, &DiffConfig::default(), "tiny.mz5");
+}
+
 /// The mz5 reader reproduces pwiz's duplicated contacts.
 #[test]
 fn mz5_contacts_are_read_twice() {
     let msd = tiny();
     assert!(!msd.file_description.contacts.is_empty());
-    let back = mz5_write_read(&msd, &WriteConfig::default(), "contacts.mz5");
+    let back = mz5::read_mz5(&tiny_mz5()).unwrap();
     assert_eq!(
         back.file_description.contacts.len(),
         2 * msd.file_description.contacts.len()
@@ -166,17 +219,10 @@ fn readers_identify_by_content() {
     use msc_io::Reader;
     let msd = tiny();
     let a = scratch("ident.mzMLb");
-    let b = scratch("ident.mz5");
+    let b = tiny_mz5();
     mzmlb::write_mzmlb(
         &msd,
         a.to_str().unwrap(),
-        &WriteConfig::default(),
-        &mut NoProgress,
-    )
-    .unwrap();
-    mz5::write_mz5(
-        &msd,
-        b.to_str().unwrap(),
         &WriteConfig::default(),
         &mut NoProgress,
     )
@@ -191,6 +237,19 @@ fn readers_identify_by_content() {
     assert_eq!(r5.identify(b.to_str().unwrap(), &hb), Some("MZ5"));
     assert_eq!(r5.identify(a.to_str().unwrap(), &ha), None);
     assert_eq!(rb.identify("x", b"<?xml"), None);
+}
+
+/// The guard reads the committed mz5 file (written by libhdf5) completely: every vlen
+/// member of every compound resolves, and libhdf5 reads the same values.
+#[test]
+fn guard_reads_mz5_vlen_members() {
+    let dump = guard(&tiny_mz5());
+    assert!(dump.vlen_count() > 20, "{} vlen members", dump.vlen_count());
+    let run = &dump.datasets["Run"].values[0];
+    assert!(matches!(
+        run.member("id"),
+        Some(crate::pure::Value::VStr(_))
+    ));
 }
 
 /// The guard catches hdf5-pure's dangling-reference class of bug: a compound with a
@@ -221,6 +280,47 @@ fn guard_rejects_dangling_heap_references() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("dangling"), "{e}");
+    std::fs::remove_file(&path).ok();
+}
+
+/// The mzMLb layout pwiz writes: `mzML` (one-byte integers, chunked by the chunk size,
+/// fletcher32) with the 10-byte string attribute `version`, and growing array datasets.
+#[test]
+fn mzmlb_layout() {
+    let path = scratch("layout.mzMLb");
+    let config = WriteConfig {
+        format: Format::MzMLb,
+        mzmlb_chunk_size: 64,
+        ..Default::default()
+    };
+    mzmlb::write_mzmlb(&tiny(), path.to_str().unwrap(), &config, &mut NoProgress).unwrap();
+    let dump = guard(&path);
+    let names: Vec<&str> = dump.datasets.keys().map(String::as_str).collect();
+    for want in [
+        "mzML",
+        "mzML_spectrumIndex",
+        "mzML_spectrumIndex_idRef",
+        "mzML_chromatogramIndex",
+        "mzML_chromatogramIndex_idRef",
+        "spectrum_MS_1000514_double",
+    ] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+    let mzml = &dump.datasets["mzML"];
+    assert_eq!(
+        mzml.attributes.get("version"),
+        Some(&crate::pure::Value::Str(b"mzMLb 1.0".to_vec()))
+    );
+    assert!(mzml.values.len() > 64 * 10, "several chunks of XML");
+    let f = hdf5_pure::File::open(&path).unwrap();
+    let ds = f.dataset("mzML").unwrap();
+    assert_eq!(ds.chunk_shape().unwrap(), Some(vec![64]));
+    let filters: Vec<u16> = ds.filters().unwrap().into_iter().map(|f| f.get()).collect();
+    assert_eq!(filters, vec![1, 3], "deflate, fletcher32");
+    let ds = f.dataset("spectrum_MS_1000514_double").unwrap();
+    assert_eq!(ds.chunk_shape().unwrap(), Some(vec![8]));
+    let filters: Vec<u16> = ds.filters().unwrap().into_iter().map(|f| f.get()).collect();
+    assert_eq!(filters, vec![2, 1, 3], "shuffle, deflate, fletcher32");
     std::fs::remove_file(&path).ok();
 }
 
