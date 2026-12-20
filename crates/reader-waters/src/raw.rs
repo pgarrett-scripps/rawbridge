@@ -1008,11 +1008,17 @@ pub(crate) struct IndexStats {
 /// | 8 | 30 | 0x101 | profile | DDA_IsolationWindow, Minimal_DDA |
 /// | 8 | 22 | 0x020 | centroid | QC_LCMS2-2_23_268-1-1 |
 /// | 6 | 22 | 0x060 | profile | 160109_Mix1_calcurve_070 |
+/// | 8 | 30 | 0x170 | profile | public PXD084819 (Xevo G2-XS DDA), PXD026505 (Xevo G2-S MSe) |
+/// | 12 | 30 | 0x020 | centroid | lock-mass function of PXD084819, PXD026505 |
 fn continuum(f: &WatersFunction) -> Option<bool> {
     let flags = f.scans.first()?.flags;
-    match (f.bytes_per_value?, f.idx_record_len, flags) {
-        (12, 22, 0x130 | 0x020) | (12, 30, 0x120) | (8, 22, 0x020) => Some(false),
-        (8, 30, 0x060 | 0x101) | (6, 22, 0x060) => Some(true),
+    continuum_of(f.bytes_per_value?, f.idx_record_len, flags)
+}
+
+fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Option<bool> {
+    match (bytes_per_value, idx_record_len, flags) {
+        (12, 22, 0x130 | 0x020) | (12, 30, 0x120 | 0x020) | (8, 22, 0x020) => Some(false),
+        (8, 30, 0x060 | 0x101 | 0x170) | (6, 22, 0x060) => Some(true),
         _ => None,
     }
 }
