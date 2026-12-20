@@ -212,9 +212,10 @@ fn threads_do_not_change_output() {
         &["-z", "--filter", "sortByScanTime"],
         &["--singleThreaded"],
     ];
-    // mzMLb and mz5 output needs the HDF5 library (cargo feature `mzmlb`).
-    if cfg!(feature = "mzmlb") {
-        extras.extend_from_slice(&[&["--mzMLb"][..], &["--mz5"]]);
+    // mzMLb output is pure Rust; mz5 output needs the HDF5 C library (feature `mz5-write`).
+    extras.push(&["--mzMLb"]);
+    if cfg!(feature = "mz5-write") {
+        extras.push(&["--mz5"]);
     }
     for extra in extras {
         runs.push((first.clone(), extra.iter().map(|s| s.to_string()).collect()));
