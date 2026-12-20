@@ -1,4 +1,6 @@
-# msc-hdf5fmt
+# rawbridge-msc-hdf5fmt
+
+Rust library name `msc_hdf5fmt`.
 
 MzMLb and mz5 readers and writers (ports of pwiz mzmlb/ and mz5/).
 

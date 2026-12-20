@@ -1,4 +1,6 @@
-# msc-io
+# rawbridge-msc-io
+
+Rust library name `msc_io`.
 
 Reader, writer and conversion-driver interfaces shared by the rawbridge msconvert crates.
 

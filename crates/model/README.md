@@ -1,4 +1,6 @@
-# msc-model
+# rawbridge-msc-model
+
+Rust library name `msc_model`.
 
 Rust port of the ProteoWizard pwiz::msdata MSData model used by the rawbridge msconvert port.
 
@@ -6,4 +8,4 @@ This crate is an internal part of [rawbridge](https://github.com/pgarrett-scripp
 
 ## Licence
 
-Apache-2.0. Ported ProteoWizard code and other third-party code are listed in [NOTICE](NOTICE).
+`Apache-2.0 AND BSL-1.0`: the real-number formatter in lexical.rs follows boost::spirit::karma (BSL-1.0), the rest Apache-2.0. Ported ProteoWizard code and other third-party code are listed in [NOTICE](NOTICE).

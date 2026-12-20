@@ -1,4 +1,6 @@
-# msc-reader-bruker
+# rawbridge-msc-reader-bruker
+
+Rust library name `msc_reader_bruker`.
 
 Msconvert-compatible Bruker timsTOF TDF/TSF spectrum lists over rawbridge-bruker-tdf (port of pwiz Reader_Bruker).
 

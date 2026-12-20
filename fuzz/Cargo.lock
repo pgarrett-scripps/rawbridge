@@ -160,74 +160,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "msc-cv"
-version = "0.1.0"
-
-[[package]]
-name = "msc-filters"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
- "msc-model",
-]
-
-[[package]]
-name = "msc-io"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-mgf"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-cv",
- "msc-io",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-model"
-version = "0.1.0"
-dependencies = [
- "msc-cv",
-]
-
-[[package]]
-name = "msc-mzml"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "msc-cv",
- "msc-io",
- "msc-model",
- "msc-numcodec",
- "sha1",
- "tempfile",
-]
-
-[[package]]
-name = "msc-numcodec"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "zstd",
-]
-
-[[package]]
 name = "msconvert-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "msc-filters",
- "msc-mgf",
- "msc-model",
- "msc-mzml",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-mgf",
+ "rawbridge-msc-model",
+ "rawbridge-msc-mzml",
  "tempfile",
 ]
 
@@ -248,6 +188,66 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rawbridge-msc-cv"
+version = "0.1.0"
+
+[[package]]
+name = "rawbridge-msc-filters"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-model",
+]
+
+[[package]]
+name = "rawbridge-msc-io"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-mgf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-model"
+version = "0.1.0"
+dependencies = [
+ "rawbridge-msc-cv",
+]
+
+[[package]]
+name = "rawbridge-msc-mzml"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+ "sha1",
+ "tempfile",
+]
+
+[[package]]
+name = "rawbridge-msc-numcodec"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "zstd",
+]
 
 [[package]]
 name = "rustix"

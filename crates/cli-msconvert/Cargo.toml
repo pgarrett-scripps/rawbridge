@@ -1,5 +1,5 @@
 [package]
-name = "msc-cli"
+name = "rawbridge-msc-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,10 +11,13 @@ keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzm
 categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
+[lib]
+name = "msc_cli"
+
 [[bin]]
 name = "msc-cli-contract"
 path = "src/main.rs"
 
 [dependencies]
-msc-io = { version = "0.1.0", path = "../io" }
-msc-numcodec = { version = "0.1.0", path = "../numcodec" }
+msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }

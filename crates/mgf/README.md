@@ -1,4 +1,6 @@
-# msc-mgf
+# rawbridge-msc-mgf
+
+Rust library name `msc_mgf`.
 
 MGF reader and writer, a port of ProteoWizard Serializer_MGF (rawbridge).
 

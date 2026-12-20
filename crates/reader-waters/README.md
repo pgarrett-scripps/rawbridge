@@ -1,4 +1,6 @@
-# msc-reader-waters
+# rawbridge-msc-reader-waters
+
+Rust library name `msc_reader_waters`.
 
 Msconvert-compatible Waters MassLynx .raw spectrum lists over rawbridge-waters (port of pwiz Reader_Waters).
 

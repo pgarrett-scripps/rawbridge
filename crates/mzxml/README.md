@@ -1,4 +1,6 @@
-# msc-mzxml
+# rawbridge-msc-mzxml
+
+Rust library name `msc_mzxml`.
 
 MzXML reader and writer, a port of ProteoWizard Serializer_mzXML (rawbridge).
 

@@ -1,4 +1,6 @@
-# msc-convert
+# rawbridge-msc-convert
+
+Rust library name `msc_convert`.
 
 Msconvert conversion driver: reader and writer registries and the per-file conversion loop (rawbridge).
 

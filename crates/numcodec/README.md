@@ -1,4 +1,6 @@
-# msc-numcodec
+# rawbridge-msc-numcodec
+
+Rust library name `msc_numcodec`.
 
 Binary data array codecs (zlib, MS-Numpress, zstd) shared by the rawbridge mzML, mzMLb and mzXML readers and writers.
 

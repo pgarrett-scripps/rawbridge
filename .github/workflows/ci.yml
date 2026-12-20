@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo package --locked --workspace --exclude msc-diff --no-verify
+      - run: cargo package --locked --workspace --exclude rawbridge-msc-diff --no-verify
   advisories:
     runs-on: ubuntu-latest
     steps:
