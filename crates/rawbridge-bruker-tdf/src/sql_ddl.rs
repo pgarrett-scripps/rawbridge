@@ -308,6 +308,7 @@ pub(crate) fn parse_table(sql: &str) -> Result<TableDef> {
         let index = columns.len();
         let mut pos = 1;
         let mut declared = Vec::new();
+        let mut sized = false;
         while let Some(token) = item.get(pos) {
             match token {
                 Token::Word { text, quoted } => {
@@ -324,6 +325,7 @@ pub(crate) fn parse_table(sql: &str) -> Result<TableDef> {
                         .position(|t| t.is(')'))
                         .ok_or_else(|| unsupported("unclosed type size"))?;
                     pos += end + 1;
+                    sized = true;
                 }
                 _ => break,
             }
@@ -350,7 +352,12 @@ pub(crate) fn parse_table(sql: &str) -> Result<TableDef> {
             }
             i += 1;
         }
-        declared_types.push(declared.clone());
+        // The rowid alias test compares the whole declared type, size included.
+        declared_types.push(if sized {
+            format!("{declared}(...)")
+        } else {
+            declared.clone()
+        });
         let affinity = affinity(&declared);
         let default = match default {
             Default::Value(value) => apply_affinity(value, affinity),
@@ -526,8 +533,13 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
 /// Column affinity applied to a `DEFAULT` literal, as SQLite does when it
 /// fills a short row.
 fn apply_affinity(value: SqlValue, affinity: Affinity) -> Default {
+    // Text converts only when it is a well-formed decimal literal; hex
+    // integers are SQL syntax, not numeric text, so '0x10' stays TEXT.
     let numeric = |text: &str| {
         let t = text.trim();
+        if t.contains(['x', 'X']) {
+            return None;
+        }
         match t.strip_prefix('-') {
             Some(rest) => number(rest, true),
             None => number(t.strip_prefix('+').unwrap_or(t), false),
@@ -568,6 +580,61 @@ fn integral(value: SqlValue) -> SqlValue {
         }
         other => other,
     }
+}
+
+/// Bruker's `Properties` view, as every timsTOF `analysis.tdf` seen so far
+/// defines it (the PXD036134, PXD039066 and PXD070049 fixtures and five local
+/// acquisitions): each frame's value of each property, from `FrameProperties`
+/// or else the frame's property group.
+const BRUKER_PROPERTIES: &str = "CREATE VIEW Properties AS
+    SELECT s.Id Frame, pd.Id Property, COALESCE(fp.Value, gp.Value) Value
+    FROM Frames s
+    JOIN PropertyDefinitions pd
+    LEFT JOIN GroupProperties gp ON gp.PropertyGroup=s.PropertyGroup AND gp.Property=pd.Id
+    LEFT JOIN FrameProperties fp ON fp.Frame=s.Id AND fp.Property=pd.Id";
+
+/// Tokens with case folded where SQL ignores it, and no trailing `;`.
+fn normalized(sql: &str) -> Option<Vec<Token>> {
+    let mut tokens = tokenize(sql).ok()?;
+    if tokens.last().is_some_and(|t| t.is(';')) {
+        tokens.pop();
+    }
+    Some(
+        tokens
+            .into_iter()
+            .map(|t| match t {
+                Token::Word {
+                    text,
+                    quoted: false,
+                } => Token::Word {
+                    text: text.to_ascii_lowercase(),
+                    quoted: false,
+                },
+                other => other,
+            })
+            .collect(),
+    )
+}
+
+/// Whether a view is Bruker's `Properties` definition, token for token
+/// (whitespace, comments and keyword case aside).
+pub(crate) fn is_bruker_properties_view(sql: &str) -> bool {
+    normalized(sql).is_some_and(|tokens| Some(tokens) == normalized(BRUKER_PROPERTIES))
+}
+
+/// Whether an index is a plain `CREATE [UNIQUE] INDEX name ON table (column)`:
+/// one column, default collation, ascending, not partial.
+pub(crate) fn is_plain_index_on(sql: &str, table: &str, column: &str) -> bool {
+    let Some(tokens) = normalized(sql) else {
+        return false;
+    };
+    let Some(on) = tokens.iter().position(|t| t.is_kw("ON")) else {
+        return false;
+    };
+    let named =
+        |token: &Token, name: &str| name_of(token).is_some_and(|n| n.eq_ignore_ascii_case(name));
+    matches!(&tokens[on + 1..], [t, open, c, close]
+        if named(t, table) && open.is('(') && named(c, column) && close.is(')'))
 }
 
 /// The table a `CREATE VIEW v AS SELECT * FROM t` view reads, the one view
@@ -668,6 +735,12 @@ mod tests {
             Some(0)
         );
         assert_eq!(alias("CREATE TABLE t(a INT PRIMARY KEY)"), None);
+        // SQLite compares the whole declared type, size included, with "INTEGER".
+        assert_eq!(alias("CREATE TABLE t(Id INTEGER(10) PRIMARY KEY, x)"), None);
+        assert_eq!(
+            alias("CREATE TABLE t(Id INTEGER (10), PRIMARY KEY(Id))"),
+            None
+        );
         assert_eq!(alias("CREATE TABLE t(a TEXT PRIMARY KEY)"), None);
         assert_eq!(
             alias("CREATE TABLE t(a INTEGER, b, PRIMARY KEY(a, b))"),
@@ -693,6 +766,26 @@ mod tests {
         assert_eq!(d[5], Default::Value(SqlValue::Real(2.0)));
         assert!(matches!(d[6], Default::Unsupported(_)));
         assert_eq!(d[7], Default::Value(SqlValue::Null));
+    }
+
+    #[test]
+    fn text_defaults_convert_only_when_decimal() {
+        // Checked against python3's sqlite3 (SQLite 3.45): ALTER TABLE ADD COLUMN
+        // defaults read back from a short row.
+        let def = parse_table(
+            "CREATE TABLE t(a, b INTEGER DEFAULT '12', c INTEGER DEFAULT '0x10', \
+             d INTEGER DEFAULT ' 7 ', e NUMERIC DEFAULT '1.0', f REAL DEFAULT 3, \
+             g NUMERIC DEFAULT '0X1F', h REAL DEFAULT '0x10')",
+        )
+        .unwrap();
+        let d: Vec<_> = def.columns.iter().map(|c| c.default.clone()).collect();
+        assert_eq!(d[1], Default::Value(SqlValue::Integer(12)));
+        assert_eq!(d[2], Default::Value(SqlValue::Text("0x10".into())));
+        assert_eq!(d[3], Default::Value(SqlValue::Integer(7)));
+        assert_eq!(d[4], Default::Value(SqlValue::Integer(1)));
+        assert_eq!(d[5], Default::Value(SqlValue::Real(3.0)));
+        assert_eq!(d[6], Default::Value(SqlValue::Text("0X1F".into())));
+        assert_eq!(d[7], Default::Value(SqlValue::Text("0x10".into())));
     }
 
     #[test]
@@ -723,6 +816,37 @@ mod tests {
             let error = view_source(sql).unwrap_err();
             assert_eq!(error.kind(), crate::ErrorKind::Unsupported, "{sql}");
         }
+    }
+
+    #[test]
+    fn bruker_properties_view_is_recognised_exactly() {
+        assert!(is_bruker_properties_view(BRUKER_PROPERTIES));
+        let flat = BRUKER_PROPERTIES
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(is_bruker_properties_view(&format!(
+            "{};",
+            flat.to_lowercase()
+                .replace("properties as", "Properties AS")
+        )));
+        assert!(!is_bruker_properties_view(&BRUKER_PROPERTIES.replace(
+            "COALESCE(fp.Value, gp.Value)",
+            "COALESCE(gp.Value, fp.Value)"
+        )));
+        assert!(!is_bruker_properties_view(
+            &BRUKER_PROPERTIES.replace("LEFT JOIN FrameProperties", "JOIN FrameProperties")
+        ));
+        assert!(is_plain_index_on(
+            "CREATE UNIQUE INDEX PropertyDefinitionsIndex ON PropertyDefinitions (PermanentName)",
+            "PropertyDefinitions",
+            "PermanentName"
+        ));
+        assert!(!is_plain_index_on(
+            "CREATE INDEX i ON PropertyDefinitions (PermanentName DESC)",
+            "PropertyDefinitions",
+            "PermanentName"
+        ));
     }
 
     #[test]

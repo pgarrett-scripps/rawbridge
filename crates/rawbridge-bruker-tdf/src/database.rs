@@ -2,6 +2,7 @@ use crate::sql_ddl::{self, Default as ColumnDefault, TableDef};
 use crate::sqlite::{self, Budget, Field, Kind, Pager, SchemaEntry};
 use crate::{Error, ErrorContext, Result, invalid, limit};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -250,9 +251,10 @@ impl MetadataDatabase {
             .any(|s| s.eq_ignore_ascii_case(name)))
     }
 
-    /// Preserve all source columns, including vendor extensions. Tables and
-    /// views of the form `SELECT * FROM table` are read; any other view needs
-    /// an SQL engine and returns [`crate::ErrorKind::Unsupported`].
+    /// Preserve all source columns, including vendor extensions. Tables,
+    /// views of the form `SELECT * FROM table` and Bruker's `Properties` view
+    /// are read; any other view needs an SQL engine and returns
+    /// [`crate::ErrorKind::Unsupported`].
     pub fn table(&self, name: &str) -> Result<Vec<MetadataRow>> {
         self.table_inner(name).map_err(|error| {
             error.with_context(ErrorContext {
@@ -287,7 +289,11 @@ impl MetadataDatabase {
                     "view {name} nests more than {MAX_VIEW_DEPTH} views"
                 )));
             }
-            let source = sql_ddl::view_source(entry.sql.as_deref().unwrap_or(""))?;
+            let sql = entry.sql.as_deref().unwrap_or("");
+            if sql_ddl::is_bruker_properties_view(sql) {
+                return self.bruker_properties(schema);
+            }
+            let source = sql_ddl::view_source(sql)?;
             entry = find(&source).ok_or_else(|| {
                 invalid(format!("view {} reads missing table {source}", entry.name))
             })?;
@@ -335,6 +341,139 @@ impl MetadataDatabase {
         Ok(rows)
     }
 
+    /// Bruker's `Properties` view, computed as SQLite runs it: frames in
+    /// `Frames` order, and for each frame every `PropertyDefinitions` row, in
+    /// `PermanentName` order when that column has a plain index (SQLite 3.45
+    /// then scans the covering index) or else in `Id` order. `Value` is the
+    /// frame's own `FrameProperties` value, or else its property group's
+    /// `GroupProperties` value, or NULL.
+    fn bruker_properties(&self, schema: &Schema) -> Result<Vec<MetadataRow>> {
+        let limits = self.limits;
+        let read = |table: &str| {
+            self.table_inner(table).map_err(|error| {
+                error.with_context(ErrorContext {
+                    table: Some(table.into()),
+                    ..Default::default()
+                })
+            })
+        };
+        let at = |rows: &[MetadataRow], table: &str, column: &str| -> Result<usize> {
+            match rows.first() {
+                None => Ok(0),
+                Some(row) => row
+                    .columns
+                    .iter()
+                    .position(|c| c.eq_ignore_ascii_case(column))
+                    .ok_or_else(|| {
+                        crate::field(invalid("column missing for view Properties"), table, column)
+                    }),
+            }
+        };
+        let frames = read("Frames")?;
+        let (frame_id, frame_group) = (
+            at(&frames, "Frames", "Id")?,
+            at(&frames, "Frames", "PropertyGroup")?,
+        );
+        let mut definitions = read("PropertyDefinitions")?;
+        let definition_id = at(&definitions, "PropertyDefinitions", "Id")?;
+        let by_name = schema.entries.iter().any(|e| {
+            e.kind == "index"
+                && sql_ddl::is_plain_index_on(
+                    e.sql.as_deref().unwrap_or(""),
+                    "PropertyDefinitions",
+                    "PermanentName",
+                )
+        });
+        if by_name {
+            let name = at(&definitions, "PropertyDefinitions", "PermanentName")?;
+            // Stable, so equal names keep rowid order, as the index does.
+            definitions.sort_by(|a, b| sql_order(&a.values[name], &b.values[name]));
+        }
+        let lookup = |table: &str, outer: &str| -> Result<HashMap<(Key, Key), Vec<SqlValue>>> {
+            let rows = read(table)?;
+            let (o, p, v) = (
+                at(&rows, table, outer)?,
+                at(&rows, table, "Property")?,
+                at(&rows, table, "Value")?,
+            );
+            let mut map: HashMap<(Key, Key), Vec<SqlValue>> = HashMap::new();
+            for mut row in rows {
+                if let (Some(a), Some(b)) = (Key::of(&row.values[o]), Key::of(&row.values[p])) {
+                    map.entry((a, b))
+                        .or_default()
+                        .push(std::mem::replace(&mut row.values[v], SqlValue::Null));
+                }
+            }
+            Ok(map)
+        };
+        let groups = lookup("GroupProperties", "PropertyGroup")?;
+        let own = lookup("FrameProperties", "Frame")?;
+        let columns: Arc<[String]> = ["Frame", "Property", "Value"]
+            .map(str::to_owned)
+            .to_vec()
+            .into();
+        let unmatched = [SqlValue::Null];
+        let mut rows = Vec::new();
+        let mut materialized = 0usize;
+        for frame in &frames {
+            let id = &frame.values[frame_id];
+            let group = Key::of(&frame.values[frame_group]);
+            let id_key = Key::of(id);
+            for definition in &definitions {
+                let property = &definition.values[definition_id];
+                let property_key = Key::of(property);
+                let gps = matches(&groups, &group, &property_key).unwrap_or(&unmatched);
+                let fps = matches(&own, &id_key, &property_key).unwrap_or(&unmatched);
+                for gp in gps {
+                    for fp in fps {
+                        if rows.len() >= limits.max_rows {
+                            return Err(limit(
+                                "metadata_rows",
+                                limits.max_rows,
+                                rows.len().saturating_add(1),
+                            ));
+                        }
+                        let value = if fp.is_null() { gp } else { fp };
+                        let values = vec![id.clone(), property.clone(), value.clone()];
+                        for (value, name) in values.iter().zip(columns.iter()) {
+                            let bytes = match value {
+                                SqlValue::Text(t) => t.len(),
+                                SqlValue::Blob(b) => b.len(),
+                                _ => 8,
+                            };
+                            materialized = materialized.saturating_add(bytes).saturating_add(32);
+                            let at_field = |error: Error| {
+                                error.with_context(ErrorContext {
+                                    field: Some(name.clone()),
+                                    ..Default::default()
+                                })
+                            };
+                            if bytes > limits.max_value_bytes {
+                                return Err(at_field(limit(
+                                    "metadata_value_bytes",
+                                    limits.max_value_bytes,
+                                    bytes,
+                                )));
+                            }
+                            if materialized > limits.max_materialized_bytes {
+                                return Err(at_field(limit(
+                                    "metadata_materialized_bytes",
+                                    limits.max_materialized_bytes,
+                                    materialized,
+                                )));
+                            }
+                        }
+                        rows.push(MetadataRow {
+                            columns: columns.clone(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     /// Scan one b-tree under this database's limits.
     fn scan(
         &self,
@@ -352,6 +491,67 @@ impl MetadataDatabase {
             self.limits.max_materialized_bytes as u64,
         );
         pager.scan(root, kind, &mut budget, on_row)
+    }
+}
+
+/// A join key compared as SQLite compares values of INTEGER-affinity columns:
+/// numbers by value (an integral REAL equals the INTEGER), text and blobs by
+/// bytes, NULL never.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Key {
+    Int(i64),
+    Real(u64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+impl Key {
+    fn of(value: &SqlValue) -> Option<Self> {
+        Some(match value {
+            SqlValue::Null => return None,
+            SqlValue::Integer(n) => Key::Int(*n),
+            SqlValue::Real(x)
+                if x.fract() == 0.0
+                    && (-9.223_372_036_854_775e18..9.223_372_036_854_775e18).contains(x) =>
+            {
+                Key::Int(*x as i64)
+            }
+            SqlValue::Real(x) => Key::Real(x.to_bits()),
+            SqlValue::Text(t) => Key::Text(t.clone()),
+            SqlValue::Blob(b) => Key::Blob(b.clone()),
+        })
+    }
+}
+
+/// The values joined to `(outer, property)`; NULL keys match nothing.
+fn matches<'a>(
+    map: &'a HashMap<(Key, Key), Vec<SqlValue>>,
+    outer: &Option<Key>,
+    property: &Option<Key>,
+) -> Option<&'a [SqlValue]> {
+    match (outer, property) {
+        (Some(o), Some(p)) => map.get(&(o.clone(), p.clone())).map(Vec::as_slice),
+        _ => None,
+    }
+}
+
+/// SQLite's sort order under the BINARY collation: NULL, then numbers by
+/// value, then text by bytes, then blobs by bytes.
+fn sql_order(a: &SqlValue, b: &SqlValue) -> std::cmp::Ordering {
+    let rank = |v: &SqlValue| match v {
+        SqlValue::Null => 0,
+        SqlValue::Integer(_) | SqlValue::Real(_) => 1,
+        SqlValue::Text(_) => 2,
+        SqlValue::Blob(_) => 3,
+    };
+    match (a, b) {
+        (SqlValue::Integer(x), SqlValue::Integer(y)) => x.cmp(y),
+        (SqlValue::Text(x), SqlValue::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (SqlValue::Blob(x), SqlValue::Blob(y)) => x.cmp(y),
+        _ if rank(a) == 1 && rank(b) == 1 => {
+            let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
+            x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        _ => rank(a).cmp(&rank(b)),
     }
 }
 
@@ -412,7 +612,10 @@ fn row_values(
                 Some(Field::Null) => SqlValue::Null,
                 Some(Field::Int(n)) => SqlValue::Integer(n),
                 Some(Field::Real(x)) => SqlValue::Real(x),
-                Some(Field::Text(b)) => SqlValue::Text(String::from_utf8_lossy(b).into_owned()),
+                Some(Field::Text(b)) => SqlValue::Text(
+                    String::from_utf8(b.to_vec())
+                        .map_err(|_| at_field(sqlite::corrupt("text value is not UTF-8")))?,
+                ),
                 Some(Field::Blob(b)) => SqlValue::Blob(b.to_vec()),
                 // Written before ALTER TABLE ADD COLUMN: the column default.
                 None => match &column.default {
@@ -493,5 +696,130 @@ mod tests {
             Some(&SqlValue::Real(25.548975152547968))
         );
         assert_eq!(frames[0].get("Time"), Some(&SqlValue::Real(1.2)));
+    }
+
+    #[test]
+    fn invalid_utf8_text_is_corrupt_data() {
+        let def = sql_ddl::parse_table("CREATE TABLE t(a TEXT)").unwrap();
+        // Header 2 bytes, serial 15 (one byte of text), the byte 0xFF.
+        let record = [2u8, 15, 0xFF];
+        let error = row_values(
+            &def,
+            &["a".to_owned()],
+            1,
+            &record,
+            &MetadataLimits::default(),
+            &mut 0,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::CorruptData, "{error}");
+        assert!(error.contexts().any(|c| c.field.as_deref() == Some("a")));
+    }
+
+    #[test]
+    fn bruker_properties_view_matches_sqlite() {
+        // Expected rows from python3's sqlite3 (SQLite 3.45.1) on this fixture.
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../reader-bruker/tests/fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf");
+        let database = MetadataDatabase::open(path).unwrap();
+        let rows = database.table("Properties").unwrap();
+        assert_eq!(rows.len(), 6154);
+        assert_eq!(rows[0].columns(), ["Frame", "Property", "Value"]);
+        let ones: Vec<u8> = std::iter::repeat_n(1.0f64.to_le_bytes(), 4)
+            .flatten()
+            .collect();
+        assert_eq!(
+            rows[0].values(),
+            [
+                SqlValue::Integer(1),
+                SqlValue::Integer(25),
+                SqlValue::Integer(0)
+            ]
+        );
+        assert_eq!(
+            rows[1].values(),
+            [
+                SqlValue::Integer(1),
+                SqlValue::Integer(82),
+                SqlValue::Blob(ones)
+            ]
+        );
+        assert_eq!(
+            rows[6153].values(),
+            [
+                SqlValue::Integer(17),
+                SqlValue::Integer(288),
+                SqlValue::Real(2.068e-07)
+            ]
+        );
+        let limited = MetadataDatabase::with_limits(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../reader-bruker/tests/fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf",
+            ),
+            MetadataLimits {
+                max_rows: 6153,
+                ..MetadataLimits::default()
+            },
+        )
+        .unwrap();
+        let error = limited.table("Properties").unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::ResourceLimit, "{error}");
+    }
+
+    /// `RAWBRIDGE_TDF_DUMP_FILES=a.tdf:b.tdf RAWBRIDGE_TDF_DUMP_DIR=dir` writes
+    /// every table and view of each file to `dir/<n>/<name>.txt`, one row per
+    /// line, for `scripts/compare_with_sqlite3.py` to check against SQLite.
+    #[test]
+    fn dump_tables_from_env() {
+        use std::io::Write;
+        let (Some(files), Some(dir)) = (
+            std::env::var_os("RAWBRIDGE_TDF_DUMP_FILES"),
+            std::env::var_os("RAWBRIDGE_TDF_DUMP_DIR"),
+        ) else {
+            return;
+        };
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        for (n, file) in std::env::split_paths(&files).enumerate() {
+            let out = PathBuf::from(&dir).join(n.to_string());
+            std::fs::create_dir_all(&out).unwrap();
+            let database = MetadataDatabase::with_limits(
+                &file,
+                MetadataLimits {
+                    max_rows: usize::MAX,
+                    max_materialized_bytes: usize::MAX,
+                    ..MetadataLimits::default()
+                },
+            )
+            .unwrap();
+            for name in database.tables().unwrap() {
+                let mut w = std::io::BufWriter::new(
+                    std::fs::File::create(out.join(format!("{}.txt", hex(name.as_bytes()))))
+                        .unwrap(),
+                );
+                match database.table(&name) {
+                    Err(error) => writeln!(w, "ERROR {:?} {error}", error.kind()).unwrap(),
+                    Ok(rows) => {
+                        if let Some(row) = rows.first() {
+                            writeln!(w, "COLUMNS {}", row.columns().join("\t")).unwrap();
+                        }
+                        for row in &rows {
+                            let line: Vec<String> = row
+                                .values()
+                                .iter()
+                                .map(|v| match v {
+                                    SqlValue::Null => "N".into(),
+                                    SqlValue::Integer(i) => format!("I{i}"),
+                                    SqlValue::Real(x) => format!("R{:016x}", x.to_bits()),
+                                    SqlValue::Text(t) => format!("T{}", hex(t.as_bytes())),
+                                    SqlValue::Blob(b) => format!("B{}", hex(b)),
+                                })
+                                .collect();
+                            writeln!(w, "{}", line.join("\t")).unwrap();
+                        }
+                    }
+                }
+                eprintln!("DUMP {} {name}", file.display());
+            }
+        }
     }
 }
