@@ -61,7 +61,8 @@ fn run_as_abort_child(test: &str, body: impl FnOnce(&Path) -> Result<(), String>
     );
     let result = stdout
         .lines()
-        .find(|l| l.starts_with("CHILD-RESULT: "))
+        // libtest prints "test <name> ... " first, so the marker is mid-line.
+        .find_map(|l| l.split_once("CHILD-RESULT: ").map(|(_, r)| r))
         .unwrap_or_else(|| panic!("child did not run the body; stdout:\n{stdout}"));
     assert!(
         result.contains("error:") && result.contains("root page"),

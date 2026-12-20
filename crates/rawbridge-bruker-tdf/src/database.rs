@@ -180,6 +180,10 @@ impl MetadataDatabase {
                 ));
             }
         }
+        // turso_core panics on some corrupt structures instead of returning an
+        // error, and binaries built with `panic = "abort"` cannot recover from
+        // that, so check everything the engine trusts before it sees the file.
+        crate::sqlite_guard::validate(path)?;
         let io: Arc<dyn IO> = Arc::new(PlatformIO::new().map_err(db_error)?);
         let db = Database::open(
             io.clone(),
@@ -255,8 +259,9 @@ impl MetadataDatabase {
     }
 
     fn query(&self, sql: &str) -> Result<Vec<MetadataRow>> {
-        // turso_core asserts on some corrupt schemas (a negative root page) instead of
-        // returning an error; a malformed file must not panic the reader.
+        // Second layer only: `open` validates the file first (sqlite_guard), which
+        // is what protects `panic = "abort"` builds. This catches anything the
+        // check misses when unwinding is available.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.query_inner(sql)))
             .unwrap_or_else(|_| {
                 Err(invalid(
@@ -438,8 +443,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("analysis.tdf");
         std::fs::write(&path, bytes).unwrap();
-        let database = MetadataDatabase::open(&path).unwrap();
-        assert!(database.table("Frames").is_err());
+        // Rejected at open by sqlite_guard, before turso_core sees the schema.
+        let error = MetadataDatabase::open(&path).err().unwrap().to_string();
+        assert!(error.contains("root page -32"), "{error}");
     }
 
     #[test]
