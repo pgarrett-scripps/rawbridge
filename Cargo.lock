@@ -2028,6 +2028,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawbridge-robustness"
+version = "0.1.0"
+dependencies = [
+ "cfb",
+ "msc-io",
+ "msc-model",
+ "msc-reader-agilent",
+ "msc-reader-bruker",
+ "msc-reader-bruker-baf",
+ "msc-reader-sciex",
+ "msc-reader-shimadzu",
+ "msc-reader-thermo",
+ "msc-reader-waters",
+ "rawbridge",
+ "tempfile",
+]
+
+[[package]]
 name = "rawbridge-sciex"
 version = "0.1.0"
 dependencies = [

@@ -108,6 +108,15 @@ fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
 
 fn read_range(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     let mut f = std::fs::File::open(path)?;
+    // Check the claimed range against the file before allocating for it: a corrupt index can
+    // claim gigabytes.
+    let size = f.metadata()?.len();
+    if offset.checked_add(len).is_none_or(|end| end > size) {
+        return Err(malformed(format!(
+            "[Reader_Waters] {}: {len} bytes at {offset} run past the end of the file",
+            path.display()
+        )));
+    }
     f.seek(SeekFrom::Start(offset))?;
     let mut buf = Vec::with_capacity(len as usize);
     f.take(len).read_to_end(&mut buf)?;
@@ -927,6 +936,18 @@ fn continuum(f: &WatersFunction) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_range_past_end_is_an_error_without_allocating_the_claim() {
+        // A corrupt `_funcNNN.ind` claimed an 8 GiB drift scan in a 100 KB `.cdt`;
+        // `read_range` allocated the claimed length before reading.
+        let path = std::env::temp_dir().join(format!("rb-waters-range-{}.cdt", std::process::id()));
+        std::fs::write(&path, [0u8; 64]).unwrap();
+        assert!(read_range(&path, 0, 8_589_944_201).is_err());
+        assert!(read_range(&path, u64::MAX, 2).is_err());
+        assert_eq!(read_range(&path, 60, 4).unwrap().len(), 4);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn scan_stat_strings_round_to_six_decimals() {

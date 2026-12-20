@@ -14,6 +14,9 @@ msc-filters = { path = "../crates/filters" }
 msc-mzml = { path = "../crates/mzml" }
 msc-mgf = { path = "../crates/mgf" }
 tempfile = "3"
+rawbridge = { path = "../crates/rawbridge", default-features = false, features = ["thermo", "sciex", "shimadzu"] }
+rawbridge-agilent = { path = "../crates/rawbridge-agilent" }
+rawbridge-bruker-baf = { path = "../crates/rawbridge-bruker-baf" }
 
 [workspace]
 members = ["."]
@@ -28,6 +31,20 @@ bench = false
 [[bin]]
 name = "open_formats"
 path = "fuzz_targets/open_formats.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vendor_files"
+path = "fuzz_targets/vendor_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vendor_decoders"
+path = "fuzz_targets/vendor_decoders.rs"
 test = false
 doc = false
 bench = false

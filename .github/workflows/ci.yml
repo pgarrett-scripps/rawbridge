@@ -78,4 +78,6 @@ jobs:
       - run: cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
       - run: cargo fuzz run filters --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=65536 -seed=42
       - run: cargo fuzz run open_formats --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=1048576 -seed=42
+      - run: cargo fuzz run vendor_decoders --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=65536 -seed=42
+      - run: cargo fuzz run vendor_files --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=1048576 -seed=42
       - run: git diff --exit-code -- fuzz/Cargo.lock

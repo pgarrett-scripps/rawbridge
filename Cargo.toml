@@ -37,6 +37,8 @@ members = [
     "crates/rawbridge-shimadzu",
     # The umbrella spectra API (docs/rawbridge/PHASE3.md).
     "crates/rawbridge",
+    # Mutation (truncate / overwrite) robustness tests over every vendor reader.
+    "crates/rawbridge-robustness",
 ]
 # Standalone cargo-fuzz projects inside reader crates.
 exclude = [
