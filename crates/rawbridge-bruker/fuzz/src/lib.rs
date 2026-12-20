@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 // Compile the private source modules in a standalone, unpublished harness.
 // The shipped crate exposes no decoder entry point for unvalidated buffers.
-pub use rawbridge_bruker_tdf::{
+pub use rawbridge_bruker::tdf::{
     DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, Error, ErrorContext, ErrorKind,
     Frame, FrameInfo, GlobalMetadata, Limits, MetadataDatabase, MetadataLimits, MetadataRow,
     MobilityModel, MzCalibration, MzModel, PasefFrameMsMsInfo, Polarity, Precursor, Result,
@@ -27,13 +27,17 @@ fn field(error: Error, table: &str, name: &str) -> Error {
         ..Default::default()
     })
 }
-#[path = "../../src/compression.rs"]
+// The source files name their siblings as `crate::tdf::*`, their path inside rawbridge-bruker.
+mod tdf {
+    pub(crate) use super::*;
+}
+#[path = "../../src/tdf/compression.rs"]
 mod compression;
-#[path = "../../src/minitdf_blob.rs"]
+#[path = "../../src/tdf/minitdf_blob.rs"]
 mod minitdf_blob;
-#[path = "../../src/schema.rs"]
+#[path = "../../src/tdf/schema.rs"]
 mod schema;
-#[path = "../../src/tsf_blob.rs"]
+#[path = "../../src/tdf/tsf_blob.rs"]
 mod tsf_blob;
 
 pub fn decoder(data: &[u8]) {

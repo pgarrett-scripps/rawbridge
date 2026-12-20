@@ -1,6 +1,6 @@
 //! Typed rows of the TDF metadata tables. Values are as stored; nothing is
 //! summed, filtered or renumbered.
-use crate::{Error, Result, SqlValue, field, invalid};
+use crate::tdf::{Error, Result, SqlValue, field, invalid};
 
 /// The sign of the ion source voltage a frame was acquired with, from
 /// `Frames.Polarity`.
@@ -58,7 +58,7 @@ pub struct FrameInfo {
     pub max_intensity: Option<u64>,
     pub summed_intensities: Option<u64>,
     /// `NumScans`. LZF (compression 1) frames may hold more scans than this; see
-    /// [`crate::Frame::scan_count`].
+    /// [`crate::tdf::Frame::scan_count`].
     pub scan_count: usize,
     pub peak_count: usize,
     pub mz_calibration_id: Option<u64>,
@@ -202,7 +202,7 @@ pub struct TsfFrameMsMsInfo {
 }
 
 /// A TSF line spectrum: fractional TOF indices (convert with
-/// [`crate::TsfReader::mz_model`]) and intensities, as stored.
+/// [`crate::tdf::TsfReader::mz_model`]) and intensities, as stored.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineSpectrum {
     pub frame_id: u64,
@@ -211,7 +211,7 @@ pub struct LineSpectrum {
 }
 
 /// A TSF profile spectrum, nonzero samples only: the digitizer sample index of
-/// each (a TOF index, convert with [`crate::TsfReader::mz_model`]) and its
+/// each (a TOF index, convert with [`crate::tdf::TsfReader::mz_model`]) and its
 /// intensity, as stored. Samples are ascending; every sample not listed is 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileSpectrum {
@@ -220,7 +220,7 @@ pub struct ProfileSpectrum {
     pub intensities: Vec<u32>,
 }
 
-/// One `TimsCalibration` row. ModelType 2 rows feed [`crate::MobilityModel`].
+/// One `TimsCalibration` row. ModelType 2 rows feed [`crate::tdf::MobilityModel`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimsCalibration {
     pub id: u64,

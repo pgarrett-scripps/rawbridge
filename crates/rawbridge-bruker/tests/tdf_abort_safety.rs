@@ -2,15 +2,16 @@
 //! with `panic = "abort"` cannot catch a panic inside the SQLite engine, so these
 //! tests re-run themselves in a child process whose panic hook aborts, which is
 //! what such a binary does, and require the child to exit cleanly with an error.
+#![cfg(feature = "tdf")]
 
-use rawbridge_bruker_tdf::{MetadataDatabase, TdfReader};
+use rawbridge_bruker::tdf::{MetadataDatabase, TdfReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CHILD: &str = "RAWBRIDGE_TDF_ABORT_CHILD";
 
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables.d")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/tables.d")
 }
 
 /// Copy the fixture with the Frames table's sqlite_master root page set to -32.

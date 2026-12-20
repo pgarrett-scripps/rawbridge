@@ -1,12 +1,12 @@
 #![cfg(feature = "minitdf")]
-use rawbridge_bruker_tdf::{
+use rawbridge_bruker::tdf::{
     DecodeBuffers, ErrorKind, Limits, MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum,
 };
 use std::path::{Path, PathBuf};
 
 /// MannLabs TimsRust `src/tests/test2.ms2` (two spectra).
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minitdf.d")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/minitdf.d")
 }
 
 fn copy(dir: &Path) {

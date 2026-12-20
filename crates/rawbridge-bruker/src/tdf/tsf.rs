@@ -4,7 +4,7 @@
 //!
 //! The line spectrum layout follows MannLabs TimsRust `timsrust-tsf`; the
 //! `FrameMsMsInfo` precursor table follows ProteoWizard's Bruker TSF reader.
-use crate::{
+use crate::tdf::{
     DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum, LinearMzScale,
     MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
     TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at, schema::TdfMetadata,
@@ -282,7 +282,7 @@ impl TsfReader {
             .get(&id)
             .ok_or_else(|| invalid(format!("unknown frame {id}")))?;
         let Some(offset) = info.binary_offset else {
-            return Err(crate::field(
+            return Err(crate::tdf::field(
                 invalid("frame has no binary offset"),
                 "Frames",
                 "TimsId",
@@ -332,7 +332,7 @@ impl TsfReader {
             self.limits,
             &mut buffers.decoded,
         )?;
-        crate::tsf_blob::profile_spectrum_samples(
+        crate::tdf::tsf_blob::profile_spectrum_samples(
             &buffers.decoded,
             samples,
             &mut spectrum.indices,
@@ -360,14 +360,14 @@ impl TsfReader {
             .frames
             .get(&id)
             .ok_or_else(|| invalid(format!("unknown frame {id}")))?;
-        let peaks = info
-            .peak_count
-            .ok_or_else(|| crate::field(invalid("missing peak count"), "Frames", "NumPeaks"))?;
+        let peaks = info.peak_count.ok_or_else(|| {
+            crate::tdf::field(invalid("missing peak count"), "Frames", "NumPeaks")
+        })?;
         let Some(offset) = info.binary_offset else {
             return if peaks == 0 {
                 Ok(())
             } else {
-                Err(crate::field(
+                Err(crate::tdf::field(
                     invalid("frame with peaks has no binary offset"),
                     "Frames",
                     "TimsId",
@@ -420,7 +420,7 @@ impl TsfReader {
                 "decoded line spectrum length disagrees with NumPeaks",
             ));
         }
-        crate::tsf_blob::line_spectrum_peaks(
+        crate::tdf::tsf_blob::line_spectrum_peaks(
             decoded,
             peaks,
             &mut spectrum.indices,

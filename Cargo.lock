@@ -872,29 +872,12 @@ dependencies = [
 name = "rawbridge-bruker"
 version = "0.1.0"
 dependencies = [
- "rawbridge-bruker-baf",
- "rawbridge-bruker-tdf",
-]
-
-[[package]]
-name = "rawbridge-bruker-baf"
-version = "0.1.0"
-dependencies = [
  "flate2",
- "rawbridge-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "rawbridge-bruker-tdf"
-version = "0.1.0"
-dependencies = [
  "lzf",
  "parquet",
+ "rawbridge-core",
  "ruzstd",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -1137,7 +1120,7 @@ dependencies = [
 name = "rawbridge-msc-reader-bruker"
 version = "0.1.0"
 dependencies = [
- "rawbridge-bruker-tdf",
+ "rawbridge-bruker",
  "rawbridge-msc-cv",
  "rawbridge-msc-diff",
  "rawbridge-msc-io",
@@ -1150,7 +1133,7 @@ dependencies = [
 name = "rawbridge-msc-reader-bruker-baf"
 version = "0.1.0"
 dependencies = [
- "rawbridge-bruker-baf",
+ "rawbridge-bruker",
  "rawbridge-msc-cv",
  "rawbridge-msc-diff",
  "rawbridge-msc-io",

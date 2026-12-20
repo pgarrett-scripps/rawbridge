@@ -1,10 +1,11 @@
-use rawbridge_bruker_tdf::{
+#![cfg(feature = "tdf")]
+use rawbridge_bruker::tdf::{
     DecodeBuffers, ErrorKind, Limits, LineSpectrum, ProfileSpectrum, TsfReader,
 };
 use std::path::{Path, PathBuf};
 
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tsf.d")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/tsf.d")
 }
 
 fn copy(dir: &Path) {
@@ -73,7 +74,7 @@ fn model_type_2_matches_bruker_sdk_centroids() {
 
 #[test]
 fn rejects_tdf_directories_and_parents() {
-    let tdf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic.d");
+    let tdf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/synthetic.d");
     for path in [tdf, fixture().parent().unwrap().to_path_buf()] {
         let error = TsfReader::open(path).err().unwrap();
         assert_eq!(error.kind(), ErrorKind::Unsupported);

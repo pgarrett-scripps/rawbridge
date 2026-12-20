@@ -1,6 +1,6 @@
 //! The miniTDF spectrum blob: the only byte parser miniTDF needs, in its own
 //! file so the fuzz harness can compile it without `parquet` or a `File`.
-use crate::{Result, invalid};
+use crate::tdf::{Result, invalid};
 
 /// Decode a spectrum blob: byte-transposed u32 words holding `peaks` f64 m/z
 /// values followed by `peaks` f32 intensities, where byte `k` of word `i` is at
@@ -97,7 +97,7 @@ mod tests {
     fn rejects_nonfinite_or_negative_intensities() {
         for intensities in [[1.0, f32::NAN], [1.0, f32::INFINITY], [1.0, -1.0]] {
             let error = decode(&blob(&[100.0, 200.0], &intensities), 2).unwrap_err();
-            assert_eq!(error.kind(), crate::ErrorKind::CorruptData);
+            assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData);
         }
     }
     #[test]

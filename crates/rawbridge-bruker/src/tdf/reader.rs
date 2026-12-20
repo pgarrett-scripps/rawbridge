@@ -1,5 +1,5 @@
 //! File-backed acquisition access over validated TDF metadata and raw frame decoding.
-use crate::{
+use crate::tdf::{
     AcquisitionType, DecodeBuffers, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup,
     Error, ErrorContext, Frame, FrameInfo, FrameTruncation, GlobalMetadata, Limits,
     LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel, MzCalibration, MzModel,
@@ -54,7 +54,7 @@ impl TdfReader {
         let global = metadata.global_metadata()?;
         let compression = global.compression_type()?;
         if !matches!(compression, 1 | 2) {
-            return Err(crate::field(
+            return Err(crate::tdf::field(
                 Error::Unsupported(format!("compression {compression}")),
                 "GlobalMetadata",
                 "TimsCompressionType",

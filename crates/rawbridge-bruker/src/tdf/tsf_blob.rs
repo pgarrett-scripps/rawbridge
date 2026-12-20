@@ -1,6 +1,6 @@
 //! The TSF line spectrum blob: the only byte parser TSF needs, in its own
 //! file so the fuzz harness can compile it without `analysis.tsf` or a `File`.
-use crate::{Result, invalid};
+use crate::tdf::{Result, invalid};
 
 /// Split a decoded line spectrum into its two arrays: `peaks` little-endian
 /// f64 TOF indices followed by `peaks` little-endian f32 intensities. Every
@@ -106,7 +106,7 @@ mod tests {
     fn rejects_nonfinite_or_negative_intensities() {
         for intensities in [[1.0, f32::NAN], [1.0, f32::INFINITY], [1.0, -1.0]] {
             let error = decode(&blob(&[1.0, 2.0], &intensities), 2).unwrap_err();
-            assert_eq!(error.kind(), crate::ErrorKind::CorruptData);
+            assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData);
         }
     }
     #[test]

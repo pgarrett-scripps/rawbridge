@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::common::bytes::{latin1, le_f32, le_i16, le_u16, le_u32, le_u64, until_nul};
-use crate::common::{Error, Result};
+use crate::baf::common::bytes::{latin1, le_f32, le_i16, le_u16, le_u32, le_u64, until_nul};
+use crate::baf::common::{Error, Result};
 use serde_json::Value;
 
 use super::FORMAT_ID;
@@ -239,8 +239,10 @@ pub fn parse_variable_list(rec: &[u8], hdr: usize, count: usize) -> Result<BTree
     let mut out = BTreeMap::new();
     let mut p = hdr;
     for _ in 0..count {
-        let (Some(id), Some(raw)) = (le_u16(rec, p), crate::common::bytes::array::<8>(rec, p + 2))
-        else {
+        let (Some(id), Some(raw)) = (
+            le_u16(rec, p),
+            crate::baf::common::bytes::array::<8>(rec, p + 2),
+        ) else {
             return Err(bad("a variable list runs past its record"));
         };
         out.insert(id, raw);
@@ -331,7 +333,7 @@ pub fn parse_acquisition(rec: &[u8]) -> Result<AcquisitionHeader> {
     let needle = TAG_STRINGS.to_le_bytes();
     let first = rec
         .get(tail..)
-        .and_then(|b| crate::common::bytes::find(b, &needle))
+        .and_then(|b| crate::baf::common::bytes::find(b, &needle))
         .map(|i| tail + i)
         .filter(|&i| i >= tail + 4)
         .ok_or_else(|| bad("the acquisition header has no string table"))?
@@ -391,7 +393,7 @@ pub fn parse_segment(rec: &[u8]) -> Result<Segment> {
         let (Some(lh), Some(n)) = (le_u32(sub, 8), le_u32(sub, 12)) else {
             continue;
         };
-        let scan_type = crate::common::bytes::array::<4>(sub, 16).unwrap_or_default();
+        let scan_type = crate::baf::common::bytes::array::<4>(sub, 16).unwrap_or_default();
         seg.lists.push(SegmentList {
             scan_type,
             values: parse_variable_list(sub, lh as usize, n as usize)?,
@@ -439,7 +441,7 @@ pub fn parse_summary(rec: &[u8]) -> Result<Vec<SummaryEntry>> {
             id: u(20),
             flags: u(24),
             stats: [f(28), f(32), f(36), f(40), f(44)],
-            scan_type: crate::common::bytes::array::<4>(rec, p + 48).unwrap_or_default(),
+            scan_type: crate::baf::common::bytes::array::<4>(rec, p + 48).unwrap_or_default(),
         });
         p += size;
     }

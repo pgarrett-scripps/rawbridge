@@ -20,7 +20,7 @@ thermo = ["dep:rawbridge-thermo"]
 # Lets ThermoSettings.precursors = "msconvert" take precursors from msconvert-rs's Thermo
 # adapter (pwiz's precursor rules); peaks still come from rawbridge-thermo.
 thermo-msconvert = ["thermo", "msc", "dep:msc-reader-thermo"]
-# Bruker timsTOF frames (TDF/TSF) through rawbridge-bruker-tdf only: the frame-level API, no
+# Bruker timsTOF frames (TDF/TSF) through rawbridge-bruker (feature `tdf`) only: the frame-level API, no
 # spectra view. Lean.
 bruker-frames = ["dep:rawbridge-bruker"]
 # Bruker .d: the frame-level API plus the spectra view (TDF, TSF, BAF) via the msconvert adapters.

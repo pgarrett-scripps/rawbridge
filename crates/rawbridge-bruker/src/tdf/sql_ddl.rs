@@ -7,9 +7,9 @@
 //! COLUMN`), and the primary key, which decides the `INTEGER PRIMARY KEY` rowid
 //! alias and the stored column order of `WITHOUT ROWID` tables. Constraints are
 //! otherwise skipped. Anything it cannot interpret fails closed with
-//! [`crate::ErrorKind::Unsupported`] rather than guessing.
+//! [`crate::tdf::ErrorKind::Unsupported`] rather than guessing.
 
-use crate::{Error, Result, SqlValue};
+use crate::tdf::{Error, Result, SqlValue};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
@@ -814,7 +814,7 @@ mod tests {
             "CREATE VIEW v AS SELECT a FROM t",
         ] {
             let error = view_source(sql).unwrap_err();
-            assert_eq!(error.kind(), crate::ErrorKind::Unsupported, "{sql}");
+            assert_eq!(error.kind(), crate::tdf::ErrorKind::Unsupported, "{sql}");
         }
     }
 

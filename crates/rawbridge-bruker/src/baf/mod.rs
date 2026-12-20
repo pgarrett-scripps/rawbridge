@@ -10,14 +10,14 @@
 //! ```no_run
 //! use std::path::Path;
 //!
-//! use rawbridge_bruker_baf::{BrukerBafReader, SpectrumView};
+//! use rawbridge_bruker::baf::{BrukerBafReader, SpectrumView};
 //!
 //! let mut run = BrukerBafReader.open(Path::new("run.d"))?;
 //! let info = run.info()?;
 //! println!("{} spectra", info.spectra[0].scan_count);
 //! let spectrum = run.read_spectrum_view(0, 0, SpectrumView::Centroid)?;
 //! println!("MS{} at {:?} s: {} peaks", spectrum.ms_level, spectrum.rt_s, spectrum.mz.len());
-//! # Ok::<(), rawbridge_bruker_baf::Error>(())
+//! # Ok::<(), rawbridge_bruker::baf::Error>(())
 //! ```
 //!
 //! # API stability
@@ -27,6 +27,7 @@
 //! as in OpenReadout, and may change in any release.
 #![forbid(unsafe_code)]
 
+#[allow(clippy::module_inception)]
 pub mod baf;
 pub mod common;
 

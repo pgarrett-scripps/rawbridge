@@ -3,7 +3,7 @@
 //! tables, `analysis.tsf` every line spectrum, and a `<name>.ms2spectrum.*`
 //! pair every miniTDF spectrum. Two runs of the same acquisition can be diffed,
 //! and the `raw_digest` of two readers compared.
-use rawbridge_bruker_tdf::{DecodeBuffers, Frame, LineSpectrum, TdfReader, TsfReader};
+use rawbridge_bruker::tdf::{DecodeBuffers, Frame, LineSpectrum, TdfReader, TsfReader};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -103,11 +103,11 @@ fn tsf(path: &Path) -> Report {
 /// A ProteoScape miniTDF spectrum pair. Requires the `minitdf` feature.
 #[cfg(feature = "minitdf")]
 fn minitdf(path: &Path) -> Report {
-    let reader = rawbridge_bruker_tdf::MiniTdfReader::open(path)?;
+    let reader = rawbridge_bruker::tdf::MiniTdfReader::open(path)?;
     let mut peaks = 0u64;
     let mut hash = Sha256::new();
     let mut buffers = DecodeBuffers::default();
-    let mut spectrum = rawbridge_bruker_tdf::MiniTdfSpectrum::default();
+    let mut spectrum = rawbridge_bruker::tdf::MiniTdfSpectrum::default();
     for index in 0..reader.len() {
         reader.read_spectrum_into_buffers(index, &mut buffers, &mut spectrum)?;
         hash.update((index as u64).to_le_bytes());

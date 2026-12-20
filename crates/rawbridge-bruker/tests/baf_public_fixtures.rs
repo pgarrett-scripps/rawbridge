@@ -1,12 +1,13 @@
 //! Public vendor acquisitions from the ProteoWizard test data, fetched at a pinned revision and
 //! checked by SHA-256 (`python3 scripts/fetch_public_fixtures.py`, into `corpus/public`). Run
-//! with `BAF_PUBLIC_CORPUS=corpus/public cargo test --test public_fixtures -- --ignored`.
+//! with `BAF_PUBLIC_CORPUS=corpus/public cargo test -p rawbridge-bruker --test baf_public_fixtures -- --ignored`.
 //! Expected values are what pwiz msconvert 3.0.18138 (through Bruker's BAF2SQL) wrote in the
 //! fixture's own mzML, `CsI_Pos_0_G1_000003.mzML`, from the same archive.
+#![cfg(feature = "baf")]
 
 use std::path::PathBuf;
 
-use rawbridge_bruker_baf::BrukerBafReader;
+use rawbridge_bruker::baf::BrukerBafReader;
 
 fn corpus() -> PathBuf {
     let dir = std::env::var_os("BAF_PUBLIC_CORPUS")

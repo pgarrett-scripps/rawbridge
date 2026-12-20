@@ -1,4 +1,5 @@
-use rawbridge_bruker_tdf::{
+#![cfg(feature = "tdf")]
+use rawbridge_bruker::tdf::{
     DecodeBuffers, Frame, Limits, MetadataDatabase, MobilityModel, MzCalibration, MzModel,
     Polarity, SqlValue, TdfReader,
 };
@@ -6,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic.d")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/synthetic.d")
 }
 fn digest(path: &std::path::Path) -> Vec<u8> {
     Sha256::digest(std::fs::read(path).unwrap()).to_vec()
@@ -93,7 +94,7 @@ fn missing_database_is_not_created_and_limits_are_enforced() {
 
 #[test]
 fn open_requires_the_acquisition_directory_itself() {
-    use rawbridge_bruker_tdf::ErrorKind;
+    use rawbridge_bruker::tdf::ErrorKind;
     for path in [
         fixture().join("analysis.tdf_bin"),
         fixture().join("analysis.tdf"),
@@ -119,12 +120,12 @@ fn active_journal_is_rejected() {
 
 #[test]
 fn lzf_frames_retain_empty_scans_and_reject_corrupt_offsets() {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lzf.d");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/lzf.d");
     let reader = TdfReader::open(&source).unwrap();
     // No MsMsType 8 or 9 frame, so the acquisition type stays unknown.
     assert_eq!(
         reader.acquisition_type(),
-        rawbridge_bruker_tdf::AcquisitionType::Unknown
+        rawbridge_bruker::tdf::AcquisitionType::Unknown
     );
     let frame = reader.read_frame(10).unwrap();
     assert_eq!(frame.scan_offsets, [0, 2, 2]);
@@ -149,7 +150,7 @@ fn lzf_frames_retain_empty_scans_and_reject_corrupt_offsets() {
 #[test]
 fn mobility_matches_sage_plus_sdk_reference_including_boundaries() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/tims_calibration_sdk.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/tdf/tims_calibration_sdk.json")).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let c: [f64; 10] = serde_json::from_value(case["coefficients"].clone()).unwrap();
         let model = MobilityModel::new(c).unwrap();
@@ -164,7 +165,7 @@ fn mobility_matches_sage_plus_sdk_reference_including_boundaries() {
 
 #[test]
 fn metadata_limits_stop_large_values_rows_and_long_reads() {
-    use rawbridge_bruker_tdf::MetadataLimits;
+    use rawbridge_bruker::tdf::MetadataLimits;
     let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
     let db = MetadataDatabase::with_limits(
         &path,
@@ -247,7 +248,7 @@ fn mz_calibration(value: &serde_json::Value) -> MzCalibration {
 #[test]
 fn full_mass_model_matches_bruker_sdk_within_a_tenth_of_a_ppm() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/mz_calibration_sdk.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/tdf/mz_calibration_sdk.json")).unwrap();
     let mut worst = 0.0f64;
     for case in fixture["mz_cases"].as_array().unwrap() {
         let model = MzModel::new(
@@ -281,7 +282,7 @@ fn full_mass_model_matches_bruker_sdk_within_a_tenth_of_a_ppm() {
 #[test]
 fn inverse_mobility_matches_bruker_sdk() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/mz_calibration_sdk.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/tdf/mz_calibration_sdk.json")).unwrap();
     for case in fixture["mobility_inverse_cases"].as_array().unwrap() {
         let c: [f64; 10] = serde_json::from_value(case["coefficients"].clone()).unwrap();
         let model = MobilityModel::new(c).unwrap();
@@ -303,7 +304,7 @@ fn inverse_mobility_matches_bruker_sdk() {
 fn concurrent_metadata_queries_keep_independent_budgets() {
     let db = MetadataDatabase::with_limits(
         fixture().parent().unwrap().join("limits.d/analysis.tdf"),
-        rawbridge_bruker_tdf::MetadataLimits {
+        rawbridge_bruker::tdf::MetadataLimits {
             max_pages_read: 8,
             ..Default::default()
         },
@@ -323,7 +324,7 @@ fn concurrent_metadata_queries_keep_independent_budgets() {
 fn calibration_tables_with_equal_ids_keep_independent_cached_models() {
     let reader = TdfReader::open(fixture().parent().unwrap().join("metadata.d")).unwrap();
     let reference: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/tims_calibration_sdk.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/tdf/tims_calibration_sdk.json")).unwrap();
     let scan = reference["cases"][0]["scans"][0].as_f64().unwrap();
     let expected = reference["cases"][0]["one_over_k0"][0].as_f64().unwrap();
     for frame in reader.frames() {
@@ -358,7 +359,7 @@ fn malformed_calibration_stays_lazy_and_never_leaves_a_partial_cache() {
 
 #[test]
 fn contextual_errors_distinguish_limits_from_corruption_and_keep_sources() {
-    use rawbridge_bruker_tdf::{Error, ErrorKind};
+    use rawbridge_bruker::tdf::{Error, ErrorKind};
     let error = match TdfReader::with_limits(
         fixture(),
         Limits {
@@ -413,7 +414,7 @@ fn contextual_errors_distinguish_limits_from_corruption_and_keep_sources() {
 
 #[test]
 fn metadata_limits_and_invalid_database_have_actionable_locations() {
-    use rawbridge_bruker_tdf::{Error, ErrorKind, MetadataLimits};
+    use rawbridge_bruker::tdf::{Error, ErrorKind, MetadataLimits};
     let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
     let db = MetadataDatabase::with_limits(
         &path,
@@ -473,7 +474,7 @@ fn metadata_limits_and_invalid_database_have_actionable_locations() {
 
 #[test]
 fn typed_tables_follow_the_bruker_schema() {
-    use rawbridge_bruker_tdf::{AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindowGroup};
+    use rawbridge_bruker::tdf::{AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindowGroup};
     let path = fixture().parent().unwrap().join("tables.d");
     let reader = TdfReader::open(&path).unwrap();
     let frame = reader.frame(10).unwrap();
@@ -618,7 +619,7 @@ fn read_frame_into_reuses_buffers_and_matches_read_frame() {
     reader.read_frame_into(42, &mut data, &mut frame).unwrap();
     assert_eq!(frame, reader.read_frame(42).unwrap());
     // LZF frames decode through the same buffers.
-    let lzf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lzf.d");
+    let lzf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/lzf.d");
     let lzf = TdfReader::open(lzf).unwrap();
     lzf.read_frame_into(10, &mut data, &mut frame).unwrap();
     assert_eq!(frame, lzf.read_frame(10).unwrap());
@@ -663,7 +664,7 @@ fn read_frame_into_buffers_reuses_the_decoded_buffer_and_matches_read_frame() {
     assert_eq!(frame, reader.read_frame(42).unwrap());
     // An LZF frame decodes straight into the frame vectors, so the decoded
     // buffer stays empty, and the frame still matches.
-    let lzf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lzf.d");
+    let lzf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/lzf.d");
     let lzf = TdfReader::open(lzf).unwrap();
     lzf.read_frame_into_buffers(10, &mut buffers, &mut frame)
         .unwrap();
@@ -686,7 +687,7 @@ fn with_binary(source: &std::path::Path, binary: &[u8]) -> tempfile::TempDir {
 
 #[test]
 fn truncated_frames_are_errors_unless_the_caller_opts_in() {
-    use rawbridge_bruker_tdf::{ErrorKind, FrameTruncation};
+    use rawbridge_bruker::tdf::{ErrorKind, FrameTruncation};
     // lzf.d frame 10 declares 2 scans and 2 peaks. Write it as one peak per
     // scan, TOF 4 then TOF 5, as literal-only LZF blocks.
     let mut binary = Vec::new();
@@ -697,7 +698,7 @@ fn truncated_frames_are_errors_unless_the_caller_opts_in() {
         binary.push(7);
         binary.extend(scan.iter().flat_map(|word| word.to_le_bytes()));
     }
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lzf.d");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/lzf.d");
     let whole = with_binary(&source, &binary);
     let reader = TdfReader::open(whole.path()).unwrap();
     let expected = reader.read_frame(10).unwrap();

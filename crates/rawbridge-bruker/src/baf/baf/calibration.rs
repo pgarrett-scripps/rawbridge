@@ -2,7 +2,7 @@
 //! their temperature drift compensation, the FT-ICR calibration, and the recalibration stored
 //! in `Calibrator.ami`. `docs/formats/bruker-baf.md` § Calibration.
 
-use crate::common::bytes::{le_f64, le_u16, le_u32};
+use crate::baf::common::bytes::{le_f64, le_u16, le_u32};
 
 /// Largest residual polynomial accepted.
 const MAX_POLY: usize = 32;
@@ -77,7 +77,7 @@ fn d(p: &[u8], at: usize) -> Result<f64, CalibrationIssue> {
 
 fn find(p: &[u8], from: usize, pat: &[u8]) -> Option<usize> {
     p.get(from..)
-        .and_then(|b| crate::common::bytes::find(b, pat))
+        .and_then(|b| crate::baf::common::bytes::find(b, pat))
         .map(|i| i + from)
 }
 

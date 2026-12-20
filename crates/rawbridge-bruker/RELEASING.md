@@ -1,5 +1,12 @@
 # Releasing
 
+rawbridge-bruker is published from the rawbridge workspace by `scripts/publish.sh`, in the order
+`docs/rawbridge/PUBLISH.md` gives. The two processes below are those of the crates it merged
+(rawbridge-bruker-tdf, formerly sage-plus-tdf, and rawbridge-bruker-baf, formerly sage-plus-baf),
+kept for their history.
+
+## rawbridge-bruker-tdf (sage-plus-tdf)
+
 Releases are driven by tags. Pushing `vX.Y.Z` runs `.github/workflows/release.yml`, which:
 
 1. checks that the tag equals `v` plus the `version` in `Cargo.toml`, and that `CHANGELOG.md` has a dated (not "unreleased") `## X.Y.Z` section;
@@ -9,7 +16,7 @@ Releases are driven by tags. Pushing `vX.Y.Z` runs `.github/workflows/release.ym
 
 crates.io versions cannot be replaced or deleted, only yanked, so publishing happens only after every check passes. The GitHub release is created after the publish succeeds.
 
-## One-time setup
+### One-time setup
 
 crates.io Trusted Publishing only works for a crate that already exists, so the first release uses an API token.
 
@@ -19,7 +26,7 @@ crates.io Trusted Publishing only works for a crate that already exists, so the 
 4. On crates.io, open the crate's Settings, Trusted Publishing, and add a GitHub publisher: owner `pgarrett-scripps`, repository `sage-plus-tdf`, workflow `release.yml`, no environment.
 5. Delete the `CARGO_REGISTRY_TOKEN` secret and revoke the token. Later releases use short-lived OIDC tokens from `rust-lang/crates-io-auth-action`.
 
-## Cutting a release
+### Cutting a release
 
 1. On a branch, set `version` in `Cargo.toml`, run `cargo update --workspace` so `Cargo.lock` matches, and change the CHANGELOG heading from `## X.Y.Z, unreleased` to `## X.Y.Z, YYYY-MM-DD`.
 2. Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md) and `cargo publish --dry-run --locked`. Merge to `main` once CI is green.
@@ -34,3 +41,14 @@ crates.io Trusted Publishing only works for a crate that already exists, so the 
 4. Watch the Release workflow under Actions. Check the new version on crates.io and that docs.rs built it.
 
 If the workflow fails before `cargo publish`, fix the problem on `main`, delete the tag (`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`) and tag again. If it fails after publishing, do not reuse the version: create the GitHub release by hand (`gh release create vX.Y.Z --notes-file <notes>`) or fix forward with a new patch version.
+
+## rawbridge-bruker-baf (sage-plus-baf)
+
+Every release needs Ty's approval, given through the sageplus lead. Then:
+
+1. Set `version` in the root `Cargo.toml` and add a `## [X.Y.Z] - date` section to
+   `CHANGELOG.md` (moving the Unreleased entries into it).
+2. Land on `main`, then push the tag `vX.Y.Z`. `.github/workflows/release.yml` checks that the
+   tag matches the Cargo version and that the CHANGELOG section exists, runs clippy and the
+   tests on Linux, macOS and Windows, publishes to crates.io (Trusted Publishing, or the
+   `CARGO_REGISTRY_TOKEN` secret for the first release) and creates the GitHub release.

@@ -1,6 +1,6 @@
 //! TDF decoding derived from MannLabs TimsRust compression1 and compression2.
 //! Counts, extents and arithmetic are validated before indexing or allocation.
-use crate::{Error, Frame, Limits, Result, invalid, limit};
+use crate::tdf::{Error, Frame, Limits, Result, invalid, limit};
 use std::io::Read;
 
 pub(crate) fn word(data: &[u8], offset: usize) -> Result<u32> {
@@ -620,7 +620,7 @@ mod tests {
     }
     #[test]
     fn an_unbounded_decompressed_ceiling_does_not_overflow() {
-        let compressed = include_bytes!("../tests/fixtures/checksum.zstd");
+        let compressed = include_bytes!("../../tests/fixtures/tdf/checksum.zstd");
         let limits = Limits {
             max_decompressed_bytes: usize::MAX,
             ..Limits::default()
@@ -631,7 +631,7 @@ mod tests {
     }
     #[test]
     fn zstandard_checksum_trailing_bytes_and_truncations_are_rejected() {
-        let compressed = include_bytes!("../tests/fixtures/checksum.zstd");
+        let compressed = include_bytes!("../../tests/fixtures/tdf/checksum.zstd");
         let result = decode(2, 1, compressed, 3, 3, Limits::default()).unwrap();
         assert_eq!(result.tof_indices, [0, 5, 8]);
         let mut corrupt = compressed.to_vec();
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn lzf_rejects_leading_gaps_and_trailing_bytes() {
-        let bytes = include_bytes!("../tests/fixtures/lzf.d/analysis.tdf_bin");
+        let bytes = include_bytes!("../../tests/fixtures/tdf/lzf.d/analysis.tdf_bin");
         let compressed = &bytes[8..];
         decode(1, 1, compressed, 2, 2, Limits::default()).unwrap();
         let mut trailing = compressed.to_vec();

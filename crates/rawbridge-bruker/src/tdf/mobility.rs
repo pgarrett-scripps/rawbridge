@@ -1,4 +1,4 @@
-use crate::{Result, invalid};
+use crate::tdf::{Result, invalid};
 
 /// Source ModelType 2 mobility calibration, with the SDK boundary continuation.
 #[derive(Clone, Copy, Debug)]
@@ -61,7 +61,7 @@ impl MobilityModel {
 
 /// The uncalibrated mobility scale of timsrust 0.6 (`Scan2ImConverter::from_boundaries`):
 /// linear from `upper` at scan 0 to `lower` at `scan_max_index`.
-/// [`crate::TdfReader::linear_mobility_scale`] builds it from GlobalMetadata.
+/// [`crate::tdf::TdfReader::linear_mobility_scale`] builds it from GlobalMetadata.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinearMobilityScale {
     intercept: f64,
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     /// The ModelType 2 row of `example_dda.d`, as recorded in
-    /// `tests/fixtures/tims_calibration_sdk.json` with the SDK's own values.
+    /// `tests/fixtures/tdf/tims_calibration_sdk.json` with the SDK's own values.
     fn coefficients() -> [f64; 10] {
         [
             1.0,
@@ -144,13 +144,13 @@ mod tests {
         for scan in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(
                 model.one_over_k0(scan).unwrap_err().kind(),
-                crate::ErrorKind::CorruptData
+                crate::tdf::ErrorKind::CorruptData
             );
         }
         for value in [f64::NAN, f64::INFINITY] {
             assert_eq!(
                 model.scan_number(value).unwrap_err().kind(),
-                crate::ErrorKind::CorruptData
+                crate::tdf::ErrorKind::CorruptData
             );
         }
         // C2 == C3 leaves the scan scale with no slope: one_over_k0 is a
@@ -161,7 +161,7 @@ mod tests {
         assert!(flat.one_over_k0(100.0).is_ok());
         assert_eq!(
             flat.scan_number(0.5).unwrap_err().kind(),
-            crate::ErrorKind::CorruptData
+            crate::tdf::ErrorKind::CorruptData
         );
     }
 

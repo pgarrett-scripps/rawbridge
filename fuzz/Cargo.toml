@@ -16,7 +16,7 @@ msc-mgf = { package = "rawbridge-msc-mgf", path = "../crates/mgf" }
 tempfile = "3"
 rawbridge = { path = "../crates/rawbridge", default-features = false, features = ["thermo", "sciex", "shimadzu"] }
 rawbridge-agilent = { path = "../crates/rawbridge-agilent" }
-rawbridge-bruker-baf = { path = "../crates/rawbridge-bruker-baf" }
+rawbridge-bruker = { path = "../crates/rawbridge-bruker", default-features = false, features = ["baf"] }
 
 [workspace]
 members = ["."]

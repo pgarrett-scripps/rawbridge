@@ -15,7 +15,7 @@ pub enum ErrorKind {
     /// The file is readable but asks for something this reader does not
     /// implement, such as a calibration `ModelType` it has no equation for.
     Unsupported,
-    /// A [`crate::Limits`] ceiling would have been exceeded. The allocation was
+    /// A [`crate::tdf::Limits`] ceiling would have been exceeded. The allocation was
     /// never made; raising that ceiling is what changes the outcome.
     ResourceLimit,
 }
@@ -79,12 +79,12 @@ pub enum Error {
     /// The file asks for something this reader does not implement.
     #[error("unsupported TDF feature: {0}")]
     Unsupported(String),
-    /// A [`crate::Limits`] ceiling would have been exceeded, so the allocation
+    /// A [`crate::tdf::Limits`] ceiling would have been exceeded, so the allocation
     /// was never made.
     #[error("resource limit {resource} exceeded: observed {observed}, maximum {maximum}")]
     ResourceLimit {
-        /// Which ceiling, by the field name in [`crate::Limits`] or
-        /// [`crate::MetadataLimits`].
+        /// Which ceiling, by the field name in [`crate::tdf::Limits`] or
+        /// [`crate::tdf::MetadataLimits`].
         resource: &'static str,
         /// The ceiling in force, in that field's own unit.
         maximum: u64,

@@ -5,13 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::common::bytes::le_u32;
-use crate::common::model::{
+use crate::baf::common::bytes::le_u32;
+use crate::baf::common::model::{
     CheckReport, FileInfo, Finding, InstrumentInfo, LsEntry, SpectraInfo, Spectrum, SpectrumView,
 };
-use crate::common::provenance::{ProvenanceMap, Source};
-use crate::common::source::{Fs, Input, SourceFile};
-use crate::common::{Error, Result};
+use crate::baf::common::provenance::{ProvenanceMap, Source};
+use crate::baf::common::source::{Fs, Input, SourceFile};
+use crate::baf::common::{Error, Result};
 use serde_json::{Value, json};
 
 use super::FORMAT_ID;
@@ -323,7 +323,7 @@ impl BafDataset {
             let h = read_exact(&ds.file, &ds.baf, off, 24)?;
             ds.profile_coding = Some(match (h.get(21), h.get(22)) {
                 (Some(4), _) => "float32",
-                (Some(1), Some(&crate::baf::spectrum::ZLIB_CODING)) => "zlib float32",
+                (Some(1), Some(&crate::baf::baf::spectrum::ZLIB_CODING)) => "zlib float32",
                 (Some(1), _) => "packed",
                 _ => "unknown",
             });

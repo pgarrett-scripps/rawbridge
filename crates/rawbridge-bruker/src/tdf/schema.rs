@@ -1,5 +1,5 @@
 //! TDF and TSF schema interpretation, separate from generic SQLite access and binary I/O.
-use crate::{
+use crate::tdf::{
     DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, Error, ErrorContext, FrameInfo,
     GlobalMetadata, Limits, MetadataDatabase, MetadataLimits, MetadataRow, MobilityModel,
     MzCalibration, MzModel, PasefFrameMsMsInfo, Polarity, Precursor, Result, SqlValue,
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!((frame.id, frame.scan_count, frame.t2), (10, 1, None));
         values[0] = Real(10.0);
         let error = parse_frame(&row(&names, values.clone()).unwrap()).unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::CorruptData);
+        assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData);
         assert!(error.contexts().any(|c| c.field.as_deref() == Some("Id")));
         values[0] = Integer(10);
         values[1] = Real(f64::INFINITY);
@@ -634,7 +634,7 @@ mod tests {
         assert_eq!(without.polarity, Polarity::Unknown);
         // A non-text value is corrupt data, as it was when the field was a String.
         let error = parse(Integer(1)).unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::CorruptData);
+        assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData);
         assert!(
             error
                 .contexts()

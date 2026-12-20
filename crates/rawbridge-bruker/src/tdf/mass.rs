@@ -1,5 +1,5 @@
 //! Bruker `MzCalibration` ModelTypes 1 and 2 and the timsrust-compatible linear m/z scale.
-use crate::{Error, Result, field, invalid};
+use crate::tdf::{Error, Result, field, invalid};
 
 /// One `MzCalibration` row, typed. Column names follow the TDF schema.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +54,7 @@ pub struct MzCalibration {
 ///
 /// m/z to TOF is closed form for ModelType 1. TOF to m/z solves the cubic in
 /// `sqrt(m)` by Newton iteration. ModelType 1 agrees with libtimsdata to better
-/// than 0.001 ppm on real calibrations (see `tests/fixtures/mz_calibration_sdk.json`).
+/// than 0.001 ppm on real calibrations (see `tests/fixtures/tdf/mz_calibration_sdk.json`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MzModel {
     timebase: f64,
@@ -279,7 +279,7 @@ impl MzModel {
 /// The uncalibrated m/z scale of timsrust 0.6 (`Tof2MzConverter::from_boundaries`).
 ///
 /// `sqrt(m/z)` is linear in the TOF index from `mz_min` at index 0 to `mz_max` at
-/// `tof_max_index`. [`crate::TdfReader::linear_mz_scale`] builds it from
+/// `tof_max_index`. [`crate::tdf::TdfReader::linear_mz_scale`] builds it from
 /// GlobalMetadata exactly as timsrust does. Kept for output compatibility only;
 /// [`MzModel`] gives calibrated masses.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -392,7 +392,7 @@ mod tests {
         c.c3 = 0.0;
         assert_eq!(
             MzModel::new(&c, 26.0, 31.0).unwrap_err().kind(),
-            crate::ErrorKind::Unsupported
+            crate::tdf::ErrorKind::Unsupported
         );
         let mut c = model_type_2();
         c.c5_to_c14[2] = Some(8.0);
@@ -417,7 +417,7 @@ mod tests {
         c.model_type = 3;
         assert_eq!(
             MzModel::new(&c, 25.0, 25.0).unwrap_err().kind(),
-            crate::ErrorKind::Unsupported
+            crate::tdf::ErrorKind::Unsupported
         );
         let model = MzModel::new(&calibration(), 25.6, 27.6).unwrap();
         assert!(model.mz(-1e9).is_err());

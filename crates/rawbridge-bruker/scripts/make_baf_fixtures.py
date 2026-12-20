@@ -1,4 +1,4 @@
-"""Write the synthetic Bruker BAF fixture `crates/sage-plus-baf/tests/fixtures/baf-synthetic.d/`
+"""Write the synthetic Bruker BAF fixture `crates/rawbridge-bruker/tests/fixtures/baf/baf-synthetic.d/`
 (`analysis.baf` and `Calibrator.ami`) as docs/formats/bruker-baf.md describes (our own writer; no
 vendor code). Deterministic: rerun to reproduce it byte for byte.
 
@@ -19,7 +19,7 @@ import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "crates" / "sage-plus-baf" / "tests" / "fixtures" / "baf-synthetic.d"
+OUT = ROOT / "tests" / "fixtures" / "baf" / "baf-synthetic.d"
 BASE = 0xBFA00000
 
 

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::common::bytes::{array, be_u32, le_f32, le_f64, le_u32};
-use crate::common::{Error, Result};
+use crate::baf::common::bytes::{array, be_u32, le_f32, le_f64, le_u32};
+use crate::baf::common::{Error, Result};
 
 use super::FORMAT_ID;
 use super::records::{
@@ -213,7 +213,7 @@ pub fn parse_profile(rec: &[u8]) -> Result<(u32, Vec<f64>)> {
                     rec.len() - hdr
                 )));
             }
-            let raw = crate::common::zlib::zlib_decode(&rec[hdr..], 4 * MAX_SAMPLES + 4)
+            let raw = crate::baf::common::zlib::zlib_decode(&rec[hdr..], 4 * MAX_SAMPLES + 4)
                 .map_err(|e| bad(format!("profile block {id}: {e}")))?;
             if raw.len() % 4 != 0 || raw.len() > 4 * MAX_SAMPLES {
                 return Err(bad(format!(

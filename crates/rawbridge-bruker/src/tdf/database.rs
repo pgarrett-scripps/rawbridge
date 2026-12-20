@@ -1,6 +1,6 @@
-use crate::sql_ddl::{self, Default as ColumnDefault, TableDef};
-use crate::sqlite::{self, Budget, Field, Kind, Pager, SchemaEntry};
-use crate::{Error, ErrorContext, Result, invalid, limit};
+use crate::tdf::sql_ddl::{self, Default as ColumnDefault, TableDef};
+use crate::tdf::sqlite::{self, Budget, Field, Kind, Pager, SchemaEntry};
+use crate::tdf::{Error, ErrorContext, Result, invalid, limit};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -254,7 +254,7 @@ impl MetadataDatabase {
     /// Preserve all source columns, including vendor extensions. Tables,
     /// views of the form `SELECT * FROM table` and Bruker's `Properties` view
     /// are read; any other view needs an SQL engine and returns
-    /// [`crate::ErrorKind::Unsupported`].
+    /// [`crate::tdf::ErrorKind::Unsupported`].
     pub fn table(&self, name: &str) -> Result<Vec<MetadataRow>> {
         self.table_inner(name).map_err(|error| {
             error.with_context(ErrorContext {
@@ -365,7 +365,11 @@ impl MetadataDatabase {
                     .iter()
                     .position(|c| c.eq_ignore_ascii_case(column))
                     .ok_or_else(|| {
-                        crate::field(invalid("column missing for view Properties"), table, column)
+                        crate::tdf::field(
+                            invalid("column missing for view Properties"),
+                            table,
+                            column,
+                        )
                     }),
             }
         };
@@ -642,8 +646,8 @@ mod tests {
         // A one-byte overwrite in a timsTOF analysis.tdf set a table's sqlite_master root
         // page to a negative integer; turso_core used to panic ("root page should be non
         // negative") on the first query of that table.
-        let fixture =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables.d/analysis.tdf");
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tdf/tables.d/analysis.tdf");
         let mut bytes = std::fs::read(fixture).unwrap();
         let record = b"tableFramesFrames\x04CREATE";
         let at = bytes
@@ -662,8 +666,8 @@ mod tests {
 
     #[test]
     fn reading_every_table_issues_one_schema_query() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables.d/analysis.tdf");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tdf/tables.d/analysis.tdf");
         let database = MetadataDatabase::open(path).unwrap();
         let names = database.tables().unwrap();
         assert!(names.len() > 1, "fixture holds several schema objects");
@@ -679,12 +683,12 @@ mod tests {
     #[test]
     fn views_other_than_select_star_are_unsupported_and_defaults_fill_short_rows() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/metadata.d/analysis.tdf");
+            .join("tests/fixtures/tdf/metadata.d/analysis.tdf");
         let database = MetadataDatabase::open(path).unwrap();
         for view in ["Oversized", "Expensive", "ManyRows"] {
             assert!(database.has_table(view).unwrap());
             let error = database.table(view).unwrap_err();
-            assert_eq!(error.kind(), crate::ErrorKind::Unsupported, "{error}");
+            assert_eq!(error.kind(), crate::tdf::ErrorKind::Unsupported, "{error}");
         }
         // Frames is `SELECT * FROM FrameSource`; its rows predate two ADD COLUMNs.
         let frames = database.table("frames").unwrap();
@@ -712,7 +716,7 @@ mod tests {
             &mut 0,
         )
         .unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::CorruptData, "{error}");
+        assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData, "{error}");
         assert!(error.contexts().any(|c| c.field.as_deref() == Some("a")));
     }
 
@@ -763,7 +767,11 @@ mod tests {
         )
         .unwrap();
         let error = limited.table("Properties").unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::ResourceLimit, "{error}");
+        assert_eq!(
+            error.kind(),
+            crate::tdf::ErrorKind::ResourceLimit,
+            "{error}"
+        );
     }
 
     /// `RAWBRIDGE_TDF_DUMP_FILES=a.tdf:b.tdf RAWBRIDGE_TDF_DUMP_DIR=dir` writes

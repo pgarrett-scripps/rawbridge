@@ -24,10 +24,10 @@ fuzz_target!(|data: &[u8]| {
             let _ = rawbridge_agilent::layout::decode_ims_profile(body);
         }
         4 => {
-            let _ = rawbridge_bruker_baf::baf::records::walk(body, n.min(body.len()), body.len());
+            let _ = rawbridge_bruker::baf::baf::records::walk(body, n.min(body.len()), body.len());
         }
         _ => {
-            let _ = rawbridge_bruker_baf::baf::spectrum::decode_packed(body);
+            let _ = rawbridge_bruker::baf::baf::spectrum::decode_packed(body);
         }
     }
 });

@@ -10,8 +10,8 @@ pub mod spectrum;
 
 use std::path::Path;
 
-use crate::common::Result;
-use crate::common::source::Input;
+use crate::baf::common::Result;
+use crate::baf::common::source::Input;
 
 /// Format id (as OpenReadout names the format).
 pub const FORMAT_ID: &str = "bruker-baf";

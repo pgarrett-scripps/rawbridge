@@ -1,13 +1,14 @@
-//! Fuzz regressions kept in `tests/fixtures/malformed/` (OpenReadout's `whole_baf` target): a
+//! Fuzz regressions kept in `tests/fixtures/baf/malformed/` (OpenReadout's `whole_baf` target): a
 //! bundle holds `analysis.baf` and `Calibrator.ami` separated by `BUNDLE_SEP`. Each must fail
 //! cleanly (an `Error`, never a panic or an internal error, exit code 1). Replays what
 //! OpenReadout's `crates/openreadout-cli/tests/fuzz_regressions.rs` does for this target, on the
 //! public API of this crate.
+#![cfg(feature = "baf")]
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
-use rawbridge_bruker_baf::{BrukerBafReader, Error, SpectrumView};
+use rawbridge_bruker::baf::{BrukerBafReader, Error, SpectrumView};
 
 const BUNDLE_SEP: &[u8] = b"\n=====FUZZ-NEXT-FILE=====\n";
 
@@ -32,7 +33,7 @@ fn exercise(dir: &std::path::Path) -> Vec<Error> {
 
 #[test]
 fn bundle_fixtures_fail_cleanly() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/malformed");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/baf/malformed");
     let mut failures = Vec::new();
     let mut seen = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {

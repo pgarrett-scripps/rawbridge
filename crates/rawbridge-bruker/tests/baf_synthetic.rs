@@ -1,14 +1,15 @@
 //! The synthetic BAF fixture (`oracle/make_baf_fixtures.py`): metadata, the packed profile, the
 //! centroids, precursor fields, m/z from the recalibration and from the acquisition
 //! calibration, the record walk when the trailer index is gone, and refusals of damaged copies.
+#![cfg(feature = "baf")]
 
 use std::path::{Path, PathBuf};
 
-use rawbridge_bruker_baf::BrukerBafReader;
-use rawbridge_bruker_baf::SpectrumView;
+use rawbridge_bruker::baf::BrukerBafReader;
+use rawbridge_bruker::baf::SpectrumView;
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/baf-synthetic.d")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/baf/baf-synthetic.d")
 }
 
 /// The generator's calibration: delay 3000 ns, time base 0.5 ns, t0 2000 ns, Q from the

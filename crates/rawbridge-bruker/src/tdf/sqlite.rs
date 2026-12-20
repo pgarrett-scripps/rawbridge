@@ -13,7 +13,7 @@
 //! [`validate`] walks every b-tree once at open, so a damaged file is refused
 //! before any query, with the same errors the reader would give later.
 
-use crate::{Error, Result, invalid};
+use crate::tdf::{Error, Result, invalid};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -586,7 +586,7 @@ pub(crate) fn tree_kind(entry: &SchemaEntry, page_count: u32) -> Result<Option<(
             return Ok(None);
         }
         "table" if *root == 0 && upper.starts_with("CREATE VIRTUAL") => return Ok(None),
-        "table" if crate::sql_ddl::without_rowid(sql) => Kind::Index,
+        "table" if crate::tdf::sql_ddl::without_rowid(sql) => Kind::Index,
         "table" => Kind::Table,
         "index" => Kind::Index,
         other => {
@@ -635,7 +635,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn fixtures() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf")
     }
 
     #[test]

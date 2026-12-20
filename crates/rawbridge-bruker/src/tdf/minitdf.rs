@@ -4,7 +4,7 @@
 //!
 //! The blob layout and the isolation width heuristic follow MannLabs TimsRust
 //! `timsrust-minitdf` 0.6.6.
-use crate::{DecodeBuffers, Error, ErrorContext, Limits, Result, compression, invalid, limit};
+use crate::tdf::{DecodeBuffers, Error, ErrorContext, Limits, Result, compression, invalid, limit};
 use parquet::{
     file::reader::{FileReader, SerializedFileReader},
     record::{Field, Row},
@@ -249,7 +249,7 @@ impl MiniTdfReader {
             return Err(invalid("spectrum header is outside the binary file"));
         }
         let mut header = [0u8; 8];
-        crate::reader::read_exact_at(&self.binary, &mut header, offset)?;
+        crate::tdf::reader::read_exact_at(&self.binary, &mut header, offset)?;
         // Blob size including this header, then the peak count.
         let size = compression::word(&header, 0)? as usize;
         let peaks = compression::word(&header, 4)? as usize;
@@ -289,12 +289,12 @@ impl MiniTdfReader {
             ));
         }
         data.resize(compressed, 0);
-        crate::reader::read_exact_at(&self.binary, data, offset + 8)?;
+        crate::tdf::reader::read_exact_at(&self.binary, data, offset + 8)?;
         compression::zstd_into(data, expected, self.limits, decoded)?;
         if decoded.len() != expected {
             return Err(invalid("decoded spectrum length disagrees with peak count"));
         }
-        crate::minitdf_blob::spectrum_peaks(
+        crate::tdf::minitdf_blob::spectrum_peaks(
             decoded,
             peaks,
             &mut spectrum.mz,
@@ -374,7 +374,7 @@ struct Columns<'a>(&'a Row);
 
 impl Columns<'_> {
     fn error(&self, name: &str, message: &str) -> Error {
-        crate::field(invalid(message), "ms2spectrum", name)
+        crate::tdf::field(invalid(message), "ms2spectrum", name)
     }
     fn get(&self, name: &str) -> Option<&Field> {
         self.0
