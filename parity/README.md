@@ -13,7 +13,7 @@ with the `msconvert-bin` feature (same code path and output as `rawbridge conver
 cells) and `pwiz-zlib-bytes` (C zlib, so zlib cells can reach tier B/C), the release configuration:
 
 ```
-cargo build --release --locked -p rawbridge-cli --features msconvert-bin,mzmlb,pwiz-zlib-bytes
+cargo build --release --locked -p rawbridge-cli --features msconvert-bin,mz5-write,pwiz-zlib-bytes
 parity/parity run --candidate target/release/msconvert --fixtures 'pwiz-mzml-*' --cells 'default,32-zlib-noindex'
 parity/parity run --candidate target/release/msconvert --filter-cells 'filter-msLevel' --msdiff
 parity/parity cells --fixtures pwiz-mzml-thermo-ltqvelos        # list cells and oracle cache state

@@ -26,18 +26,23 @@ On Windows the binary is `.\target\release\rawbridge.exe`. Building needs crates
 ### Features
 
 The default build needs no CMake and no system library: everything is Rust except libzstd (bundled
-C, built by `cc`, for zstd array writing and mzPeak's Parquet). Two cargo features of `rawbridge-cli`
-add C code; release binaries are built with both:
+C, built by `cc`, for zstd array writing and mzPeak's Parquet). mzMLb input and output and mz5
+input are pure Rust ([hdf5-pure](https://crates.io/crates/hdf5-pure)). Two cargo features of
+`rawbridge-cli` add C code; release binaries are built with both:
 
 | feature | default | adds | without it |
 |---|---|---|---|
-| `mzmlb` | off | mzMLb and mz5 input and output (`--mzMLb`, `--mz5`). Builds HDF5 1.14 from source: needs a C compiler and CMake. | mzMLb/mz5 input or output stops with an error naming the feature. |
+| `mz5-write` | off | mz5 output (`--mz5`). Builds HDF5 1.14 from source: needs a C compiler and CMake (hdf5-pure cannot write mz5's variable-length compound members). | `--mz5` stops with an error naming the feature. |
 | `pwiz-zlib-bytes` | off | C zlib for every zlib stream, so compressed arrays are byte-identical to pwiz's. | zlib-rs: decoded values are identical; compressed bytes and `encodedLength` can differ from pwiz. |
 | `msconvert-bin` | off | a second binary named `msconvert` | |
 
+mzMLb written by rawbridge uses the HDF5 1.10 file format (hdf5-pure writes chunked datasets
+no other way): readers on HDF5 1.10 or newer read it, but pwiz itself (HDF5 1.8.7) cannot
+([docs/differences/hdf5.md](docs/differences/hdf5.md)).
+
 ```sh
 # What the release binaries are (and what the parity harness uses)
-cargo build --release --locked -p rawbridge-cli --features mzmlb,pwiz-zlib-bytes,msconvert-bin
+cargo build --release --locked -p rawbridge-cli --features mz5-write,pwiz-zlib-bytes,msconvert-bin
 ```
 
 The `rawbridge` library's default features build no C at all (zstd arrays are read with ruzstd).

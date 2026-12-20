@@ -9,19 +9,19 @@ rawbridge info sample.raw
 cargo install rawbridge-cli --features msconvert-bin   # also a binary named `msconvert`
 ```
 
-The default build needs no CMake: only libzstd is C (bundled, built by `cc`). Cargo features, all off
-by default:
+The default build needs no CMake: only libzstd is C (bundled, built by `cc`). mzMLb input and
+output and mz5 input are pure Rust (hdf5-pure). Cargo features, all off by default:
 
-- `mzmlb`: mzMLb and mz5 input and output. Builds the HDF5 C library from source, so it needs a C
-  compiler and CMake. Without it, mzMLb/mz5 input or output stops with an error naming the feature.
+- `mz5-write`: mz5 output (`--mz5`). Builds the HDF5 C library from source, so it needs a C
+  compiler and CMake. Without it, `--mz5` stops with an error naming the feature.
 - `pwiz-zlib-bytes`: C zlib, so zlib-compressed arrays are byte-identical to pwiz's. Without it,
   zlib-rs writes them: same decoded values, different compressed bytes.
 - `msconvert-bin`: also a binary named `msconvert`.
 
-Release binaries are built with `--features mzmlb,pwiz-zlib-bytes`:
+Release binaries are built with `--features mz5-write,pwiz-zlib-bytes`:
 
 ```sh
-cargo install rawbridge-cli --features mzmlb,pwiz-zlib-bytes
+cargo install rawbridge-cli --features mz5-write,pwiz-zlib-bytes
 ```
 
 Usage, supported formats and every known difference from pwiz msconvert are documented in the [rawbridge repository](https://github.com/pgarrett-scripps/rawbridge).
