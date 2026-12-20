@@ -6,7 +6,7 @@
 //!   the zlib streams compared decompressed (their compressed bytes are reported, not
 //!   required: zlib-rs and pwiz's C zlib may choose different deflate blocks).
 //!
-//! Needs the S1 mzML reader: `cargo test -p msc-ms12 --features oracle-parity`.
+//! Needs the S1 mzML reader: `cargo test -p rawbridge-msc-ms12 --features oracle-parity`.
 //! Skips when the oracle cache is absent; `MSC_ORACLE_DIR` overrides its location.
 #![cfg(feature = "oracle-parity")]
 

@@ -442,7 +442,7 @@ impl Tdf {
         // omits them) and of other MS/MS frames when allowMsMsWithoutPrecursor is false.
         // Frames without peaks (NumPeaks = 0) list no scans at all, and the frames after
         // them list normally (oracle: an empty ddaPASEF frame of PRIDE PXD036134, and one
-        // MS1 and one diaPASEF frame blanked the same way; tests/empty_frames.rs).
+        // MS1 and one diaPASEF frame blanked the same way; tests/public_slices.rs).
         let mut runs = Vec::new();
         let mut total = 0usize;
         for (pos, f) in frames.iter().enumerate() {

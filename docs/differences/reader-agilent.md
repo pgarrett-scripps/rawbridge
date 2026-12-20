@@ -1,6 +1,6 @@
 # reader-agilent
 
-Agilent MassHunter `.d` input (`crates/reader-agilent`, package `msc-reader-agilent`).
+Agilent MassHunter `.d` input (`crates/reader-agilent`, package `rawbridge-msc-reader-agilent`).
 
 pwiz reads MassHunter data through Agilent's MassHunter Data Access library (MHDAC). The clone decodes
 `AcqData` with the open decoder OpenReadout `openreadout-agilent-ms` 0.4.0 (crates.io, MIT OR Apache-2.0,

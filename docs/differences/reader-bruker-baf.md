@@ -1,6 +1,6 @@
 # reader-bruker-baf
 
-Bruker BAF input (`crates/reader-bruker-baf`, package `msc-reader-bruker-baf`), plus identification of the
+Bruker BAF input (`crates/reader-bruker-baf`, package `rawbridge-msc-reader-bruker-baf`), plus identification of the
 other non-timsTOF Bruker sources (YEP, FID, U2).
 
 pwiz reads BAF through Bruker's BAF2SQL library. The clone decodes `analysis.baf` with the open decoder in

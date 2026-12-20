@@ -1,6 +1,6 @@
 # How to port one filter in msc-filters
 
-Crate: `crates/filters` (package `msc-filters`). Reference: ProteoWizard 3.0.26121 at `ed8dc8a`, sources in `~/.cache/msconvert-rs/pwiz/pwiz/analysis/spectrum_processing/` (and `chromatogram_processing/`). Read `docs/clone/CONVENTIONS.md` first.
+Crate: `crates/filters` (package `rawbridge-msc-filters`). Reference: ProteoWizard 3.0.26121 at `ed8dc8a`, sources in `~/.cache/msconvert-rs/pwiz/pwiz/analysis/spectrum_processing/` (and `chromatogram_processing/`). Read `docs/clone/CONVENTIONS.md` first.
 
 **Every pwiz filter already has its module, `mod` line and registry line.** Unported filters are stubs with `pub const ENTRY: Option<...> = None;`. The registry skips `None`, so the name is still an unknown filter. To port a filter you edit exactly one file, the filter's module: `crates/filters/src/spectrum/<snake_name>.rs` (chromatogram filters: `src/chromatogram/<snake_name>.rs`). Do not touch `registry.rs`, `spectrum/mod.rs`, `chromatogram/mod.rs` or this HOWTO. The coordinator keeps the status list.
 

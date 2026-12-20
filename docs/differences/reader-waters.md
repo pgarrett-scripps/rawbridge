@@ -1,6 +1,6 @@
 # reader-waters
 
-Waters MassLynx `.raw` input (`crates/reader-waters`, package `msc-reader-waters`).
+Waters MassLynx `.raw` input (`crates/reader-waters`, package `rawbridge-msc-reader-waters`).
 
 pwiz reads these directories through the MassLynx raw data library. The clone reads the files with
 openreadout-waters 0.4.0 (crates.io, MIT OR Apache-2.0) and reconstructs what the library reports from the
