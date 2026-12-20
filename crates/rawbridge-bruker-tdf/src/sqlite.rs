@@ -605,8 +605,8 @@ pub(crate) fn tree_kind(entry: &SchemaEntry, page_count: u32) -> Result<Option<(
 
 /// Check `path` and return its page count: the header, every b-tree reachable
 /// from `sqlite_master` (page types, cell pointer arrays, cell extents, child
-/// and overflow page numbers, cycles) and every record. Each reachable page is
-/// read once.
+/// and overflow page numbers, cycles) and every record. Each scan reads a
+/// page at most once.
 pub(crate) fn validate(path: &Path) -> Result<u32> {
     let mut pager = Pager::open(path)?;
     let mut budget = Budget::unbounded();
@@ -615,7 +615,6 @@ pub(crate) fn validate(path: &Path) -> Result<u32> {
         schema.push(schema_entry(&record)?);
         Ok(())
     })?;
-    // Pages shared between b-trees are corrupt too, so one set spans every tree.
     let mut roots = Vec::new();
     for entry in &schema {
         if let Some(root) = tree_kind(entry, pager.page_count)? {
@@ -719,7 +718,7 @@ mod tests {
     fn header(pages: u32) -> Vec<u8> {
         let mut page = vec![0u8; PAGE];
         page[..16].copy_from_slice(MAGIC);
-        page[16..18].copy_from_slice(&2u16.to_be_bytes()); // 512
+        page[16..18].copy_from_slice(&512u16.to_be_bytes());
         page[18] = 1;
         page[19] = 1;
         page[21..24].copy_from_slice(&[64, 32, 32]);

@@ -28,7 +28,7 @@ All are version 0.1.0, `publish = false`, never published.
 crate could not keep both "exactly as today". Merging would also have meant rewriting every
 `crate::` path in both decoders into submodules. So `rawbridge-bruker` is the one crate users
 depend on, with features `tdf` and `baf` that re-export `rawbridge-bruker-tdf` (`rawbridge_bruker::tdf`)
-and `rawbridge-bruker-baf` (`rawbridge_bruker::baf`); a BAF-only build does not compile turso.
+and `rawbridge-bruker-baf` (`rawbridge_bruker::baf`); a BAF-only build does not compile the TDF SQLite reader.
 
 Library names changed with the crates (`sage_plus_raw` -> `rawbridge_thermo`, and so on); every
 `.rs` file, test and fuzz target was updated. The two cargo-fuzz projects

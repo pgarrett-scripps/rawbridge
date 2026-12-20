@@ -39,8 +39,6 @@
 mod compression;
 #[allow(missing_docs)]
 mod database;
-#[cfg(test)]
-mod database_turso;
 mod error;
 #[allow(missing_docs)]
 mod mass;
