@@ -491,39 +491,52 @@ impl RawData {
             .unzip())
     }
 
-    /// `GetDDAScan` of a merged spectrum: scans `first..=last` of `function` summed, as the
-    /// MassLynx DDA processor reports them, reconstructed from ATEHLSTLSEK_LM_684.3469.raw
-    /// function 2 scans 1-5 (8328 points to 8306, all equal to the reference) and Minimal_DDA:
-    /// the scans' points sorted by m/z; a point less than [`DDA_MERGE_MZ`] above the previous one
-    /// is added to it and the sum takes its m/z (four pairs one ulp apart below m/z 256, 1.5e-5;
-    /// pairs 3.1e-5 apart stay separate); intensities are summed in single precision; a summed
-    /// intensity below [`DDA_MIN_INTENSITY`] is reported as 0 (988.508: 1.33 becomes 0, 2.36
-    /// at 870.405 is kept). Both thresholds are bracketed by that one reference, not known.
-    pub(crate) fn read_dda_merged_scan(
+    /// `GetDDAScan`: scans `first..=last` of `function` as the MassLynx DDA processor reports
+    /// them. Several scans are merged, reconstructed from ATEHLSTLSEK_LM_684.3469.raw function
+    /// 2 scans 1-5 (8328 points to 8306, all equal to the reference) and Minimal_DDA: the scans'
+    /// points sorted by m/z; a point less than [`DDA_MERGE_MZ`] above the previous one is added
+    /// to it and the sum takes its m/z (four pairs one ulp apart below m/z 256, 1.5e-5; pairs
+    /// 3.1e-5 apart stay separate); intensities are summed in single precision. Then the floor
+    /// [`DDA_MIN_INTENSITY`] applies to every spectrum, merged or not: in centroid data a value
+    /// below it is reported as 0 (ATEHLSTLSEK 988.508: 1.33 becomes 0, 2.36 at 870.405 is
+    /// kept); in profile data see [`dda_profile_floor`]. Both thresholds are bracketed, not known.
+    pub(crate) fn read_dda_scan(
         &self,
         function: i32,
         first: usize,
         last: usize,
+        continuum: bool,
     ) -> Result<Points> {
         let mut all: Vec<(f32, f32)> = Vec::new();
         for scan in first..=last {
             let (mz, intensity) = self.read_scan(function, scan)?;
             all.extend(mz.into_iter().zip(intensity));
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(all.len());
-        for (mz, intensity) in all {
-            match merged.last_mut() {
-                Some(prev) if f64::from(mz) - f64::from(prev.0) < DDA_MERGE_MZ => {
-                    *prev = (mz, prev.1 + intensity);
+        let points = if last > first {
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::with_capacity(all.len());
+            for (mz, intensity) in all {
+                match merged.last_mut() {
+                    Some(prev) if f64::from(mz) - f64::from(prev.0) < DDA_MERGE_MZ => {
+                        *prev = (mz, prev.1 + intensity);
+                    }
+                    _ => merged.push((mz, intensity)),
                 }
-                _ => merged.push((mz, intensity)),
             }
+            merged
+        } else {
+            all
+        };
+        Ok(if continuum {
+            dda_profile_floor(points)
+        } else {
+            points
+                .into_iter()
+                .map(|(mz, i)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
+                .collect()
         }
-        Ok(merged
-            .into_iter()
-            .map(|(mz, i)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
-            .unzip())
+        .into_iter()
+        .unzip())
     }
 
     /// `GetDriftTime(function, bin)` in milliseconds: the bin number times the pusher period
@@ -997,6 +1010,51 @@ pub(crate) struct AnalogChannel {
     pub values: Vec<f32>,
 }
 
+/// The DDA processor's intensity floor on a profile spectrum (public PXD084819, Xevo G2-XS,
+/// pwiz 3.0.26121 `--ddaProcessing`: 1899 of 1899 spectra equal): each run of non-zero points
+/// between zero-intensity points loses its points below [`DDA_MIN_INTENSITY`], and what is left
+/// of the run is padded again with the run's own neighbouring points as zeros, so a dropped edge
+/// point becomes the zero and the old zero goes; a dropped inner point becomes a zero between
+/// the two parts; a run with nothing left goes with its zeros. The first and last points (the
+/// mass-range edges) always stay, a value below the floor as 0.
+fn dda_profile_floor(points: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    let n = points.len();
+    let mut keep = vec![false; n];
+    if n > 0 {
+        keep[0] = true;
+        keep[n - 1] = true;
+    }
+    let mut k = 0;
+    while k < n {
+        if points[k].1 == 0.0 {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < n && points[k].1 != 0.0 {
+            k += 1;
+        }
+        // run start..k: a kept point keeps its neighbours, inside the run or its zeros
+        for j in start..k {
+            if points[j].1 >= DDA_MIN_INTENSITY {
+                keep[j] = true;
+                if j > 0 {
+                    keep[j - 1] = true;
+                }
+                if j + 1 < n {
+                    keep[j + 1] = true;
+                }
+            }
+        }
+    }
+    points
+        .into_iter()
+        .zip(keep)
+        .filter(|&(_, k)| k)
+        .map(|((mz, i), _)| (mz, if i < DDA_MIN_INTENSITY { 0.0 } else { i }))
+        .collect()
+}
+
 /// Index-held scan statistics.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct IndexStats {
@@ -1017,11 +1075,17 @@ pub(crate) struct IndexStats {
 /// | 8 | 30 | 0x101 | profile | DDA_IsolationWindow, Minimal_DDA |
 /// | 8 | 22 | 0x020 | centroid | QC_LCMS2-2_23_268-1-1 |
 /// | 6 | 22 | 0x060 | profile | 160109_Mix1_calcurve_070 |
+/// | 8 | 30 | 0x170 | profile | public PXD084819 (Xevo G2-XS DDA), PXD026505 (Xevo G2-S MSe) |
+/// | 12 | 30 | 0x020 | centroid | lock-mass function of PXD084819, PXD026505 |
 fn continuum(f: &WatersFunction) -> Option<bool> {
     let flags = f.scans.first()?.flags;
-    match (f.bytes_per_value?, f.idx_record_len, flags) {
-        (12, 22, 0x130 | 0x020) | (12, 30, 0x120) | (8, 22, 0x020) => Some(false),
-        (8, 30, 0x060 | 0x101) | (6, 22, 0x060) => Some(true),
+    continuum_of(f.bytes_per_value?, f.idx_record_len, flags)
+}
+
+fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Option<bool> {
+    match (bytes_per_value, idx_record_len, flags) {
+        (12, 22, 0x130 | 0x020) | (12, 30, 0x120 | 0x020) | (8, 22, 0x020) => Some(false),
+        (8, 30, 0x060 | 0x101 | 0x170) | (6, 22, 0x060) => Some(true),
         _ => None,
     }
 }
@@ -1047,5 +1111,61 @@ mod tests {
         assert_eq!(scan_stat_value(785.834_96), 785.834961);
         assert_eq!(scan_stat_value(328.999_82), 328.999817);
         assert_eq!(scan_stat_value(3_286_253.0), 3_286_253.0);
+    }
+
+    #[test]
+    fn dda_profile_floor_drops_points_before_zero_padding() {
+        // PXD084819 function 1 scan 1 under --ddaProcessing (pwiz 3.0.26121): a stored point
+        // below the floor is dropped and its run is padded again, so the zero moves inward. The
+        // first and last points (the mass-range edges) stay, a value below the floor as 0
+        // (functions 3, 5 and 7: 199.99994 kept as 0).
+        let stored = vec![
+            (200.0, 1.0),
+            (204.7145, 0.0),
+            (204.7174, 5.0),
+            (204.7203, 28.0),
+            (204.7232, 0.0),
+            (205.5383, 0.0),
+            (205.5412, 1.0),
+            (205.5442, 11.0),
+            (205.5471, 15.0),
+            (205.55, 0.0),
+            (210.0, 0.0),
+            (210.003, 1.0),
+            (210.006, 0.0),
+            (220.0, 0.0),
+            (220.003, 5.0),
+            (220.006, 1.0),
+            (220.009, 7.0),
+            (220.012, 0.0),
+            (2000.0, 0.0),
+        ];
+        let expected = vec![
+            (200.0, 0.0),
+            (204.7145, 0.0),
+            (204.7174, 5.0),
+            (204.7203, 28.0),
+            (204.7232, 0.0),
+            (205.5412, 0.0),
+            (205.5442, 11.0),
+            (205.5471, 15.0),
+            (205.55, 0.0),
+            (220.0, 0.0),
+            (220.003, 5.0),
+            (220.006, 0.0),
+            (220.009, 7.0),
+            (220.012, 0.0),
+            (2000.0, 0.0),
+        ];
+        assert_eq!(dda_profile_floor(stored), expected);
+    }
+
+    #[test]
+    fn continuum_of_public_xevo_g2_layouts() {
+        // PXD084819 (Xevo G2-XS DDA) and PXD026505 (Xevo G2-S MSe), CC0: pwiz 3.0.26121 writes
+        // every data function as profile and the lock-mass function as centroid.
+        assert_eq!(continuum_of(8, 30, 0x170), Some(true));
+        assert_eq!(continuum_of(12, 30, 0x020), Some(false));
+        assert_eq!(continuum_of(8, 30, 0x171), None);
     }
 }
