@@ -548,6 +548,17 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
     })
 }
 
+/// Flag on a reaction word: a further activation of the previous reaction's precursor,
+/// rendered chained in the filter (`766.3613@etd123.04@hcd28.00`). Observed only on the
+/// supplemental step of EThcD (word 4107 = 11 | flag) and ETciD (4097 = 1 | flag) in
+/// PXD070496 (ProteomeTools, Orbitrap Fusion Lumos, RAW format 66).
+const CHAINED: u32 = 0x1000;
+
+/// Whether a reaction word carries the chained-activation flag ([`CHAINED`]).
+pub fn is_chained(word: u32) -> bool {
+    word & CHAINED != 0
+}
+
 /// pwiz vendor_api `PrecursorInfo`.
 #[derive(Clone, Debug)]
 pub struct PrecursorInfo {
@@ -573,7 +584,9 @@ impl PrecursorInfo {
     /// Filter-string activation token of a reaction word (validated when the scan's
     /// precursors were built).
     pub fn token(word: u32) -> &'static str {
-        reaction_activation(word, 0).map(|(_, t)| t).unwrap_or("")
+        reaction_activation(word & !CHAINED, 0)
+            .map(|(_, t)| t)
+            .unwrap_or("")
     }
 }
 
@@ -611,7 +624,9 @@ pub struct ScanInfo<'a> {
 /// (word 11) second, and the electron-transfer flag set. The oracle writes one precursor with
 /// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
 /// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
-/// the same pwiz path. Any other shape is not a supplemental activation.
+/// the same pwiz path. The supplemental word may carry the [`CHAINED`] flag (PXD070496:
+/// `766.3613@etd123.04@hcd28.00`, the same oracle activation). Any other shape is not a
+/// supplemental activation.
 pub fn supplemental_reaction(
     reactions: &[rawbridge_thermo::scan_event::Reaction],
     ms_order: i32,
@@ -630,8 +645,8 @@ pub fn supplemental_reaction(
         return None;
     }
     let kind = match supplemental.unknown_long1 {
-        11 => activation::HCD,
-        1 => activation::CID,
+        11 | 0x100B => activation::HCD,
+        1 | 0x1001 => activation::CID,
         _ => return None,
     };
     Some((kind, supplemental.energy))
@@ -660,19 +675,25 @@ impl<'a> ScanInfo<'a> {
             supplemental_activation_type: activation::UNKNOWN,
             supplemental_activation_energy: 0.0,
         };
-        // Flags read from one fixture's preamble bytes only: refused until verified more widely.
+        // Source CID is read from one fixture's preamble byte only, and its energy is not
+        // readable: refused until verified more widely. Turbo scan rate (byte 9) is only a
+        // filter token (" t"), verified against the oracle on IT-HCD-SPS and PXD016766.
         if info.source_cid_on() {
             return Err(Error::Unsupported(format!(
                 "[Reader_Thermo] scan {scan}: source CID is on, and its energy is not readable"
             )));
         }
-        if info.turbo_scan() {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: turbo scan rate (preamble byte 9) is inferred from one fixture only and is not supported"
-            )));
-        }
         if ms_order > 1 {
             info.build_precursors()?;
+        } else if info.msx_flag() {
+            // multiplexed SIM (Q Exactive msx tSIM, PXD066444: "SIM msx ms"); a multiplexed
+            // MS1 of another scan type is unverified
+            if scan_type != ScanType::Sim {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] scan {scan}: multiplexed (msx) MS1 {scan_type:?} scans are not supported (only msx SIM is verified)"
+                )));
+            }
+            info.is_msx = true;
         }
         Ok(info)
     }
@@ -709,11 +730,11 @@ impl<'a> ScanInfo<'a> {
         };
         let sps: Vec<f64> = self.sps_masses()?;
         self.is_sps = !sps.is_empty() && self.ms_order >= 3;
-        // MSn chains above MS2 without SPS: verified on the one format-64 fixture (LTQ Velos,
-        // MS3 CID chains); no format-65 or format-66 fixture has them.
-        if self.ms_order > 2 && !self.is_sps && self.raw.raw.version != 64 {
+        // MSn chains above MS2 without SPS: verified on format 64 (LTQ Velos, MS3 CID chains)
+        // and format 66 (PXD021708, Fusion Lumos MS2-MS3 crosslink); no format-65 file.
+        if self.ms_order > 2 && !self.is_sps && self.raw.raw.version == 65 {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: MS{} without SPS is not supported in RAW format {} (only the format-64 LTQ Velos fixture verifies MSn chains above MS2)",
+                "[Reader_Thermo] scan {scan}: MS{} without SPS is not supported in RAW format {} (MSn chains above MS2 are verified on formats 64 and 66 only)",
                 self.ms_order, self.raw.raw.version
             )));
         }
@@ -962,11 +983,12 @@ impl<'a> ScanInfo<'a> {
         p.isolation_mz
     }
 
-    /// pwiz `precursorCharge`: the trailer charge state of an MS2 scan, 0 otherwise (observed:
-    /// the oracle reports no charge for SPS MS3 precursors although the trailer has one; other
-    /// MSn above MS2 are refused when the scan info is built).
+    /// pwiz `precursorCharge`: the trailer charge state, except for SPS scans (observed: the
+    /// oracle reports no charge for SPS MS3 precursors although the trailer has one). Verified
+    /// on MS2, zoom scans (LTQ Velos zoom scan 24 with simAsSpectra) and non-SPS MS3 (PXD021708,
+    /// charge on both precursors).
     pub fn precursor_charge(&self) -> i64 {
-        if self.ms_order != 2 {
+        if self.is_sps {
             return 0;
         }
         self.trailer_long("Charge State:")
@@ -1005,9 +1027,30 @@ impl<'a> ScanInfo<'a> {
         )))
     }
 
-    /// Turbo scan (preamble byte 9: 0 for every "t" filter token observed).
+    /// Turbo scan rate (preamble byte 9: 0 for every "t" filter token observed, 1 on every
+    /// other scan; IT-HCD-SPS, source_cid_test_3scans scan 1, PXD016766 ITMS MS2).
     pub fn turbo_scan(&self) -> bool {
         self.event.preamble.bytes.get(9) == Some(&0)
+    }
+
+    /// Rapid ion-trap scan rate, the filter token "r" (preamble byte 129 of the 136-byte
+    /// preamble: 1 on every "r" scan of PXD016766, Orbitrap Eclipse ITMS MS2; 0 on every other
+    /// Tribrid scan and 2 on every Q Exactive scan observed). Another value fails closed.
+    pub fn rapid_scan(&self) -> Result<bool> {
+        match self.event.preamble.bytes.get(129) {
+            None | Some(0) | Some(2) => Ok(false),
+            Some(1) => Ok(true),
+            Some(b) => Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {}: unknown scan-rate value {b} in preamble byte 129",
+                self.scan
+            ))),
+        }
+    }
+
+    /// Multiplexed acquisition flag (preamble byte 124: 1 on the msx MS2 scans of
+    /// FT-HCD-MSX and the msx tSIM scans of PXD066444; 0 or 2 on every other scan observed).
+    pub fn msx_flag(&self) -> bool {
+        self.event.preamble.bytes.get(124) == Some(&1)
     }
 
     /// The scan filter string, rendered as RawFileReader does (see `filter.rs`).
@@ -1102,5 +1145,36 @@ mod tests {
         let swapped = [reaction(449.3, 27.0, 11), reaction(449.3, 150.0, 9)];
         assert_eq!(supplemental_reaction(&swapped, 2, true), None);
         assert_eq!(supplemental_reaction(&ethcd[..1], 2, true), None);
+    }
+
+    #[test]
+    fn chained_ethcd_and_etcid_reactions() {
+        // PXD070496 scans 416 and 417: 766.3613@etd123.04@hcd28.00 and ...@cid35.00, the
+        // supplemental word carrying flag 0x1000
+        let ethcd = [
+            reaction(766.361328125, 123.04, 9),
+            reaction(766.361328125, 28.0, 0x100B),
+        ];
+        assert_eq!(
+            supplemental_reaction(&ethcd, 2, true),
+            Some((activation::HCD, 28.0))
+        );
+        let etcid = [
+            reaction(766.361328125, 123.04, 9),
+            reaction(766.361328125, 35.0, 0x1001),
+        ];
+        assert_eq!(
+            supplemental_reaction(&etcid, 2, true),
+            Some((activation::CID, 35.0))
+        );
+        // the flag on the primary reaction, or another flag, is not a supplemental step
+        let flagged_primary = [
+            reaction(766.36, 123.04, 0x1009),
+            reaction(766.36, 28.0, 0x100B),
+        ];
+        assert_eq!(supplemental_reaction(&flagged_primary, 2, true), None);
+        let other_flag = [reaction(766.36, 123.04, 9), reaction(766.36, 28.0, 0x200B)];
+        assert_eq!(supplemental_reaction(&other_flag, 2, true), None);
+        assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
     }
 }

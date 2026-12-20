@@ -15,9 +15,9 @@ for the pwiz corpus, with the image's `msdiff` (equal on every tier-A cell).
 | pwiz-thermo-bsa-ft-hcd | 1 | tier A, both cells |
 | pwiz-thermo-bsa-ft-etd | 1 | tier A, both cells |
 | pwiz-thermo-ft-hcd-msx | 1 | tier A, both cells (MSX precursors) |
-| pwiz-thermo-it-hcd-sps | 1 | fails closed: turbo scan (below). Its ion-trap profile data is now read (sage-plus-raw 0.3.0) but cannot be checked here while the turbo scan is refused |
+| pwiz-thermo-it-hcd-sps | 1 | tier B, both cells (2026-12-19: turbo scan rate read, ion-trap profile SPS MS3) |
 | pwiz-thermo-isolation-offset | 1 | tier A, both cells |
-| pwiz-thermo-source-cid | 3 | fails closed: turbo scan (scan 1), source CID (scans 2-3) |
+| pwiz-thermo-source-cid | 3 | fails closed: source CID (scans 2-3); its turbo scan 1 is read |
 | pwiz-thermo-ltqvelos | 85 | tier B, both cells (sage-plus-raw 0.3.0, 2026-12-16): ion-trap profile spectra, MS3 chains and the three `SIM SIC` chromatograms. `peakPicking vendor` fails closed (ion-trap centroiding, below) |
 | local-thermo-velos-dda | 6363 | tier A, both cells |
 | local-thermo-hcdot-phospho | 7465 | tier A, both cells |
@@ -81,20 +81,19 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - Reaction words other than the verified 1 (CID), 9 (ETD) and 11 (HCD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
     `qualified_activation()` or with the preamble's electron-transfer flag.
-  - Supplemental activation (a reaction without precursor m/z: EThcD, ETciD) and nonzero
-    reaction flags.
-  - MSn above MS2 without SPS in RAW formats 65 and 66; SPS scans whose first SPS mass is not the MSn-1 reaction m/z
-    (within the trailer's 0.005 rounding).
+  - A reaction without precursor m/z, nonzero second reaction words, and any reaction-word flag
+    other than the chained-activation flag 0x1000 on an EThcD/ETciD supplemental step.
+  - MSn above MS2 without SPS in RAW format 65 (formats 64 and 66 are verified); SPS scans whose
+    first SPS mass is not the MSn-1 reaction m/z (within the trailer's 0.005 rounding).
+  - FAIMS together with a scan-rate token (`t`, `r`) or `sa`: the position of `cv=` against them
+    is not observed. Preamble byte 129 values other than 0, 1 and 2; turbo and rapid together.
+  - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is not SIM.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
   - RAW format versions other than 64-66.
-  - Source CID (preamble byte 8) and turbo scan rate (byte 9) switched on: both read from one
-    fixture only, and sage-plus-raw does not expose the source CID energy
-    (source_cid_test_3scans: oracle sid=10.00 and 20.00).
-  - SIM scans as spectra (`--simAsSpectra`): no oracle cell verifies their scan ranges and
-    arrays. SIM chromatograms of SIM scans above MS1, of negative-polarity scans, and of a range
-    that two SIM filters share (pwiz reads them with RawFileReader's partial filter match
-    `SIM ms [<range>]`, which is not reconstructed).
+  - Source CID (preamble byte 8) switched on: read from one fixture only, and sage-plus-raw
+    does not expose the source CID energy (source_cid_test_3scans: oracle sid=10.00 and 20.00).
+  - SIM chromatograms of SIM scans above MS1 and of negative-polarity scans.
   - Profile scans without a decoded profile packet, and an unreadable profile/centroid byte.
   - (Removed 2026-12-19: vendor centroiding of ion-trap profile scans; `peakPicking vendor` now runs the local maximum picker.)
   - "Multi Inject Info:" values pwiz cannot parse, except the observed `IT=a;b;c` form
@@ -118,15 +117,18 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   instrument ("Thermo Electron instrument model" plus an "instrument model" userParam; an error
   with `unknownInstrumentIsError`).
 - **Reimplemented from observation, not ported** (vendor_api is not opened):
-  - Filter strings: tokens for analyzer, polarity, data type, ionization, `d`, `cv=`, scan type,
-    `msx`, MS order, precursors with activation and energy, and scan ranges. Tokens whose source
+  - Filter strings: tokens for analyzer, polarity, data type, ionization, `t`, `r`, `cv=`, `d`,
+    `sa`, scan type, `msx`, MS order, precursors with activation and energy (chained
+    `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
     is unknown (enhanced `E`, wideband `w`, ultra `u`, `lock`, and others) are never written, so a
     file using them gives a different filter string.
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
-    comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos).
-  - Precursor charge is reported for MS2 only (the oracle reports none for SPS MS3 even when the
-    trailer has one).
+    comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
+    neither, an MS3 precursor has no isolation offsets, as in the oracle (PXD021708); an MS2
+    without either is still refused.
+  - Precursor charge is the trailer's for every scan except SPS (the oracle reports none for
+    SPS MS3 even when the trailer has one): MS2, zoom scans and non-SPS MS3.
 - **`adjustUnknownTimeZonesToHostTimeZone`** has no effect: the start time stamp is the file's
   local creation time marked `Z`, which is what the oracle writes on its UTC host.
 - **`ignoreZeroIntensityPoints`** is not used by pwiz's Thermo reader and has no effect here
@@ -142,3 +144,37 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   analyzer` (MS:1003379) and `electron multiplier`. The reader now renders `ASTMS` and maps the
   scan to `MassAnalyzerType::Astral` (pwiz `MassAnalyzerType_Astral`). Measured: `default` and
   `32-zlib-noindex` tier A at 1e-2. Other unknown analyzer codes still fail closed.
+
+## Pre-release gaps (2026-12-19, branch rb/raw-gaps)
+
+Every mode below is checked against the oracle (pwiz 3.0.26121 docker image) on a whole public
+file, `default` cell, compared with `parity compare --precision 1e-2`, and pinned by an ignored
+test in `crates/reader-thermo/tests/public_data.rs` (files under
+`~/Data/public/rawbridge/thermo/<accession>/`, PRIDE, CC0, SHA-256 in the test header) or
+`tests/pwiz_fixtures.rs`. RAW files cannot be sliced, so none is committed.
+
+| Mode | File | Result |
+| --- | --- | --- |
+| Turbo scan rate ion trap (`t`, preamble byte 9 = 0) | pwiz IT-HCD-SPS.raw | reads, tier B (was fail closed) |
+| Rapid scan rate ion trap (`r`, preamble byte 129 = 1) | PXD016766 dq_00096_11cell_90min_sps_A3.raw (Eclipse) | reads, tier B (the `r` token was missing) |
+| TMT SPS-MS3, RAW 66 | PXD016766 (18089 SPS MS3) | reads, tier B |
+| MS3 without SPS, RAW 66 | PXD021708 PXP0641_..._0093.raw (Fusion Lumos MS2-MS3 crosslink) | reads, tier A (was fail closed) |
+| EThcD/ETciD, supplemental word flagged 0x1000 (`@etd..@hcd..`, `@etd..@cid..`) | PXD070496 02309a_GB9-...-ETD-1h-R1.raw (ProteomeTools) | reads, tier A (was fail closed) |
+| EThcD/ETciD, two unflagged reactions | Peng2021 Herceptin (local, already read) | unchanged |
+| FAIMS, CV per scan, DDA | PXD066683 240612_HA_64.raw (Exploris 480) | spectra tier B (`cv=` now before `d`); file fails only on the known missing pump-pressure chromatograms |
+| FAIMS DIA | local-thermo-astral-dia (PXD066701) | tier A, unchanged |
+| SIM as spectra (`--simAsSpectra`) | pwiz LTQ Velos; PXD066444 NB_Q_06_tSIM1.raw (Q Exactive HF msx tSIM) | reads, tier B and A (was fail closed); msx SIM (`SIM msx ms`, preamble byte 124 = 1) |
+| SIM chromatograms, a range shared by two filters | PXD066444 | reads, tier B (was fail closed): each filter's chromatogram of that range holds the scans of both, as RawFileReader's partial filter match does |
+| Source CID | pwiz source_cid_test_3scans | still fails closed (energy not readable) |
+
+Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
+for an MS2 whose isolation m/z falls in its range (only visible with `--simAsSpectra` on LTQ
+Velos, where no skipped scan breaks pwiz's index+1 scan lookup).
+
+rawbridge-thermo: `ScanEvent::has_supplemental_reaction` now also takes the flagged HCD word
+(4107), so `qualified_activation` names these PXD070496 scans EThcD instead of ETD and its
+filter renders `@etd@hcd`; sage-plus reads activation from that filter, so its EThcD scans of
+such files change from ETD to EThcD when it moves to this code.
+
+All 54 cached Thermo parity cells were rerun against this build: no cell regressed; the two
+IT-HCD-SPS conversion cells moved from fail to B.
