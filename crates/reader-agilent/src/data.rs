@@ -18,7 +18,7 @@ use msc_model::{
     UO_absorbance_unit, UO_microliters_per_minute, UO_pascal,
 };
 use rawbridge_agilent::AgilentDataset;
-use rawbridge_agilent::dataset::{devices, tag_text};
+use rawbridge_agilent::dataset::{Device, devices, tag_text};
 use rawbridge_agilent::layout::{
     DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanRecord, SignalDef, dad_values,
     decode_profile, decode_quad_profile, parse_dad_index, scan_file_header, signal_block,
@@ -76,9 +76,14 @@ pub(crate) enum BlockKind {
     /// Time-of-flight scan whose profile is declared in MSScan.bin but whose MSProfile.bin is not in
     /// the directory: MHDAC returns the MSPeak.bin centroids for both calls.
     TofPeaksNoProfile,
-    /// Q-TOF scan with its profile in MSProfile.bin and its centroids in MSPeak.bin
-    /// (MSStorageMode_Mixed); verified on 3T3-L1_LD.d only.
+    /// TOF or Q-TOF scan with its profile in MSProfile.bin and its centroids in MSPeak.bin
+    /// (MSStorageMode_Mixed); verified on 3T3-L1_LD.d (Q-TOF) and PXD073416 (G6230B TOF).
     TofProfile,
+    /// Q-TOF scan whose record holds only a centroid block (no profile was acquired; an
+    /// MSProfile.bin may still exist, unreferenced): MHDAC returns the MSPeak.bin centroids and
+    /// the file is MSStorageMode_PeakDetectedSpectrum (PXD007772, PXD020215, PXD020434,
+    /// PXD032664).
+    TofCentroidOnly,
 }
 
 /// One MSScan.bin row with the vendor enumerations resolved.
@@ -187,11 +192,13 @@ impl MassHunterData {
             let code = d.device_type.unwrap_or(-1);
             if let Some(t) = DeviceType::from_code(code) {
                 ms_devices.push((t, d));
-            } else if !matches!(code, 14 | 22 | 35 | 40) {
-                // 14 = diode array detector, 22 = autosampler (MicroHiP-ALS), 35 = pump
-                // (LowflowPump), 40 = column compartment: the verified non-MS modules
+            } else if !matches!(code, 14 | 15 | 21 | 22 | 30 | 31 | 35 | 40) {
+                // 14 = diode array detector, 15 = variable wavelength detector (VWD), 21 and 22 =
+                // autosamplers (HiP-ALS, MicroHiP-ALS), 30, 31 and 35 = pumps (IsoPump, BinPump,
+                // LowflowPump), 40 = column compartment: the verified non-MS modules (pwiz
+                // fixtures, 3T3-L1_LD.d, PXD007772, PXD020215, PXD032664, PXD073416)
                 return Err(unsupported(format!(
-                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, 14 DAD, 22 ALS, 35 pump, 40 TCC)",
+                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, 14 DAD, 15 VWD, 21/22 ALS, 30/31/35 pumps, 40 TCC)",
                     d.name
                 )));
             }
@@ -257,7 +264,7 @@ impl MassHunterData {
             scan_types |= row.scan_type.bit();
             match row.block {
                 BlockKind::QuadProfile => has_profile = true,
-                BlockKind::QuadPoints => has_peak = true,
+                BlockKind::QuadPoints | BlockKind::TofCentroidOnly => has_peak = true,
                 BlockKind::TofPeaksNoProfile | BlockKind::TofProfile => {
                     has_profile = true;
                     has_peak = true;
@@ -320,7 +327,7 @@ impl MassHunterData {
             dad: None,
         };
         data.transitions = data.mrm_transitions()?;
-        data.signals = signals(&acq)?;
+        data.signals = signals(&acq, &devs)?;
         data.dad = dad_spectra(&acq)?;
         Ok(data)
     }
@@ -424,7 +431,7 @@ impl MassHunterData {
             .blocks
             .iter()
             .find(|b| b.format_id == FORMAT_PROFILE)
-            .ok_or_else(|| runtime("[Reader_Agilent] Q-TOF profile block missing"))?;
+            .ok_or_else(|| runtime("[Reader_Agilent] TOF profile block missing"))?;
         let path = self
             .profile_path
             .as_ref()
@@ -452,11 +459,18 @@ impl MassHunterData {
                     r.scan_id
                 ))
             })?;
-        let x: Vec<f64> = (0..=n)
+        // Q-TOF: always one zero bin past the last stored one (3T3-L1_LD.d). TOF: only when the
+        // last stored bin is non-zero, so the scan window ends at the last stored bin otherwise
+        // (PXD073416: 201 of 297 scans end non-zero and reach m/z(bin n), 96 end at m/z(bin n-1))
+        let extra = self.device_type == DeviceType::QuadrupoleTimeOfFlight
+            || prof.counts.last().is_some_and(|&c| c != 0);
+        let x: Vec<f64> = (0..n + usize::from(extra))
             .map(|k| cal.mz(prof.first_x + prof.step_x * k as f64))
             .collect();
         let mut y: Vec<f32> = prof.counts.iter().map(|&c| c as f32).collect();
-        y.push(0.0);
+        if extra {
+            y.push(0.0);
+        }
         Ok((x, y))
     }
 
@@ -607,7 +621,7 @@ fn classify(
         .and_then(IonizationMode::from_code)
         .ok_or_else(|| {
             unsupported(format!(
-                "scan {id}: IonMode {:?} is not verified (verified: 1 multimode, 32 APCI, 64 ESI)",
+                "scan {id}: IonMode {:?} is not verified (verified: 1 multimode, 32 APCI, 64 ESI, 512 nanoESI)",
                 r.ion_mode
             ))
         })?;
@@ -712,22 +726,15 @@ fn classify(
             let profile = r.blocks.iter().find(|b| b.format_id == FORMAT_PROFILE);
             let peak = r.blocks.iter().find(|b| b.format_id == FORMAT_PEAK);
             match (profile, peak) {
-                // a Q-TOF scan may hold no centroids (MHDAC then returns an empty peak spectrum)
-                (Some(p), Some(c))
-                    if p.point_count > 0
-                        && (c.point_count > 0
-                            || c.point_count == 0
-                                && device_type == DeviceType::QuadrupoleTimeOfFlight)
-                        && has_peak_file =>
-                {
-                    if has_profile_file && device_type == DeviceType::QuadrupoleTimeOfFlight {
+                // a scan may hold no centroids next to its profile (MHDAC then returns an empty
+                // peak spectrum; 3T3-L1_LD.d, and 57 of 297 TOF scans of PXD073416)
+                (Some(p), Some(c)) if p.point_count > 0 && c.point_count >= 0 && has_peak_file => {
+                    if has_profile_file {
                         BlockKind::TofProfile
-                    } else if has_profile_file {
-                        // MHDAC's profiles (and its centroid and mass-range answers when a profile
-                        // is present) have no oracle fixture
-                        return Err(unsupported(
-                            "time-of-flight (device type 4) data with an MSProfile.bin is not supported: the profile spectra (m/z calibration, sampling) and MHDAC's answers next to them are unverified; only centroid-only (no MSProfile.bin) TOF data and Q-TOF (device type 6) profiles are verified",
-                        ));
+                    } else if c.point_count == 0 {
+                        return Err(unsupported(format!(
+                            "scan {id}: empty centroid block without an MSProfile.bin is not verified"
+                        )));
                     } else if device_type == DeviceType::TimeOfFlight {
                         BlockKind::TofPeaksNoProfile
                     } else {
@@ -736,9 +743,18 @@ fn classify(
                         ));
                     }
                 }
+                // Q-TOF DDA acquired as centroids only: the record names no profile block
+                (None, Some(c))
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && r.blocks.len() == 1
+                        && c.point_count > 0
+                        && has_peak_file =>
+                {
+                    BlockKind::TofCentroidOnly
+                }
                 _ => {
                     return Err(unsupported(format!(
-                        "scan {id}: TOF record without both a profile and a centroid block is not verified"
+                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, and Q-TOF centroids only)"
                     )));
                 }
             }
@@ -754,73 +770,54 @@ fn classify(
     })
 }
 
-/// Relative m/z distance up to which MHDAC treats two Q-TOF MS/MS precursors as the same.
+/// Relative m/z gap up to which MHDAC chains two Q-TOF MS/MS precursors into one group.
 const PRECURSOR_GROUP_PPM: f64 = 10.0;
-/// The verified bounds around [`PRECURSOR_GROUP_PPM`]: pairs 9.787 ppm apart were grouped and pairs
-/// 11.215 ppm apart were not (3T3-L1_LD.d); a pair in between fails closed.
-const PRECURSOR_GROUP_VERIFIED: (f64, f64) = (9.79, 11.21);
+/// The verified bounds around [`PRECURSOR_GROUP_PPM`]: neighbours 9.889 ppm apart were chained and
+/// neighbours 10.094 ppm apart were not (PXD020215, PXD032664; 3T3-L1_LD.d agrees: 9.787 chained,
+/// 11.215 split); a gap in between fails closed.
+const PRECURSOR_GROUP_VERIFIED: (f64, f64) = (9.89, 10.09);
 
-/// MHDAC's precursor m/z of Q-TOF MS/MS scans: every MS/MS scan whose `MzOfInterest` lies within
-/// 10 ppm of the scan's reports the mean `MzOfInterest` of that group, over the whole file and
-/// whatever the survey scan, time or charge state (3T3-L1_LD.d: 354 precursors of two oracle
-/// slices, groups of up to 3 scans, cycles apart; a charge 3 and a charge 2 precursor 7 ppm apart
-/// share their mean). Fails closed when a pair lies between the verified bounds, or when the groups
-/// are not cliques (a chain of scans each within 10 ppm of the next but not of each other).
+/// MHDAC's precursor m/z of Q-TOF MS/MS scans. All MS/MS `MzOfInterest` values of the file, in
+/// ascending order, are split wherever a value lies more than 10 ppm above the previous one; every
+/// scan reports the mean of its run, whatever its survey scan, time or charge state. Verified on
+/// every MS/MS scan of 3T3-L1_LD.d (354, oracle slices), PXD007772 (578), PXD020215 (699),
+/// PXD020434 (1296) and PXD032664 (105), runs of up to dozens of scans chained across 15 ppm.
+/// A neighbour gap between the verified bounds fails closed.
 fn group_precursors(rows: &mut [Row]) -> Result<()> {
     let mut ms2: Vec<usize> = (0..rows.len())
         .filter(|&i| rows[i].scan_type == MSScanType::ProductIon)
         .collect();
     let mz = |rows: &[Row], i: usize| rows[i].rec.mz_of_interest.unwrap_or(0.0);
     ms2.sort_by(|&a, &b| mz(rows, a).total_cmp(&mz(rows, b)).then(a.cmp(&b)));
-    let ppm = |a: f64, b: f64| (b - a).abs() / a * 1e6;
-    let mut means = Vec::with_capacity(ms2.len());
-    let mut start = 0;
-    for k in 0..ms2.len() {
-        let m = mz(rows, ms2[k]);
-        while ppm(mz(rows, ms2[start]), m) > PRECURSOR_GROUP_VERIFIED.1 {
-            start += 1;
-        }
-        // neighbours within the window, in row order (the summation order)
-        let mut group = Vec::new();
-        let mut j = start;
-        while j < ms2.len() && ppm(m, mz(rows, ms2[j])) <= PRECURSOR_GROUP_VERIFIED.1 {
-            let d = ppm(m, mz(rows, ms2[j]));
-            if d > PRECURSOR_GROUP_VERIFIED.0 {
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    for (k, &i) in ms2.iter().enumerate() {
+        let m = mz(rows, i);
+        let gap = (k > 0).then(|| {
+            let prev = mz(rows, ms2[k - 1]);
+            (m - prev) / prev * 1e6
+        });
+        match gap {
+            Some(d) if d > PRECURSOR_GROUP_VERIFIED.0 && d < PRECURSOR_GROUP_VERIFIED.1 => {
                 return Err(unsupported(format!(
-                    "MS/MS precursors {} and {} (scans {} and {}) are {d:.3} ppm apart: whether MHDAC averages them is unverified (verified: grouped up to {} ppm, separate from {} ppm)",
-                    m,
-                    mz(rows, ms2[j]),
-                    rows[ms2[k]].rec.scan_id,
-                    rows[ms2[j]].rec.scan_id,
+                    "MS/MS precursors {} and {m} (scans {} and {}) are {d:.3} ppm apart: whether MHDAC chains them is unverified (verified: chained up to {} ppm, split from {} ppm)",
+                    mz(rows, ms2[k - 1]),
+                    rows[ms2[k - 1]].rec.scan_id,
+                    rows[i].rec.scan_id,
                     PRECURSOR_GROUP_VERIFIED.0,
                     PRECURSOR_GROUP_VERIFIED.1
                 )));
             }
-            group.push(ms2[j]);
-            j += 1;
-        }
-        group.sort_unstable();
-        means.push((ms2[k], group));
-    }
-    // the groups must partition the scans (every member's group is the same set)
-    let by_row: BTreeMap<usize, &Vec<usize>> = means.iter().map(|(i, g)| (*i, g)).collect();
-    for (i, g) in &means {
-        if g.iter().any(|j| by_row[j] != g) {
-            return Err(unsupported(format!(
-                "scan {}: its MS/MS precursor m/z chains to others more than {PRECURSOR_GROUP_PPM} ppm away; MHDAC's grouping of such chains is unverified",
-                rows[*i].rec.scan_id
-            )));
+            Some(d) if d <= PRECURSOR_GROUP_PPM => runs.last_mut().expect("k > 0").push(i),
+            _ => runs.push(vec![i]),
         }
     }
-    let values: Vec<(usize, f64)> = means
-        .iter()
-        .map(|(i, g)| {
-            let sum: f64 = g.iter().map(|&j| mz(rows, j)).sum();
-            (*i, sum / g.len() as f64)
-        })
-        .collect();
-    for (i, v) in values {
-        rows[i].precursor_mz = v;
+    for mut run in runs {
+        // summed in row order
+        run.sort_unstable();
+        let mean = run.iter().map(|&j| mz(rows, j)).sum::<f64>() / run.len() as f64;
+        for j in run {
+            rows[j].precursor_mz = mean;
+        }
     }
     Ok(())
 }
@@ -845,11 +842,15 @@ fn start_time_stamp(acquired: &str) -> Result<String> {
     {
         return Ok(format!("{acquired}Z"));
     }
+    // already UTC: written as is (PXD007772, PXD020215, PXD020434: "2015-09-16T21:06:54Z")
+    if b.len() == 20 && b[19] == b'Z' && start_time_stamp(&acquired[..19]).is_ok() {
+        return Ok(acquired.to_string());
+    }
     if let Some(utc) = zoned_to_utc(acquired) {
         return Ok(utc);
     }
     Err(unsupported(format!(
-        "Contents.xml AcquiredTime {acquired:?} is not in a verified form (YYYY-MM-DDTHH:MM:SS, or that with a fraction and a +HH:MM/-HH:MM offset)"
+        "Contents.xml AcquiredTime {acquired:?} is not in a verified form (YYYY-MM-DDTHH:MM:SS, that with a Z, or that with a fraction and a +HH:MM/-HH:MM offset)"
     )))
 }
 
@@ -944,21 +945,39 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     )
 }
 
-/// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`).
-fn signals(acq: &Path) -> Result<Vec<Signal>> {
+/// The position in Devices.xml of the device a `<Name><n>.cd` file belongs to: the n-th device of
+/// that name (the `.cd` header's own device word is not the DeviceID; DAD1.cd holds 4 where the
+/// DAD is device 3 in the pwiz TOF fixture).
+fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
+    let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (name, ordinal) = stem.split_at(stem.len() - digits);
+    let n: usize = ordinal.parse().ok()?;
+    devs.iter()
+        .enumerate()
+        .filter(|(_, d)| d.name.eq_ignore_ascii_case(name))
+        .nth(n.checked_sub(1)?)
+        .map(|(i, _)| i)
+}
+
+/// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
+/// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
+/// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
+fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
     let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cd")))
         .collect();
     cds.sort();
-    let mut out = Vec::new();
-    let mut pump = Vec::new();
+    let mut out: Vec<(usize, Signal)> = Vec::new();
+    let mut pump: Vec<(usize, Signal)> = Vec::new();
+    let mut detector_devices = Vec::new();
     for cd in cds {
         let stem = cd
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let position = device_position(devs, &stem);
         let module: String = stem
             .chars()
             .take_while(|c| c.is_ascii_alphabetic())
@@ -971,45 +990,63 @@ fn signals(acq: &Path) -> Result<Vec<Signal>> {
         match module.as_str() {
             // ThermostattedColumnCompartment and the MicroHiP-ALS autosampler temperature:
             // CVID_Unknown, not written (TOF fixture; 3T3-L1_LD.d)
-            "TCC" | "MICROHIP" => continue,
-            "DAD" => {}
-            "LOWFLOWPUMP" => {
+            // and the HiP-ALS autosampler temperature (PXD020215, PXD073416)
+            "TCC" | "MICROHIP" | "HIP" => continue,
+            "DAD" | "VWD" => {}
+            "LOWFLOWPUMP" | "BINPUMP" | "ISOPUMP" => {
+                let Some(position) = position else {
+                    return Err(unsupported(format!(
+                        "{stem}.cd names no device of Devices.xml: its chromatogram order is unverified"
+                    )));
+                };
                 let cg_bytes = std::fs::read(&cg)?;
                 for def in &dir.signals {
                     if let Some(s) = pump_signal(&stem, def, &cg_bytes)? {
-                        pump.push(s);
+                        pump.push((position, s));
                     }
                 }
                 continue;
             }
             _ => {
                 return Err(unsupported(format!(
-                    "device signals of {stem}.cd are not verified (verified: DAD detector signals, LowflowPump pressure and flow, TCC and MicroHiP-ALS readings)"
+                    "device signals of {stem}.cd are not verified (verified: DAD and VWD detector signals, LowflowPump, BinPump and IsoPump pressure and flow, TCC, HiP-ALS and MicroHiP-ALS readings)"
                 )));
             }
         }
         let cg_bytes = std::fs::read(&cg)?;
+        let vwd = module == "VWD";
         for def in &dir.signals {
-            out.push(dad_signal(&stem, def, &cg_bytes)?);
+            // a VWD also records lamp, reference and temperature curves (kind 2): pwiz writes only
+            // its detector signals (PXD073416: A and B of 11)
+            if vwd && def.kind != 1 {
+                continue;
+            }
+            out.push((
+                position.unwrap_or(usize::MAX),
+                dad_signal(&stem, def, &cg_bytes)?,
+            ));
         }
+        detector_devices.push(module);
     }
-    if !out.is_empty() && !pump.is_empty() {
+    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() {
         return Err(unsupported(
-            "DAD and pump signals in one acquisition: their chromatogram order is unverified",
+            "DAD and pump signals in one acquisition: their chromatogram order is unverified (verified: VWD before pumps)",
+        ));
+    }
+    if detector_devices.len() > 1 || detector_devices.iter().any(|m| m == "DAD") && out.len() > 1 {
+        return Err(unsupported(
+            "several DAD signals or detectors: their chromatogram order is unverified (verified: one VWD with two signals)",
+        ));
+    }
+    if !out.is_empty() && !pump.is_empty() && out.iter().any(|(p, _)| *p == usize::MAX) {
+        return Err(unsupported(
+            "a detector signal file names no device of Devices.xml: its chromatogram order is unverified",
         ));
     }
     out.extend(pump);
-    if out
-        .iter()
-        .filter(|s| s.kind == MS_absorption_chromatogram)
-        .count()
-        > 1
-    {
-        return Err(unsupported(
-            "several DAD signals: their chromatogram order is unverified",
-        ));
-    }
-    Ok(out)
+    // stable: file order within a device
+    out.sort_by_key(|(p, _)| *p);
+    Ok(out.into_iter().map(|(_, s)| s).collect())
 }
 
 fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
@@ -1042,24 +1079,27 @@ fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
 }
 
 /// A LowflowPump signal: pressure and flow are written (ids, types and units observed on
-/// 3T3-L1_LD.d), the solvent ratios and piston directions are not (CVID_Unknown); anything else
+/// 3T3-L1_LD.d), the solvent ratios, piston directions and tuning curves are not (CVID_Unknown); anything else
 /// fails closed.
 fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>> {
     let desc = def.description.trim();
-    // MHDAC scales the stored values: bar to pascal (189.04 -> 18904000.0), and the stored µL/min
-    // by 1e-6 (200 -> 0.0002), which pwiz still labels µL/min (3T3-L1_LD.d)
-    let (kind, unit, unit_text, factor) = match desc {
-        "Pressure" => (MS_pressure_chromatogram, UO_pascal, "bar", 1e5),
+    // MHDAC scales the stored values: bar to pascal (189.04 -> 18904000.0), and the stored flow
+    // by 1e-6 whatever its unit, which pwiz still labels µL/min: LowflowPump µL/min 200 -> 0.0002
+    // (3T3-L1_LD.d), BinPump and IsoPump mL/min 0.4 -> 4e-7 (PXD020215, PXD073416)
+    let (kind, unit, unit_texts, factor): (_, _, &[&str], _) = match desc {
+        "Pressure" => (MS_pressure_chromatogram, UO_pascal, &["bar"], 1e5),
         "Flow" => (
             MS_flow_rate_chromatogram,
             UO_microliters_per_minute,
-            "µL/min",
+            &["µL/min", "mL/min"],
             1e-6,
         ),
         "Solvent Ratio A"
         | "Solvent Ratio B"
         | "Direction of Piston A"
-        | "Direction of Piston B" => return Ok(None),
+        | "Direction of Piston B"
+        | "Tuning A"
+        | "Tuning B" => return Ok(None),
         _ => {
             return Err(unsupported(format!(
                 "{stem} signal {} ({desc:?}) is not verified (verified: Pressure, Flow)",
@@ -1067,9 +1107,9 @@ fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>>
             )));
         }
     };
-    if def.id.is_empty() || def.unit != unit_text || def.scale != 1.0 {
+    if def.id.is_empty() || !unit_texts.contains(&def.unit.as_str()) || def.scale != 1.0 {
         return Err(unsupported(format!(
-            "{stem} signal {} ({desc}) in unit {:?} with scale {} is not verified (verified: {unit_text:?}, scale 1)",
+            "{stem} signal {} ({desc}) in unit {:?} with scale {} is not verified (verified: {unit_texts:?}, scale 1)",
             def.id, def.unit, def.scale
         )));
     }
@@ -1209,6 +1249,12 @@ mod tests {
             "2024-02-29T23:00:00Z"
         );
         assert!(start_time_stamp("2024-06-26T20:31:03.+09:00").is_err());
-        assert!(start_time_stamp("2024-06-26T20:31:03Z").is_err());
+        // PXD007772, PXD020215, PXD020434: already UTC, written as is
+        assert_eq!(
+            start_time_stamp("2015-09-16T21:06:54Z").unwrap(),
+            "2015-09-16T21:06:54Z"
+        );
+        assert!(start_time_stamp("2024-06-26T20:31:03.5Z").is_err());
+        assert!(start_time_stamp("2024-06-26T2:31:03ZZ").is_err());
     }
 }
