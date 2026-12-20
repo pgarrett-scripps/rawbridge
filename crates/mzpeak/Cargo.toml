@@ -17,7 +17,7 @@ name = "msc_mzpeak"
 [dependencies]
 msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
 msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
 # Parquet/Arrow without default features: only the Arrow bridge and the zstd codec. The
 # default features would switch flate2 to zlib-rs for the whole build (see crates/app).
@@ -32,5 +32,7 @@ serde_json = { workspace = true }
 tempfile = "3"
 
 [dev-dependencies]
+# Tests write zstd arrays (the library build above leaves libzstd out).
+msc-numcodec = { package = "rawbridge-msc-numcodec", path = "../numcodec", features = ["zstd-encode"] }
 msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 msc-mzml = { package = "rawbridge-msc-mzml", path = "../mzml" }

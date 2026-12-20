@@ -307,3 +307,103 @@ fn bad_file_round_trips() {
         assert_eq!(d, x);
     }
 }
+
+/// Every zstd payload in the fixtures (pwiz's six from BinaryDataEncoderTest.cpp) decodes with
+/// ruzstd to exactly the bytes libzstd gives, and to the sample values.
+#[cfg(feature = "zstd-encode")]
+#[test]
+fn ruzstd_decodes_every_pwiz_zstd_payload_like_libzstd() {
+    use Precision::*;
+    for c in [
+        Compression::Zstd,
+        Compression::ByteShuffleZstd,
+        Compression::DictZstd,
+    ] {
+        for p in [Bits64, Bits32] {
+            let config = cfg(p, ByteOrder::LittleEndian, c);
+            let payload = regression_test(&config, false);
+            let raw = msc_numcodec::base64::decode(payload.as_bytes()).unwrap();
+            let ruzstd = msc_numcodec::mzd::decompress(&raw, None).unwrap();
+            let libzstd = zstd::stream::decode_all(&raw[..]).unwrap();
+            assert_eq!(ruzstd, libzstd, "{p:?} {c:?}");
+            let values = Encoder::new(config.clone())
+                .decode(payload.as_bytes(), Some(SAMPLE_DATA.len()))
+                .unwrap();
+            let expected: Vec<f64> = match p {
+                Bits64 => SAMPLE_DATA.to_vec(),
+                Bits32 => SAMPLE_DATA.iter().map(|&d| d as f32 as f64).collect(),
+            };
+            assert_eq!(bits(&values), bits(&expected), "{p:?} {c:?}");
+        }
+    }
+}
+
+/// Random arrays compressed by libzstd (several levels, several frames, skippable frames, and
+/// pwiz's byte-shuffle and dictionary layouts) decode with ruzstd to exactly the input.
+#[cfg(feature = "zstd-encode")]
+#[test]
+fn ruzstd_decodes_libzstd_round_trips_exactly() {
+    use msc_numcodec::mzd;
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for (case, n) in [0usize, 1, 7, 100, 4096, 65_537, 300_000]
+        .into_iter()
+        .enumerate()
+    {
+        // Mass-spectrum-like doubles: sorted m/z with repeats and zero intensities.
+        let mut values = Vec::with_capacity(n);
+        let mut mz = 100.0f64;
+        for i in 0..n {
+            let r = next();
+            mz += (r % 1000) as f64 * 1e-4;
+            values.push(match (case + i) % 3 {
+                0 => mz,
+                1 => 0.0,
+                _ => f64::from_bits(r),
+            });
+        }
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        for level in [1, 3, 19] {
+            let c = zstd::bulk::compress(&bytes, level).unwrap();
+            assert_eq!(
+                mzd::decompress(&c, None).unwrap(),
+                bytes,
+                "n={n} level={level}"
+            );
+            assert_eq!(
+                mzd::decompress(&c, Some(bytes.len())).unwrap(),
+                bytes,
+                "n={n} level={level} limit"
+            );
+        }
+        // Streaming encoder (no content size in the header), two frames, a skippable frame.
+        let mut streamed = zstd::stream::encode_all(&bytes[..], 3).unwrap();
+        streamed.extend_from_slice(&[0x50, 0x2A, 0x4D, 0x18, 3, 0, 0, 0, 1, 2, 3]);
+        streamed.extend(zstd::bulk::compress(&bytes, 3).unwrap());
+        let both = [bytes.clone(), bytes.clone()].concat();
+        assert_eq!(
+            mzd::decompress(&streamed, None).unwrap(),
+            both,
+            "n={n} frames"
+        );
+        assert_eq!(zstd::stream::decode_all(&streamed[..]).unwrap(), both);
+        if n > 0 {
+            assert!(
+                mzd::decompress(&streamed, Some(both.len() - 1)).is_err(),
+                "n={n} limit must hold"
+            );
+        }
+        for width in [4, 8] {
+            let b = &bytes[..bytes.len() / width * width];
+            let s = mzd::byteshuffle_compress(b, width).unwrap();
+            assert_eq!(mzd::byteshuffle_decompress(&s, width, None).unwrap(), b);
+            let d = mzd::dict_compress(b, width).unwrap();
+            assert_eq!(mzd::dict_decompress(&d, width, None).unwrap(), b);
+        }
+    }
+}

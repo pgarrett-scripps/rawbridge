@@ -902,6 +902,7 @@ dependencies = [
  "rawbridge-msc-mzml",
  "rawbridge-msc-mzpeak",
  "rawbridge-msc-mzxml",
+ "rawbridge-msc-numcodec",
  "rawbridge-msc-reader-agilent",
  "rawbridge-msc-reader-bruker",
  "rawbridge-msc-reader-bruker-baf",
@@ -1100,6 +1101,7 @@ name = "rawbridge-msc-numcodec"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "ruzstd",
  "zstd 0.13.6",
 ]
 

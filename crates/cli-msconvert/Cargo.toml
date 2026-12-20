@@ -20,4 +20,8 @@ path = "src/main.rs"
 
 [dependencies]
 msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec" }
+msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
+
+[dev-dependencies]
+# Tests write zstd arrays (the library build above leaves libzstd out).
+msc-numcodec = { package = "rawbridge-msc-numcodec", path = "../numcodec", features = ["zstd-encode"] }

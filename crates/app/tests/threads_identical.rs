@@ -198,10 +198,8 @@ fn threads_do_not_change_output() {
         .collect();
     assert!(runs.len() >= 20, "only {} mini parity cells", runs.len());
     let first = runs[0].0.clone();
-    for extra in [
+    let mut extras: Vec<&[&str]> = vec![
         &["-z"][..],
-        &["--mzMLb"],
-        &["--mz5"],
         &["--ms1"],
         &["--cms2"],
         &[
@@ -213,7 +211,12 @@ fn threads_do_not_change_output() {
         ],
         &["-z", "--filter", "sortByScanTime"],
         &["--singleThreaded"],
-    ] {
+    ];
+    // mzMLb and mz5 output needs the HDF5 library (cargo feature `mzmlb`).
+    if cfg!(feature = "mzmlb") {
+        extras.extend_from_slice(&[&["--mzMLb"][..], &["--mz5"]]);
+    }
+    for extra in extras {
         runs.push((first.clone(), extra.iter().map(|s| s.to_string()).collect()));
     }
 
