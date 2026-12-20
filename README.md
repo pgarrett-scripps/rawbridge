@@ -120,6 +120,50 @@ The vendor readers were imported from sage-plus-raw, sage-plus-tdf and the OpenR
 
 Each vendor reader covers the acquisition modes verified against the oracle and fails with an error naming the mode otherwise. The per-reader lists are in [docs/DIFFERENCES.md](docs/DIFFERENCES.md#known-unsupported-fails-closed).
 
+### Support by vendor and mode
+
+Status: **reads and matches pwiz** (equal to the pwiz oracle at tier A or better), **fails closed** (an
+error names the mode; no output), **unsupported** (no open decoder, or out of scope). Most tests skip when
+their data is absent: pwiz corpus files and public datasets are fetched, not committed. The committed
+exceptions are the timsTOF slices in `crates/reader-bruker/tests/fixtures`.
+
+| Vendor | Mode | Status | Test or fixture |
+| --- | --- | --- | --- |
+| all | `peakPicking vendor` | unsupported: runs local maximum, one warning on stderr | `crates/app/tests/peak_picking_vendor.rs` |
+| Thermo | Orbitrap and ion-trap DDA (HCD, CID, ETD), MSX, SPS-MS3, turbo and rapid ion trap | reads and matches pwiz | `crates/reader-thermo/tests/pwiz_fixtures.rs`, `crates/reader-thermo/tests/public_data.rs`, `parity/fixtures.toml` |
+| Thermo | DIA (Fusion Lumos; Orbitrap Astral with FAIMS) | reads and matches pwiz | `parity/fixtures.toml` (`local-thermo-lumos-dia`, `local-thermo-astral-dia`) |
+| Thermo | EThcD, ETciD | reads and matches pwiz | `crates/reader-thermo/tests/public_data.rs`, `crates/rawbridge-thermo/tests/ethcd_shared_precursor.rs` |
+| Thermo | SIM chromatograms, `--simAsSpectra`, MS3 without SPS (RAW 64, 66), FAIMS DDA | reads and matches pwiz | `crates/reader-thermo/tests/pwiz_fixtures.rs`, `crates/reader-thermo/tests/public_data.rs` |
+| Thermo | `Pump Pressure` chromatograms | unsupported: not written, warning; spectra unaffected | `parity/fixtures.toml` (`local-thermo-qehf-dda`) |
+| Thermo | source CID | fails closed | `crates/reader-thermo/tests/pwiz_fixtures.rs` |
+| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65 | fails closed | none |
+| Bruker TDF | ddaPASEF (timsTOF Pro 2, HT, Ultra, SCP), per scan and combined, empty frames | reads and matches pwiz | `crates/reader-bruker/tests/reference.rs`, `crates/reader-bruker/tests/public_slices.rs` |
+| Bruker TDF | prm-PASEF | reads and matches pwiz | `crates/reader-bruker/tests/reference.rs` |
+| Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
+| Bruker TSF | profile and line spectra (LC, MALDI) | reads and matches pwiz | `crates/reader-bruker/tests/reference.rs` |
+| Bruker TDF | `--passEntireDiaPasefFrame`, schema major version above 3 | fails closed | none |
+| Bruker BAF | apex FT-ICR profile MS1 | reads and matches pwiz | `crates/reader-bruker-baf/tests/reference.rs` |
+| Bruker BAF | maXis, compact, impact II Q-TOF DDA (otofControl 4.0), BAF+U2 | reads and matches pwiz | `crates/reader-bruker-baf/tests/public_data.rs` |
+| Bruker BAF | micrOTOF, solariX, amaZon, older otofControl, ETD, MS3, negative polarity | fails closed | none |
+| Bruker | YEP, FID, U2 alone | unsupported | `crates/reader-bruker-baf/tests/reference.rs` |
+| Waters | MSe, DDA, MRM, files with lock mass scans, profile and centroid | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
+| Waters | HDMSe, HDDDA, HDMRM, SONAR, `--combineIonMobilitySpectra` | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
+| Waters | `--ddaProcessing` (no ion mobility) | reads and matches pwiz | `crates/reader-waters/tests/reference.rs` |
+| Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins` | fails closed | `crates/reader-waters/tests/reference.rs` |
+| Waters | SIR functions, `lockmassRefiner` with a reference m/z | fails closed | none |
+| SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/reader-sciex/tests/reference.rs` |
+| SCIEX | positive SWATH (ZenoTOF 7600) | reads and matches pwiz (three oracle slices) | `crates/reader-sciex/tests/swath.rs` |
+| SCIEX | IDA, scheduled MRM, negative polarity, other scan types | fails closed | none |
+| SCIEX | `.wiff2` | unsupported (encrypted) | `crates/reader-sciex/tests/reference.rs` |
+| Agilent | QQQ scan, product ion, neutral loss, MRM (6410) | reads and matches pwiz | `crates/reader-agilent/tests/reference.rs` |
+| Agilent | TOF centroids with DAD (G6220A), TOF profile (G6230B) | reads and matches pwiz | `crates/reader-agilent/tests/reference.rs`, `crates/reader-agilent/tests/public_data.rs` |
+| Agilent | Q-TOF DDA, profile and centroid (G6549A, 6550) | reads and matches pwiz | `crates/reader-agilent/tests/qtof.rs`, `crates/reader-agilent/tests/public_data.rs` |
+| Agilent | SIM; Chip-cube without MSPeak.bin | fails closed | `crates/reader-agilent/tests/reference.rs`, `crates/reader-agilent/tests/public_data.rs` |
+| Agilent | ion mobility (6560) | unsupported | `crates/reader-agilent/tests/reference.rs` |
+| Shimadzu | LCMS-9030 Q-TOF MS1 | reads and matches pwiz | `crates/reader-shimadzu/tests/reference.rs` |
+| Shimadzu | DDA MS/MS, positive and negative | reads and matches pwiz, except no TIC chromatogram (warning) and 13 missing charges | `crates/reader-shimadzu/tests/dda.rs` |
+| Shimadzu | IT-TOF, GC-MS, triple and single quadrupole, PDA only | fails closed | `crates/reader-shimadzu/tests/reference.rs` |
+
 ## Tests and parity
 
 ```sh

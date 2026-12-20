@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `ScanEvent::has_supplemental_reaction` also accepts two reactions, ETD then HCD, with the same precursor m/z, and an HCD reaction word flagged 0x1000 (4107). `qualified_activation` therefore names these scans EThcD instead of ETD, as msconvert does (Peng2021 Herceptin; PRIDE PXD070496).
+
 ## [0.3.0] - 2026-12-16
 
 - Added `scripts/local-gate.sh`, one command that runs every CI check a single Linux machine can run and reports which of the ten CI jobs it covered. It covers `rustfmt`, `clippy`, `test (ubuntu-latest)` (the unit and doc tests, then the gated public-fixture suite), `MSRV (1.85)`, `docs`, `cargo deny` and `publish dry-run` in full, and resolves, compiles and seeds the `crates/sage-plus-raw/fuzz` workspace, which is the part of `fuzz smoke` that does not need cargo-fuzz. `test (macos-latest)`, `test (windows-latest)` and the libFuzzer runs have no local substitute, and the script says so instead of being silent. `CONTRIBUTING.md` and `CLAUDE.md` name it as the check to run.

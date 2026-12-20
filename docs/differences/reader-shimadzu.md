@@ -1,6 +1,6 @@
 # reader-shimadzu
 
-Shimadzu LabSolutions `.lcd` input (`crates/reader-shimadzu`, package `msc-reader-shimadzu`).
+Shimadzu LabSolutions `.lcd` input (`crates/reader-shimadzu`, package `rawbridge-msc-reader-shimadzu`).
 
 pwiz reads `.lcd` files through Shimadzu's Windows SDK. The pwiz glue (`Reader_Shimadzu`,
 `SpectrumList_Shimadzu`, `ChromatogramList_Shimadzu`, `Reader_Shimadzu_Detail`) is ported line by line.

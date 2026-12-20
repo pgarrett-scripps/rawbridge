@@ -5,7 +5,7 @@
 //! by default and look for each file under `~/Data/public/rawbridge/thermo/<accession>/`
 //! (override the directory with `RAWBRIDGE_PUBLIC_THERMO`). Fetch them from PRIDE (licence CC0,
 //! the PRIDE default) with the URLs below, check the SHA-256, then run
-//! `cargo test -p msc-reader-thermo --test public_data -- --ignored`. A missing file fails.
+//! `cargo test -p rawbridge-msc-reader-thermo --test public_data -- --ignored`. A missing file fails.
 //!
 //! | Accession | File | Size | SHA-256 |
 //! | --- | --- | --- | --- |

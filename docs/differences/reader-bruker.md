@@ -1,6 +1,6 @@
 # reader-bruker
 
-Bruker timsTOF TDF and TSF input (`crates/reader-bruker`, package `msc-reader-bruker`).
+Bruker timsTOF TDF and TSF input (`crates/reader-bruker`, package `rawbridge-msc-reader-bruker`).
 
 pwiz reads these formats through Bruker's timsdata SDK. The clone reads them with sage-plus-tdf 0.3.0 and
 reconstructs what the SDK reports from the TDF/TSF tables and from msconvert 3.0.26121 output (no vendor

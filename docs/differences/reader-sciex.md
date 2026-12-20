@@ -1,6 +1,6 @@
 # reader-sciex
 
-SCIEX WIFF input (`crates/reader-sciex`, package `msc-reader-sciex`).
+SCIEX WIFF input (`crates/reader-sciex`, package `rawbridge-msc-reader-sciex`).
 
 pwiz reads `.wiff` and `.wiff2` through the SCIEX WIFF SDK. The clone reads `.wiff` + `.wiff.scan` with the
 open OpenReadout decoder (`openreadout-sciex` and `openreadout-core` 0.4.0 from crates.io, MIT OR
