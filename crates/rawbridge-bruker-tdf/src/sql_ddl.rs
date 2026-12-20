@@ -514,7 +514,7 @@ fn number(text: &str, negative: bool) -> Option<SqlValue> {
 }
 
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return None;
     }
     (0..hex.len())
@@ -562,8 +562,7 @@ fn integral(value: SqlValue) -> SqlValue {
     match value {
         SqlValue::Real(x)
             if x.fract() == 0.0
-                && x >= -9.223_372_036_854_775e18
-                && x < 9.223_372_036_854_775e18 =>
+                && (-9.223_372_036_854_775e18..9.223_372_036_854_775e18).contains(&x) =>
         {
             SqlValue::Integer(x as i64)
         }
