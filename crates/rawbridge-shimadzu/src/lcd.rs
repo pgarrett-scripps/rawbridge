@@ -537,11 +537,16 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
 /// seconds since the Unix epoch of its wall-clock value, or `None` when absent or zero.
 fn parse_analysis_date(b: &[u8]) -> Option<i64> {
     let text: String = b.iter().map(|&c| c as char).collect();
+    // LabSolutions writes each 32-bit half as a signed decimal (MTBLS13204 positive DDA run:
+    // dwLowDateTime -1485319222), so parse as i64 and keep the low 32 bits.
     let field = |name: &str| -> Option<u64> {
         let open = format!("<{name}>");
         let start = text.find(&open)? + open.len();
         let end = start + text[start..].find('<')?;
-        text[start..end].trim().parse().ok()
+        let v: i64 = text[start..end].trim().parse().ok()?;
+        (i64::from(i32::MIN)..=i64::from(u32::MAX))
+            .contains(&v)
+            .then_some(u64::from(v as u32))
     };
     let ft = (field("dwHighDateTime")? << 32) | field("dwLowDateTime")?;
     if ft == 0 {
@@ -1409,6 +1414,13 @@ mod tests {
                 b"<dwLowDateTime>0</dwLowDateTime><dwHighDateTime>0</dwHighDateTime>"
             ),
             None
+        );
+        // a negative low half (MTBLS13204 QC_2_1_DDA_pos_P2_pos_047): 2024-02-16T09:51:03
+        assert_eq!(
+            parse_analysis_date(
+                b"<dwLowDateTime>-1485319222</dwLowDateTime><dwHighDateTime>31088829</dwHighDateTime>"
+            ),
+            Some(1_708_077_063)
         );
     }
 
