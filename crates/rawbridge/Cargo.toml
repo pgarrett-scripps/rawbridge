@@ -1,12 +1,15 @@
 [package]
 name = "rawbridge"
 description = "rawbridge: open every mass-spec instrument file without vendor software, licences or Windows. One spectra API over the rawbridge readers."
-publish = false
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+keywords = ["mass-spectrometry", "proteomics", "thermo", "bruker", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "compare-sage-plus/"]
 
 [features]
 # Lean default: the formats a search engine reads today. Thermo and timsTOF frames come straight
@@ -45,22 +48,22 @@ thiserror = "2"
 # OLE compound-file directory, to tell SCIEX WIFF from Shimadzu LCD by content.
 cfb = "0.16"
 rayon = { version = "1.10", optional = true }
-rawbridge-thermo = { path = "../rawbridge-thermo", optional = true }
-rawbridge-bruker = { path = "../rawbridge-bruker", optional = true, default-features = false, features = ["tdf"] }
-msc-io = { path = "../io", optional = true }
-msc-model = { path = "../model", optional = true }
+rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo", optional = true }
+rawbridge-bruker = { version = "0.1.0", path = "../rawbridge-bruker", optional = true, default-features = false, features = ["tdf"] }
+msc-io = { version = "0.1.0", path = "../io", optional = true }
+msc-model = { version = "0.1.0", path = "../model", optional = true }
 # msconvert's --filter peakPicking (Settings.peak_picking).
-msc-filters = { path = "../filters", optional = true }
-msc-reader-thermo = { path = "../reader-thermo", optional = true }
-msc-reader-bruker = { path = "../reader-bruker", optional = true }
-msc-reader-bruker-baf = { path = "../reader-bruker-baf", optional = true }
-msc-reader-waters = { path = "../reader-waters", optional = true }
-msc-reader-sciex = { path = "../reader-sciex", optional = true }
-msc-reader-agilent = { path = "../reader-agilent", optional = true }
-msc-reader-shimadzu = { path = "../reader-shimadzu", optional = true }
-msc-mzml = { path = "../mzml", optional = true }
-msc-mgf = { path = "../mgf", optional = true }
-msc-hdf5fmt = { path = "../hdf5fmt", optional = true }
+msc-filters = { version = "0.1.0", path = "../filters", optional = true }
+msc-reader-thermo = { version = "0.1.0", path = "../reader-thermo", optional = true }
+msc-reader-bruker = { version = "0.1.0", path = "../reader-bruker", optional = true }
+msc-reader-bruker-baf = { version = "0.1.0", path = "../reader-bruker-baf", optional = true }
+msc-reader-waters = { version = "0.1.0", path = "../reader-waters", optional = true }
+msc-reader-sciex = { version = "0.1.0", path = "../reader-sciex", optional = true }
+msc-reader-agilent = { version = "0.1.0", path = "../reader-agilent", optional = true }
+msc-reader-shimadzu = { version = "0.1.0", path = "../reader-shimadzu", optional = true }
+msc-mzml = { version = "0.1.0", path = "../mzml", optional = true }
+msc-mgf = { version = "0.1.0", path = "../mgf", optional = true }
+msc-hdf5fmt = { version = "0.1.0", path = "../hdf5fmt", optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

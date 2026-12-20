@@ -1,17 +1,22 @@
 [package]
 name = "msc-ms12"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "MS1, CMS1, MS2, CMS2, BMS1 and BMS2 readers and writers, ports of ProteoWizard Serializer_MSn (rawbridge)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-numcodec = { path = "../numcodec" }
-msc-io = { path = "../io" }
-msc-mzml = { path = "../mzml" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-numcodec = { version = "0.1.0", path = "../numcodec" }
+msc-io = { version = "0.1.0", path = "../io" }
+msc-mzml = { version = "0.1.0", path = "../mzml" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 

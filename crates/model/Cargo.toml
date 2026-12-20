@@ -1,10 +1,15 @@
 [package]
 name = "msc-model"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "Rust port of the ProteoWizard pwiz::msdata MSData model used by the rawbridge msconvert port"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
+msc-cv = { version = "0.1.0", path = "../cv" }

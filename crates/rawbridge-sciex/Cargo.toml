@@ -7,10 +7,13 @@ description = "Pure-Rust reader for SCIEX .wiff files (formerly sage-plus-sciex,
 authors = ["The OpenReadout Authors <openreadout@gmail.com>", "Sage Plus contributors"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-publish = false
+repository = "https://github.com/pgarrett-scripps/rawbridge"
+keywords = ["mass-spectrometry", "proteomics", "sciex", "wiff"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.toml"]
 
 [dependencies]
-rawbridge-core = { path = "../rawbridge-core" }
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

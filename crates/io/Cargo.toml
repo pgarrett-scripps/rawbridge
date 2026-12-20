@@ -1,12 +1,17 @@
 [package]
 name = "msc-io"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "Reader, writer and conversion-driver interfaces shared by the rawbridge msconvert crates"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-model = { path = "../model" }
-msc-numcodec = { path = "../numcodec" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-numcodec = { version = "0.1.0", path = "../numcodec" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

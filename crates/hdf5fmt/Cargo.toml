@@ -1,18 +1,22 @@
 [package]
 name = "msc-hdf5fmt"
-publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "mzMLb and mz5 readers and writers (ports of pwiz mzmlb/ and mz5/)"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [dependencies]
-msc-cv = { path = "../cv" }
-msc-model = { path = "../model" }
-msc-numcodec = { path = "../numcodec" }
-msc-io = { path = "../io" }
-msc-mzml = { path = "../mzml" }
+msc-cv = { version = "0.1.0", path = "../cv" }
+msc-model = { version = "0.1.0", path = "../model" }
+msc-numcodec = { version = "0.1.0", path = "../numcodec" }
+msc-io = { version = "0.1.0", path = "../io" }
+msc-mzml = { version = "0.1.0", path = "../mzml" }
 # HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed).
 hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"] }
 libc = "0.2"
