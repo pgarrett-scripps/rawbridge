@@ -28,6 +28,9 @@ struct IndexEntry {
     scan: usize,
     /// Ion-mobility block (the scan of a drift-resolved function); `None` is pwiz's `-1`.
     block: Option<usize>,
+    /// `--ddaProcessing`: the last scan merged into this spectrum (`GetDDAScanInfo` endScan);
+    /// `None` outside DDA processing.
+    last_scan: Option<usize>,
 }
 
 /// pwiz `SpectrumList_Waters`.
@@ -85,6 +88,9 @@ impl SpectrumListWaters {
 
     /// pwiz `createIndex`.
     fn create_index(&mut self) -> msc_io::Result<()> {
+        if self.config.dda_processing {
+            return self.create_dda_index();
+        }
         let raw = self.raw.clone();
         // (retention time, function, scan) in insertion order; a stable sort by time gives
         // the order of pwiz's multimap.
@@ -136,6 +142,7 @@ impl SpectrumListWaters {
                 function,
                 scan,
                 block,
+                last_scan: None,
             });
         };
         for (_, function, scan) in by_time {
@@ -165,6 +172,92 @@ impl SpectrumListWaters {
                     push(self, function, scan, None, id);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// pwiz `createDDAIndex`, with the index the MassLynx DDA processor reports
+    /// (`GetDDAScanCount`, `GetDDAScanInfo`), reconstructed from pwiz's `-ddaProcessing`
+    /// references (ATEHLSTLSEK_LM_684.3469, Minimal_DDA, DDA_IsolationWindow):
+    ///
+    /// - the lock-mass function is left out (ATEHLSTLSEK function 3);
+    /// - survey (MS1) scans stay one spectrum each;
+    /// - in an MS/MS function, a run of consecutive scans with the same stored Set Mass becomes
+    ///   one spectrum, also across survey scans (Minimal_DDA function 3 scans 1-3 around
+    ///   function 1 scan 3; ATEHLSTLSEK function 2 scans 1-5);
+    /// - spectra are ordered by the retention time of their first scan; at equal times the
+    ///   higher function comes first (DDA_IsolationWindow: function 2 scan 1, then function 1
+    ///   scan 1, both at 1.0 min).
+    ///
+    /// Only the function types of these references are accepted (TOF MS and MS survey, TOF
+    /// daughter MS/MS); anything else fails closed.
+    fn create_dda_index(&mut self) -> msc_io::Result<()> {
+        let raw = self.raw.clone();
+        // (retention time of the first scan, function, first scan, last scan)
+        let mut groups: Vec<(f32, i32, usize, usize)> = Vec::new();
+        for f in &raw.functions {
+            let function = f.number as i32 - 1;
+            if self.is_lock_mass_function(function) {
+                continue;
+            }
+            let survey = match f.function_type() {
+                0 | 18 => true,
+                16 => false,
+                code => {
+                    return Err(crate::raw::unsupported(format!(
+                        "[SpectrumList_Waters] --ddaProcessing: function {} has type code {code}; how the MassLynx DDA processor reports it is unverified",
+                        f.number
+                    )));
+                }
+            };
+            if f.continuum.is_none() || f.drift_bins > 0 {
+                return Err(crate::raw::unsupported(format!(
+                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout or drift data",
+                    f.number
+                )));
+            }
+            let n = raw.scans_in_function(function)?;
+            let mut first = 0;
+            while first < n {
+                let mut last = first;
+                if !survey {
+                    let set_mass = |scan| -> msc_io::Result<Option<u32>> {
+                        Ok(raw.sts_set_mass(function, scan)?.map(f32::to_bits))
+                    };
+                    let key = set_mass(first)?;
+                    while last + 1 < n && set_mass(last + 1)? == key {
+                        last += 1;
+                    }
+                }
+                groups.push((raw.retention_time(function, first)?, function, first, last));
+                first = last + 1;
+            }
+        }
+        groups.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+        for (_, function, first, last) in groups {
+            let index = self.index.len();
+            let id = if first == last {
+                format!("function={} process=0 scan={}", function + 1, first + 1)
+            } else {
+                format!(
+                    "merged={index} function={} process=0 scans={}-{}",
+                    function + 1,
+                    first + 1,
+                    last + 1
+                )
+            };
+            self.id_to_index.insert(id.clone(), index);
+            self.index.push(IndexEntry {
+                identity: SpectrumIdentity {
+                    index,
+                    id,
+                    ..Default::default()
+                },
+                function,
+                scan: first,
+                block: None,
+                last_scan: Some(last),
+            });
         }
         Ok(())
     }
@@ -357,7 +450,13 @@ impl SpectrumListWaters {
 
         if ms_level > 1 && is_ms {
             let mut set_mass = 0.0f64;
-            if !self.has_sonar_functions()
+            let dda = ie.last_scan.is_some();
+            if dda {
+                // getDDAPrecursorMasses: the processor's single-precision set mass
+                if let Some(v) = raw.sts_set_mass(ie.function, ie.scan).map_err(io_err)? {
+                    set_mass = f64::from(v);
+                }
+            } else if !self.has_sonar_functions()
                 && let Some(v) = raw
                     .sts_stat(ie.function, scan_stat_index, "Set Mass")
                     .map_err(io_err)?
@@ -367,7 +466,7 @@ impl SpectrumListWaters {
             }
             // Daughters (quadrupole product-ion) functions: the vendor library reports the
             // function's set mass where the scan statistics hold 0.
-            if f.function_type() == 6 && !self.has_sonar_functions() {
+            if f.function_type() == 6 && !self.has_sonar_functions() && !dda {
                 let function_set_mass = raw.daughter_set_mass(ie.function).map_err(io_err)?;
                 if set_mass == 0.0 {
                     set_mass = function_set_mass;
@@ -379,6 +478,11 @@ impl SpectrumListWaters {
                 }
             }
 
+            let offsets = if dda {
+                raw.dda_isolation_window().map_err(io_err)?
+            } else {
+                None
+            };
             let mut precursor = Precursor::default();
             if spectrum_type == MS_SRM_spectrum {
                 return Err(runtime(
@@ -397,6 +501,13 @@ impl SpectrumListWaters {
                     f64::from(max_mz) - set_mass,
                     x_unit,
                 );
+            } else if let Some((lower, upper)) = offsets {
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_lower_offset, lower, x_unit);
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_upper_offset, upper, x_unit);
             }
             precursor
                 .isolation_window
@@ -470,7 +581,12 @@ impl SpectrumListWaters {
                         points
                     }
                     None => {
-                        let points = raw.read_scan(ie.function, ie.scan).map_err(io_err)?;
+                        let points = match ie.last_scan {
+                            Some(last) if last > ie.scan => raw
+                                .read_dda_merged_scan(ie.function, ie.scan, last)
+                                .map_err(io_err)?,
+                            _ => raw.read_scan(ie.function, ie.scan).map_err(io_err)?,
+                        };
                         result.default_array_length = points.0.len();
                         points
                     }

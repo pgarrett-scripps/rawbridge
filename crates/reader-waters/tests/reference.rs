@@ -182,6 +182,27 @@ fn combine_ion_mobility_spectra() {
     }
 }
 
+/// pwiz: ddaProcessing on ATEHLSTLSEK_LM_684.3469, Minimal_DDA and DDA_IsolationWindow.
+#[test]
+fn dda_processing() {
+    let cfg = ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    for name in [
+        "ATEHLSTLSEK_LM_684.3469",
+        "Minimal_DDA",
+        "DDA_IsolationWindow",
+    ] {
+        assert_matches(
+            &format!("{name}.raw"),
+            &format!("{name}-ddaProcessing.mzML"),
+            &cfg,
+            None,
+        );
+    }
+}
+
 fn read_err(raw: &str, cfg: &ReaderConfig) -> Option<String> {
     let d = data().join(raw);
     if !present(&[&d]) {
@@ -202,7 +223,8 @@ fn unsupported_modes_fail_closed() {
         dda_processing: true,
         ..Default::default()
     };
-    if let Some(e) = read_err("Minimal_DDA.raw", &dda) {
+    // The SDK DDA processor does not read ion-mobility data (pwiz sets block -1); unverified.
+    if let Some(e) = read_err("HDDDA_Short_noLM.raw", &dda) {
         assert!(e.contains("ddaProcessing"), "{e}");
     }
     let bins = ReaderConfig {
