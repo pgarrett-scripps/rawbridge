@@ -83,13 +83,6 @@ impl Reader for ReaderThermo {
 /// pwiz `Reader_Thermo::read`.
 pub fn read_raw(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     let rawfile = Arc::new(RawFile::open(Path::new(filename))?);
-    let other =
-        rawfile.controllers.len() - rawfile.number_of_controllers_of_type(ControllerType::Ms);
-    if other > 0 {
-        eprintln!(
-            "[Reader_Thermo] warning: {other} non-MS controller(s) not read; pwiz may write pump pressure, UV or CAD chromatograms for them that are missing here"
-        );
-    }
     let mut sl = SpectrumListThermo::new(rawfile.clone(), config)?;
     let mut cl = ChromatogramListThermo::new(rawfile.clone(), config)?;
     let mut msd = MSData::new();
@@ -186,6 +179,23 @@ fn create_instrument_configurations(rawfile: &RawFile) -> IoResult<Vec<Instrumen
     }
 
     let mut configurations = create_instrument_configurations_for_model(&common_source, model);
+
+    // pwiz adds a PDA configuration before its empty-list fallback, so a model without
+    // configurations then gets only the PDA one
+    if rawfile.number_of_controllers_of_type(ControllerType::Pda) > 0
+        && !configurations.iter().any(|ic| {
+            ic.component_list
+                .0
+                .first()
+                .is_some_and(|c| c.has_cv_param(MS_PDA))
+        })
+    {
+        let mut ic = InstrumentConfiguration::default();
+        ic.component_list
+            .0
+            .push(Component::from_cvid(MS_PDA, 1).map_err(IoError::Model)?);
+        configurations.push(ic);
+    }
 
     if configurations.is_empty() {
         let mut ic = InstrumentConfiguration::default();
@@ -309,6 +319,9 @@ fn fill_in_metadata(
         if (3..=8).any(|o| sl.num_spectra_of_ms_order(o) > 0) {
             fc.set_cv(MS_MSn_spectrum);
         }
+    }
+    if sl.num_pda_spectra() > 0 {
+        fc.set_cv(MS_EMR_spectrum);
     }
     // these scan types should be represented as chromatograms
     if sim_scan_count > 0 {

@@ -506,6 +506,12 @@ fn thermo_raw_isolation_offsets() {
     );
 }
 
+/// Source CID scans (read since Thermo round 2): the scan events' source fragmentation values.
+#[test]
+fn thermo_raw_source_cid() {
+    mutate("Thermo", "source_cid_test_3scans.raw", &[""], 160);
+}
+
 #[test]
 fn bruker_tdf() {
     mutate(
@@ -708,6 +714,21 @@ fn shimadzu_lcd_stream_headers() {
         &["/QTFL RawData/Centroid Data", "/QTFL RawData/Profile Data"],
         16,
     );
+}
+
+/// A single-quadrupole LCMS-2020 file (`Mass Raw Data`): public MetaboLights MTBLS1960
+/// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
+#[test]
+fn shimadzu_single_quad_lcd() {
+    let Some(p) = home().map(|h| h.join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd")) else {
+        require_fixtures::skip("Shimadzu MTBLS1960/st.lcd: no HOME or USERPROFILE");
+        return;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
+    mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
 }
 
 #[test]

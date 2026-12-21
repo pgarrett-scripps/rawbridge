@@ -7,6 +7,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Shimadzu: single-quadrupole `.lcd` (LCMS-2020; branch `rb/shimadzu-round2`).**
+  rawbridge-shimadzu reads `Mass Raw Data` centroid scans (new `QuadFile`, chosen by
+  `rawbridge_shimadzu::kind`); every spectrum of MetaboLights MTBLS1960 `st.lcd` equals pwiz.
+  The vendor TIC (a smoothed per-cycle sum) is not reproduced: no TIC chromatogram, warning on
+  stderr, as for DDA files. See docs/differences/reader-shimadzu.md.
+
 - **SCIEX: IDA/DDA TOF and scheduled MRM (branch `rb/sciex-gaps`).** rawbridge-msc-reader-sciex
   reads data-dependent TOF `.wiff` files (TripleTOF 5600+ and 6600 under Analyst TF, ZenoTOF 7600
   under SCIEX OS) in either polarity, and scheduled MRM (sMRM, QTRAP 6500+), matching pwiz on
@@ -17,12 +23,51 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Shimadzu: calibration table by instrument serial; scan header flag 0x25 (branch
+  `rb/shimadzu-round2`).** The LCMS-9030 TOF calibration is now the first table of the polarity,
+  or the third when `Tuning Results` names the serial `NotDecided` (only the pwiz fixture, a
+  DEBUG build). The old rule (third unless a mass correction is present) put MTBLS14820
+  (no mass correction) 2-3 ppm off pwiz; files already matched (the pwiz fixture, MTBLS13204)
+  are unchanged. Scan header byte 0x25 = 1 (57 scans of MTBLS14820) is accepted; the value
+  width is now the byte at 0x24. MTBLS14820 (negative DDA, 7463 scans) matches pwiz except the
+  TIC and 194 of 3645 precursor charges.
+
 - **Thermo: wideband activation scans read (branch `rb/raw-fixes`).** Scans with wideband
   activation (preamble byte 32 = 1) no longer fail closed: the filter string carries `w` after
   `d`, as pwiz writes it on PXD022452 (LTQ Orbitrap Velos, 25754 `d w` CID MS2, parity tier A).
-  `w` together with `t`, `r`, `cv=` or `sa` still fails closed (order unobserved). PDA
-  controllers (table type 3, MSV000096510) stay refused, now pinned by an ignored public-data
-  test. See docs/differences/reader-thermo.md.
+  `w` together with `t`, `cv=` or `sa` still fails closed (order unobserved); `r d w` and PDA
+  controllers are read since Thermo round 2 (below). See docs/differences/reader-thermo.md.
+- **Thermo round 2 (branch `rb/thermo-round2`).** Each mode matches pwiz 3.0.26121 on a public
+  RAW file (tier A, ignored tests in `crates/rawbridge/tests/thermo_public_data.rs` and
+  `thermo_pwiz_fixtures.rs`), and each was refused or written differently before:
+  - source CID: `sid=` and the source offset voltage from the scan event's first source
+    fragmentation value (PXD055586, pwiz source_cid fixture);
+  - non-MS controllers: `Pump Pressure n` and `CAD n` chromatograms from analog controllers
+    (table types 2 and 4), PDA absorption spectra (`controllerType=4`) after the MS spectra, a
+    PDA instrument configuration, EMR spectrum file content and a `PDA n` chromatogram (table
+    type 3; MSV000096510, PXD015669). The "non-MS controller(s) not read" warning is gone, and
+    the local qehf-dda and lumos-dda fixtures reach tier A;
+  - lock mass: `Full lock ms` (preamble byte 42 = 0, MSV000096510);
+  - msx full MS1 (`Full msx ms`, PXD015669); FAIMS with `sa` (`cv= d sa`, PXD067389) and with
+    rapid ion trap (`cv= r d`: `cv=` is now written before the scan rate, PXD081612); wideband
+    with rapid ion trap (`r d w`, PXD029089);
+  - negative SIM chromatograms (`- SIM SIC`, MSV000100659); SIM chromatograms now follow
+    RawFileReader's sorted filter list instead of first use.
+
+  Still refused: FAIMS with `t` or `sid=`; wideband with `t`, `cv=` or `sa`; source CID with
+  `r`, `w` or `sa`, and lock mass on any scan but full MS1 (both unobserved, refused since branch
+  `rb/thermo-land`); SIM chromatograms of files with both polarities or whose filter string order
+  differs from their m/z order; UV-labelled analog channels; controller type 1. TSQ flat-peak
+  files now open (their scan event templates are decoded) but every scan in them is refused:
+  SRM/CRM/Q1/Q3 by the spectrum and chromatogram lists, any other scan type because flat-peak
+  data is not the packet layout read (branch `rb/thermo-land`).
+
+  rawbridge-thermo public API: `ScanEvent` gains the public field `source_fragmentations:
+  Vec<f64>` (breaks struct literals outside the crate; `ScanEvent` is not `#[non_exhaustive]`),
+  `RawFileReader` gains the public field `scan_event_templates` and the method `scan_event_at`,
+  and the new module `controller_data` (`ControllerInstrument`, `AnalogPoint`, `PdaScanInfo`,
+  `PdaSpectrum`; `RawFileReader::controller_instrument`, `analog_points`, `pda_index`,
+  `pda_spectrum`). See docs/differences/reader-thermo.md.
 - **Breaking: crate names (branch `rb/rename`, option 1 of docs/rawbridge/NAMING.md on
   `rb/naming-proposal`).** The 33 published crates become 13; no `rawbridge-msc-*` crate is
   published. Nothing had been published under the old names.

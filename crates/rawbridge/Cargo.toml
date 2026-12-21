@@ -143,6 +143,10 @@ name = "shimadzu_reference"
 required-features = ["shimadzu"]
 
 [[test]]
+name = "shimadzu_round2"
+required-features = ["shimadzu"]
+
+[[test]]
 name = "thermo_public_data"
 required-features = ["thermo-msconvert"]
 

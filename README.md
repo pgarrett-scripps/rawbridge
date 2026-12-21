@@ -160,10 +160,9 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Thermo | Orbitrap and ion-trap DDA (HCD, CID, ETD), MSX, SPS-MS3, turbo and rapid ion trap | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs`, `parity/fixtures.toml` |
 | Thermo | DIA (Fusion Lumos; Orbitrap Astral with FAIMS) | reads and matches pwiz | `parity/fixtures.toml` (`local-thermo-lumos-dia`, `local-thermo-astral-dia`) |
 | Thermo | EThcD, ETciD | reads and matches pwiz | `crates/rawbridge/tests/thermo_public_data.rs`, `crates/rawbridge-thermo/tests/ethcd_shared_precursor.rs` |
-| Thermo | SIM chromatograms, `--simAsSpectra`, MS3 without SPS (RAW 64, 66), FAIMS DDA | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs` |
-| Thermo | `Pump Pressure` chromatograms | unsupported: not written, warning; spectra unaffected | `parity/fixtures.toml` (`local-thermo-qehf-dda`, `local-thermo-lumos-dda`) |
-| Thermo | source CID | fails closed | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs` |
-| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65, wideband activation together with `t`, `r`, `cv=` or `sa` | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
+| Thermo | SIM chromatograms (positive and negative), `--simAsSpectra`, MS3 without SPS (RAW 64, 66), FAIMS DDA (with `r` and `sa`), wideband activation (`d w`, `r d w`), source CID (`sid=`), lock mass (`lock`), msx full MS1 | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs` |
+| Thermo | non-MS controllers: `Pump Pressure` and `CAD` chromatograms, PDA absorption spectra and `PDA` chromatogram | reads and matches pwiz | `crates/rawbridge/tests/thermo_public_data.rs`, `parity/fixtures.toml` (`local-thermo-qehf-dda`, `local-thermo-lumos-dda`) |
+| Thermo | SRM/CRM/Q1/Q3 and TSQ flat-peak data, neutral loss and parent scans, MSn without SPS on RAW 65, FAIMS with `t` or `sid=`, source CID with `r`, `w` or `sa`, wideband activation together with `t`, `cv=` or `sa`, lock mass on any scan but full MS1, UV and controller type 1 | fails closed | `crates/rawbridge/src/adapters/thermo/raw.rs` (`flat_peak_scans_fail_closed`), `filter.rs` (`unverified_sid_and_lock_combinations_fail_closed`); other checks in `raw.rs`, `filter.rs`, `chromatogram_list.rs`, no test |
 | Bruker TDF | ddaPASEF (timsTOF Pro 2, HT, Ultra, SCP), per scan and combined, empty frames | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs`, `parity/fixtures.toml` (`local-bruker-ht-ddapasef`) |
 | Bruker TDF | prm-PASEF | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
@@ -191,8 +190,9 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Agilent | SIM; `--srmAsSpectra` on one-point MRM spectra of zero intensity; Chip-cube without MSPeak.bin | fails closed | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
 | Agilent | ion mobility (6560) | fails closed | `crates/rawbridge/tests/agilent_reference.rs` |
 | Shimadzu | LCMS-9030 Q-TOF MS1 | reads and matches pwiz | `crates/rawbridge/tests/shimadzu_reference.rs` |
-| Shimadzu | DDA MS/MS, positive and negative | reads and matches pwiz, except no TIC chromatogram (warning) and 13 missing charges | `crates/rawbridge/tests/shimadzu_dda.rs` |
-| Shimadzu | IT-TOF, GC-MS, triple and single quadrupole, PDA only | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (triple quadrupole; the others hit the same `QTFL RawData` check, untested) |
+| Shimadzu | LCMS-9030 DDA MS/MS, positive and negative (public MTBLS13204, MTBLS14820) | reads and matches pwiz, except no TIC chromatogram (warning) and missing precursor charges (13 of 484 and 194 of 3645 MS2 scans) | `crates/rawbridge/tests/shimadzu_dda.rs` |
+| Shimadzu | single quadrupole (LCMS-2020, public MTBLS1960) | reads and matches pwiz, except no TIC chromatogram (warning) | `crates/rawbridge/tests/shimadzu_round2.rs` |
+| Shimadzu | IT-TOF, GC-MS, triple quadrupole, PDA only | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (triple quadrupole; the others hit the same no-`QTFL RawData`, no-`Mass Raw Data` check, untested) |
 
 ## Crates
 
