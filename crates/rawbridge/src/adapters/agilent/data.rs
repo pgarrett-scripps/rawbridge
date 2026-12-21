@@ -1376,8 +1376,9 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
         let cg_bytes = std::fs::read(&cg)?;
         for def in &dir.signals {
             // a VWD or DAD also records lamp, reference and temperature curves (kind 2): pwiz
-            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A)
-            if def.kind != 1 {
+            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A).
+            // Any other kind but 1 is unverified and reaches dad_signal's Unsupported.
+            if def.kind == 2 {
                 continue;
             }
             out.push((
@@ -1406,7 +1407,7 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
 fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
     if def.kind != 1 {
         return Err(unsupported(format!(
-            "{stem} signal {}: kind {} (instrument curve) is not verified",
+            "{stem} signal {}: kind {} is not verified (verified: 1, detector signal; 2, instrument curve, not written)",
             def.id, def.kind
         )));
     }
