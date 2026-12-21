@@ -887,10 +887,14 @@ pub struct FrameRecord {
     pub cycle_number: Option<i32>,
     /// Fragmentation class (`FragClass`): 0 none, 1 low energy, 2 high energy (all-ions).
     pub frag_class: Option<i32>,
+    /// Fixed fragmentation energy of the frame, V (`FragEnergy`).
+    pub frag_energy: Option<f64>,
     /// Retention time in minutes (`FrameScanTime`).
     pub scan_time_min: f64,
     /// Total ion current of the frame (`FrameTic`).
     pub tic: f64,
+    /// `FrameTic` as stored, NaN when the frame has none (MIDAC reports it as is).
+    pub tic_stored: f64,
     /// Largest abundance in the frame (`FrameBaseAbund`).
     pub base_abundance: f64,
     /// Offset of the frame's calibration in `MSMassCal.bin` (0 = the default calibration).
@@ -964,8 +968,14 @@ pub fn read_frames(
             time_segment_id: int("TimeSegmentId"),
             cycle_number: int("CycleNumber").filter(|&c| c >= 0),
             frag_class: int("FragClass"),
+            frag_energy: get("FragEnergy"),
             scan_time_min: get("FrameScanTime").unwrap_or(0.0),
             tic: get("FrameTic").unwrap_or(0.0),
+            tic_stored: fields
+                .iter()
+                .position(|f| f.name == "FrameTic")
+                .and_then(|i| values.get(i).copied())
+                .unwrap_or(f64::NAN),
             base_abundance: get("FrameBaseAbund").unwrap_or(0.0),
             mass_cal_offset: get("MassCalOffset").map(|v| v as i64).filter(|&o| o > 0),
             ims_field: get("ImsField"),
@@ -988,6 +998,18 @@ pub struct FrameMethod {
     pub ms_period_ns: Option<f64>,
     /// First flight-time bin of the frame grid (`MinMsBin`).
     pub min_ms_bin: Option<i64>,
+    /// Last flight-time bin of the frame grid (`MaxMsBin`).
+    pub max_ms_bin: Option<i64>,
+    /// Spectra per frame, the frame-summed one included (`MaxMsPerFrame`).
+    pub max_ms_per_frame: Option<i64>,
+    /// Frame type code (`FrameType`: 1 sample, 2 calibration).
+    pub frame_type: Option<i32>,
+    /// Drift-tube gating code (`ImsGateMode`: 1 single gate, 2 multiplexed).
+    pub gate_mode: Option<i32>,
+    /// Demultiplexing code (`ImsMuxProcessing`: 1 none, 2 real time, 3 post run).
+    pub mux_processing: Option<i32>,
+    /// Trapping code (`ImsTrapMode`: 1 single, 2 dynamic, 3 multi, 4 stitched).
+    pub trap_mode: Option<i32>,
     /// Default calibration used (`DefMassCalId`).
     pub mass_cal_id: Option<i32>,
     /// Ion polarity code (`IonPolarity`: 0 positive, 1 negative).
@@ -1041,6 +1063,12 @@ pub fn frame_methods(xml: &str) -> Vec<FrameMethod> {
             drift_period_ms: num("FrameDtPeriod").filter(|&v| v > 0.0),
             ms_period_ns: num("FrameMsXPeriod").filter(|&v| v > 0.0),
             min_ms_bin: num("MinMsBin").map(|v| v as i64),
+            max_ms_bin: num("MaxMsBin").map(|v| v as i64),
+            max_ms_per_frame: num("MaxMsPerFrame").map(|v| v as i64),
+            frame_type: num("FrameType").map(|v| v as i32),
+            gate_mode: num("ImsGateMode").map(|v| v as i32),
+            mux_processing: num("ImsMuxProcessing").map(|v| v as i32),
+            trap_mode: num("ImsTrapMode").map(|v| v as i32),
             mass_cal_id: num("DefMassCalId").map(|v| v as i32),
             ion_polarity: num("IonPolarity").map(|v| v as i32),
             ionization_mode: num("IonizationMode").map(|v| v as i32),
