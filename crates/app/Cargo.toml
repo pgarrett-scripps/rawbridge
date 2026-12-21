@@ -31,14 +31,16 @@ name = "convert_equals_msconvert"
 required-features = ["msconvert-bin"]
 
 [features]
-# Pure Rust by default: no C compiler, CMake or system library needed for `cargo install`.
+# Pure Rust by default: no C compiler, CMake or system library needed for `cargo install`
+# (except libzstd, see below). mzMLb input and output and mz5 input are pure Rust (hdf5-pure).
 # Release binaries turn on both C features below (docs/rawbridge/PUBLISH.md).
 default = []
 msconvert-bin = []
-# mzMLb and mz5 input and output (`--mzMLb`, `--mz5`). Builds the HDF5 1.14 C library from source
-# (CMake and a C compiler; HDF5 also links C zlib). Without it, mzMLb/mz5 input or output stops
-# with an error that names this feature.
-mzmlb = ["dep:msc-hdf5fmt", "rawbridge/mzmlb"]
+# mz5 output (`--mz5`) and pwiz-readable mzMLb output: both written by the HDF5 C library
+# (built from source: CMake and a C compiler; HDF5 also links C zlib). Without it, `--mz5`
+# stops with an error that names this feature, and `--mzMLb` is written by hdf5-pure in the
+# HDF5 1.10 format, which pwiz 3.0 (HDF5 1.8) cannot read (one note on stderr says so).
+hdf5-c-write = ["msc-hdf5fmt/hdf5-c-write"]
 # pwiz links C zlib. This switches flate2 to its C zlib backend for the whole binary (feature
 # unification), so zlib-compressed arrays are byte-identical to msconvert's. Without it flate2
 # uses zlib-rs: decoded values are identical, compressed bytes and encodedLength can differ
@@ -62,7 +64,7 @@ msc-ms12 = { package = "rawbridge-msc-ms12", version = "0.1.0", path = "../ms12"
 msc-text = { package = "rawbridge-msc-text", version = "0.1.0", path = "../text" }
 msc-mzxml = { package = "rawbridge-msc-mzxml", version = "0.1.0", path = "../mzxml" }
 msc-report = { package = "rawbridge-msc-report", version = "0.1.0", path = "../report" }
-msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt", optional = true }
+msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt" }
 msc-mzpeak = { package = "rawbridge-msc-mzpeak", version = "0.1.0", path = "../mzpeak" }
 msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", version = "0.1.0", path = "../reader-thermo" }
 msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", version = "0.1.0", path = "../reader-bruker" }
@@ -71,9 +73,8 @@ msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", version = "0.1.0", 
 msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", version = "0.1.0", path = "../reader-shimadzu" }
 msc-reader-waters = { package = "rawbridge-msc-reader-waters", version = "0.1.0", path = "../reader-waters" }
 msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", version = "0.1.0", path = "../reader-agilent" }
-# `rawbridge info`: format detection and spectrum count. `all-formats` minus `mzmlb`, which
-# feature `mzmlb` above adds.
-rawbridge = { version = "0.1.0", path = "../rawbridge", features = ["thermo", "thermo-msconvert", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu", "mzml", "mgf"] }
+# `rawbridge info`: format detection and spectrum count (`all-formats`).
+rawbridge = { version = "0.1.0", path = "../rawbridge", features = ["all-formats"] }
 
 [dev-dependencies]
 # Mini parity set (tests/mini_parity.rs): semantic compare with msc-diff strict.

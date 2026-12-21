@@ -11,9 +11,9 @@
 //! cvParam's term is rebuilt from `prefix:%07lu` (so terms whose accession is not a 7-digit
 //! number do not round-trip).
 
-use super::connection::{Connection, DataSet};
+use super::connection::{ConnectionRead, DataSet};
 use super::types::*;
-use crate::h5::HDF5_SIGNATURE;
+use crate::pure::{HDF5_SIGNATURE, Value};
 use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use msc_model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
 use msc_model::*;
@@ -41,7 +41,7 @@ impl Reader for ReaderMz5 {
         if head.len() < HDF5_SIGNATURE.len() || head[..HDF5_SIGNATURE.len()] != HDF5_SIGNATURE {
             return None;
         }
-        Connection::open(path).ok().map(|_| "MZ5")
+        ConnectionRead::open(path).ok().map(|_| "MZ5")
     }
 
     fn read(
@@ -74,8 +74,8 @@ impl Reader for ReaderMz5 {
 struct RefRead {
     cvrefs: Vec<(String, u32)>,
     cvid_cache: Mutex<HashMap<u32, CVID>>,
-    cv_params: Vec<CVParamMZ5>,
-    usr_params: Vec<UserParamMZ5>,
+    cv_params: Vec<CvParam5>,
+    usr_params: Vec<UserParam5>,
     ref_params: Vec<RefMZ5>,
     param_groups: Vec<ParamGroupPtr>,
     source_files: Vec<SourceFilePtr>,
@@ -112,9 +112,9 @@ impl RefRead {
             pc.cv_params = self.cv_params[s..e]
                 .iter()
                 .map(|p| CVParam {
-                    cvid: self.cvid(p.type_cv_ref_id),
-                    value: from_fixed(&p.value),
-                    units: self.cvid(p.unit_cv_ref_id),
+                    cvid: self.cvid(p.type_ref),
+                    value: p.value.clone(),
+                    units: self.cvid(p.unit_ref),
                 })
                 .collect();
         }
@@ -126,10 +126,10 @@ impl RefRead {
             pc.user_params = self.usr_params[s..e]
                 .iter()
                 .map(|p| UserParam {
-                    name: from_fixed(&p.name),
-                    value: from_fixed(&p.value),
-                    type_: from_fixed(&p.type_),
-                    units: self.cvid(p.unit_cv_ref_id),
+                    name: p.name.clone(),
+                    value: p.value.clone(),
+                    type_: p.type_.clone(),
+                    units: self.cvid(p.unit_ref),
                 })
                 .collect();
         }
@@ -213,18 +213,95 @@ struct Precursor5 {
 }
 
 impl Precursor5 {
-    unsafe fn from(p: &PrecursorMZ5) -> Precursor5 {
-        unsafe {
-            Precursor5 {
-                external_spectrum_id: from_c(p.external_spectrum_id),
-                params: p.params,
-                activation: p.activation,
-                isolation_window: p.isolation_window,
-                selected_ions: p.selected_ions.slice::<ParamListMZ5>().to_vec(),
-                spectrum: p.spectrum_ref_id,
-                source_file: p.source_file_ref_id,
-            }
+    fn from(p: &Value) -> Precursor5 {
+        Precursor5 {
+            external_spectrum_id: text(p, "externalSpectrumId"),
+            params: pl(p, "params"),
+            activation: pl(p, "activation"),
+            isolation_window: pl(p, "isolationWindow"),
+            selected_ions: pls(p, "selectedIonList"),
+            spectrum: reference(p, "refSpectrum"),
+            source_file: reference(p, "refSourceFile"),
         }
+    }
+}
+
+/// Owned `CVParamMZ5`.
+struct CvParam5 {
+    value: String,
+    type_ref: u32,
+    unit_ref: u32,
+}
+
+/// Owned `UserParamMZ5`.
+struct UserParam5 {
+    name: String,
+    value: String,
+    type_: String,
+    unit_ref: u32,
+}
+
+// Conversions of decoded elements by member name, as libhdf5 converts the file's compound
+// types to pwiz's memory types: integers clip to 32 bits (a 64-bit `ULONG_MAX` becomes
+// `NO_REF`), fixed-length strings end at the first NUL and within the memory field
+// (`N - 1` bytes), missing members read as zero.
+
+fn uint32(v: &Value, name: &str) -> u32 {
+    Value::uint(v.member(name), u32::MAX as u64) as u32
+}
+
+fn text(v: &Value, name: &str) -> String {
+    Value::text(v.member(name))
+}
+
+fn fixed_text(v: &Value, name: &str, n: usize) -> String {
+    let b = Value::bytes(v.member(name));
+    let b = &b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())];
+    String::from_utf8_lossy(&b[..b.len().min(n - 1)]).into_owned()
+}
+
+fn param_list(v: &Value) -> ParamListMZ5 {
+    ParamListMZ5 {
+        cv_start: uint32(v, "cvstart"),
+        cv_end: uint32(v, "cvend"),
+        usr_start: uint32(v, "usrstart"),
+        usr_end: uint32(v, "usrend"),
+        ref_start: uint32(v, "refstart"),
+        ref_end: uint32(v, "refend"),
+    }
+}
+
+fn pl(v: &Value, name: &str) -> ParamListMZ5 {
+    v.member(name).map(param_list).unwrap_or_default()
+}
+
+fn pls(v: &Value, name: &str) -> Vec<ParamListMZ5> {
+    Value::seq(v.member(name)).iter().map(param_list).collect()
+}
+
+fn ref_of(v: &Value) -> RefMZ5 {
+    RefMZ5 {
+        ref_id: uint32(v, "refID"),
+    }
+}
+
+fn reference(v: &Value, name: &str) -> RefMZ5 {
+    v.member(name).map(ref_of).unwrap_or(RefMZ5 { ref_id: 0 })
+}
+
+fn component(v: &Value) -> ComponentMZ5 {
+    ComponentMZ5 {
+        params: pl(v, "paramList"),
+        order: uint32(v, "order"),
+    }
+}
+
+fn binary_data(v: &Value) -> BinaryDataMZ5 {
+    BinaryDataMZ5 {
+        x_params: pl(v, "xParams"),
+        y_params: pl(v, "yParams"),
+        x_dp: reference(v, "xrefDataProcessing"),
+        y_dp: reference(v, "yrefDataProcessing"),
     }
 }
 
@@ -280,7 +357,7 @@ fn ranges(index: &[u32]) -> Vec<(u64, u64)> {
 /// pwiz `SpectrumList_mz5`.
 pub struct SpectrumListMz5 {
     rref: Arc<RefRead>,
-    conn: Arc<Mutex<Connection>>,
+    conn: Arc<Mutex<ConnectionRead>>,
     dp: Option<DataProcessingPtr>,
     spectra: Vec<Spectrum5>,
     bins: Vec<BinaryDataMZ5>,
@@ -396,7 +473,7 @@ impl SpectrumList for SpectrumListMz5 {
 /// pwiz `ChromatogramList_mz5`.
 pub struct ChromatogramListMz5 {
     rref: Arc<RefRead>,
-    conn: Arc<Mutex<Connection>>,
+    conn: Arc<Mutex<ConnectionRead>>,
     dp: Option<DataProcessingPtr>,
     chromatograms: Vec<Chromatogram5>,
     bins: Vec<BinaryDataMZ5>,
@@ -489,62 +566,48 @@ fn err(e: msc_model::Error) -> IoError {
     }
 }
 
-/// Reads a whole compound dataset, converts each element with `f`, then frees its
-/// variable-length memory.
-fn read_all<T: Copy, U>(
-    conn: &Connection,
+/// Reads a whole dataset and converts each element with `f` (empty when absent).
+fn read_all<U>(
+    conn: &ConnectionRead,
     v: DataSet,
-    t: hdf5_sys::h5i::hid_t,
-    mut f: impl FnMut(&T) -> IoResult<U>,
+    mut f: impl FnMut(&Value) -> IoResult<U>,
 ) -> IoResult<Vec<U>> {
-    if !conn.fields.contains_key(&v) {
-        return Ok(Vec::new());
-    }
-    let mut raw: Vec<T> = conn.read_dataset(v, t)?;
-    let out: IoResult<Vec<U>> = raw.iter().map(&mut f).collect();
-    Connection::reclaim(t, &mut raw);
-    out
+    conn.read_values(v)?.iter().map(&mut f).collect()
 }
 
 /// pwiz `Serializer_mz5::read`: metadata eagerly, spectra and chromatograms lazily.
 pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     let path_str = path.to_string_lossy().into_owned();
-    let conn = Connection::open(&path_str)?;
+    let conn = ConnectionRead::open(&path_str)?;
     let mut msd = MSData::new();
-    let t = &conn.types;
 
-    msd.cvs = read_all(
-        &conn,
-        DataSet::ControlledVocabulary,
-        t.cont_vocab.id(),
-        |c: &ContVocabMZ5| unsafe {
-            Ok(CV {
-                id: from_c(c.id),
-                uri: from_c(c.uri),
-                full_name: from_c(c.fullname),
-                version: from_c(c.version),
-            })
-        },
-    )?;
-    let cvrefs = read_all(
-        &conn,
-        DataSet::CVReference,
-        t.cv_ref.id(),
-        |c: &CVRefMZ5| unsafe { Ok((from_c(c.prefix), c.accession)) },
-    )?;
-    let cv_params = read_all(
-        &conn,
-        DataSet::CVParam,
-        t.cv_param.id(),
-        |c: &CVParamMZ5| Ok(*c),
-    )?;
-    let usr_params = read_all(
-        &conn,
-        DataSet::UserParam,
-        t.user_param.id(),
-        |c: &UserParamMZ5| Ok(*c),
-    )?;
-    let ref_params = read_all(&conn, DataSet::RefParam, t.ref_.id(), |c: &RefMZ5| Ok(*c))?;
+    msd.cvs = read_all(&conn, DataSet::ControlledVocabulary, |c| {
+        Ok(CV {
+            id: text(c, "id"),
+            uri: text(c, "uri"),
+            full_name: text(c, "fullname"),
+            version: text(c, "version"),
+        })
+    })?;
+    let cvrefs = read_all(&conn, DataSet::CVReference, |c| {
+        Ok((text(c, "prefix"), uint32(c, "accession")))
+    })?;
+    let cv_params = read_all(&conn, DataSet::CVParam, |c| {
+        Ok(CvParam5 {
+            value: fixed_text(c, "value", CVL),
+            type_ref: uint32(c, "cvRefID"),
+            unit_ref: uint32(c, "uRefID"),
+        })
+    })?;
+    let usr_params = read_all(&conn, DataSet::UserParam, |c| {
+        Ok(UserParam5 {
+            name: fixed_text(c, "name", USRNL),
+            value: fixed_text(c, "value", USRVL),
+            type_: fixed_text(c, "type", USRTL),
+            unit_ref: uint32(c, "uRefID"),
+        })
+    })?;
+    let ref_params = read_all(&conn, DataSet::RefParam, |c| Ok(ref_of(c)))?;
 
     let mut r = RefRead {
         cvrefs,
@@ -563,12 +626,9 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
         minor_version: conn.file_info.minor_version,
     };
 
-    let pgs = read_all(
-        &conn,
-        DataSet::ParamGroups,
-        t.param_group.id(),
-        |g: &ParamGroupMZ5| unsafe { Ok((from_c(g.id), g.params)) },
-    )?;
+    let pgs = read_all(&conn, DataSet::ParamGroups, |g| {
+        Ok((text(g, "id"), pl(g, "params")))
+    })?;
     for (id, pl) in pgs {
         let mut g = ParamGroup::new(id);
         r.fill(&mut g.params, &pl).map_err(err)?;
@@ -577,12 +637,7 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     msd.param_group_ptrs = r.param_groups.clone();
 
     // pwiz reads the Contact dataset twice
-    let contacts = read_all(
-        &conn,
-        DataSet::Contact,
-        t.param_list.id(),
-        |p: &ParamListMZ5| Ok(*p),
-    )?;
+    let contacts = read_all(&conn, DataSet::Contact, |p| Ok(param_list(p)))?;
     for _ in 0..2 {
         for pl in &contacts {
             msd.file_description.contacts.push(Contact {
@@ -590,25 +645,20 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
             });
         }
     }
-    let fc = read_all(
-        &conn,
-        DataSet::FileContent,
-        t.param_list.id(),
-        |p: &ParamListMZ5| Ok(*p),
-    )?;
+    let fc = read_all(&conn, DataSet::FileContent, |p| Ok(param_list(p)))?;
     if let Some(pl) = fc.first() {
         r.fill(&mut msd.file_description.file_content.params, pl)
             .map_err(err)?;
     }
 
-    let sfs = read_all(
-        &conn,
-        DataSet::SourceFiles,
-        t.source_file.id(),
-        |s: &SourceFileMZ5| unsafe {
-            Ok((from_c(s.id), from_c(s.location), from_c(s.name), s.params))
-        },
-    )?;
+    let sfs = read_all(&conn, DataSet::SourceFiles, |s| {
+        Ok((
+            text(s, "id"),
+            text(s, "location"),
+            text(s, "name"),
+            pl(s, "params"),
+        ))
+    })?;
     for (id, location, name, pl) in sfs {
         let mut sf = SourceFile::new(id, name, location);
         r.fill(&mut sf.params, &pl).map_err(err)?;
@@ -616,12 +666,9 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     }
     msd.file_description.source_file_ptrs = r.source_files.clone();
 
-    let sws = read_all(
-        &conn,
-        DataSet::Software,
-        t.software.id(),
-        |s: &SoftwareMZ5| unsafe { Ok((from_c(s.id), from_c(s.version), s.params)) },
-    )?;
+    let sws = read_all(&conn, DataSet::Software, |s| {
+        Ok((text(s, "id"), text(s, "version"), pl(s, "params")))
+    })?;
     for (id, version, pl) in sws {
         let mut sw = Software::new(id);
         sw.version = version;
@@ -630,17 +677,17 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     }
     msd.software_ptrs = r.software.clone();
 
-    let dps = read_all(
-        &conn,
-        DataSet::DataProcessing,
-        t.data_processing.id(),
-        |d: &DataProcessingMZ5| unsafe {
-            Ok((
-                from_c(d.id),
-                d.methods.slice::<ProcessingMethodMZ5>().to_vec(),
-            ))
-        },
-    )?;
+    let dps = read_all(&conn, DataSet::DataProcessing, |d| {
+        let methods: Vec<ProcessingMethodMZ5> = Value::seq(d.member("method"))
+            .iter()
+            .map(|m| ProcessingMethodMZ5 {
+                params: pl(m, "params"),
+                software_ref_id: reference(m, "refSoftware"),
+                order: uint32(m, "order"),
+            })
+            .collect();
+        Ok((text(d, "id"), methods))
+    })?;
     for (id, methods) in dps {
         let mut dp = DataProcessing::new(id);
         for m in methods {
@@ -656,12 +703,9 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     }
     msd.data_processing_ptrs = r.data_processing.clone();
 
-    let samples = read_all(
-        &conn,
-        DataSet::Samples,
-        t.sample.id(),
-        |s: &SampleMZ5| unsafe { Ok((from_c(s.id), from_c(s.name), s.params)) },
-    )?;
+    let samples = read_all(&conn, DataSet::Samples, |s| {
+        Ok((text(s, "id"), text(s, "name"), pl(s, "params")))
+    })?;
     for (id, name, pl) in samples {
         let mut s = Sample::new(id, name);
         r.fill(&mut s.params, &pl).map_err(err)?;
@@ -669,18 +713,16 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     }
     msd.sample_ptrs = r.samples.clone();
 
-    let sss = read_all(
-        &conn,
-        DataSet::ScanSetting,
-        t.scan_setting.id(),
-        |s: &ScanSettingMZ5| unsafe {
-            Ok((
-                from_c(s.id),
-                s.source_file_ids.slice::<RefMZ5>().to_vec(),
-                s.targets.slice::<ParamListMZ5>().to_vec(),
-            ))
-        },
-    )?;
+    let sss = read_all(&conn, DataSet::ScanSetting, |s| {
+        Ok((
+            text(s, "id"),
+            Value::seq(s.member("refSourceFiles"))
+                .iter()
+                .map(ref_of)
+                .collect::<Vec<_>>(),
+            pls(s, "targets"),
+        ))
+    })?;
     for (id, sf_refs, targets) in sss {
         let mut ss = ScanSettings::new(id);
         for sr in sf_refs {
@@ -709,21 +751,19 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     let ics = read_all(
         &conn,
         DataSet::InstrumentConfiguration,
-        t.instrument_configuration.id(),
-        |i: &InstrumentConfigurationMZ5| -> IoResult<Ic5> {
-            unsafe {
-                Ok((
-                    from_c(i.id),
-                    i.params,
-                    [
-                        i.components.sources.slice::<ComponentMZ5>().to_vec(),
-                        i.components.analyzers.slice::<ComponentMZ5>().to_vec(),
-                        i.components.detectors.slice::<ComponentMZ5>().to_vec(),
-                    ],
-                    i.scan_setting_ref_id,
-                    i.software_ref_id,
-                ))
-            }
+        |i| -> IoResult<Ic5> {
+            let comps = |kind: &str| -> Vec<ComponentMZ5> {
+                i.member("components")
+                    .map(|c| Value::seq(c.member(kind)).iter().map(component).collect())
+                    .unwrap_or_default()
+            };
+            Ok((
+                text(i, "id"),
+                pl(i, "params"),
+                [comps("sources"), comps("analyzers"), comps("detectors")],
+                reference(i, "refScanSetting"),
+                reference(i, "refSoftware"),
+            ))
         },
     )?;
     for (id, pl, comps, ss, sw) in ics {
@@ -749,29 +789,22 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     let mut default_spectrum_dp = NO_REF;
     let mut default_chromatogram_dp = NO_REF;
     type Run5 = (String, String, String, String, ParamListMZ5, [RefMZ5; 5]);
-    let runs = read_all(
-        &conn,
-        DataSet::Run,
-        t.run.id(),
-        |x: &RunMZ5| -> IoResult<Run5> {
-            unsafe {
-                Ok((
-                    from_c(x.id),
-                    from_c(x.start_time_stamp),
-                    from_c(x.fid),
-                    from_c(x.facc),
-                    x.params,
-                    [
-                        x.default_spectrum_dp,
-                        x.default_chromatogram_dp,
-                        x.default_instrument,
-                        x.source_file,
-                        x.sample,
-                    ],
-                ))
-            }
-        },
-    )?;
+    let runs = read_all(&conn, DataSet::Run, |x| -> IoResult<Run5> {
+        Ok((
+            text(x, "id"),
+            text(x, "startTimeStamp"),
+            text(x, "fid"),
+            text(x, "facc"),
+            pl(x, "params"),
+            [
+                reference(x, "refSpectrumDP"),
+                reference(x, "refChromatogramDP"),
+                reference(x, "refDefaultInstrument"),
+                reference(x, "refSourceFile"),
+                reference(x, "refSample"),
+            ],
+        ))
+    })?;
     if let Some((id, start, fid, facc, pl, refs)) = runs.into_iter().next() {
         if !id.is_empty() {
             msd.run.id = id;
@@ -788,87 +821,60 @@ pub fn read_mz5(path: &Path) -> IoResult<MSData> {
     }
 
     // spectrum metadata (pwiz: read once for the index pairs, again by the list)
-    let spectra = read_all(
-        &conn,
-        DataSet::SpectrumMetaData,
-        t.spectrum.id(),
-        |s: &SpectrumMZ5| unsafe {
-            let scans = s
-                .scan_list
-                .scans
-                .slice::<ScanMZ5>()
-                .iter()
-                .map(|sc| Scan5 {
-                    external_spectrum_id: from_c(sc.external_spectrum_id),
-                    params: sc.params,
-                    windows: sc.scan_windows.slice::<ParamListMZ5>().to_vec(),
-                    instrument: sc.instrument_configuration_ref_id,
-                    source_file: sc.source_file_ref_id,
-                    spectrum: sc.spectrum_ref_id,
-                })
-                .collect();
-            Ok(Spectrum5 {
-                id: from_c(s.id),
-                spot_id: from_c(s.spot_id),
-                params: s.params,
-                scan_list_params: s.scan_list.params,
-                scans,
-                precursors: s
-                    .precursors
-                    .slice::<PrecursorMZ5>()
-                    .iter()
-                    .map(|p| Precursor5::from(p))
-                    .collect(),
-                products: s.products.slice::<ParamListMZ5>().to_vec(),
-                dp: s.data_processing_ref_id,
-                source_file: s.source_file_ref_id,
-                index: s.index,
+    let spectra = read_all(&conn, DataSet::SpectrumMetaData, |s| {
+        let scan_list = s.member("scanList");
+        let scans = Value::seq(scan_list.and_then(|l| l.member("scanList")))
+            .iter()
+            .map(|sc| Scan5 {
+                external_spectrum_id: text(sc, "externalSpectrumID"),
+                params: pl(sc, "params"),
+                windows: pls(sc, "scanWindowList"),
+                instrument: reference(sc, "refInstrumentConfiguration"),
+                source_file: reference(sc, "refSourceFile"),
+                spectrum: reference(sc, "refSpectrum"),
             })
-        },
-    )?;
+            .collect();
+        Ok(Spectrum5 {
+            id: text(s, "id"),
+            spot_id: text(s, "spotID"),
+            params: pl(s, "params"),
+            scan_list_params: scan_list.map(|l| pl(l, "params")).unwrap_or_default(),
+            scans,
+            precursors: Value::seq(s.member("precursors"))
+                .iter()
+                .map(Precursor5::from)
+                .collect(),
+            products: pls(s, "products"),
+            dp: reference(s, "refDataProcessing"),
+            source_file: reference(s, "refSourceFile"),
+            index: uint32(s, "index"),
+        })
+    })?;
     for s in &spectra {
         r.spectrum_ids
             .entry(s.index)
             .or_insert_with(|| s.id.clone());
     }
-    let spectrum_bins = read_all(
-        &conn,
-        DataSet::SpectrumBinaryMetaData,
-        t.binary_data.id(),
-        |b: &BinaryDataMZ5| Ok(*b),
-    )?;
-    let chromatograms = read_all(
-        &conn,
-        DataSet::ChromatogramMetaData,
-        t.chromatogram.id(),
-        |c: &ChromatogramMZ5| unsafe {
-            Ok(Chromatogram5 {
-                id: from_c(c.id),
-                params: c.params,
-                precursor: Precursor5::from(&c.precursor),
-                product_isolation_window: c.product_isolation_window,
-                dp: c.data_processing_ref_id,
-                index: c.index,
-            })
-        },
-    )?;
-    let chromatogram_bins = read_all(
-        &conn,
-        DataSet::ChromatogramBinaryMetaData,
-        t.binary_data.id(),
-        |b: &BinaryDataMZ5| Ok(*b),
-    )?;
-    let ulong = crate::h5::t_ulong();
-    let spectrum_index: Vec<u32> = if conn.fields.contains_key(&DataSet::SpectrumIndex) {
-        conn.read_dataset(DataSet::SpectrumIndex, ulong)?
-    } else {
-        Vec::new()
-    };
-    let chromatogram_index: Vec<u32> = if conn.fields.contains_key(&DataSet::ChromatogramIndex) {
-        conn.read_dataset(DataSet::ChromatogramIndex, ulong)?
-    } else {
-        Vec::new()
-    };
+    let spectrum_bins = read_all(&conn, DataSet::SpectrumBinaryMetaData, |b| {
+        Ok(binary_data(b))
+    })?;
+    let chromatograms = read_all(&conn, DataSet::ChromatogramMetaData, |c| {
+        let none = Value::Compound(Vec::new());
+        Ok(Chromatogram5 {
+            id: text(c, "id"),
+            params: pl(c, "params"),
+            precursor: Precursor5::from(c.member("precursor").unwrap_or(&none)),
+            product_isolation_window: pl(c, "productIsolationWindow"),
+            dp: reference(c, "refDataProcessing"),
+            index: uint32(c, "index"),
+        })
+    })?;
+    let chromatogram_bins = read_all(&conn, DataSet::ChromatogramBinaryMetaData, |b| {
+        Ok(binary_data(b))
+    })?;
+    let index = |v: &Value| Ok(Value::uint(Some(v), u32::MAX as u64) as u32);
+    let spectrum_index: Vec<u32> = read_all(&conn, DataSet::SpectrumIndex, index)?;
+    let chromatogram_index: Vec<u32> = read_all(&conn, DataSet::ChromatogramIndex, index)?;
     let has_spectra = conn.fields.contains_key(&DataSet::SpectrumMetaData);
     let has_chromatograms = conn.fields.contains_key(&DataSet::ChromatogramMetaData);
 

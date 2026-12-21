@@ -10,6 +10,46 @@ rawbridge by git rev 982a9c7, so its rawbridge rows reflect that rev.
 "Default path" means the crate is built by a plain `cargo build` of the named package with its
 default features.
 
+## Status (branch `rb/hdf5-pure`, 2026-12-20)
+
+Done: plan step 5. rawbridge-msc-hdf5fmt reads mzMLb and mz5 with `hdf5-pure` `=0.48.0` in every
+build. Its new feature `hdf5-c-write` (default off) writes both mz5 and mzMLb with the HDF5 C
+library in the HDF5 1.8 format, which pwiz reads; without it mzMLb is written by hdf5-pure in the
+HDF5 1.10 format (pwiz cannot read it; a stderr note says so) and mz5 cannot be written. Blosc
+mzMLb arrays are read with `blosc-decode` `=0.3.0`. rawbridge-cli: feature `mzmlb` is gone;
+mzMLb read/write and mz5 read are in the default build. Release binaries:
+`--features hdf5-c-write,pwiz-zlib-bytes`, so they write pwiz-readable mzMLb and mz5.
+
+| package, features | lines before (main 37ab0e3) | lines after | `*-sys` crates with C before | after |
+|---|---|---|---|---|
+| `rawbridge-cli`, default | 168 | 178 | `zstd-sys` | `zstd-sys` |
+| `rawbridge-cli`, release (`mzmlb` before, `hdf5-c-write` after, `pwiz-zlib-bytes`) | 181 | 188 | `hdf5-metno-sys`, `libz-sys`, `zstd-sys` | the same |
+| `rawbridge --features mzmlb` | 101 | 98 | `hdf5-metno-sys`, `libz-sys` | none |
+
+The default CLI gains 7 crates.io packages: `hdf5-pure`, `-core`, `-filter`, `-format`,
+`-space`, `byteorder`, `blosc-decode` (all MIT and/or Apache-2.0, or Unlicense OR MIT), under the
+40-crate threshold set for this step, so mzMLb and mz5 reading are not feature-gated.
+
+What closes the gaps found in the evaluation below:
+
+- vlen members of mz5 compounds: `crates/hdf5fmt/src/pure.rs` resolves them from the global
+  heap (collection parse, bounds-checked, cached), and a reference to no object is an error.
+- hdf5-pure's dangling-reference writes: the round-trip guard (`src/verify.rs`) reads every file
+  the writers produce, resolving every heap reference; with `hdf5-c-write` libhdf5 reads it too and
+  the two readings must be value-equal. A test writes a vlen compound with hdf5-pure from raw
+  bytes and checks the guard rejects it. mz5 is never written by hdf5-pure.
+- pwiz compatibility: hdf5-pure 0.48 writes chunked, filtered or resizable datasets only in the
+  HDF5 1.10 format (it refuses them under `LibVer::V18`, in `FileBuilder` and `repack`), and
+  pwiz 3.0.26121 links HDF5 1.8.7, so pwiz cannot open mzMLb written by hdf5-pure (24 of 24
+  oracle cells). The evaluation below checked read-back with libhdf5 1.14 only. Hence
+  `hdf5-c-write` also writes mzMLb, and release binaries are built with it.
+- Malformed input: each dataset's declared storage is checked against the file size (and
+  chunks against a decode-expansion bound) before hdf5-pure reads it. Mutation tests
+  (`crates/rawbridge-robustness`, `hdf5_*`, `ROBUSTNESS_PANIC_ABORTS=1 ROBUSTNESS_CASES=1000`):
+  pwiz's DDA_IsolationWindow.mzMLb and BSA-FT-ETD.mz5 and an hdf5-pure-written mzMLb, 3000
+  truncations and overwrites, 0 panics, hangs or allocations over 256 MiB. hdf5-pure therefore
+  stays the reader for input (no C fallback needed).
+
 ## Status (branch `rb/c-features`, 2026-12-20)
 
 Done: plan steps 1, 3 and 4 below. Measured with `cargo tree -e normal --prefix none | sort -u`
@@ -96,9 +136,8 @@ Items 1-3 are done on `rb/c-features` (feature `zstd-encode` instead of `zstd-c`
    zstd. 0.5 h.
 4. Decode zstd with ruzstd in numcodec; keep libzstd behind `zstd-c` for writing and for
    Parquet. Makes the rawbridge library default build C-free. 3-5 h with tests.
-5. Move `hdf5fmt` to hdf5-pure for mzMLb read and write and mz5 read, so these work without
-   the C library. Keep libhdf5 only for mz5 writing, behind an opt-in feature. 18-28 h plus
-   parity reruns. Only worth it if users need mzMLb or mz5 in default builds.
+5. Done on `rb/hdf5-pure`: `hdf5fmt` on hdf5-pure for mzMLb read and write and mz5 read, so these
+   work without the C library. libhdf5 writes mz5 and pwiz-readable mzMLb behind `hdf5-c-write`.
 
 ## hdf5-pure evaluation
 

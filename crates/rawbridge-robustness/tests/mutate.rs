@@ -9,8 +9,9 @@
 //! global allocator flags any single allocation over [`FLAG_BYTES`] and refuses any over
 //! [`DENY_BYTES`] (the process then aborts with "memory allocation of N bytes failed").
 //!
-//! The fixtures are the pwiz vendor-reader test data under `~/.cache/msconvert-rs`; a test whose
-//! fixture is absent prints "skipped" and passes. `ROBUSTNESS_CASES=N` changes the cases per
+//! The fixtures are the pwiz vendor-reader test data under `~/.cache/msconvert-rs` (and, for
+//! mzMLb and mz5, pwiz's and msconvert-rs's outputs in `~/.cache/msconvert-rs/oracle-hdf5`); a
+//! test whose fixture is absent prints "skipped" and passes. `ROBUSTNESS_CASES=N` changes the cases per
 //! fixture (default per test, sized to run in about 20 s in a debug build);
 //! `ROBUSTNESS_TRACE=1` prints each case before it runs; `ROBUSTNESS_SEED=S` changes the random positions.
 //! `ROBUSTNESS_PANIC_ABORTS=1` models a `panic = "abort"` build: a panic fails its case even when
@@ -120,6 +121,25 @@ fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     found
 }
 
+/// An HDF5 file (mzMLb or mz5) from the HDF5 oracle cache: `out/` holds pwiz's files,
+/// `candidate/` msconvert-rs's (written by hdf5-pure).
+fn hdf5_fixture(kind: &str, name: &str, cell: &str, ext: &str) -> Option<PathBuf> {
+    let dir = home()?
+        .join(".cache/msconvert-rs/oracle-hdf5")
+        .join(kind)
+        .join(name)
+        .join(cell);
+    let found = std::fs::read_dir(&dir).ok().and_then(|d| {
+        d.flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == ext))
+    });
+    if found.is_none() {
+        eprintln!("skipped: no {ext} under {}", dir.display());
+    }
+    found
+}
+
 /// SplitMix64: deterministic positions and bytes without a dependency.
 struct Rng(u64);
 
@@ -215,6 +235,8 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn msc_io::Reader>> {
         F::SciexWiff => Box::new(msc_reader_sciex::ReaderABI),
         F::Agilent => Box::new(msc_reader_agilent::ReaderAgilent),
         F::Shimadzu => Box::new(msc_reader_shimadzu::ReaderShimadzu),
+        F::MzMLb => Box::new(msc_hdf5fmt::ReaderMzMLb),
+        F::Mz5 => Box::new(msc_hdf5fmt::ReaderMz5),
         _ => return None,
     })
 }
@@ -372,15 +394,20 @@ fn mutate(vendor: &str, name: &str, targets: &[&str], default_cases: usize) {
     let Some(source) = fixture(vendor, name) else {
         return;
     };
+    mutate_source(vendor, name, &source, targets, default_cases);
+}
+
+/// [`mutate`] of the fixture at `source`.
+fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], default_cases: usize) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_usize("ROBUSTNESS_CASES", default_cases);
     let seed = env_usize("ROBUSTNESS_SEED", 0x5EED) as u64;
     let scratch = tempfile::tempdir().unwrap();
     // Siblings (a .wiff's .wiff.scan) come along when the fixture is a file.
     let open_path = scratch.path().join(source.file_name().unwrap());
-    copy_tree(&source, &open_path);
+    copy_tree(source, &open_path);
     if source.is_file() {
-        copy_with_siblings(&source, scratch.path());
+        copy_with_siblings(source, scratch.path());
     }
     let files: Vec<PathBuf> = if targets.is_empty() {
         let mut all = Vec::new();
@@ -530,6 +557,36 @@ fn agilent_d() {
         ],
         160,
     );
+}
+
+/// mzMLb written by pwiz (libhdf5: version 2 superblock, B-tree chunk indexes).
+#[test]
+fn hdf5_mzmlb_pwiz() {
+    if let Some(p) = hdf5_fixture("out", "DDA_IsolationWindow", "mzmlb", "mzMLb") {
+        mutate_source("HDF5", "DDA_IsolationWindow.mzMLb (pwiz)", &p, &[""], 160);
+    }
+}
+
+/// mz5 written by pwiz: compound datasets with variable-length members in the global heap.
+#[test]
+fn hdf5_mz5_pwiz() {
+    if let Some(p) = hdf5_fixture("out", "BSA-FT-ETD", "mz5", "mz5") {
+        mutate_source("HDF5", "BSA-FT-ETD.mz5 (pwiz)", &p, &[""], 160);
+    }
+}
+
+/// mzMLb written by msconvert-rs (hdf5-pure: version 3 superblock, extensible arrays).
+#[test]
+fn hdf5_mzmlb_hdf5_pure() {
+    if let Some(p) = hdf5_fixture("candidate", "DDA_IsolationWindow", "mzmlb", "mzMLb") {
+        mutate_source(
+            "HDF5",
+            "DDA_IsolationWindow.mzMLb (hdf5-pure)",
+            &p,
+            &[""],
+            160,
+        );
+    }
 }
 
 #[test]

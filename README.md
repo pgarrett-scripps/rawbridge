@@ -26,18 +26,23 @@ On Windows the binary is `.\target\release\rawbridge.exe`. Building needs crates
 ### Features
 
 The default build needs no CMake and no system library: everything is Rust except libzstd (bundled
-C, built by `cc`, for zstd array writing and mzPeak's Parquet). Two cargo features of `rawbridge-cli`
-add C code; release binaries are built with both:
+C, built by `cc`, for zstd array writing and mzPeak's Parquet). mzMLb input and output and mz5
+input are pure Rust ([hdf5-pure](https://crates.io/crates/hdf5-pure)). Two cargo features of
+`rawbridge-cli` add C code; release binaries are built with both:
 
 | feature | default | adds | without it |
 |---|---|---|---|
-| `mzmlb` | off | mzMLb and mz5 input and output (`--mzMLb`, `--mz5`). Builds HDF5 1.14 from source: needs a C compiler and CMake. | mzMLb/mz5 input or output stops with an error naming the feature. |
+| `hdf5-c-write` | off | mz5 output (`--mz5`), and mzMLb output that pwiz can read: both written by the HDF5 C library in the HDF5 1.8 format. Builds HDF5 from source: needs a C compiler and CMake. | `--mz5` stops with an error naming the feature; `--mzMLb` is written by hdf5-pure in the HDF5 1.10 format, which pwiz 3.0 (HDF5 1.8) cannot read (a note on stderr says so). |
 | `pwiz-zlib-bytes` | off | C zlib for every zlib stream, so compressed arrays are byte-identical to pwiz's. | zlib-rs: decoded values are identical; compressed bytes and `encodedLength` can differ from pwiz. |
 | `msconvert-bin` | off | a second binary named `msconvert` | |
 
+In short: the default build gives an HDF5 1.10 mzMLb (h5py, mzdata and any HDF5 1.10+ reader
+read it; pwiz cannot); the release binaries give pwiz-readable mzMLb and mz5. Reading mzMLb and
+mz5 is pure Rust in every build ([docs/differences/hdf5.md](docs/differences/hdf5.md)).
+
 ```sh
 # What the release binaries are (and what the parity harness uses)
-cargo build --release --locked -p rawbridge-cli --features mzmlb,pwiz-zlib-bytes,msconvert-bin
+cargo build --release --locked -p rawbridge-cli --features hdf5-c-write,pwiz-zlib-bytes,msconvert-bin
 ```
 
 The `rawbridge` library's default features build no C at all (zstd arrays are read with ruzstd).

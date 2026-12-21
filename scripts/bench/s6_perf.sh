@@ -8,7 +8,7 @@
 # $S6_OUT/runs.tsv (default ~/.cache/msconvert-rs/s6-perf); conversion outputs are deleted after each run.
 #
 # Candidate: $S6_BIN (default target/release/msconvert, built with
-# `cargo build --release -p rawbridge-cli --features msconvert-bin,mzmlb,pwiz-zlib-bytes`), run as `msconvert in/<name> -o out <args>` from a
+# `cargo build --release -p rawbridge-cli --features msconvert-bin,hdf5-c-write,pwiz-zlib-bytes`), run as `msconvert in/<name> -o out <args>` from a
 # staging directory whose `in` links to the input's directory, under /usr/bin/time (wall, user, sys, max RSS).
 # Oracle: the parity harness's docker command (`docker run --rm --cpus N -e WINEDEBUG=-all -w / -v
 # <parent>:/in:ro -v <out>:/out IMAGE sh -c 'wine msconvert "$@"' sh in/<name> -o out <args>`), with --cpus

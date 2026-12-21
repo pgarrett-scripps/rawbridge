@@ -14,13 +14,8 @@ pub fn readers() -> ReaderList {
     list.push(Box::new(msc_ms12::ReaderMS1));
     list.push(Box::new(msc_ms12::ReaderMS2));
     // BTDX: S5
-    #[cfg(feature = "mzmlb")]
-    {
-        list.push(Box::new(msc_hdf5fmt::ReaderMzMLb));
-        list.push(Box::new(msc_hdf5fmt::ReaderMz5));
-    }
-    #[cfg(not(feature = "mzmlb"))]
-    list.push(Box::new(no_hdf5::Reader));
+    list.push(Box::new(msc_hdf5fmt::ReaderMzMLb));
+    list.push(Box::new(msc_hdf5fmt::ReaderMz5));
     // vendor readers: S4
     list.push(Box::new(msc_reader_sciex::ReaderABI));
     list.push(Box::new(msc_reader_sciex::ReaderABIWiff2));
@@ -47,76 +42,11 @@ pub fn writers() -> Vec<Box<dyn Writer>> {
     for w in msc_ms12::MSnWriter::all() {
         list.push(Box::new(w));
     }
-    #[cfg(feature = "mzmlb")]
-    {
-        list.push(Box::new(msc_hdf5fmt::Mz5Writer));
-        list.push(Box::new(msc_hdf5fmt::MzMLbWriter));
-    }
-    #[cfg(not(feature = "mzmlb"))]
-    {
-        list.push(Box::new(no_hdf5::Writer(msc_io::Format::Mz5)));
-        list.push(Box::new(no_hdf5::Writer(msc_io::Format::MzMLb)));
-    }
+    // Without feature `hdf5-c-write`: `--mz5` fails before writing, naming the feature, and
+    // mzMLb is written by hdf5-pure (HDF5 1.10 format, a note on stderr)
+    list.push(Box::new(msc_hdf5fmt::Mz5Writer));
+    list.push(Box::new(msc_hdf5fmt::MzMLbWriter));
     // msconvert-rs extra (experimental, not in pwiz): --mzPeak
     list.push(Box::new(msc_mzpeak::MzPeakWriter));
     list
-}
-
-/// Stand-ins for the mzMLb and mz5 reader and writers when the HDF5 C library is not built in
-/// (cargo feature `mzmlb` off): they claim HDF5 input and mzMLb/mz5 output so the user gets an
-/// error naming the feature, not "unknown format".
-#[cfg(not(feature = "mzmlb"))]
-mod no_hdf5 {
-    use msc_io::{Error, Format, Progress, ReaderConfig, Result, WriteConfig};
-    use msc_model::MSData;
-    use std::io::Write;
-
-    /// The HDF5 file signature (mzMLb and mz5 both start with it).
-    const HDF5_SIGNATURE: [u8; 8] = [0x89, b'H', b'D', b'F', b'\r', b'\n', 0x1a, b'\n'];
-
-    pub(crate) fn unavailable(what: &str) -> Error {
-        Error::Unsupported(format!(
-            "{what} needs the HDF5 library, which this rawbridge was built without: \
-             rebuild with --features mzmlb (cargo install rawbridge-cli --features mzmlb)"
-        ))
-    }
-
-    /// Accepts any HDF5 file (mzMLb or mz5) and fails on read.
-    pub(crate) struct Reader;
-
-    impl msc_io::Reader for Reader {
-        fn type_name(&self) -> &'static str {
-            "mzMLb/mz5"
-        }
-        fn identify(&self, _path: &str, head: &[u8]) -> Option<&'static str> {
-            head.starts_with(&HDF5_SIGNATURE).then_some("mzMLb/mz5")
-        }
-        fn read(
-            &self,
-            path: &str,
-            _head: &[u8],
-            _run_index: usize,
-            _config: &ReaderConfig,
-        ) -> Result<MSData> {
-            Err(unavailable(&format!("reading {path} (HDF5: mzMLb or mz5)")))
-        }
-    }
-
-    /// `--mzMLb` or `--mz5` output; fails before writing anything.
-    pub(crate) struct Writer(pub(crate) Format);
-
-    impl msc_io::Writer for Writer {
-        fn format(&self) -> Format {
-            self.0
-        }
-        fn write(
-            &self,
-            _msd: &MSData,
-            _out: &mut dyn Write,
-            _config: &WriteConfig,
-            _progress: &mut dyn Progress,
-        ) -> Result<()> {
-            Err(unavailable(&format!("writing {} output", self.0)))
-        }
-    }
 }

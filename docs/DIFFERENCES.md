@@ -73,6 +73,13 @@ cell; its round trip, what it does not keep and the reader's limits are in
   Herceptin, slice at tier A) and a supplemental reaction word flagged 0x1000 (PXD070496 ProteomeTools,
   tier A). Code that reads activation from rawbridge-thermo's `qualified_activation` sees EThcD for these
   scans now.
+- **mzMLb and mz5 through hdf5-pure (unreleased, branch `rb/hdf5-pure`).** Reading mzMLb and mz5
+  is pure Rust in every build. Release binaries (feature `hdf5-c-write`) write mzMLb and mz5 with
+  the HDF5 C library in the HDF5 1.8 format, and pwiz reads them (36 of 36 oracle candidates).
+  The default build (`cargo install rawbridge-cli`) writes mzMLb with hdf5-pure in the HDF5 1.10
+  format, which pwiz 3.0.26121 (HDF5 1.8.7) cannot read; it prints one note on stderr saying so,
+  and `--mz5` fails naming the feature. Values are the same either way
+  ([hdf5](differences/hdf5.md)).
 
 ## Known unsupported (fails closed)
 
@@ -96,6 +103,7 @@ with a pump pressure controller convert without the `Pump Pressure` chromatogram
 | lockmassRefiner ([lockmass](differences/filters-lockmass.md)) | Waters lockmass correction with a reference m/z | as Waters above |
 | mzXML writer ([mzxml](differences/mzxml.md)) | zstd and numpress compression (pwiz writes unreadable mzXML) | none: deliberate |
 | mz5/mzMLb ([hdf5](differences/hdf5.md)) | mz5 arrays of different lengths; mzMLb integer arrays with prediction or numpress | none: pwiz writes corrupt files |
+| mz5 output without feature `hdf5-c-write` ([hdf5](differences/hdf5.md)) | `--mz5` | build with `--features hdf5-c-write` (release binaries have it) |
 
 ## Per-area files
 
