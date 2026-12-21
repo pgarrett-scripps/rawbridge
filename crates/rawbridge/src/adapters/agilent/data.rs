@@ -1698,7 +1698,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
             std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &[]);
+            let got = super::signals(&dir, &[], super::ModeGates::default());
             if ok {
                 assert!(got.unwrap().is_empty(), "kind {kind}");
             } else {
