@@ -35,9 +35,15 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   order. HDMSe_Short_noLM.raw lists a lock-spray function 3 in `_FUNCTNS.INF` without data; the oracle has no
   spectra or TIC points for it.
 - **Function type**: the low 5 bits of the `_FUNCTNS.INF` record's first word. Verified codes only:
-  0 MS1 (QC_LCMS2), 6 Daughters MSn (160109), 9 MRM SRM (160109), 12 diode array EMR (QC_LCMS2),
-  16 TOF daughter MSn (DDA_IsolationWindow, 091204), 18 TOF MS MS1 (MSe_Short, HDMSe, 091204). Any other
-  code fails closed.
+  0 MS1 (QC_LCMS2), 1 SIR SIM (public MTBLS209 QC10), 6 Daughters MSn (160109), 9 MRM SRM (160109,
+  QC10), 11 MS2 MSn (QC10 function 10), 12 diode array EMR (QC_LCMS2, QC10), 16 TOF daughter MSn
+  (DDA_IsolationWindow, 091204), 18 TOF MS MS1 (MSe_Short, HDMSe, 091204). Any other code fails closed.
+  MetaboLights MTBLS209 QC10.raw (Xevo TQ, CC0; input and pwiz 3.0.26121 output, default and
+  `--srmAsSpectra`, under `~/Data/public/rawbridge/waters/MTBLS209/`) is equal to the oracle in both
+  modes except the oracle's wine TIC ties (below).
+- **Set mass of quadrupole MS/MS functions**: Daughters (6), MRM (9) and MS2 (11) report the function
+  record's set mass (f32 at +0x18) where the scan statistics hold 0 (160109 function 17: 602.795, MRM
+  functions 0.3; QC10 function 10: 50, MRM functions 0.5).
 - **Polarity**: bit 0x20 of the same word is negative (QC_LCMS2 function 1); all other fixtures positive.
 - **Lock-mass function** (`TryGetLockMassFunction`): the record whose first word has bit 0x8000
   (MSe_Short, HDMSe, ATEHLSTLSEK_*, 091204 function 10). Used by the MSe heuristic and
@@ -63,7 +69,10 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   16..22 of each index record are a 6-byte value (23-bit mass base, 5-bit mass power, 4-bit intensity power,
   16-bit intensity base), the mass calibrated like the points (MSe_Short: 785.834961, 328.999817,
   341.014862). Functions stored as 6-byte values carry 8 more fraction bits (x256: 160109 function 13,
-  QC_LCMS2 function 3). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
+  QC_LCMS2 function 3), scaled before the calibration (QC10 function 10, calibration constant 0.0627:
+  162.870789). In MRM functions bytes 16..17 are the stored word of the base-peak transition (bits 16-19
+  its 1-based number), decoded like the MRM values, at m/z 0 (160109 and QC10 `--srmAsSpectra`: all 7240
+  spectra equal). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
   (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). The docker oracle (pwiz under
   wine) rounds such ties up instead (PXD084819 function 9: 769760.5 -> 769761; PXD026505 function 3:
   97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
@@ -122,6 +131,15 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - **MRM chromatograms** (2-byte values only): Q1/Q3 from the function record (+0xA0, +0x120, one f32 per
   transition), intensities 13-bit base x 4^(3-bit power), times from the index (160109: 24 chromatograms
   exact).
+- **SIR chromatograms** (`ReadMassChromatogram(function, Q1, 1.0)`): one `SIM SIC Q1=<m/z> function=N
+  offset=0` chromatogram per channel, Q1 from the function record (+0xA0), the stored 2-byte values of
+  every scan (QC10 functions 1-4, equal). A SIR function with more than one channel fails closed (a mass
+  chromatogram over +-0.5 could sum neighbouring channels).
+- **`--srmAsSpectra`**: every scan of an MRM function becomes an SRM spectrum (MS2, centroid; the 2-byte
+  layout with index flags 0x020) whose arrays are those of scan 1 (the second scan, counting from 0) as
+  pwiz reads them: the transitions' Q3 and their decoded values. The isolation target is the first
+  transition's Q1, the selected ion the set mass. Its MRM chromatograms are left out. 160109 (5097 SRM
+  spectra) and QC10 equal to pwiz 3.0.26121 run on them; HDMRM (TOF functions, no MRM) is unchanged.
 - **Analog chromatograms**: `_CHROnnn.DAT` (time, value) pairs as stored, without the `_CHROMS.INF`
   conversion factor (QC_LCMS2 ELSD factor 999.999939, values equal the reference). `_CHROMS.INF` records are
   counted by tiling the file (see upstream defects).
@@ -161,7 +179,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
   (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
   `open_peak_picking_runs_on_drift_bins`.
-- `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
+- SIR functions with more than one channel.
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and
   `_CHROMS.INF` shapes, non-finite analog samples, drift bins that do not sum to the DAT spectrum.
@@ -187,7 +205,8 @@ location. `tests/reference.rs` ports `Reader_Waters_Test.cpp`: default config on
 acquisitions (QC_LCMS2 with indexRange 0-9), `globalChromatogramsAreMs1Only`, and
 `combineIonMobilitySpectra` on HDMSe, HDDDA, HDMRM and SONAR, all equal to the references at precision
 1e-5; `ddaProcessing` on ATEHLSTLSEK_LM_684.3469, Minimal_DDA and DDA_IsolationWindow, equal to the
-`-ddaProcessing` references; plus fail-closed checks for ddaProcessing on HDDDA, srmAsSpectra,
+`-ddaProcessing` references; `srmAsSpectra` on 160109 and HDMRM and the public MTBLS209 QC10 (SIR,
+MRM, MS2, PDA) against pwiz 3.0.26121 run on them; plus fail-closed checks for ddaProcessing on HDDDA,
 reportSonarBins and vendor centroiding.
 Not ported: the CWT peak-picking, vendor peak-picking and isolation m/z + mobility filter
 cases (the filter is not a `ReaderConfig` option in this build).
