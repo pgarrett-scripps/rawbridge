@@ -1,6 +1,7 @@
-//! The default build (no HDF5 C library): mzMLb input and output and mz5 input work through
-//! hdf5-pure; `--mz5` output, which needs the C library (cargo feature `mz5-write`), stops
-//! with an error that names the feature: a failing exit code, no panic, no output file.
+//! mzMLb and mz5 in every build. Reading is hdf5-pure. Without cargo feature `hdf5-c-write`
+//! (no HDF5 C library) mzMLb is written by hdf5-pure in the HDF5 1.10 format with one note on
+//! stderr, and `--mz5` stops with an error that names the feature: a failing exit code, no
+//! panic, no output file. With it, both are written by libhdf5 (pwiz-readable), no note.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -52,7 +53,7 @@ fn assert_ok(out: &Output, what: &str) {
     );
 }
 
-#[cfg(not(feature = "mz5-write"))]
+#[cfg(not(feature = "hdf5-c-write"))]
 #[test]
 fn mz5_output_names_the_feature() {
     let s = Scratch::new("mz5");
@@ -63,7 +64,7 @@ fn mz5_output_names_the_feature() {
     let text = console(&out);
     assert!(!out.status.success(), "--mz5: {text}");
     assert!(!text.contains("panicked"), "--mz5: {text}");
-    assert!(text.contains("--features mz5-write"), "--mz5: {text}");
+    assert!(text.contains("--features hdf5-c-write"), "--mz5: {text}");
     let written: Vec<_> = std::fs::read_dir(s.0.join("out"))
         .map(|d| d.map(|e| e.unwrap().file_name()).collect())
         .unwrap_or_default();
@@ -79,7 +80,18 @@ fn mzmlb_output_and_input_work() {
         &["convert", input().to_str().unwrap(), "-o", "out", "--mzMLb"],
     );
     assert_ok(&out, "--mzMLb");
-    assert!(s.0.join("out/BSA-FT-HCD.mzMLb").is_file());
+    let path = s.0.join("out/BSA-FT-HCD.mzMLb");
+    let note = "mzMLb written in HDF5 1.10 format; pwiz 3.0 (HDF5 1.8) cannot read it; \
+                build with --features hdf5-c-write for pwiz-readable output";
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let superblock = std::fs::read(&path).unwrap()[8];
+    if cfg!(feature = "hdf5-c-write") {
+        assert!(!stderr.contains(note), "{stderr}");
+        assert!(superblock <= 2, "HDF5 1.8 format (superblock {superblock})");
+    } else {
+        assert_eq!(stderr.matches(note).count(), 1, "{stderr}");
+        assert_eq!(superblock, 3, "hdf5-pure's HDF5 1.10 format");
+    }
     let out = rawbridge(&s.0, &["info", "out/BSA-FT-HCD.mzMLb"]);
     assert_ok(&out, "info");
     assert!(console(&out).contains("mzMLb"), "{}", console(&out));

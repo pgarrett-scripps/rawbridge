@@ -9,10 +9,71 @@
 //! - Every other dataset is a stream of one element type that grows as arrays are appended;
 //!   its chunk is `chunk_size / element bytes` elements, with shuffle (elements wider than one
 //!   byte) and deflate when the level is > 0, and fletcher32 always.
+//! - Written by hdf5-pure ([`Backend::Pure`], HDF5 1.10 format) or, with feature
+//!   `hdf5-c-write`, by libhdf5 ([`Backend::C`], the default then; pwiz can read it).
 
+#[cfg(feature = "hdf5-c-write")]
+use super::c_out::CWriter;
 use crate::pure::{H5Dataset, H5File, Kind, SpoolWriter, StreamProps};
 use msc_io::{Error, Result};
 use std::collections::BTreeMap;
+
+/// Which library writes an mzMLb file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// hdf5-pure: HDF5 1.10 format (version 3 superblock), which pwiz 3.0.26121 (HDF5 1.8.7)
+    /// cannot open.
+    Pure,
+    /// The HDF5 C library (feature `hdf5-c-write`): HDF5 1.8 format, which pwiz reads.
+    #[cfg(feature = "hdf5-c-write")]
+    C,
+}
+
+impl Backend {
+    /// The default: the C library when built in, else hdf5-pure.
+    pub fn default_for_build() -> Backend {
+        #[cfg(feature = "hdf5-c-write")]
+        return Backend::C;
+        #[cfg(not(feature = "hdf5-c-write"))]
+        Backend::Pure
+    }
+}
+
+/// The writer behind a connection open for writing.
+#[derive(Debug)]
+enum Out {
+    Pure(SpoolWriter),
+    #[cfg(feature = "hdf5-c-write")]
+    C(CWriter),
+}
+
+macro_rules! out {
+    ($o:expr, $w:ident => $e:expr) => {
+        match $o {
+            Out::Pure($w) => $e,
+            #[cfg(feature = "hdf5-c-write")]
+            Out::C($w) => $e,
+        }
+    };
+}
+
+impl Out {
+    fn declare(&mut self, name: &str, props: StreamProps) -> Result<()> {
+        out!(self, w => w.declare(name, props))
+    }
+    fn has(&self, name: &str) -> bool {
+        out!(self, w => w.has(name))
+    }
+    fn elements(&self, name: &str) -> u64 {
+        out!(self, w => w.elements(name))
+    }
+    fn append(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        out!(self, w => w.append(name, bytes))
+    }
+    fn finish(self) -> Result<()> {
+        out!(self, w => w.finish())
+    }
+}
 
 /// pwiz `CURRENT_VERSION`.
 pub const CURRENT_VERSION: &str = "mzMLb 1.0";
@@ -24,7 +85,7 @@ pub const MZML_DATASET: &str = "mzML";
 #[derive(Debug)]
 enum Mode {
     Write {
-        out: SpoolWriter,
+        out: Out,
         chunk_size: u64,
         compression_level: u32,
     },
@@ -47,6 +108,21 @@ impl ConnectionMzMLb {
     /// pwiz `Connection_mzMLb(filename, chunk_size, compression_level)`: create (truncate)
     /// `path` for writing. The file is complete after [`ConnectionMzMLb::close`].
     pub fn create(path: &str, chunk_size: i32, compression_level: i32) -> Result<Self> {
+        Self::create_with(
+            path,
+            chunk_size,
+            compression_level,
+            Backend::default_for_build(),
+        )
+    }
+
+    /// [`ConnectionMzMLb::create`] with an explicit [`Backend`].
+    pub fn create_with(
+        path: &str,
+        chunk_size: i32,
+        compression_level: i32,
+        backend: Backend,
+    ) -> Result<Self> {
         if chunk_size <= 0 {
             return Err(Error::User(format!(
                 "[Connection_mzMLb] --mzMLbChunkSize must be positive (got {chunk_size})"
@@ -58,7 +134,12 @@ impl ConnectionMzMLb {
             )));
         }
         let chunk_size = chunk_size as u64;
-        let mut out = SpoolWriter::create(path).map_err(|_| {
+        let out = match backend {
+            Backend::Pure => SpoolWriter::create(path).map(Out::Pure),
+            #[cfg(feature = "hdf5-c-write")]
+            Backend::C => CWriter::create(path, chunk_size).map(Out::C),
+        };
+        let mut out = out.map_err(|_| {
             Error::Io(std::io::Error::other(
                 "[Connection_mzMLb::Connection_mzMLb()] Could not open or create mzMLb file for writing.",
             ))
@@ -241,7 +322,7 @@ impl ConnectionMzMLb {
         self.read_with(id, n, |d, at, n| d.read_opaque(at, n))
     }
 
-    fn writer(&mut self) -> Result<(&mut SpoolWriter, u64, u32)> {
+    fn writer(&mut self) -> Result<(&mut Out, u64, u32)> {
         match &mut self.mode {
             Mode::Write {
                 out,

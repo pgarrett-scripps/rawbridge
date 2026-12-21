@@ -15,7 +15,7 @@
 //! position of the list's end tag minus 2) go to `mzML_spectrumIndex` and
 //! `mzML_chromatogramIndex`, with the ids NUL-separated in `..._idRef`.
 
-use super::connection::ConnectionMzMLb;
+use super::connection::{Backend, ConnectionMzMLb};
 use msc_io::{Error, Progress, Result, WriteConfig};
 use msc_model::cv::{
     CVID_Unknown, MS_binary_data_array, MS_external_HDF5_dataset, MS_external_array_length,
@@ -585,6 +585,9 @@ pub fn write_mzmlb(
     write_mzmlb_with_log(msd, path, config, progress, &mut |m| eprintln!("{m}"))
 }
 
+/// The note printed (once per process) after mzMLb is written by hdf5-pure.
+pub const PURE_FORMAT_NOTE: &str = "mzMLb written in HDF5 1.10 format; pwiz 3.0 (HDF5 1.8) cannot read it; build with --features hdf5-c-write for pwiz-readable output";
+
 /// [`write_mzmlb`] with a sink for the "Skipping ..." lines of `--continueOnError`.
 pub fn write_mzmlb_with_log(
     msd: &MSData,
@@ -593,14 +596,33 @@ pub fn write_mzmlb_with_log(
     progress: &mut dyn Progress,
     log: &mut dyn FnMut(&str),
 ) -> Result<()> {
+    let backend = Backend::default_for_build();
+    write_mzmlb_with_backend(msd, path, config, progress, log, backend)?;
+    if backend == Backend::Pure {
+        static NOTE: std::sync::Once = std::sync::Once::new();
+        NOTE.call_once(|| eprintln!("{PURE_FORMAT_NOTE}"));
+    }
+    Ok(())
+}
+
+/// [`write_mzmlb_with_log`] with an explicit [`Backend`] (no note).
+pub fn write_mzmlb_with_backend(
+    msd: &MSData,
+    path: &str,
+    config: &WriteConfig,
+    progress: &mut dyn Progress,
+    log: &mut dyn FnMut(&str),
+    backend: Backend,
+) -> Result<()> {
     let mut level = config.mzmlb_compression_level;
     if config.binary_encoder.compression == msc_numcodec::Compression::Zlib && level == 0 {
         level = 4;
     }
-    let conn: Conn = Rc::new(RefCell::new(ConnectionMzMLb::create(
+    let conn: Conn = Rc::new(RefCell::new(ConnectionMzMLb::create_with(
         path,
         config.mzmlb_chunk_size,
         level,
+        backend,
     )?));
     let mut sink = MzMLSink {
         conn: conn.clone(),

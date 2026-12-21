@@ -126,7 +126,7 @@ Open points for Ty:
 2. **UNIMOD** rows in crates/cv/src/generated.rs (accession, name, is_a only): licence unconfirmed
    (PROVENANCE.txt:16).
 3. **rawbridge-msc-hdf5fmt** stays `Apache-2.0`: hdf5-pure (MIT OR Apache-2.0) and blosc-decode (MIT)
-   are dependencies, and with its feature `mz5-write` HDF5 (BSD-3-Clause) and zlib are built by its
+   are dependencies, and with its feature `hdf5-c-write` HDF5 (BSD-3-Clause) and zlib are built by its
    dependency hdf5-metno-src; none of them is shipped in this crate's source.
 4. Checked and left `Apache-2.0`: rawbridge-msc-cli (po.rs:1-3, Boost program_options behaviour,
    "no Boost code is copied"), rawbridge-msc-reader-waters / -bruker-baf (build on the MIT OR Apache-2.0
@@ -156,7 +156,7 @@ RAWBRIDGE_PUBLISH_CONFIRM=yes scripts/publish.sh --for-real         # owner only
 ```
 
 rawbridge-msc-hdf5fmt reads and writes mzMLb with hdf5-pure (pure Rust). Only its feature
-`mz5-write` builds the HDF5 C library, so the verify step needs a C compiler and CMake only when
+`hdf5-c-write` builds the HDF5 C library, so the verify step needs a C compiler and CMake only when
 that feature is verified.
 
 ## Release binaries
@@ -166,13 +166,15 @@ of rawbridge-cli, which are off for `cargo install rawbridge-cli` (branches `rb/
 `rb/hdf5-pure`):
 
 ```sh
-cargo build --release --locked -p rawbridge-cli --features mz5-write,pwiz-zlib-bytes
+cargo build --release --locked -p rawbridge-cli --features hdf5-c-write,pwiz-zlib-bytes
 # parity harness / drop-in: add msconvert-bin
-cargo build --release --locked -p rawbridge-cli --features mz5-write,pwiz-zlib-bytes,msconvert-bin
+cargo build --release --locked -p rawbridge-cli --features hdf5-c-write,pwiz-zlib-bytes,msconvert-bin
 ```
 
-- `mz5-write`: `--mz5` output (HDF5 from source: C compiler and CMake). mzMLb input and output
-  and mz5 input are in the default build (hdf5-pure, pure Rust).
+- `hdf5-c-write`: mz5 and mzMLb output through the HDF5 C library in the HDF5 1.8 format, so
+  pwiz can read both (HDF5 from source: C compiler and CMake). Without it, mzMLb is written by
+  hdf5-pure in the HDF5 1.10 format (pwiz cannot read it) and `--mz5` fails. Reading is pure
+  Rust in every build.
 - `pwiz-zlib-bytes`: C zlib, so zlib-compressed output is byte-identical to pwiz's.
 
 CI (`.github/workflows/ci.yml`) builds and smoke-tests the release binary this way on Linux,

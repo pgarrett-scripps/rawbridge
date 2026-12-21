@@ -23,9 +23,8 @@ Per cell, with source file locations, SHA-1s and the MS:1001885 value masked:
    --mzML`): strict msc-diff equal. **36/36.**
 3. pwiz's reading of the candidate file versus pwiz's reading of the oracle file (both
    converted to mzML by the oracle, `scripts/candidate_back.sh` through ajs): strict msc-diff
-   equal. **36/36 with the libhdf5 writer; since `rb/hdf5-pure` 12/12 mz5 cells, and pwiz
-   cannot open the 24 mzMLb cells** ("don't know how to read"): see "pwiz cannot read mzMLb
-   written here" below.
+   equal. **36/36 with feature `hdf5-c-write` (both formats written by libhdf5). Without it
+   there is no mz5 writer, and pwiz cannot open the 24 mzMLb cells** ("don't know how to read"): see "pwiz and the default build's mzMLb" below.
 4. mzMLb: the embedded `mzML` XML text is byte-identical to the oracle's for every
    non-numpress cell (18/18), and so are all HDF5 datasets' values.
 
@@ -33,42 +32,52 @@ HDF5 file bytes are not compared (see "HDF5 libraries and file bytes" below).
 
 ## HDF5 libraries and file bytes
 
-Since branch `rb/hdf5-pure`, reading (mzMLb and mz5) and mzMLb writing use `hdf5-pure` 0.48.0
-(pure Rust); only mz5 writing uses the HDF5 C library (feature `mz5-write`). Values are what
+Since branch `rb/hdf5-pure`, reading (mzMLb and mz5) uses `hdf5-pure` 0.48.0 (pure Rust) in
+every build. Writing depends on the build:
+
+- **Release binaries (feature `hdf5-c-write`):** mz5 and mzMLb are written by the HDF5 C
+  library in the HDF5 1.8 format (superblock version 2, version 1 B-tree chunk indexes; pwiz
+  writes version 0). pwiz reads both.
+- **Default build:** mzMLb is written by hdf5-pure in the HDF5 1.10 format, which pwiz cannot
+  read; one note per run on stderr says so ("mzMLb written in HDF5 1.10 format; pwiz 3.0
+  (HDF5 1.8) cannot read it; build with --features hdf5-c-write for pwiz-readable output").
+  `--mz5` fails, naming the feature.
+
+Values are what
 the tests check: the round-trip guard (`crates/hdf5fmt/src/verify.rs`) reads every dataset,
 attribute and variable-length member of every file the writers produce, and of every pwiz
-oracle file, with hdf5-pure, and with the C library when `mz5-write` is on, and the two
+oracle file, with hdf5-pure, and with the C library when `hdf5-c-write` is on, and the two
 readings must be equal value for value. The bytes differ from pwiz's in these ways, none of
 which changes a value:
 
-| What | pwiz (HDF5 1.x, libhdf5 defaults) | here, mzMLb (hdf5-pure) | here, mz5 (libhdf5, feature `mz5-write`) |
+| What | pwiz (HDF5 1.8.7, libhdf5 defaults) | here, default build: mzMLb (hdf5-pure) | here, `hdf5-c-write`: mzMLb and mz5 (libhdf5) |
 | --- | --- | --- | --- |
-| superblock | version 0 | version 3 (needs HDF5 1.10 or newer; pwiz cannot open it, see below) | libhdf5 default |
+| superblock | version 0 | version 3 (needs HDF5 1.10 or newer; pwiz cannot open it, see below) | version 2 (HDF5 1.8) |
 | object headers, links | version 1 headers, symbol-table root group | version 2 headers, link messages | libhdf5 default |
 | chunk index of the growing datasets | version 1 B-tree | extensible array | version 1 B-tree |
 | deflate stream | zlib 1.x | miniz_oxide or zlib-rs (whichever flate2 backend the build unifies on; C zlib with `pwiz-zlib-bytes`) | C zlib |
-| `version` attribute of `mzML` | 10-byte string, NUL-terminated padding | 10-byte string, NUL padding | n/a |
-| file layout | written as the arrays arrive, chunks interleaved across datasets | each dataset's chunks contiguous: arrays are spooled to `$TMPDIR` while the XML is written, then each dataset is appended in turn | libhdf5 |
+| `version` attribute of `mzML` | 10-byte string, NUL-terminated padding | 10-byte string, NUL padding | as pwiz |
+| file layout | written as the arrays arrive, chunks interleaved across datasets | each dataset's chunks contiguous: arrays are spooled to `$TMPDIR` while the XML is written, then each dataset is appended in turn | as pwiz |
 | size | | 0.1% to about 50% smaller than pwiz's (smaller files gain most) | about the same |
 
-Writing mzMLb therefore needs temporary space in `$TMPDIR` about the size of the arrays, on top
+Writing mzMLb with hdf5-pure therefore needs temporary space in `$TMPDIR` about the size of the arrays, on top
 of the temporary copy of the whole file that the stream interface already makes (below);
 memory stays at a few chunks per dataset.
 
-### pwiz cannot read mzMLb written here
+### pwiz and the default build's mzMLb
 
 pwiz 3.0.26121 links HDF5 1.8.7 (`HDF5 library version: 1.8.7` in its msconvert.exe), which
 opens only superblocks up to version 2 and chunk indexes up to the version 1 B-tree.
 `hdf5-pure` 0.48 writes chunked, filtered or resizable datasets only in the HDF5 1.10 format:
 with `with_libver_bounds(_, LibVer::V18)` it refuses them (`LibverTooOldForContent: a
 chunked, filtered, or resizable dataset needs v1.10`), and `repack` to 1.8 refuses them too.
-So pwiz (msconvert, Skyline, any tool on HDF5 1.8) reports "don't know how to read" for every
-mzMLb this crate writes, in every build. Readers on HDF5 1.10 or newer (h5py, mzdata,
-libhdf5 1.10-2.x, this crate) read them value-equal. mz5 output (libhdf5) is unaffected.
-Ways out, none taken on this branch: write mzMLb through libhdf5 when the C library is
-built in (release binaries), contiguous unfiltered datasets (1.8 format, but no compression
-and the whole file assembled in memory), or a version 1 B-tree chunk index writer in
-hdf5-pure.
+So pwiz (msconvert, Skyline, any tool on HDF5 1.8) reports "don't know how to read" for the
+mzMLb a default build writes (24 of 24 oracle cells). Readers on HDF5 1.10 or newer (h5py,
+mzdata, libhdf5 1.10-2.x, this crate) read them value-equal. The fix taken: with feature
+`hdf5-c-write` (release binaries) mzMLb is written by libhdf5, and pwiz reads all 36 oracle
+candidates (24 mzMLb, 12 mz5). Other ways out, not taken: contiguous unfiltered datasets (1.8
+format, but no compression and the whole file in memory), or a version 1 B-tree chunk index
+writer in hdf5-pure.
 
 Reading third-party mzMLb: datasets compressed with Blosc (HDF5 filter 32001, which mzdata
 can write; pwiz never does) are read chunk by chunk with `blosc-decode` (Blosc 1.x: blosclz,
@@ -87,7 +96,8 @@ files. Other third-party filters stay unsupported (error naming the filter).
 | mzMLb reader index | `mzML_spectrumIndex` / `mzML_chromatogramIndex` datasets (the XML has no `<indexList>`) | offsets from a scan of the XML (msc-mzml's reader) | Same elements for files written by pwiz or this crate. pwiz's `mzML_spectrumIndex_spotID` handling assigns every spot ID to the last index entry (bug); not reproduced, spot IDs come from the spectra. |
 | mzMLb reader, integer array with prediction or numpress | undefined (pwiz's `predict()` dereferences the float array) | error | Fail closed; pwiz never writes such files. |
 | `msc_io::Writer::write` (stream) for mzMLb/mz5 | pwiz writes to the file path only | writes to a temporary file in `$TMPDIR`, then copies it to the stream | The stream interface cannot seek into HDF5; see the proposed extension below. |
-| `--mz5` in a build without feature `mz5-write` | writes mz5 | error naming the feature, nothing written | hdf5-pure cannot write compound types with variable-length members (and writes dangling heap references if made to); mz5 writing needs the HDF5 C library. |
+| mzMLb from a build without feature `hdf5-c-write` | HDF5 1.8 format | HDF5 1.10 format, a note on stderr | hdf5-pure cannot write chunked datasets in the 1.8 format (above). |
+| `--mz5` in a build without feature `hdf5-c-write` | writes mz5 | error naming the feature, nothing written | hdf5-pure cannot write compound types with variable-length members (and writes dangling heap references if made to); mz5 writing needs the HDF5 C library. |
 | reading a damaged HDF5 file | libhdf5 error (or crash on some inputs) | error; a dataset whose declared storage exceeds what the file can hold is refused before it is read, and a variable-length reference that names no global heap object is an error, not an empty value | Bounded memory on untrusted input (`crates/rawbridge-robustness`, HDF5 cases). |
 
 What pwiz's mz5 format itself loses (reproduced, not a difference): arrays other than m/z +

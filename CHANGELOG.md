@@ -8,22 +8,22 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 ### Changed
 
 - **mzMLb and mz5 in the default build, through pure-Rust HDF5 (branch `rb/hdf5-pure`).**
-  rawbridge-msc-hdf5fmt reads mzMLb and mz5 and writes mzMLb with `hdf5-pure` 0.48.0 (pinned;
-  no C, no CMake), so a default `cargo install rawbridge-cli` converts from and to mzMLb and
-  from mz5. Only `--mz5` output needs the HDF5 C library: `rawbridge-cli`'s feature `mzmlb` is
-  replaced by `mz5-write` (off by default; release binaries build with
-  `--features mz5-write,pwiz-zlib-bytes`). Without it, `--mz5` stops with an error naming the
-  feature. The `rawbridge` library's feature `mzmlb` (mzMLb and mz5 reading) no longer builds C.
+  rawbridge-msc-hdf5fmt reads mzMLb and mz5 with `hdf5-pure` 0.48.0 (pinned; no C, no CMake) in
+  every build. `rawbridge-cli`'s feature `mzmlb` is replaced by `hdf5-c-write` (off by default;
+  release binaries build with `--features hdf5-c-write,pwiz-zlib-bytes`):
+  - **Release binaries** (`hdf5-c-write`): mz5 and mzMLb are written by the HDF5 C library in
+    the HDF5 1.8 format, as before: pwiz reads them (36 of 36 oracle candidates).
+  - **Default build** (`cargo install rawbridge-cli`): mzMLb is written by hdf5-pure in the HDF5
+    1.10 format, which pwiz 3.0.26121 (HDF5 1.8.7) cannot read ("don't know how to read");
+    HDF5 1.10+ readers (h5py, mzdata) read it. One note per run on stderr says so. `--mz5` stops
+    with an error naming the feature.
+  - The `rawbridge` library's feature `mzmlb` (mzMLb and mz5 reading) no longer builds C.
   - Values are unchanged: every pwiz oracle cell stays strict-diff equal, and a round-trip
-    guard reads every file the writers produce with hdf5-pure and, with `mz5-write`, with
+    guard reads every file the writers produce with hdf5-pure and, with `hdf5-c-write`, with
     libhdf5, comparing every dataset value, attribute and variable-length member.
-  - File bytes differ from before (version 3 superblock, extensible-array chunk indexes,
-    another deflate backend; mzMLb files are up to about half the size). Writing mzMLb spools
-    the arrays to `$TMPDIR` first. See docs/differences/hdf5.md.
-  - **pwiz cannot read mzMLb written by this version.** hdf5-pure writes chunked datasets only
-    in the HDF5 1.10 format; pwiz 3.0.26121 links HDF5 1.8.7 and reports "don't know how to
-    read" (24 of 24 oracle mzMLb cells). Readers on HDF5 1.10 or newer are unaffected; mz5
-    output is unaffected.
+  - Default-build mzMLb bytes differ from pwiz's (version 3 superblock, extensible-array chunk
+    indexes, another deflate backend; up to about half the size), and writing spools the
+    arrays to `$TMPDIR` first. See docs/differences/hdf5.md.
   - New: Blosc-compressed mzMLb arrays (HDF5 filter 32001, as mzdata can write) are read, with
     `blosc-decode` 0.3.0.
 
@@ -32,7 +32,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   (`--features mzmlb,pwiz-zlib-bytes`, docs/rawbridge/PUBLISH.md):
   - `mzmlb`: mzMLb and mz5 input and output, through the HDF5 C library (built from source with
     CMake). Without it, `--mzMLb`, `--mz5` or an HDF5 input stops with an error that says to
-    rebuild with `--features mzmlb`. (Replaced by `mz5-write` on `rb/hdf5-pure`, above.)
+    rebuild with `--features mzmlb`. (Replaced by `hdf5-c-write` on `rb/hdf5-pure`, above.)
   - `pwiz-zlib-bytes`: C zlib for every zlib stream, so compressed arrays are byte-identical to
     pwiz's. Without it, zlib-rs writes them: decoded values are identical, compressed bytes and
     `encodedLength` can differ (tier A instead of B/C for zlib cells).

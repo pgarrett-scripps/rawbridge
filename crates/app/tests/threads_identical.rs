@@ -212,9 +212,9 @@ fn threads_do_not_change_output() {
         &["-z", "--filter", "sortByScanTime"],
         &["--singleThreaded"],
     ];
-    // mzMLb output is pure Rust; mz5 output needs the HDF5 C library (feature `mz5-write`).
+    // mzMLb output in every build; mz5 output needs the HDF5 C library (feature `hdf5-c-write`).
     extras.push(&["--mzMLb"]);
-    if cfg!(feature = "mz5-write") {
+    if cfg!(feature = "hdf5-c-write") {
         extras.push(&["--mz5"]);
     }
     for extra in extras {

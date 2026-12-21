@@ -22,7 +22,7 @@ fn tiny() -> MSData {
     msd
 }
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 fn mz5_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
     let path = scratch(name);
     let p = path.to_str().unwrap();
@@ -33,14 +33,46 @@ fn mz5_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
     msd2
 }
 
+/// Every mzMLb writer of this build: hdf5-pure always, libhdf5 with `hdf5-c-write`.
+fn mzmlb_backends() -> Vec<mzmlb::Backend> {
+    vec![
+        mzmlb::Backend::Pure,
+        #[cfg(feature = "hdf5-c-write")]
+        mzmlb::Backend::C,
+    ]
+}
+
+fn write_mzmlb_with(msd: &MSData, path: &Path, config: &WriteConfig, b: mzmlb::Backend) {
+    mzmlb::write_mzmlb_with_backend(
+        msd,
+        path.to_str().unwrap(),
+        config,
+        &mut NoProgress,
+        &mut |m| eprintln!("{m}"),
+        b,
+    )
+    .unwrap();
+}
+
+/// Writes with every backend (each through the guard); the readings must agree.
 fn mzmlb_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
-    let path = scratch(name);
-    let p = path.to_str().unwrap();
-    mzmlb::write_mzmlb(msd, p, config, &mut NoProgress).unwrap();
-    guard(&path);
-    let msd2 = mzmlb::read_mzmlb(&path, false).unwrap();
-    std::fs::remove_file(&path).ok();
-    msd2
+    let mut back: Vec<MSData> = Vec::new();
+    for b in mzmlb_backends() {
+        let path = scratch(&format!("{b:?}-{name}"));
+        write_mzmlb_with(msd, &path, config, b);
+        guard(&path);
+        back.push(mzmlb::read_mzmlb(&path, false).unwrap());
+        std::fs::remove_file(&path).ok();
+    }
+    for other in &back[1..] {
+        assert_same(
+            &back[0],
+            other,
+            &DiffConfig::strict(),
+            "hdf5-pure vs libhdf5 writer",
+        );
+    }
+    back.swap_remove(0)
 }
 
 /// The round-trip guard on a written file: hdf5-pure reads every dataset, attribute and
@@ -49,7 +81,7 @@ fn mzmlb_write_read(msd: &MSData, config: &WriteConfig, name: &str) -> MSData {
 fn guard(path: &Path) -> verify::Dump {
     let p = path.to_str().unwrap();
     let pure = verify::read_pure(p).unwrap_or_else(|e| panic!("{p}: hdf5-pure: {e}"));
-    #[cfg(feature = "mz5-write")]
+    #[cfg(feature = "hdf5-c-write")]
     {
         let c = verify::read_libhdf5(p).unwrap_or_else(|e| panic!("{p}: libhdf5: {e}"));
         if let Some(d) = verify::compare(&pure, &c) {
@@ -64,7 +96,7 @@ fn assert_same(a: &MSData, b: &MSData, config: &DiffConfig, what: &str) {
     assert!(!d.is_different(), "{what}: round trip differs:\n{d}");
 }
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 fn set_precision(c: &mut WriteConfig, p: Precision) {
     c.binary_encoder.precision = p;
     for acc in ["MS:1000514", "MS:1000515", "MS:1000595"] {
@@ -73,7 +105,7 @@ fn set_precision(c: &mut WriteConfig, p: Precision) {
 }
 
 /// pwiz Serializer_mz5_Test `testWriteRead`.
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 fn mz5_test_write_read(tag: &str) {
     let msd = tiny();
     let mut config = WriteConfig {
@@ -96,14 +128,14 @@ fn mz5_test_write_read(tag: &str) {
     assert_same(&msd, &back, &DiffConfig::default(), "no compression");
 }
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 #[test]
 fn mz5_write_read_tiny() {
     mz5_test_write_read("single");
 }
 
 /// pwiz Serializer_mz5_Test `testThreadSafety` (2, 4 and 8 threads).
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 #[test]
 fn mz5_thread_safety() {
     for n in [2, 4, 8] {
@@ -118,13 +150,13 @@ fn mz5_thread_safety() {
 
 /// `tests/data/tiny.mz5`: the tiny example written by this crate's mz5 writer (libhdf5,
 /// default configuration), so the default build (no C library) tests mz5 reading too.
-/// Regenerate with `cargo test -p rawbridge-msc-hdf5fmt --features mz5-write --
+/// Regenerate with `cargo test -p rawbridge-msc-hdf5fmt --features hdf5-c-write --
 /// --ignored regenerate_tiny_mz5`.
 fn tiny_mz5() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/tiny.mz5")
 }
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 #[test]
 #[ignore = "writes tests/data/tiny.mz5"]
 fn regenerate_tiny_mz5() {
@@ -283,6 +315,33 @@ fn guard_rejects_dangling_heap_references() {
     std::fs::remove_file(&path).ok();
 }
 
+/// With the C library, mzMLb is written in the HDF5 1.8 format (superblock version 2 or
+/// older), which pwiz's HDF5 1.8.7 opens; hdf5-pure writes version 3.
+#[test]
+fn mzmlb_superblock_versions() {
+    let config = WriteConfig {
+        format: Format::MzMLb,
+        ..Default::default()
+    };
+    for b in mzmlb_backends() {
+        let path = scratch(&format!("sb-{b:?}.mzMLb"));
+        write_mzmlb_with(&tiny(), &path, &config, b);
+        let sb = std::fs::read(&path).unwrap()[8];
+        if b == mzmlb::Backend::Pure {
+            assert_eq!(sb, 3, "hdf5-pure: HDF5 1.10 format");
+        } else {
+            assert!(sb <= 2, "libhdf5: HDF5 1.8 format, superblock {sb}");
+        }
+        std::fs::remove_file(&path).ok();
+    }
+    #[cfg(feature = "hdf5-c-write")]
+    assert_eq!(
+        mzmlb::Backend::default_for_build(),
+        mzmlb::Backend::C,
+        "the C library writes mzMLb when built in"
+    );
+}
+
 /// The mzMLb layout pwiz writes: `mzML` (one-byte integers, chunked by the chunk size,
 /// fletcher32) with the 10-byte string attribute `version`, and growing array datasets.
 #[test]
@@ -293,7 +352,7 @@ fn mzmlb_layout() {
         mzmlb_chunk_size: 64,
         ..Default::default()
     };
-    mzmlb::write_mzmlb(&tiny(), path.to_str().unwrap(), &config, &mut NoProgress).unwrap();
+    write_mzmlb_with(&tiny(), &path, &config, mzmlb::Backend::Pure);
     let dump = guard(&path);
     let names: Vec<&str> = dump.datasets.keys().map(String::as_str).collect();
     for want in [

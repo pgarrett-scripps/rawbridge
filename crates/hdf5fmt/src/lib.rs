@@ -11,14 +11,19 @@
 //!
 //! # HDF5 libraries
 //!
-//! Reading (mzMLb and mz5) and mzMLb writing use `hdf5-pure` (pure Rust, MIT OR Apache-2.0),
+//! Reading (mzMLb and mz5), in every build, and mzMLb writing without feature `hdf5-c-write`
+//! use `hdf5-pure` (pure Rust, MIT OR Apache-2.0),
 //! pinned to one version, through [`pure`]: no C compiler, CMake or system library. Its
 //! public API does not resolve variable-length members inside compound types, which every
 //! mz5 metadata dataset has (vlen strings and vlen sequences of compounds), so [`pure`] reads
 //! them from the global heap itself, and refuses a heap reference that names no object.
 //! Blosc-compressed mzMLb datasets (filter 32001) are decoded with `blosc-decode`.
 //!
-//! mz5 writing (feature `mz5-write`, off by default) links the HDF5 C library through
+//! Feature `hdf5-c-write` (off by default) writes both mz5 and mzMLb with the HDF5 C library,
+//! in the HDF5 1.8 file format (superblock version 2, version 1 B-tree chunk indexes),
+//! which pwiz 3.0.26121 (HDF5 1.8.7) reads. hdf5-pure writes chunked datasets only in the HDF5
+//! 1.10 format, which pwiz cannot open; without the feature, mzMLb is written that way and a
+//! note says so on stderr ([`mzmlb::PURE_FORMAT_NOTE`]). The feature links the C library through
 //! `hdf5-metno-sys` (MIT OR Apache-2.0) with the `static` and `zlib` features: HDF5
 //! (BSD-3-Clause-style licence) and zlib are built from the bundled sources, so the build
 //! needs CMake and a C compiler. `hdf5-pure` 0.48 cannot write compound types with
@@ -27,8 +32,7 @@
 //! the independent reader in the round-trip tests ([`verify`]). All C calls are serialised on
 //! `hdf5_metno_sys::LOCK` (the bundled build is not thread-safe).
 //!
-//! Files are not byte-identical to pwiz's: `hdf5-pure` writes a version 3 superblock and
-//! deflates with a different zlib (docs/differences/hdf5.md). Parity is semantic.
+//! Files are not byte-identical to pwiz's (docs/differences/hdf5.md). Parity is semantic.
 //!
 //! # Paths versus streams
 //!
@@ -38,7 +42,7 @@
 //! (in `$TMPDIR`) and copy it into the stream. The driver should prefer the path API (see the
 //! proposed `Writer::write_path` in `docs/differences/hdf5.md`).
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 pub(crate) mod h5;
 pub mod mz5;
 pub mod mzmlb;
@@ -64,9 +68,9 @@ pub fn write_to_path(
 ) -> Result<()> {
     match config.format {
         Format::MzMLb => mzmlb::write_mzmlb(msd, path, config, progress),
-        #[cfg(feature = "mz5-write")]
+        #[cfg(feature = "hdf5-c-write")]
         Format::Mz5 => mz5::write_mz5(msd, path, config, progress),
-        #[cfg(not(feature = "mz5-write"))]
+        #[cfg(not(feature = "hdf5-c-write"))]
         Format::Mz5 => Err(mz5_write_unavailable()),
         f => Err(Error::Unsupported(format!(
             "[msc-hdf5fmt] cannot write format {f}"
@@ -124,16 +128,16 @@ impl Writer for MzMLbWriter {
     }
 }
 
-/// The error for mz5 output in a build without feature `mz5-write`.
+/// The error for mz5 output in a build without feature `hdf5-c-write`.
 pub fn mz5_write_unavailable() -> Error {
     Error::Unsupported(
         "writing mz5 needs the HDF5 C library, which this build leaves out: rebuild with \
-         --features mz5-write (cargo install rawbridge-cli --features mz5-write)"
+         --features hdf5-c-write (cargo install rawbridge-cli --features hdf5-c-write)"
             .into(),
     )
 }
 
-/// The mz5 writer (`--mz5`). Without feature `mz5-write` it fails before writing anything.
+/// The mz5 writer (`--mz5`). Without feature `hdf5-c-write` it fails before writing anything.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mz5Writer;
 
@@ -155,9 +159,9 @@ impl Writer for Mz5Writer {
                 config.format
             )));
         }
-        #[cfg(feature = "mz5-write")]
+        #[cfg(feature = "hdf5-c-write")]
         return via_temp_file(out, ".mz5", |p| mz5::write_mz5(msd, p, config, progress));
-        #[cfg(not(feature = "mz5-write"))]
+        #[cfg(not(feature = "hdf5-c-write"))]
         {
             let _ = (msd, out, progress);
             Err(mz5_write_unavailable())

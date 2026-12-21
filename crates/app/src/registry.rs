@@ -42,7 +42,8 @@ pub fn writers() -> Vec<Box<dyn Writer>> {
     for w in msc_ms12::MSnWriter::all() {
         list.push(Box::new(w));
     }
-    // `--mz5` without feature `mz5-write` fails before writing, naming the feature
+    // Without feature `hdf5-c-write`: `--mz5` fails before writing, naming the feature, and
+    // mzMLb is written by hdf5-pure (HDF5 1.10 format, a note on stderr)
     list.push(Box::new(msc_hdf5fmt::Mz5Writer));
     list.push(Box::new(msc_hdf5fmt::MzMLbWriter));
     // msconvert-rs extra (experimental, not in pwiz): --mzPeak

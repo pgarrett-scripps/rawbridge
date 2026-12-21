@@ -1,5 +1,6 @@
-//! Thin, checked wrapper over the HDF5 C API (`hdf5-metno-sys`), feature `mz5-write`: the
-//! calls pwiz's mz5 writer uses, and a generic reader ([`dump`]) that the round-trip tests
+//! Thin, checked wrapper over the HDF5 C API (`hdf5-metno-sys`), feature `hdf5-c-write`: the
+//! calls pwiz's mz5 and mzMLb writers use (the HDF5 1.8 file format, which
+//! pwiz's HDF5 1.8.7 reads), and a generic reader ([`dump`]) that the round-trip tests
 //! use as the independent reading of a file.
 //!
 //! The bundled HDF5 build is not thread-safe, so every call runs under
@@ -113,6 +114,12 @@ pub(crate) fn native(t: &'static hid_t) -> hid_t {
     *t
 }
 
+pub(crate) fn t_schar() -> hid_t {
+    native(H5T_NATIVE_SCHAR)
+}
+pub(crate) fn t_llong() -> hid_t {
+    native(H5T_NATIVE_LLONG)
+}
 pub(crate) fn t_float() -> hid_t {
     native(H5T_NATIVE_FLOAT)
 }
@@ -125,6 +132,15 @@ pub(crate) fn t_ushort() -> hid_t {
 /// `unsigned long` of the reference build (Windows, LLP64): 32 bits.
 pub(crate) fn t_ulong() -> hid_t {
     native(H5T_NATIVE_UINT)
+}
+
+/// `H5Tcreate(H5T_OPAQUE, 1)`.
+pub(crate) fn opaque_type() -> Result<Hid> {
+    let _g = lock();
+    Hid::new(
+        unsafe { H5Tcreate(H5T_class_t::H5T_OPAQUE, 1) },
+        "H5Tcreate(opaque)",
+    )
 }
 
 /// Variable-length C string type (`StrType(PredType::C_S1, H5T_VARIABLE)`).
@@ -349,6 +365,38 @@ impl Dataset {
         )?;
         self.size = size;
         Ok(())
+    }
+
+    /// Write a fixed-length, NUL-terminated string attribute (`H5T_C_S1` of `size` bytes).
+    pub fn write_string_attribute(&self, name: &str, value: &str, size: usize) -> Result<()> {
+        let _g = lock();
+        let n = cstr(name)?;
+        let space = Hid::new(unsafe { H5Screate(H5S_class_t::H5S_SCALAR) }, "H5Screate")?;
+        let t = Hid::new(unsafe { H5Tcopy(*H5T_C_S1) }, "H5Tcopy")?;
+        check(unsafe { H5Tset_size(t.0, size) }, "H5Tset_size")?;
+        check(
+            unsafe { H5Tset_strpad(t.0, H5T_str_t::H5T_STR_NULLTERM) },
+            "H5Tset_strpad",
+        )?;
+        let a = Hid::new(
+            unsafe {
+                hdf5_sys::h5a::H5Acreate2(
+                    self.id.0,
+                    n.as_ptr(),
+                    t.0,
+                    space.0,
+                    H5P_DEFAULT,
+                    H5P_DEFAULT,
+                )
+            },
+            "H5Acreate",
+        )?;
+        let mut buf = value.as_bytes().to_vec();
+        buf.resize(size.max(buf.len() + 1), 0);
+        check(
+            unsafe { hdf5_sys::h5a::H5Awrite(a.0, t.0, buf.as_ptr() as *const c_void) },
+            "H5Awrite",
+        )
     }
 
     /// Write `count` elements of memory type `t` from `buf` at element offset `pos`.

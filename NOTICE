@@ -39,7 +39,7 @@ repository, commit and SPDX licence.
   -format and -space (pure Rust, Copyright the hdf5-pure authors, MIT OR Apache-2.0,
   https://github.com/CramBL/hdf5-pure), and decodes Blosc chunks with blosc-decode 0.3.0 (Copyright (c) 2026
   Nathan Zimmerman, MIT; it follows the format of c-blosc, BSD-3-Clause, which it does not include). With its
-  off-by-default feature `mz5-write` it also statically links the HDF5 C library (Copyright 2006 The HDF Group
+  off-by-default feature `hdf5-c-write` (mz5 and mzMLb writing) it also statically links the HDF5 C library (Copyright 2006 The HDF Group
   and 1998-2006 The Board of Trustees of the University of Illinois, BSD-3-Clause; HDF5 licence text in the
   hdf5-metno-src crate, ext/hdf5/LICENSE) and zlib (Zlib), built from source by hdf5-metno-sys 0.12.8 /
   hdf5-metno-src 0.10.6 (MIT OR Apache-2.0, https://github.com/metno/hdf5-rust)

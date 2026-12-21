@@ -36,10 +36,11 @@ required-features = ["msconvert-bin"]
 # Release binaries turn on both C features below (docs/rawbridge/PUBLISH.md).
 default = []
 msconvert-bin = []
-# mz5 output (`--mz5`). Builds the HDF5 1.14 C library from source (CMake and a C compiler;
-# HDF5 also links C zlib): hdf5-pure cannot write mz5's compound types with variable-length
-# members. Without it, `--mz5` stops with an error that names this feature.
-mz5-write = ["msc-hdf5fmt/mz5-write"]
+# mz5 output (`--mz5`) and pwiz-readable mzMLb output: both written by the HDF5 C library
+# (built from source: CMake and a C compiler; HDF5 also links C zlib). Without it, `--mz5`
+# stops with an error that names this feature, and `--mzMLb` is written by hdf5-pure in the
+# HDF5 1.10 format, which pwiz 3.0 (HDF5 1.8) cannot read (one note on stderr says so).
+hdf5-c-write = ["msc-hdf5fmt/hdf5-c-write"]
 # pwiz links C zlib. This switches flate2 to its C zlib backend for the whole binary (feature
 # unification), so zlib-compressed arrays are byte-identical to msconvert's. Without it flate2
 # uses zlib-rs: decoded values are identical, compressed bytes and encodedLength can differ

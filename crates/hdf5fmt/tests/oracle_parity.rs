@@ -17,8 +17,8 @@
 //!
 //! Every HDF5 file involved (oracle and candidate) also goes through the round-trip guard:
 //! hdf5-pure reads every dataset, attribute and variable-length member, and with feature
-//! `mz5-write` the HDF5 C library reads it too and the two readings must be value-equal.
-//! Without `mz5-write` the mz5 cells check only the reading of the oracle's files (there is
+//! `hdf5-c-write` the HDF5 C library reads it too and the two readings must be value-equal.
+//! Without `hdf5-c-write` the mz5 cells check only the reading of the oracle's files (there is
 //! no mz5 writer).
 //!
 //! Normalised before comparing: source file locations, SHA-1 checksums and the
@@ -164,7 +164,7 @@ fn guard(path: &Path) -> Option<String> {
         Ok(d) => d,
         Err(e) => return Some(format!("hdf5-pure cannot read {p}: {e}")),
     };
-    #[cfg(feature = "mz5-write")]
+    #[cfg(feature = "hdf5-c-write")]
     {
         let c = match msc_hdf5fmt::verify::read_libhdf5(p) {
             Ok(d) => d,
@@ -219,7 +219,7 @@ fn oracle_cells_are_tier_a() {
                 failures.push(format!("{what}: oracle file: {g}"));
             }
             guarded += 1;
-            if ext == "mz5" && !cfg!(feature = "mz5-write") {
+            if ext == "mz5" && !cfg!(feature = "hdf5-c-write") {
                 // no mz5 writer: check our reading of the oracle's file only
                 let mut a = read_any(&oracle_file);
                 normalize(&mut a);
@@ -283,7 +283,8 @@ fn oracle_cells_are_tier_a() {
                 let cb = base.join("candidate-back").join(&name).join(cell);
                 if cb.is_dir() && find_output(&cb, "mzML").is_none() {
                     // pwiz 3.0.26121 links HDF5 1.8.7, which cannot open the HDF5 1.10 format
-                    // hdf5-pure writes (docs/differences/hdf5.md): known, reported, not failed
+                    // hdf5-pure writes (default build; docs/differences/hdf5.md): reported,
+                    // not failed. With hdf5-c-write libhdf5 writes, and pwiz reads all.
                     cand_back_unreadable.push(what.clone());
                 }
                 if let Some(cand_back) = find_output(&cb, "mzML") {
@@ -304,7 +305,7 @@ fn oracle_cells_are_tier_a() {
         "checked {checked} cells ({back_checked} against the oracle's reading of its file, \
          {cand_back_checked} against the oracle's reading of ours), {guarded} files through \
          the round-trip guard ({}), {} failures",
-        if cfg!(feature = "mz5-write") {
+        if cfg!(feature = "hdf5-c-write") {
             "hdf5-pure vs libhdf5"
         } else {
             "hdf5-pure"

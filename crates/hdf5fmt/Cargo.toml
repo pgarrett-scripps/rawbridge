@@ -16,10 +16,11 @@ name = "msc_hdf5fmt"
 
 [features]
 default = []
-# mz5 output (`--mz5`): links the HDF5 C library (1.14, bundled source built with CMake; no
-# system libhdf5-dev needed), because hdf5-pure cannot write compound types with
-# variable-length members. Also the independent reader of the round-trip tests.
-mz5-write = ["dep:hdf5-sys", "dep:parking_lot"]
+# mz5 and mzMLb writing through the HDF5 C library (bundled source built with CMake; no system
+# libhdf5-dev needed): hdf5-pure cannot write mz5's compound types with variable-length
+# members, and writes mzMLb only in the HDF5 1.10 format, which pwiz (HDF5 1.8.7) cannot open.
+# Also the independent reader of the round-trip tests. Reading is hdf5-pure in every build.
+hdf5-c-write = ["dep:hdf5-sys", "dep:parking_lot"]
 
 [dependencies]
 msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
@@ -34,7 +35,7 @@ hdf5-pure = { version = "=0.48.0", default-features = false, features = ["std", 
 blosc-decode = "=0.3.0"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed), feature
-# `mz5-write` only.
+# `hdf5-c-write` only.
 hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"], optional = true }
 parking_lot = { version = "0.12", optional = true }
 tempfile = "3"

@@ -32,7 +32,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # rawbridge-cli's C features (mz5-write: HDF5; pwiz-zlib-bytes: C zlib) are off by default;
+      # rawbridge-cli's C features (hdf5-c-write: HDF5; pwiz-zlib-bytes: C zlib) are off by default;
       # the release binary turns them on.
       - run: cargo clippy --locked -p rawbridge-cli --all-features --all-targets -- -D warnings
       # Default features: rawbridge-cli is pure Rust except libzstd; mzMLb and mz5 reading and
@@ -43,11 +43,11 @@ jobs:
           # CI has no local pwiz corpus or vendor fixtures under ~/.cache/msconvert-rs.
           MSC_MZML_CORPUS_OPTIONAL: '1'
       # The round-trip guard with the HDF5 C library as the independent reader: every file the
-      # writers produce (mzMLb through hdf5-pure, mz5 through libhdf5) is read by both libraries
+      # writers produce (mzMLb through hdf5-pure and libhdf5, mz5 through libhdf5) is read by both libraries
       # and compared value for value. hdf5-metno-sys builds HDF5 from source with CMake and the
       # runner's C compiler (preinstalled on all three runner images).
-      - name: msc-hdf5fmt with the HDF5 C library (mz5 writing, libhdf5 cross-check)
-        run: cargo test --locked -p rawbridge-msc-hdf5fmt --features mz5-write --no-fail-fast
+      - name: msc-hdf5fmt with the HDF5 C library (mz5 and mzMLb writing, libhdf5 cross-check)
+        run: cargo test --locked -p rawbridge-msc-hdf5fmt --features hdf5-c-write --no-fail-fast
       - name: Mini parity (real conversions compared with cached oracle output)
         run: cargo test --locked -p rawbridge-cli --test mini_parity
       # The release configuration (HDF5, C zlib) plus msconvert-bin: mzMLb/mz5 output in
@@ -60,12 +60,12 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Remove tested debug artifacts before release compilation
         run: cargo clean --profile dev
-      # Release binaries are built with mz5-write and pwiz-zlib-bytes (docs/rawbridge/PUBLISH.md).
-      - run: cargo build --locked --release -p rawbridge-cli --features mz5-write,pwiz-zlib-bytes
+      # Release binaries are built with hdf5-c-write and pwiz-zlib-bytes (docs/rawbridge/PUBLISH.md).
+      - run: cargo build --locked --release -p rawbridge-cli --features hdf5-c-write,pwiz-zlib-bytes
       - name: Smoke-test the rawbridge binary
         shell: bash
         run: |
-          F="--locked --release -p rawbridge-cli --features mz5-write,pwiz-zlib-bytes --bin rawbridge"
+          F="--locked --release -p rawbridge-cli --features hdf5-c-write,pwiz-zlib-bytes --bin rawbridge"
           test ! -e target/release/msconvert && test ! -e target/release/msconvert.exe
           cargo run $F -- --version
           cargo run $F -- convert --help > /dev/null

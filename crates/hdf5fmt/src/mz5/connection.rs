@@ -4,22 +4,22 @@
 //! `Configuration_mz5`, `Connection_mz5` and `Translator_mz5`.
 //!
 //! Reading ([`ConnectionRead`]) goes through `hdf5-pure`; writing ([`Connection`], feature
-//! `mz5-write`) through the HDF5 C library, because `hdf5-pure` cannot write compound types
+//! `hdf5-c-write`) through the HDF5 C library, because `hdf5-pure` cannot write compound types
 //! with variable-length members.
 
-// The writer (feature `mz5-write`) uses the rest.
-#![cfg_attr(not(feature = "mz5-write"), allow(dead_code))]
+// The writer (feature `hdf5-c-write`) uses the rest.
+#![cfg_attr(not(feature = "hdf5-c-write"), allow(dead_code))]
 
 use super::types::FileInformationMZ5;
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 use super::types::Types;
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 use crate::h5::{self, Dataset, DatasetCreate, File};
 use crate::pure::{H5Dataset, H5File, Value};
 use msc_io::{Error, Result, WriteConfig};
 use msc_numcodec::{Compression, Precision};
 use std::collections::BTreeMap;
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 use std::ffi::c_void;
 
 /// pwiz `MZ5_FILE_MAJOR_VERSION`.
@@ -221,7 +221,7 @@ impl Configuration {
     }
 
     /// Memory/file type of the numeric datasets (pwiz `getDataTypeFor`).
-    #[cfg(feature = "mz5-write")]
+    #[cfg(feature = "hdf5-c-write")]
     fn numeric_type(&self, v: DataSet) -> hdf5_sys::h5i::hid_t {
         let double = match v {
             DataSet::SpectrumMZ => self.mz_double,
@@ -347,7 +347,7 @@ impl ConnectionRead {
 }
 
 /// pwiz `Connection_mz5` opened for writing (`RemoveAndCreate`).
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 pub struct Connection {
     file: File,
     pub config: Configuration,
@@ -356,7 +356,7 @@ pub struct Connection {
     buffers: BTreeMap<DataSet, Vec<f64>>,
 }
 
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 impl Connection {
     /// pwiz `Connection_mz5(filename, RemoveAndCreate, config)`.
     pub fn create(path: &str, config: Configuration) -> Result<Connection> {

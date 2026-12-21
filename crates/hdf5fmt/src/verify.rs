@@ -3,7 +3,7 @@
 //! [`read_pure`] reads every dataset of an HDF5 file's root group with `hdf5-pure`, decoding
 //! every element and resolving every variable-length member from the global heap: a heap
 //! reference that names no object (the dangling references `hdf5-pure` 0.48 writes for
-//! vlen members of compounds) is an error. With feature `mz5-write`, [`read_libhdf5`] reads
+//! vlen members of compounds) is an error. With feature `hdf5-c-write`, [`read_libhdf5`] reads
 //! the same file with the HDF5 C library, independently, and [`compare`] checks the two
 //! readings value for value: every element, every compound and vlen member, every
 //! attribute.
@@ -71,7 +71,7 @@ pub fn read_pure(path: &str) -> Result<Dump> {
 }
 
 /// Reads every dataset and attribute of `path` with the HDF5 C library.
-#[cfg(feature = "mz5-write")]
+#[cfg(feature = "hdf5-c-write")]
 pub fn read_libhdf5(path: &str) -> Result<Dump> {
     crate::h5::dump(path)
 }
