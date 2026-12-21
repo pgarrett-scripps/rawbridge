@@ -141,17 +141,37 @@ const VERIFIED_WRITERS: &[(&str, &[&str], Family)] = &[
 ];
 
 /// Whether a packed profile whose first word is `marker` is verified for this family and
-/// writer (the decoder reads both codings whatever wrote the file).
-pub(crate) fn packed_marker_verified(family: Family, _writer: &str, marker: u32) -> bool {
-    !family.is_ft() && matches!(marker, PACKED_MARKER | GOLOMB_MARKER)
+/// writer (the decoder reads both codings whatever wrote the file). Each pairing names the
+/// fixture whose profiles matched pwiz; anything else fails closed.
+pub(crate) fn packed_marker_verified(family: Family, writer: &str, marker: u32) -> bool {
+    match (marker, family) {
+        // 0xEE77: maXis plus PXD078006, compact PXD073886, impact II PXD071586
+        // (otofControl 4.0) and maXis 4G PXD013039 (otofControl 3.2).
+        (PACKED_MARKER, Family::MaxisImpactCompact) => {
+            writer == VERIFIED_QTOF_WRITER || writer == MAXIS_4G_WRITER
+        }
+        // 0xBCA2: micrOTOF-Q II MTBLS2 (micrOTOFcontrol 3.0).
+        (GOLOMB_MARKER, Family::MicrOtofQ) => writer == MICROTOF_Q_WRITER,
+        _ => false,
+    }
 }
 
 /// The polarity of scan-type code `code` (`true` positive), when it is verified for this
 /// family and writer.
-pub(crate) fn polarity_verified(_family: Family, _writer: &str, code: u8) -> Option<bool> {
-    match code {
-        0 => Some(true),
-        1 => Some(false),
+pub(crate) fn polarity_verified(family: Family, writer: &str, code: u8) -> Option<bool> {
+    match (code, family) {
+        // Positive: apex CsI_Pos_0_G1_000003.d.
+        (0, Family::Ftms) => (writer == VERIFIED_FTMS_WRITER).then_some(true),
+        // Positive: PXD078006, PXD073886, PXD071586 (otofControl 4.0), PXD013039 (3.2).
+        (0, Family::MaxisImpactCompact) => {
+            (writer == VERIFIED_QTOF_WRITER || writer == MAXIS_4G_WRITER).then_some(true)
+        }
+        // Positive: micrOTOF-Q II MTBLS2.
+        (0, Family::MicrOtofQ) => (writer == MICROTOF_Q_WRITER).then_some(true),
+        // Negative: maXis MTBLS7727 (otofControl 4.0).
+        (1, Family::MaxisImpactCompact) => (writer == VERIFIED_QTOF_WRITER).then_some(false),
+        // Negative: solariX 2xR MTBLS14041. No positive solariX fixture.
+        (1, Family::SolariX) => (writer == SOLARIX_WRITER).then_some(false),
         _ => None,
     }
 }
@@ -159,8 +179,9 @@ pub(crate) fn polarity_verified(_family: Family, _writer: &str, code: u8) -> Opt
 /// Whether a spectrum with neither a profile nor a line block is verified for this family and
 /// writer: the vendor API then reports an empty line spectrum, no scan range, TIC and base
 /// peak 0.
-pub(crate) fn empty_spectrum_verified(family: Family, _writer: &str) -> bool {
-    family == Family::MaxisImpactCompact
+pub(crate) fn empty_spectrum_verified(family: Family, writer: &str) -> bool {
+    // maXis 4G PXD013039 (otofControl 3.2): its first 135 spectra.
+    family == Family::MaxisImpactCompact && writer == MAXIS_4G_WRITER
 }
 
 /// pwiz vendor_api `InstrumentSource` values observed.
