@@ -28,6 +28,9 @@ struct IndexEntry {
     pda: Option<(usize, rawbridge_thermo::controller_data::PdaScanInfo)>,
 }
 
+/// pwiz `MAX_SRM_SCAN_RANGE`: an SRM Q3 range wider than this gives no chromatogram.
+pub(crate) const MAX_SRM_SCAN_RANGE: f64 = 1.0;
+
 /// m/z and intensity arrays of a cached precursor spectrum.
 type PeakArrays = Arc<(Vec<f64>, Vec<f64>)>;
 
@@ -165,10 +168,7 @@ impl SpectrumListThermo {
                 continue;
             }
             let scan_type = info.scan_type;
-            if matches!(
-                scan_type,
-                ScanType::Srm | ScanType::Crm | ScanType::Q1 | ScanType::Q3
-            ) {
+            if matches!(scan_type, ScanType::Crm | ScanType::Q1 | ScanType::Q3) {
                 return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                     "[SpectrumList_Thermo::createIndex] scan {scan}: {scan_type:?} scans are not supported"
                 )));
@@ -180,6 +180,23 @@ impl SpectrumListThermo {
             self.max_ms_level = self.max_ms_level.max(ms_order + 3);
 
             if scan_type == ScanType::Sim && !self.config.sim_as_spectra {
+                continue;
+            }
+            // SRM scans become SRM chromatograms, unless srmAsSpectra or a scan range is too
+            // wide for a chromatogram (pwiz MAX_SRM_SCAN_RANGE)
+            if scan_type == ScanType::Srm && info.scan_ranges().is_empty() {
+                // no oracle shows what pwiz does with an SRM scan without Q3 ranges
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                    "[SpectrumList_Thermo] scan {scan}: SRM scan without Q3 ranges"
+                )));
+            }
+            if scan_type == ScanType::Srm
+                && !self.config.srm_as_spectra
+                && info
+                    .scan_ranges()
+                    .iter()
+                    .all(|(lo, hi)| hi - lo <= MAX_SRM_SCAN_RANGE)
+            {
                 continue;
             }
 
@@ -535,7 +552,7 @@ impl SpectrumListThermo {
         }
 
         if ms_level > 1
-            && let Some(mz_monoisotopic) = scan_info.trailer_double("Monoisotopic M/Z:")
+            && let Some(mz_monoisotopic) = scan_info.trailer_double_or_zero("Monoisotopic M/Z:")
         {
             scan.user_params.push(UserParam::new(
                 "[Thermo Trailer Extra]Monoisotopic M/Z:",
@@ -545,7 +562,7 @@ impl SpectrumListThermo {
             ));
         }
 
-        if let Some(injection_time) = scan_info.trailer_double("Ion Injection Time (ms):") {
+        if let Some(injection_time) = scan_info.trailer_double_or_zero("Ion Injection Time (ms):") {
             scan.set(MS_ion_injection_time, injection_time, UO_millisecond);
         }
 
@@ -792,7 +809,9 @@ impl SpectrumListThermo {
                     // neither: no isolation offsets, as the oracle writes them (PXD021708,
                     // Fusion Lumos MS2-MS3 crosslink: no "MS3 Isolation Width:" value, no
                     // method width). Verified for MS3 only; an MS2 without either is refused.
-                    if isolation_width == 0.0 && ms_level < 3 {
+                    // SRM scans (TSQ Altis, PXD072595): no width anywhere, no offsets in the
+                    // oracle either
+                    if isolation_width == 0.0 && ms_level < 3 && ie.scan_type != ScanType::Srm {
                         return Err(runtime(format!(
                             "[SpectrumList_Thermo] no \"{tag}\" trailer value and no isolation width in the instrument method; the isolation window cannot be verified"
                         )));

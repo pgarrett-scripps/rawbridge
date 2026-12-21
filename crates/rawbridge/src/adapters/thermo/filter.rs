@@ -25,7 +25,40 @@ pub fn fixed(value: f64, decimals: usize) -> String {
         return format!("{value:.decimals$}");
     }
     // Rust prints the exact decimal expansion; 1100 digits cover any f64 fraction.
-    let exact = format!("{:.1100}", value.abs());
+    round_decimal(&format!("{:.1100}", value.abs()), value < 0.0, decimals)
+}
+
+/// An activation energy with two decimals, rounded from its value at 15 significant digits:
+/// the f64 nearest 19.915 is 19.91499..., which the oracle prints "@cid19.92" (PXD020246
+/// scan 30), as .NET formats from 15 significant digits.
+fn fixed_energy(value: f64) -> String {
+    if !value.is_finite() || value == 0.0 {
+        return fixed(value, 2);
+    }
+    let sci = format!("{:.14e}", value.abs());
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return fixed(value, 2);
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return fixed(value, 2);
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // place the decimal point: digits holds d.dddd... x 10^exp
+    let plain = if exp >= 0 {
+        let point = exp as usize + 1;
+        if point >= digits.len() {
+            format!("{digits}{}.0", "0".repeat(point - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    } else {
+        format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+    };
+    round_decimal(&plain, value < 0.0, 2)
+}
+
+/// Rounds a plain decimal string (digits, a point, digits) half up to `decimals` places.
+fn round_decimal(exact: &str, negative: bool, decimals: usize) -> String {
     let (int_part, frac) = exact.split_once('.').expect("fixed notation");
     let mut digits: Vec<u8> = int_part
         .bytes()
@@ -50,7 +83,7 @@ pub fn fixed(value: f64, decimals: usize) -> String {
     }
     let n_int = digits.len() - decimals;
     let mut out = String::new();
-    if value < 0.0 {
+    if negative {
         out.push('-');
     }
     out.push_str(std::str::from_utf8(&digits[..n_int]).expect("ascii"));
@@ -61,12 +94,27 @@ pub fn fixed(value: f64, decimals: usize) -> String {
     out
 }
 
+#[cfg(test)]
+mod energy_tests {
+    #[test]
+    fn energy_rounds_from_15_significant_digits() {
+        assert_eq!(super::fixed_energy(19.915), "19.92");
+        assert_eq!(super::fixed_energy(35.0), "35.00");
+        assert_eq!(super::fixed_energy(14.557), "14.56");
+        assert_eq!(super::fixed_energy(0.5), "0.50");
+        assert_eq!(super::fixed(19.915, 2), "19.91");
+    }
+}
+
 /// Renders the filter string of a scan.
 pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     use rawbridge_thermo::Analyzer as A;
     let p = &info.event.preamble;
     let mut out = String::with_capacity(96);
     out.push_str(match p.analyzer() {
+        // byte 40 = 6 on the SRM scans of TSQ Altis files (PXD072595, PXD064022), for which
+        // the oracle writes no analyzer token ("+ c ESI SRM ms2 ...")
+        None if p.bytes.get(40) == Some(&6) && info.scan_type == ScanType::Srm => "",
         Some(A::ITMS) => "ITMS",
         Some(A::TQMS) => "TQMS",
         Some(A::SQMS) => "SQMS",
@@ -141,10 +189,11 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     };
     // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
     // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
-    // (PXD081612: "cv=" before the scan rate), "NSI d w Full" (PXD022452), "NSI r d w Full"
-    // (PXD029089), "NSI sid=10.00 t Full" (source_cid_test_3scans), "NSI sid=26.00 d Full"
-    // (PXD055586). Unobserved, refused: "cv=" with "t" or "sid=", "w" with "t", "cv=" or "sa",
-    // and "sid=" with "r", "w" or "sa" (checked above).
+    // (PXD081612: "cv=" before the scan rate), "NSI cv=-40.00 t d Full" (MSV000098360),
+    // "NSI d w Full" (PXD022452), "NSI r d w Full" (PXD029089), "NSI sid=10.00 t Full"
+    // (source_cid_test_3scans), "NSI sid=26.00 d Full" (PXD055586). Unobserved, refused:
+    // "cv=" with "sid=", "w" with "t", "cv=" or "sa", and "sid=" with "r", "w" or "sa"
+    // (checked above).
     if info.wideband() && (info.turbo_scan() || faims_cv.is_some() || has_sa(info)) {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"cv=\" or \"sa\" is not verified",
@@ -154,12 +203,6 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if faims_cv.is_some() && info.source_cid_on() {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"cv=\" is not verified",
-            info.scan
-        )));
-    }
-    if faims_cv.is_some() && info.turbo_scan() {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against the turbo scan-rate token \"t\" is not verified",
             info.scan
         )));
     }
@@ -224,7 +267,17 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         if !crate::adapters::thermo::raw::is_chained(r.unknown_long1) {
             let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
         }
-        let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));
+        // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
+        // precursor mass ("SRM ms2 546.593 [...]")
+        if !token.is_empty() {
+            // 15-significant-digit rounding is verified on SRM scans only (PXD020246)
+            let energy = if info.scan_type == ScanType::Srm {
+                fixed_energy(r.energy)
+            } else {
+                fixed(r.energy, 2)
+            };
+            let _ = write!(out, "@{}{}", token, energy);
+        }
     }
     let ranges = info.scan_ranges();
     if !ranges.is_empty() {
@@ -236,6 +289,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
             let _ = write!(out, "{}-{}", fixed(*lo, precision), fixed(*hi, precision));
         }
         out.push(']');
+    }
+    // no analyzer token (TSQ SRM): the filter starts with the polarity
+    if out.starts_with(' ') {
+        out.remove(0);
     }
     Ok(out)
 }
