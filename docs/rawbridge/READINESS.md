@@ -84,8 +84,8 @@ public data are absent; CI has none of them. The always-run vendor oracle tests 
 | Agilent QQQ, TOF, Q-TOF | `agilent_reference.rs`, `agilent_public_data.rs`, `agilent_qtof.rs` | backed, local |
 | Agilent ion mobility "unsupported" | test asserts an error naming ion mobility | **fixed**: "fails closed" |
 | Agilent zero-intensity one-point MRM with `--srmAsSpectra` | `agilent_reference.rs` `zero_intensity_mrm_spectrum_fails_closed` | **understated, fixed**: added to README and DIFFERENCES |
-| Shimadzu MS1, DDA | `shimadzu_reference.rs`, `shimadzu_dda.rs` | backed, local |
-| Shimadzu IT-TOF/GC-MS/QQQ/SQ/PDA fail closed | QQQ tested; others share the `QTFL RawData` check | **fixed**: column says so |
+| Shimadzu MS1, DDA, single quadrupole | `shimadzu_reference.rs`, `shimadzu_dda.rs`, `shimadzu_round2.rs` | backed, local (single quadrupole and MTBLS14820 DDA added 2026-12-20) |
+| Shimadzu IT-TOF/GC-MS/QQQ/PDA fail closed | QQQ tested; others share the no-`QTFL RawData`, no-`Mass Raw Data` check (single quadrupole is read since 2026-12-20) | **fixed**: column says so |
 | DIFFERENCES "no vendor centroider for any format" | Agilent and Shimadzu adapters have oracle-tested `spectrum_centroided` | **overstated, fixed**: `rawbridge convert` does not call it |
 | DIFFERENCES mz5/mzMLb row | mz5 check is in the writer, mzMLb integer check in the reader | **fixed** wording |
 | README fuzz targets | four targets exist | **fixed** |
@@ -105,7 +105,7 @@ oracle test skips without its fixture.
 | waters | MSe, DDA, MRM, SONAR, HDMSe/HDDDA, `--combineIonMobilitySpectra`, `--ddaProcessing`, analog/PDA (`waters_reference.rs`, local) | ddaProcessing on IMS/SONAR, reportSonarBins, srmAsSpectra (`unsupported_modes_fail_closed`); SIR (`detail.rs` unit test); lockmassRefiner m/z (`lockmass_refiner/tests.rs`); **peakPicking on drift-bin profile spectra (new, see F2)**; **ignoreCalibrationScans with a lock mass function (new, see F3)** |
 | sciex | MRM, `--srmAsSpectra`, sMRM, SWATH, DDA, pressure/flow (`sciex_*.rs`) | `.wiff2` (`wiff2_cases_fail_closed`); srmAsSpectra on sMRM (`sciex_scheduled_mrm.rs`); SIM/Q1/Q3/EMS/EPI, negative MRM, polarity switching, DynaMRM, option combinations (`wiff.rs`, `mod.rs`, no test) |
 | agilent | QQQ, `--srmAsSpectra`, TOF/Q-TOF, DAD/VWD/pumps (`agilent_*.rs`, local) | SIM (`sim_fails_closed`), ion mobility (`ion_mobility_fails_closed`), zero-intensity MRM (`zero_intensity_mrm_spectrum_fails_closed`); all-ions, mixed ion modes, unknown devices (`data.rs`, no test) |
-| shimadzu | LCMS-9030 MS1, DDA (`shimadzu_reference.rs`, `shimadzu_dda.rs`, local) | SRM / triple quad, MS level > 2 (`srm_fails_closed`), globalChromatogramsAreMs1Only TIC |
+| shimadzu | LCMS-9030 MS1, DDA; LCMS-2020 single quadrupole (`shimadzu_reference.rs`, `shimadzu_dda.rs`, `shimadzu_round2.rs`, local) | SRM / triple quad, MS level > 2 (`srm_fails_closed`), globalChromatogramsAreMs1Only TIC |
 
 Findings (read without an oracle and without an error), most severe first:
 
@@ -116,7 +116,7 @@ Findings (read without an oracle and without an error), most severe first:
 | F3 | Waters `--ignoreCalibrationScans` with a lock mass function: no usable oracle (pwiz's one reference, HDDDA_Short_noLM, is CWT-picked drift-bin data, which fails closed) | **fixed**: fails closed; `unsupported_modes_fail_closed` (MSe_Short, HDDDA_Short_noLM). Could be lifted by comparing spectrum ids and metadata against that reference |
 | F4 | Thermo wideband scans read with a filter string missing `w` | **fixed**: fails closed in the readiness pass, then read since `rb/raw-fixes`: filter.rs writes `w` after `d` as pwiz does on PXD022452 (tier A; `pxd022452_wideband_matches_oracle`, `wideband_scans_read`); `w` with `t`, `cv=` or `sa` still fails closed (`r d w` read since round 2, PXD029089). `lock` is read since round 2 (preamble byte 42, MSV000096510). Enhanced `E` and ultra `u` have no known preamble byte: unchecked, open |
 | F5 | Thermo non-MS controllers (pump pressure, UV, PDA): chromatograms dropped with a warning (parity: chromatogram count differs on qehf-dda and lumos-dda) | **fixed** in round 2 (`rb/thermo-round2`): pump pressure, CAD and PDA read and match pwiz (qehf-dda, lumos-dda tier A; `msv000096510_pda_and_cad_match_oracle`); UV-labelled channels and controller type 1 fail closed |
-| F6 | Shimadzu DDA files: TIC dropped with a warning | documented; **Ty decides** (same pattern as F5) |
+| F6 | Shimadzu DDA and single-quadrupole files: TIC dropped with a warning | documented; **Ty decides** (same pattern as F5) |
 | F7 | Vendor oracle tests skip silently without fixtures; the parity matrix (2026-12-16) predates the 2026-12-19 vendor-picking change | **done**: `RAWBRIDGE_REQUIRE_FIXTURES=1` (item 3 below); matrix re-run, see item 3 |
 | F8 | Refusals without a test: Thermo SRM family, SCIEX SIM/negative/polarity switching, Agilent all-ions/devices, BAF other writers | open: needs mock lists or fixtures |
 | F9 | Bruker: a `PasefFrameMsMsInfo` row naming a precursor missing from `Precursors` becomes isolation m/z with intensity 0, charge 0; NULL `IsolationWidth`/`PrecursorCharge` in `FrameMsMsInfo` become 0 (`tims.rs`). pwiz behaviour unverified | open (low): a fail-closed check needs a new synthetic TDF fixture |

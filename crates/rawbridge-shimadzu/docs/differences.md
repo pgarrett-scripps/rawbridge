@@ -48,15 +48,21 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - 0x10: base peak raw intensity. 0x14: scan index.
   - 0x18: payload size.
   - 0x1C: four u16 codes, (1, 1, 2, 1) for profile and (1, 1, 2, 0) for centroid.
-  - 0x24: value width (profile 3, centroid 4).
+  - 0x24: value width (profile 3, centroid 4), one byte.
+  - 0x25: flag byte, 0 or 1 (1 on 57 scans of MTBLS14820, which decode like the rest; meaning unknown).
+    0x26..0x28: zero.
   - 0x28 and 0x2C: window bins.
   - 0x30 and 0x34: profile stream start and end, in blocks of 512 bins.
 - **m/z calibration.** sqrt(m/z) = a + b·t is the unweighted least-squares line through the calibrant points
   (field 20: {10: m/z·1e9, 20: t·1e12}) of the **third** negative-mode table: field 20 of
   `LCMSQTOF Tuning/TOF Calibration Table`, which has 3 tables per polarity. Centroid t = raw u64 / 1e12. Profile
   bin k has t = k·2^32 / 1e12. The vendor reports m/z as `round(m/z·1e4)·1e-4`, which is bit-identical to the
-  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The SDK's way of choosing the
-  third table is not known.
+  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The fixture is the only file
+  seen that needs the third table, and the only one whose `LCMSQTOF Tuning/Tuning Results` field 5 (the
+  instrument serial) is `NotDecided`; it was written by a `5.XX (DEBUG)` LabSolutions build. Release-build
+  files (5.114: the MTBLS13204 DDA runs; 5.97 SP1: MTBLS14820, which has no mass correction) need the
+  **first** table. The reader takes the third table when the serial is `NotDecided`, else the first. This is
+  an inference from four files: the SDK's real rule is not known.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the scan's event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
   wire format). Ties cannot occur unless 8 divides D (raw·100/D ends in .5 only then). Every centroid and
@@ -120,7 +126,7 @@ in addition to the ones above:
   (`Mass Data Processing/Mass Correction Parameter`). `Mass Data Load Format/Mass Correction Cache` field 30
   holds the result per polarity (10 positive, 20 negative): field 10 = {10: c0, 20: c1} as doubles. The
   m/z of raw time t is then (a + b·(c0 + c1·t)/1e12)², with a, b fitted to the **first** calibration table
-  of the polarity (not the third, which the uncorrected fixture uses). This reproduces all 152,932 centroid
+  of the polarity (not the third, which the fixture uses; see m/z calibration above). This reproduces all 152,932 centroid
   and 936,034 profile points of both runs; no table fits without the correction.
 - **Precursors.** `QTFL RawData/DDA`: field 10 per survey, each with field 60 per dependent scan {10: event,
   20: rt ms, 30: scan number, 40: survey cycle number, 70: {10: precursor m/z·1e9, 20: raw intensity of the
@@ -158,7 +164,8 @@ in addition to the ones above:
 - An event polarity field other than absent or 1; an event the index uses that `Mass Parameters` does not
   define.
 - Scan header codes other than (event, MS level, 0 or 2, profile flag).
-- Profile value width ≠ 3, or centroid intensity width not 1, 2 or 4.
+- Profile value width ≠ 3, or centroid intensity width not 1, 2 or 4; header flag byte 0x25 above 1, or
+  bytes 0x26..0x28 not zero.
 - A polarity in use without exactly 3 calibration tables, or fewer than 2 calibrant points; mass-correction
   terms other than the linear c0 + c1·t.
 - An intensity divisor D divisible by 8: raw·100/D could then end in exactly .5, and the vendor's rounding of
@@ -190,3 +197,9 @@ Each of these needs a fixture with oracle output to be verified. `peakPicking ve
 
   This matches its own README ("QTOF m/z values are wrong") and gives the cause. OpenSZRaw also has no
   decoder for `QTFL RawData/Profile Data`; the token format above would add one.
+
+## Single quadrupole (2026-12-20)
+
+`quad::QuadFile` (LCMS-2020, `Mass Raw Data`); `kind()` picks the reader by storage. Its record layout, the file it
+was verified on, and the differences from pwiz are in `docs/differences/reader-shimadzu.md` of the rawbridge
+repository (section "Single quadrupole").
