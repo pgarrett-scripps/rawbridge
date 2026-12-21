@@ -106,11 +106,14 @@ impl Reader for ReaderWaters {
             )));
         }
         let raw = Arc::new(RawData::open(Path::new(path))?);
-        // pwiz: "The SDK DDA processor doesn't yet support ion mobility data"; what it reports
-        // for drift-resolved or SONAR functions is unverified.
-        if config.dda_processing && (raw.sonar || raw.functions.iter().any(|f| f.drift_bins > 0)) {
+        // pwiz 3.0.26121 itself fails --ddaProcessing on SONAR, MSe and HDMSe ("Incorrect
+        // acquisition type"): only DDA acquisitions (a TOF MS/MS function, code 16) are read.
+        // Ion-mobility DDA (HDDDA_Short_noLM) gives the drift-summed scans.
+        if config.dda_processing
+            && (raw.sonar || !raw.functions.iter().any(|f| f.function_type() == 16))
+        {
             return Err(Error::Unsupported(
-                "[Reader_Waters] --ddaProcessing on ion-mobility or SONAR data is not supported: what the MassLynx DDA processor reports for drift-resolved functions is unverified".into(),
+                "[Reader_Waters] --ddaProcessing: not a DDA acquisition (SONAR, or no TOF MS/MS function); pwiz fails with \"Incorrect acquisition type\"".into(),
             ));
         }
         if raw.sonar && config.report_sonar_bins {
