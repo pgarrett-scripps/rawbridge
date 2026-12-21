@@ -17,6 +17,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Thermo: wideband activation scans read (branch `rb/raw-fixes`).** Scans with wideband
+  activation (preamble byte 32 = 1) no longer fail closed: the filter string carries `w` after
+  `d`, as pwiz writes it on PXD022452 (LTQ Orbitrap Velos, 25754 `d w` CID MS2, parity tier A).
+  `w` together with `t`, `r`, `cv=` or `sa` still fails closed (order unobserved). PDA
+  controllers (table type 3, MSV000096510) stay refused, now pinned by an ignored public-data
+  test. See docs/differences/reader-thermo.md.
 - **Breaking: crate names (branch `rb/rename`, option 1 of docs/rawbridge/NAMING.md on
   `rb/naming-proposal`).** The 33 published crates become 13; no `rawbridge-msc-*` crate is
   published. Nothing had been published under the old names.
