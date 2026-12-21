@@ -75,7 +75,10 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   configuration, "electromagnetic radiation spectrum" in the file content and a "PDA n" total
   scan chromatogram.
 - **Fails closed** (precise error, no output) on:
-  - TSQ/SRM flat-peak scan data, SRM/CRM/Q1/Q3 scan types, SRM chromatograms.
+  - TSQ/SRM flat-peak scan data of any scan type (`flat_peak_scans_fail_closed`; flat-peak
+    files open since round 2 so that their scan event templates are decoded, but their scan data
+    is not the packet layout the spectra are read from), SRM/CRM/Q1/Q3 scan types, SRM
+    chromatograms.
   - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
     MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
     is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
@@ -96,6 +99,10 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     turbo and rapid together.
   - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `cv=` or `sa`: only
     `d w` and `r d w` are observed.
+  - Source CID (`sid=`) together with `r`, `w` or `sa`: only `sid= t` and `sid= d` are observed
+    (`unverified_sid_and_lock_combinations_fail_closed`, branch `rb/thermo-land`).
+  - Lock mass (`lock`) on a scan that is not a full MS1 scan (SIM, zoom, msx, MSn): only
+    `Full lock ms` is observed.
   - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is neither SIM nor Full.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
@@ -132,8 +139,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     `w`, `sa`, scan type, `lock`, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
     is unknown (enhanced `E`, ultra `u`, and others) are never written, so a file using
-    them gives a different filter string. Enhanced, ultra and lock have no known preamble byte and
-    are not checked.
+    them gives a different filter string. Enhanced and ultra have no known preamble byte and are
+    not checked; lock is preamble byte 42 = 0 (round 2).
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
