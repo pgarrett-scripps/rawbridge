@@ -688,6 +688,20 @@ fn shimadzu_lcd_stream_headers() {
     );
 }
 
+/// A single-quadrupole LCMS-2020 file (`Mass Raw Data`): public MetaboLights MTBLS1960
+/// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
+#[test]
+fn shimadzu_single_quad_lcd() {
+    let Some(p) = home()
+        .map(|h| h.join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd"))
+        .filter(|p| p.exists())
+    else {
+        eprintln!("skipped: MTBLS1960/st.lcd is not under ~/Data/public/rawbridge/shimadzu");
+        return;
+    };
+    mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
+}
+
 #[test]
 fn sciex_wiff_stream_headers() {
     mutate_streams("ABI", "PressureTrace1.wiff", &["/"], 48);

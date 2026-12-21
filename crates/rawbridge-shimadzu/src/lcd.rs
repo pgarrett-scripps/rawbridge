@@ -22,11 +22,11 @@ use std::sync::Mutex;
 /// Prefix of every reader error.
 const WHO: &str = "[Reader_Shimadzu]";
 
-fn unsupported(msg: impl std::fmt::Display) -> Error {
+pub(crate) fn unsupported(msg: impl std::fmt::Display) -> Error {
     Error::Unsupported(format!("{WHO} {msg}"))
 }
 
-fn malformed(msg: impl std::fmt::Display) -> Error {
+pub(crate) fn malformed(msg: impl std::fmt::Display) -> Error {
     Error::Malformed(format!("{WHO} {msg}"))
 }
 
@@ -77,10 +77,10 @@ pub enum Polarity {
 }
 
 /// sqrt(m/z) = intercept + slope * t, t = raw time / 1e12. The least-squares line through the
-/// calibrant points of one `TOF Calibration Table` entry of the scan's polarity: the third
-/// when the file has no mass correction (the fixture; entries 1 and 2 miss it), the first
-/// when it has one (the DDA runs). With a mass correction (c0, c1) the raw time is replaced by
-/// c0 + c1 * raw time first. Both rules reproduce every m/z after rounding to 4 decimals.
+/// calibrant points of one `TOF Calibration Table` entry of the scan's polarity: the first,
+/// or the third when the instrument serial is `NotDecided` (the pwiz fixture; its first and
+/// second entries miss the oracle). With a mass correction (c0, c1) the raw time is replaced
+/// by c0 + c1 * raw time first. Every m/z is reproduced after rounding to 4 decimals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Calibration {
     /// Line intercept.
@@ -194,13 +194,13 @@ struct ScanHeader {
     block_range: (u32, u32),
 }
 
-fn u16_at(b: &[u8], o: usize) -> u16 {
+pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])
 }
-fn u32_at(b: &[u8], o: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(b[o..o + 4].try_into().expect("4 bytes"))
 }
-fn u64_at(b: &[u8], o: usize) -> u64 {
+pub(crate) fn u64_at(b: &[u8], o: usize) -> u64 {
     u64::from_le_bytes(b[o..o + 8].try_into().expect("8 bytes"))
 }
 fn u24_at(b: &[u8], o: usize) -> u32 {
@@ -420,14 +420,23 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
     Ok(events)
 }
 
+/// Whether `LCMSQTOF Tuning/Tuning Results` names the instrument serial number as
+/// `NotDecided` (field 5). Of the files checked against the oracle, only the pwiz fixture does
+/// (written by a `5.XX (DEBUG)` LabSolutions build), and only it is reproduced by the third
+/// calibration table; release-build files (5.97 SP1, 5.114) are reproduced by the first.
+/// An unreadable stream counts as a decided serial.
+fn instrument_undecided(b: &[u8]) -> bool {
+    pb_fields(b).is_some_and(|f| pb_messages(&f, 5) == [b"NotDecided".as_slice()])
+}
+
 /// TOF calibrations by polarity. `LCMSQTOF Tuning/TOF Calibration Table` holds three tables
 /// of calibrant points per polarity (field 10 positive, field 20 negative; each table's
-/// field 20: {10: m/z * 1e9, 20: time * 1e12, 30: name}). The third table of the polarity
-/// reproduces the fixture (negative) and the DDA runs (both polarities). `None` when a
-/// polarity does not have exactly three tables.
+/// field 20: {10: m/z * 1e9, 20: time * 1e12, 30: name}). `table` picks one of the three
+/// (see `instrument_undecided`). `None` when a polarity does not have exactly three tables.
 fn parse_calibrations(
     b: &[u8],
     corrections: Corrections,
+    table: usize,
 ) -> Result<(Option<Calibration>, Option<Calibration>)> {
     let bad = || malformed("LCMSQTOF Tuning/TOF Calibration Table is not a parameter record");
     let top = pb_fields(b).ok_or_else(bad)?;
@@ -436,7 +445,7 @@ fn parse_calibrations(
         if tables.len() != 3 {
             return Ok(None);
         }
-        let table = pb_fields(tables[if correction.is_some() { 0 } else { 2 }]).ok_or_else(bad)?;
+        let table = pb_fields(tables[table]).ok_or_else(bad)?;
         let mut points = Vec::new();
         for p in pb_messages(&table, 20) {
             let p = pb_fields(p).ok_or_else(bad)?;
@@ -543,7 +552,7 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
 
 /// `File Property`: the analysis date (`dwLowDateTime`/`dwHighDateTime`, a FILETIME) as
 /// seconds since the Unix epoch of its wall-clock value, or `None` when absent or zero.
-fn parse_analysis_date(b: &[u8]) -> Option<i64> {
+pub(crate) fn parse_analysis_date(b: &[u8]) -> Option<i64> {
     let text: String = b.iter().map(|&c| c as char).collect();
     // LabSolutions writes each 32-bit half as a signed decimal (MTBLS13204 positive DDA run:
     // dwLowDateTime -1485319222), so parse as i64 and keep the low 32 bits.
@@ -565,7 +574,7 @@ fn parse_analysis_date(b: &[u8]) -> Option<i64> {
 
 /// `GUMM_Information/GUMMSubStg/SystemInformation` (UTF-16LE XML): the system name is the
 /// first `<IN>` element.
-fn parse_system_name(b: &[u8]) -> Option<String> {
+pub(crate) fn parse_system_name(b: &[u8]) -> Option<String> {
     let units: Vec<u16> = b
         .as_chunks::<2>()
         .0
@@ -631,7 +640,7 @@ pub struct LcdFile {
     events: Vec<ScanEvent>,
 }
 
-fn read_stream(c: &mut cfb::CompoundFile<File>, path: &str) -> Result<Vec<u8>> {
+pub(crate) fn read_stream(c: &mut cfb::CompoundFile<File>, path: &str) -> Result<Vec<u8>> {
     let mut s = c
         .open_stream(path)
         .map_err(|e| malformed(format!("cannot open stream {path}: {e}")))?;
@@ -656,7 +665,7 @@ impl LcdFile {
     pub fn open(path: &Path) -> Result<Self> {
         let mut c =
             cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
-        if !c.is_storage("/QTFL RawData") {
+        if !c.is_stream("/QTFL RawData/Mass Parameters") {
             let variant = if c.is_storage("/TTFL Raw Data") {
                 "IT-TOF (TTFL Raw Data)"
             } else if c.is_storage("/GCMS Raw Data") {
@@ -679,9 +688,12 @@ impl LcdFile {
         } else {
             (None, None)
         };
+        let undecided = c.exists("/LCMSQTOF Tuning/Tuning Results")
+            && instrument_undecided(&read_stream(&mut c, "/LCMSQTOF Tuning/Tuning Results")?);
         let calibrations = parse_calibrations(
             &read_stream(&mut c, "/LCMSQTOF Tuning/TOF Calibration Table")?,
             corrections,
+            if undecided { 2 } else { 0 },
         )?;
         for e in &events {
             let (cal, name) = match e.polarity {

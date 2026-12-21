@@ -1,0 +1,95 @@
+//! Single-quadrupole `.lcd` files against pwiz msconvert 3.0.26121
+//! (ed8dc8a, Shimadzu vendor reader, docker + wine) output for the same files.
+//!
+//! Data (public; not committed): looked for under `$RAWBRIDGE_SHIMADZU_PUBLIC`, else
+//! `~/Data/public/rawbridge/shimadzu`, as `<accession>/<name>.lcd` with the oracle beside it as
+//! `<name>.pwiz-3.0.26121.mzML`; a missing file skips its test.
+//! - MetaboLights MTBLS1960 `st.lcd`: LCMS-2020 single quadrupole, 2400 scans.
+//!
+//! Known difference, asserted here (docs/differences/reader-shimadzu.md): no TIC chromatogram
+//! (the vendor's smoothing is not reproduced).
+
+use msc_diff::{DiffConfig, diff_spectrum_list};
+use rawbridge::adapters::shimadzu::ReaderShimadzu;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    std::env::var_os("RAWBRIDGE_SHIMADZU_PUBLIC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("Data/public/rawbridge/shimadzu")
+        })
+}
+
+fn present(paths: &[&Path]) -> bool {
+    let ok = paths.iter().all(|p| p.exists());
+    if !ok {
+        eprintln!("skipping: missing {paths:?}");
+    }
+    ok
+}
+
+fn diff_config() -> DiffConfig {
+    DiffConfig {
+        ignore_versions: true,
+        ignore_data_processing: true,
+        ..DiffConfig::strict()
+    }
+}
+
+fn read(lcd: &Path) -> MSData {
+    ReaderShimadzu
+        .read(lcd.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .expect("read .lcd")
+}
+
+fn assert_metadata(ours: &MSData, theirs: &MSData) {
+    assert_eq!(
+        ours.file_description.file_content.cv_params,
+        theirs.file_description.file_content.cv_params
+    );
+    assert_eq!(ours.run.start_time_stamp, theirs.run.start_time_stamp);
+    let (a, b) = (
+        &ours.instrument_configuration_ptrs[0],
+        &theirs.instrument_configuration_ptrs[0],
+    );
+    assert_eq!(a.cv_params, b.cv_params);
+    let comps = |ic: &InstrumentConfiguration| {
+        ic.component_list
+            .iter()
+            .map(|c| c.cv_params.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(comps(a), comps(b));
+}
+
+#[test]
+fn single_quadrupole_mtbls1960() {
+    let lcd = root().join("MTBLS1960/st.lcd");
+    let reference = root().join("MTBLS1960/st.pwiz-3.0.26121.mzML");
+    if !present(&[&lcd, &reference]) {
+        return;
+    }
+    let ours = read(&lcd);
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
+    let (a, b) = (
+        ours.run.spectrum_list_ptr.as_deref().unwrap(),
+        theirs.run.spectrum_list_ptr.as_deref().unwrap(),
+    );
+    assert_eq!(a.size(), 2400);
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(a, b, &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{} spectra differ, first ours={:?} reference={:?}",
+        ab.spectra.len(),
+        ab.spectra.first().map(|s| format!("{s:?}")),
+        ba.spectra.first().map(|s| format!("{s:?}")),
+    );
+    assert_metadata(&ours, &theirs);
+    // the TIC is left out (documented difference)
+    assert_eq!(ours.run.chromatogram_list_ptr.as_ref().unwrap().size(), 0);
+}

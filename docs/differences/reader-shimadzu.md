@@ -74,8 +74,12 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   (field 20: {10: m/z·1e9, 20: t·1e12}) of the **third** negative-mode table: field 20 of
   `LCMSQTOF Tuning/TOF Calibration Table`, which has 3 tables per polarity. Centroid t = raw u64 / 1e12. Profile
   bin k has t = k·2^32 / 1e12. The vendor reports m/z as `round(m/z·1e4)·1e-4`, which is bit-identical to the
-  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The SDK's way of choosing the
-  third table is not known.
+  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The fixture is the only file
+  seen that needs the third table, and the only one whose `LCMSQTOF Tuning/Tuning Results` field 5 (the
+  instrument serial) is `NotDecided`; it was written by a `5.XX (DEBUG)` LabSolutions build. Release-build
+  files (5.114: the MTBLS13204 DDA runs; 5.97 SP1: MTBLS14820, which has no mass correction) need the
+  **first** table. The reader takes the third table when the serial is `NotDecided`, else the first. This is
+  an inference from four files: the SDK's real rule is not known.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the single scan event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
   wire format). Ties cannot occur because D is odd. Every centroid and profile value matches.
@@ -124,14 +128,34 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   (MTBLS14820: 194 of 513; neither the dependent record's fields nor the scan headers separate them). Which
   scans get it is not derivable from the streams, so the clone reports no charge.
 
+## Single quadrupole (LCMS-2020, `Mass Raw Data`, since 2026-12-20)
+
+Verified on MetaboLights MTBLS1960 `st.lcd` (2400 centroid scans, positive and negative alternating, 200-1000 m/z)
+against pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, strict diff of every spectrum: equal).
+
+- Scan record: a 64-byte header, then one peak per record: u16 m/z in 1/20 m/z, then the intensity in w bytes (w =
+  header u16 at 0x34, 2 or 3; 3 when a count exceeds 65535). Peak count: header u16 at 0x36.
+- m/z = (m · 500) · (1/10000), pwiz's own `MassMultiplier` arithmetic; peaks sorted by m/z, equal m/z in stored order.
+- Polarity: header u16 at 0x2C, 0xA041 positive, 0xA045 negative; it must equal the scan event's value in the method.
+- Scan window: the method's mass parameters (`GUMM_Information/ShimadzuLCMS2020.1/GUC.1.METHOD`, `<UPD
+  ID="Mass">`, `CQLM2011Parameters`), per event, u32 1e-4 m/z.
+- TIC per scan: `Mass Raw Data/TIC Data` (u64; checked equal to the peak sum). Base peak: the first most intense
+  peak in m/z order. Scan time: `Retention Time` (ms).
+- As pwiz writes it: `ms level` 0 and `MSn spectrum` on every scan, fileContent `MS1 spectrum`, and the Q-TOF
+  instrument template (quadrupole, quadrupole, time-of-flight, microchannel plate detector).
+- **TIC chromatogram not written** (warning on stderr). pwiz writes 1200 points at the positive scans' times: a
+  smoothed per-cycle sum of both events (kernel about (1, 6, 11, 6, 1)/25), but it is 1-2 counts off and differs at
+  the ends, so the rule is not known.
+
 ## Fail-closed list (Error::Unsupported, with the reason)
 
-- `.lcd` without `QTFL RawData`:
-  - IT-TOF (`TTFL Raw Data`);
+- `.lcd` without `QTFL RawData` or `Mass Raw Data`:
+  - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
-  - triple-quadrupole SRM and single-quadrupole files (for example the pwiz `20140312_六mix_column_1 (scheduled)
-    一个试.lcd`, whose 144 SRM chromatograms are therefore not produced);
+  - triple-quadrupole SRM files (for example the pwiz `20140312_六mix_column_1 (scheduled) 一个试.lcd`, whose 144
+    SRM chromatograms are therefore not produced);
   - PDA-only files.
+- Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
   `crates/rawbridge-shimadzu/docs/differences.md`.
