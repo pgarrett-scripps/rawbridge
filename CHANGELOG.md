@@ -37,6 +37,40 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Waters: two refusals lifted (branch `rb/waters-fixes`, merged in PR #32).**
+  - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
+    longer fails closed: it runs the open local maximum picker, as for every other vendor
+    (decision of 2026-12-20: one open picker, no vendor picking). Drift-bin m/z differ from
+    MassLynx by up to 2e-7 relative, so picked peaks differ from pwiz on some spectra
+    (HDDDA_Short_noLM 99 of 400, HDMSe 150 of 400). This reverses the readiness pass's
+    fail-closed refusal (READINESS F2).
+  - `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
+    and changes nothing else, chromatograms included, equal to pwiz 3.0.26121 on public
+    PXD026505 (Xevo G2-S MSe) and PXD084819 (Xevo G2-XS DDA, also with `--ddaProcessing`),
+    0 differences (READINESS F3).
+
+  Removed (internal, unpublished; branch `rb/waters-extras`): the
+  `SpectrumList::open_peak_picking_refusal` hook and `ReaderConfig::allow_unverified_open_peak_picking`
+  in rawbridge-msdata, which only the Waters refusal used. The `rawbridge` library's read report still notes the Waters drift-bin
+  difference. See docs/differences/reader-waters.md.
+- **Waters round 2 (branch `rb/waters-round2`, merged in PR #32).** Each matches pwiz 3.0.26121
+  run on the file (tests in `crates/rawbridge/tests/waters_reference.rs`, local fixtures), and
+  each was refused before:
+  - negative-ion SIR functions (code 1) with one channel: one `SIM SIC` chromatogram per function;
+    negative-ion MS2 quadrupole functions (code 11), with the function's set mass as precursor
+    (public MetaboLights MTBLS209 QC10, Xevo TQ, CC0);
+  - `--srmAsSpectra` on MRM: one SRM spectrum per scan carrying scan 1's transition values, as
+    pwiz does, and no MRM chromatograms (160109_Mix1_calcurve_070, QC10; HDMRM_Short_noLM, which has
+    no MRM function, is unchanged);
+  - `--ddaProcessing` on ion-mobility DDA (HDDDA_Short_noLM): the drift-summed scans.
+
+  Fixed: the index base peak m/z of functions stored as 6-byte values is scaled x256 before the
+  calibration, not after (`raw.rs`); the base peak m/z of QC10 function 10 was 16 m/z off pwiz's.
+  Still refused: SIR functions with more than one channel (test
+  `sir_function_with_several_channels_fails_closed`), positive-ion SIR and MS2 functions (QC10, the
+  only oracle, is negative-ion), MRM functions with more than 32 transitions, `--ddaProcessing`
+  on SONAR, HDMSe and MSe (pwiz fails these too, "Incorrect acquisition type"),
+  `--reportSonarBins`. See docs/differences/reader-waters.md.
 - **Shimadzu: calibration table by instrument serial; scan header flag 0x25 (branch
   `rb/shimadzu-round2`).** The LCMS-9030 TOF calibration is now the first table of the polarity,
   or the third when `Tuning Results` names the serial `NotDecided` (only the pwiz fixture, a
