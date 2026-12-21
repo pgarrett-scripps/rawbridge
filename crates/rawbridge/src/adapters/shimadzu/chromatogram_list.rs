@@ -2,12 +2,12 @@
 // ChromatogramList_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
 // The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder). SRM
-// transitions only occur in triple-quadrupole files, which `crate::adapters::shimadzu::lcd` refuses, so the SRM
+// transitions only occur in triple-quadrupole files, which `crate::adapters::shimadzu::RawFile` refuses, so the SRM
 // branch of the original has nothing to list.
 
 //! Chromatogram list over a Shimadzu .lcd file.
 
-use crate::adapters::shimadzu::lcd::LcdFile;
+use crate::adapters::shimadzu::RawFile;
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ struct IndexEntry {
 /// pwiz `ChromatogramList_Shimadzu`.
 pub struct ChromatogramListShimadzu {
     base: ChromatogramListBase,
-    rawfile: Arc<LcdFile>,
+    rawfile: Arc<RawFile>,
     global_chromatograms_are_ms1_only: bool,
     index: Vec<IndexEntry>,
     id_map: HashMap<String, usize>,
@@ -41,7 +41,7 @@ impl ChromatogramListShimadzu {
     /// verified, and that is an error, not an omission: dropping it would look like the
     /// vendor case.
     pub(crate) fn new(
-        rawfile: Arc<LcdFile>,
+        rawfile: Arc<RawFile>,
         config: &ReaderConfig,
     ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = ChromatogramListShimadzu {
@@ -61,19 +61,29 @@ impl ChromatogramListShimadzu {
 
     /// pwiz `createIndex`.
     fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
+        let qtof = match &*self.rawfile {
+            RawFile::Qtof(f) => f,
+            RawFile::Quad(_) => {
+                // The vendor TIC of single-quadrupole data is a smoothed per-cycle sum whose
+                // smoothing is not reproduced (docs/differences/reader-shimadzu.md).
+                eprintln!(
+                    "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of single-quadrupole data is not reproduced"
+                );
+                return Ok(());
+            }
+        };
         // The vendor TIC of a file with MS2 scans is not reproduced: it is not the smoothed
         // MS1 SumTIC (which holds whole-cycle sums there) and has points with no scan (13283
         // for 13073 scans on a DDA run). Leaving it out keeps the spectra readable; the
         // warning says so (docs/differences/reader-shimadzu.md).
-        if self.rawfile.ms_levels().iter().any(|&l| l > 1) {
+        if qtof.ms_levels().iter().any(|&l| l > 1) {
             eprintln!(
                 "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of a file with MS2 scans is not reproduced"
             );
             return Ok(());
         }
         // support file-level TIC for all file types
-        self.rawfile
-            .tic(self.global_chromatograms_are_ms1_only)
+        qtof.tic(self.global_chromatograms_are_ms1_only)
             .map_err(crate::adapters::shimadzu::lcd::io_err)?;
         let index = self.index.len();
         self.id_map.insert("TIC".into(), index);
@@ -139,8 +149,12 @@ impl ChromatogramList for ChromatogramListShimadzu {
             if detail_level < DetailLevel::FullMetadata {
                 return Ok(Arc::new(result));
             }
-            let (t, v) = self
-                .rawfile
+            let RawFile::Qtof(qtof) = &*self.rawfile else {
+                return Err(runtime(
+                    "[ChromatogramList_Shimadzu] no TIC for this data kind",
+                ));
+            };
+            let (t, v) = qtof
                 .tic(self.global_chromatograms_are_ms1_only)
                 .map_err(|e| runtime(e.to_string()))?;
             if get_binary_data {
