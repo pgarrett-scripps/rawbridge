@@ -55,6 +55,7 @@ pub struct PeakPickingSettings {
 /// The peak picker of [`PeakPickingSettings`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PeakPickingAlgorithm {
     /// pwiz's local maximum picker (window 3): `--filter "peakPicking false <ms_levels>"`
     /// (the same picker as rawbridge's `peakPicking true`; the pwiz-equal spelling), the default,
@@ -120,6 +121,7 @@ pub struct ThermoSettings {
 /// Source of Thermo precursors; see [`ThermoSettings::precursors`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ThermoPrecursors {
     /// rawbridge-thermo's precursor (sage-plus-raw's).
     #[default]
@@ -228,8 +230,6 @@ impl Settings {
             Format::Waters => {
                 c.combine_ion_mobility_spectra = self.waters.combine_ion_mobility_spectra;
                 c.ignore_calibration_scans = self.waters.ignore_calibration_scans;
-                // drift-bin spectra pick slightly differently from pwiz; Run's read report says so
-                c.allow_unverified_open_peak_picking = true;
             }
             Format::SciexWiff | Format::SciexWiff2 => {
                 c.sim_as_spectra = self.sciex.sim_as_spectra;

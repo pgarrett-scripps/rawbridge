@@ -99,6 +99,7 @@ pub struct StatsRequest {
 
 /// NumPy-style percentiles of the finite samples.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Percentiles {
     /// 1st percentile.
     pub p1: f64,
@@ -114,6 +115,7 @@ pub struct Percentiles {
 
 /// A histogram of the finite samples.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Histogram {
     /// Linear or logarithmic bin spacing.
     pub scale: HistogramScale,
@@ -129,6 +131,7 @@ pub struct Histogram {
 
 /// Summary statistics of a set of samples.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SampleStats {
     /// Finite samples.
     pub count: u64,
@@ -188,6 +191,7 @@ fn is_zero(v: &u64) -> bool {
 
 /// Statistics of one plane.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PlaneStats {
     /// Image index.
     pub image: u32,
@@ -215,6 +219,7 @@ pub struct PlaneStats {
 
 /// Statistics of one colour component of interleaved multi-sample (RGB) pixels.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ComponentStats {
     /// Sample index within a pixel: for RGB 0 = red, 1 = green, 2 = blue (every reader returns
     /// R, G, B order; CZI's stored B, G, R is swapped on read).
@@ -242,6 +247,7 @@ fn is_zero_u32(v: &u32) -> bool {
 
 /// Statistics of every selected plane of one channel.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ChannelStats {
     /// Image index.
     pub image: u32,
@@ -265,6 +271,7 @@ pub struct ChannelStats {
 
 /// Statistics of every selected plane of one image (the selection aggregate).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ImageStats {
     /// Image index.
     pub image: u32,
@@ -285,6 +292,7 @@ pub struct ImageStats {
 
 /// Output of `stats`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct StatsOutput {
     /// The input file.
     pub path: String,

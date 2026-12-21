@@ -22,6 +22,7 @@ pub enum ErrorKind {
 
 /// A location attached to a failure. Contexts retain their enclosing source error.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ErrorContext {
     /// File the failure is in, not the `.d` directory.
     pub path: Option<PathBuf>,

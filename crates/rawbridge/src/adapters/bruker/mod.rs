@@ -6,7 +6,7 @@
 //!
 //! A port of pwiz `Reader_Bruker` (TDF and TSF paths), `SpectrumList_Bruker` and
 //! `ChromatogramList_Bruker` at ed8dc8a onto the open sage-plus-tdf reader. pwiz answers the
-//! vendor-API calls with Bruker's timsdata SDK; [`tims`] reconstructs those answers from the
+//! vendor-API calls with Bruker's timsdata SDK; `tims` reconstructs those answers from the
 //! TDF/TSF tables and from black-box study of msconvert output. BAF, YEP, FID and U2
 //! acquisitions are identified by pwiz's `Reader_Bruker::identify` but are not claimed here.
 

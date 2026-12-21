@@ -20,6 +20,7 @@ use std::io::Write;
 
 /// Errors from readers and writers. Messages follow pwiz's exception text where pwiz throws.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The input or a mode in it is not supported. Fail closed with the precise mode named.
     Unsupported(String),
@@ -186,11 +187,6 @@ pub struct ReaderConfig {
     pub sort_and_jitter: bool,
     pub global_chromatograms_are_ms1_only: bool,
     pub dda_processing: bool,
-    /// rawbridge, not pwiz (default false): let the open peak pickers run on spectra the
-    /// vendor list knows they pick differently from pwiz (Waters drift-bin profile spectra).
-    /// The msconvert command line leaves it off, so `peakPicking` fails closed there; the
-    /// `rawbridge` library turns it on and says so in its read report.
-    pub allow_unverified_open_peak_picking: bool,
 }
 
 impl Default for ReaderConfig {
@@ -212,7 +208,6 @@ impl Default for ReaderConfig {
             sort_and_jitter: false,
             global_chromatograms_are_ms1_only: false,
             dda_processing: false,
-            allow_unverified_open_peak_picking: false,
         }
     }
 }

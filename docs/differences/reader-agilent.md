@@ -133,6 +133,16 @@ zero-free frames are unverified).
 
 ## Modes that fail closed
 
+Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writer (Contents.xml
+`AcqSoftwareVersion`) and polarity of the oracle fixture that verifies them; anything else fails closed:
+
+| Mode | Verified model | Verified writer | Polarity | Fixture |
+|---|---|---|---|---|
+| 6560 ion mobility | G6560A, G6560sim | `6560 IM-QTOF B.06.00 (B6032)`, `6200 series TOF/6500 series Q-TOF B.06.00 (B6000)` | positive | MTBLS427, ImsSynth*.d |
+| Q-TOF All Ions | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | positive | MTBLS8088 |
+| Targeted MS/MS (self-referencing product-ion scans) | G6545B | `6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)` | negative | MTBLS1334 |
+| DAD next to pumps; DAD kind-2 curves skipped | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | any | MTBLS8088 |
+
 - (2) SIM scans (`ScanType` 2): MHDAC's SIM transition Q1 is 609.25 where the record stores 609.3 and the
   point 609.296875 (reserpine-MS2sim-010.d); the rule is not reproducible from one example, and no public
   LC/MS SIM acquisition was found (PRIDE, MetaboLights, MassIVE, Zenodo, figshare; round 2, 2026-12-20). The whole file

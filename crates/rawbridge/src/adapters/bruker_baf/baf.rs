@@ -3,9 +3,9 @@
 // `openreadout-bruker-tims`, MIT OR Apache-2.0; module `baf`, layout in its
 // docs/formats/bruker-baf.md). No vendor binary or vendor API source was consulted; every rule
 // below that is not a direct decoder value was observed against msconvert 3.0.26121 output on
-// the pwiz corpus fixture CsI_Pos_0_G1_000003.d (apex FT-ICR) and on three public Q-TOF
-// acquisitions: maXis plus PXD078006, compact PXD073886, impact II PXD071586
-// (docs/differences/reader-bruker-baf.md).
+// the pwiz corpus fixture CsI_Pos_0_G1_000003.d (apex FT-ICR) and on public acquisitions:
+// maXis plus PXD078006, compact PXD073886, impact II PXD071586, maXis MTBLS7727, maXis 4G
+// PXD013039, micrOTOF-Q II MTBLS2, solariX 2xR MTBLS14041 (docs/differences/reader-bruker-baf.md).
 
 //! The catalog of one `analysis.baf` and the gates that keep output inside what an oracle
 //! fixture verified.
@@ -16,7 +16,9 @@ use rawbridge_bruker::baf::baf::records::{
     AcquisitionHeader, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY,
     TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
 };
-use rawbridge_bruker::baf::baf::spectrum::{parse_spectrum, variable};
+use rawbridge_bruker::baf::baf::spectrum::{
+    GOLOMB_MARKER, PACKED_MARKER, parse_spectrum, variable,
+};
 use rawbridge_bruker::baf::common::source::Input;
 use rawbridge_msdata::io::{Error, Result};
 use std::collections::BTreeMap;
@@ -33,15 +35,27 @@ pub(crate) const OBSERVED_FTMS_SERIAL: &str = "-1.3";
 /// The writer id of the Q-TOF (maXis, impact, compact) BAFs verified against oracle output
 /// (otofControl 4.0; PXD078006, PXD073886, PXD071586).
 pub(crate) const VERIFIED_QTOF_WRITER: &str = "AIDA5.2.0.3";
+/// The writer id of the maXis 4G BAF verified against oracle output (otofControl 3.2; PXD013039).
+pub(crate) const MAXIS_4G_WRITER: &str = "AIDA4.7.374.0";
+/// The writer id of the micrOTOF-Q II BAF verified against oracle output (micrOTOFcontrol 3.0;
+/// MTBLS2).
+pub(crate) const MICROTOF_Q_WRITER: &str = "BCC4_4_4_8";
+/// The writer id of the solariX BAF verified against oracle output (ftmsControl 2.3; MTBLS14041).
+pub(crate) const SOLARIX_WRITER: &str = "AIDA4.7.436.6";
 /// Tag of the instrument record (serial number, instrument name, second number) that Q-TOF
 /// writers put after the compressor record.
 const TAG_INSTRUMENT: u32 = 0xBFA0_0024;
-/// SHA-256 of the `<name>.u2` HyStar writes beside analysis.baf when no LC detector trace was
-/// recorded (7168 bytes, "#BFALCCHROM#", unit mAU, "Dionex System"). Byte-identical in the
-/// compact (PXD073886) and impact II (PXD071586) deposits, from two laboratories; the vendor
-/// API reports no LC spectra for it. Any other `.u2` fails closed (no open U2 decoder).
-pub(crate) const EMPTY_U2_SHA256: &str =
-    "0bf051e30b5bf0d92ca1adea1246af0cde6b6baf3e88795ed180a478869cef33";
+/// First bytes of the HyStar LC trace file `<name>.u2` beside analysis.baf. pwiz reads a BAF+U2
+/// acquisition's spectra from the BAF only: msconvert 3.0.26121 writes no spectrum or
+/// chromatogram from the `.u2`, whether it is the empty 7168-byte file (compact PXD073886,
+/// impact II PXD071586, maXis MTBLS7727 and maXis 4G PXD013039) or a 14 MB UV trace (micrOTOF-Q
+/// II MTBLS2). A `.u2` without this header fails closed.
+pub(crate) const U2_MAGIC: &[u8] = b"#BFALCCHROM#";
+
+/// The instrument string and writer id of the one FT-ICR MS/MS acquisition an oracle verified
+/// (PXD048811).
+const SOLARIX_MSMS_INSTRUMENT: &str = "solariX XR";
+const SOLARIX_MSMS_WRITER: &str = "AIDA4.7.436.6";
 
 /// Largest record read whole.
 const MAX_RECORD: u64 = 1 << 30;
@@ -81,7 +95,8 @@ pub(crate) struct BafSpectrum {
 }
 
 /// The precursor of an MS2 spectrum as the vendor API reports it. Activation is always CID
-/// (`MSMS_FragmentationMode_Act` 0; other modes fail closed).
+/// (Q-TOF: `MSMS_FragmentationMode_Act` 0, other modes fail closed; solariX XR: as the vendor API
+/// reports its MS/MS, ECD in the method included).
 #[derive(Clone, Debug)]
 pub(crate) struct BafPrecursor {
     /// The record's (float32) isolation m/z: both the selected ion and the isolation target.
@@ -99,8 +114,91 @@ pub(crate) struct BafPrecursor {
 pub(crate) enum Family {
     /// apex FT-ICR.
     Ftms,
+    /// solariX FT-ICR.
+    SolariX,
     /// maXis, impact and compact Q-TOFs (one CV series and component list in pwiz).
     MaxisImpactCompact,
+    /// micrOTOF-Q Q-TOFs (micrOTOFcontrol).
+    MicrOtofQ,
+}
+
+impl Family {
+    /// FT-ICR (FT-ICR calibration, float32 profiles, MW_low/MW_high scan range).
+    pub(crate) fn is_ft(self) -> bool {
+        matches!(self, Family::Ftms | Family::SolariX)
+    }
+}
+
+/// Writer ids, instrument-name prefixes (lowercase) and families of the BAF acquisitions an
+/// oracle verified: apex CsI_Pos_0_G1_000003.d (pwiz corpus); maXis plus, compact and impact
+/// II (otofControl 4.0: PXD078006, PXD073886, PXD071586) and maXis negative (MTBLS7727); maXis
+/// 4G (otofControl 3.2: PXD013039); micrOTOF-Q II (micrOTOFcontrol 3.0: MTBLS2); solariX 2xR
+/// (ftmsControl 2.3: MTBLS14041).
+const VERIFIED_WRITERS: &[(&str, &[&str], Family)] = &[
+    (VERIFIED_FTMS_WRITER, &["apex"], Family::Ftms),
+    (
+        VERIFIED_QTOF_WRITER,
+        &["maxis", "impact", "compact"],
+        Family::MaxisImpactCompact,
+    ),
+    (MAXIS_4G_WRITER, &["maxis"], Family::MaxisImpactCompact),
+    (MICROTOF_Q_WRITER, &["micrOTOF-Q"], Family::MicrOtofQ),
+    (SOLARIX_WRITER, &["solarix"], Family::SolariX),
+];
+
+/// Whether a packed profile whose first word is `marker` is verified for this family and
+/// writer (the decoder reads both codings whatever wrote the file). Each pairing names the
+/// fixture whose profiles matched pwiz; anything else fails closed.
+pub(crate) fn packed_marker_verified(family: Family, writer: &str, marker: u32) -> bool {
+    match (marker, family) {
+        // 0xEE77: maXis plus PXD078006, compact PXD073886, impact II PXD071586
+        // (otofControl 4.0) and maXis 4G PXD013039 (otofControl 3.2).
+        (PACKED_MARKER, Family::MaxisImpactCompact) => {
+            writer == VERIFIED_QTOF_WRITER || writer == MAXIS_4G_WRITER
+        }
+        // 0xBCA2: micrOTOF-Q II MTBLS2 (micrOTOFcontrol 3.0).
+        (GOLOMB_MARKER, Family::MicrOtofQ) => writer == MICROTOF_Q_WRITER,
+        _ => false,
+    }
+}
+
+/// The polarity of scan-type code `code` (`true` positive), when it is verified for this
+/// family and writer (and, for the solariX, the exact instrument string).
+pub(crate) fn polarity_verified(
+    family: Family,
+    writer: &str,
+    instrument: &str,
+    code: u8,
+) -> Option<bool> {
+    match (code, family) {
+        // Positive: apex CsI_Pos_0_G1_000003.d.
+        (0, Family::Ftms) => (writer == VERIFIED_FTMS_WRITER).then_some(true),
+        // Positive: PXD078006, PXD073886, PXD071586 (otofControl 4.0), PXD013039 (3.2).
+        (0, Family::MaxisImpactCompact) => {
+            (writer == VERIFIED_QTOF_WRITER || writer == MAXIS_4G_WRITER).then_some(true)
+        }
+        // Positive: micrOTOF-Q II MTBLS2.
+        (0, Family::MicrOtofQ) => (writer == MICROTOF_Q_WRITER).then_some(true),
+        // Negative: maXis MTBLS7727 (otofControl 4.0).
+        (1, Family::MaxisImpactCompact) => (writer == VERIFIED_QTOF_WRITER).then_some(false),
+        // Negative: solariX 2xR MTBLS14041 (ftmsControl 2.3).
+        (1, Family::SolariX) => {
+            (writer == SOLARIX_WRITER && instrument == "solariX 2xR").then_some(false)
+        }
+        // Positive: solariX XR PXD048811 (ftmsControl 2.3, LC MS/MS).
+        (0, Family::SolariX) => {
+            (writer == SOLARIX_WRITER && instrument == SOLARIX_MSMS_INSTRUMENT).then_some(true)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a spectrum with neither a profile nor a line block is verified for this family and
+/// writer: the vendor API then reports an empty line spectrum, no scan range, TIC and base
+/// peak 0.
+pub(crate) fn empty_spectrum_verified(family: Family, writer: &str) -> bool {
+    // maXis 4G PXD013039 (otofControl 3.2): its first 135 spectra.
+    family == Family::MaxisImpactCompact && writer == MAXIS_4G_WRITER
 }
 
 /// pwiz vendor_api `InstrumentSource` values observed.
@@ -215,10 +313,10 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// The vendor API's scan-range bound from an FT-ICR acquisition variable (`MW_low`, `MW_high`).
-/// Observed: `MW_low` 346.5081143496826 is reported as 347.0 and `MW_high` 2000.0 as 2000.0.
-/// Rounding to nearest and rounding up agree on these; values with a fractional part at or
-/// below one half, where they would disagree, fail closed.
+/// The vendor API's scan-range bound from an FT-ICR acquisition variable (`MW_low`, `MW_high`):
+/// rounded to the nearest whole m/z. Observed: `MW_low` 346.5081143496826 -> 347.0 (apex CsI),
+/// 100.35360432809158 -> 100.0 (solariX XR PXD048811), whole values as stored. A fraction of
+/// exactly one half, where the rounding direction is unverified, fails closed.
 pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
     if !v.is_finite() || v <= 0.0 {
         return Err(unsupported(format!(
@@ -226,15 +324,12 @@ pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
         )));
     }
     let frac = v - v.floor();
-    if frac == 0.0 {
-        Ok(v)
-    } else if frac > 0.5 {
-        Ok(v.ceil())
-    } else {
-        Err(unsupported(format!(
-            "scan range variable {name} = {v}: only whole values and fractions above one half are verified (the vendor API reports 346.508 as 347)"
-        )))
+    if frac == 0.5 {
+        return Err(unsupported(format!(
+            "scan range variable {name} = {v}: a fraction of exactly one half is unverified (the vendor API rounds 346.508 up and 100.354 down)"
+        )));
     }
+    Ok(v.round())
 }
 
 /// Where the ion source of an acquisition comes from.
@@ -249,7 +344,7 @@ use SourceRule::{FtmsSource, QtofSource};
 
 /// `getInstrumentSerialNumber` of a Q-TOF: the instrument record holds three strings, a
 /// number, the instrument name and a second number; the vendor API reports
-/// "<first>.<third>". Observed: "1822843", "maXis plus", "20208" -> "1822843.20208";
+/// `"<first>.<third>"`. Observed: "1822843", "maXis plus", "20208" -> "1822843.20208";
 /// "8255754", "compact", "20128" -> "8255754.20128"; "1825265", "impact II", "10020" ->
 /// "1825265.10020".
 pub(crate) fn qtof_serial(rec: &[u8], instrument: &str) -> Result<String> {
@@ -272,8 +367,35 @@ pub(crate) fn qtof_serial(rec: &[u8], instrument: &str) -> Result<String> {
     Ok(format!("{a}.{c}"))
 }
 
+/// `getInstrumentSerialNumber` of a solariX: its instrument record holds a number, "FTMS" and
+/// `"<number>.<digits>"`; the vendor API reports the third string. Observed: "1272500",
+/// "FTMS", "1272500.00192" -> "1272500.00192" (solariX 2xR, MTBLS14041).
+pub(crate) fn solarix_serial(rec: &[u8]) -> Result<String> {
+    let body = rec.get(40..).unwrap_or(&[]);
+    let parts: Vec<&str> = body
+        .split(|&b| b == 0)
+        .map(|p| std::str::from_utf8(p).unwrap_or("\u{fffd}"))
+        .collect();
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    match parts.as_slice() {
+        [a, "FTMS", c, ..]
+            if digits(a)
+                && c.strip_prefix(a)
+                    .and_then(|r| r.strip_prefix('.'))
+                    .is_some_and(digits) =>
+        {
+            Ok((*c).to_string())
+        }
+        _ => Err(unsupported(format!(
+            "the instrument record holds {:?}; only a number, \"FTMS\" and \"<number>.<digits>\" are verified for solariX acquisitions",
+            parts.iter().take(3).collect::<Vec<_>>()
+        ))),
+    }
+}
+
 /// `getInstrumentSource` of a Q-TOF from `Source_Type` in the segment variable lists (the
-/// decoder's vendor metadata): 1 is ESI (maXis plus PXD078006, impact II PXD071586), 11 is
+/// decoder's vendor metadata): 1 is ESI (maXis plus PXD078006, impact II PXD071586, maXis
+/// MTBLS7727, micrOTOF-Q II MTBLS2), 9 is nano-ESI (maXis 4G PXD013039), 11 is
 /// nano-ESI (compact PXD073886). Other values, or lists that disagree, fail closed.
 pub(crate) fn qtof_source(meta: &serde_json::Value) -> Result<IonSource> {
     let mut values = Vec::new();
@@ -287,9 +409,9 @@ pub(crate) fn qtof_source(meta: &serde_json::Value) -> Result<IonSource> {
     values.dedup();
     match values.as_slice() {
         [v] if *v == 1.0 => Ok(IonSource::Esi),
-        [v] if *v == 11.0 => Ok(IonSource::NanoEsi),
+        [v] if *v == 11.0 || *v == 9.0 => Ok(IonSource::NanoEsi),
         other => Err(unsupported(format!(
-            "Source_Type {other:?}; only one value, 1 (ESI) or 11 (nano-ESI), is verified"
+            "Source_Type {other:?}; only one value, 1 (ESI), 9 or 11 (nano-ESI), is verified"
         ))),
     }
 }
@@ -346,17 +468,20 @@ impl BafData {
         // from places the open decoder does not read, so they are reconstructed only for the
         // writers and instruments an oracle verified.
         let lower = instrument.to_ascii_lowercase();
-        let family = if writer == VERIFIED_FTMS_WRITER && lower.starts_with("apex") {
-            Family::Ftms
-        } else if writer == VERIFIED_QTOF_WRITER
-            && ["maxis", "impact", "compact"]
+        let Some(family) = VERIFIED_WRITERS.iter().find_map(|(w, prefixes, f)| {
+            (writer == *w
+                && prefixes
+                    .iter()
+                    .any(|p| lower.starts_with(&p.to_ascii_lowercase())))
+            .then_some(*f)
+        }) else {
+            let known: Vec<String> = VERIFIED_WRITERS
                 .iter()
-                .any(|p| lower.starts_with(p))
-        {
-            Family::MaxisImpactCompact
-        } else {
+                .map(|(w, p, _)| format!("{} by {w}", p.join("/")))
+                .collect();
             return Err(unsupported(format!(
-                "only FT-ICR apex acquisitions written by {VERIFIED_FTMS_WRITER} and maXis/impact/compact acquisitions written by {VERIFIED_QTOF_WRITER} are verified; this one was written by {writer:?} on instrument {instrument:?}, for which the vendor API's instrument family, description and serial number are unknown"
+                "only these instruments and writers are verified: {}; this acquisition was written by {writer:?} on instrument {instrument:?}, for which the vendor API's instrument family, description and serial number are unknown",
+                known.join(", ")
             )));
         };
         let (serial_number, source) = match family {
@@ -371,7 +496,21 @@ impl BafData {
                 })?;
                 (OBSERVED_FTMS_SERIAL.to_string(), FtmsSource(id))
             }
-            Family::MaxisImpactCompact => {
+            Family::SolariX => {
+                if find_ci(dir, "Calibrator.ami").is_some() {
+                    return Err(unsupported(
+                        "a recalibration (Calibrator.ami) is present; whether the vendor API applies it to FT-ICR m/z is unverified",
+                    ));
+                }
+                let rec = instrument_record.ok_or_else(|| {
+                    unsupported("no instrument record (serial number): the vendor API's serial number is unknown")
+                })?;
+                let id = header.variable_id("API_SourceType").ok_or_else(|| {
+                    unsupported("no API_SourceType variable: the ion source is unknown")
+                })?;
+                (solarix_serial(&rec)?, FtmsSource(id))
+            }
+            Family::MaxisImpactCompact | Family::MicrOtofQ => {
                 let rec = instrument_record.ok_or_else(|| {
                     unsupported("no instrument record (serial number): the vendor API's serial number is unknown")
                 })?;
@@ -467,12 +606,11 @@ impl BafData {
             }
             let calibration = s.calibration.as_deref().map(parse_payload);
             match (family, calibration) {
-                (Family::Ftms, Some(Ok(Calibration::Ft(_)))) => {}
-                (Family::MaxisImpactCompact, Some(Ok(Calibration::Tof(t))))
-                    if matches!(t.kind, 3 | 10) => {}
+                (f, Some(Ok(Calibration::Ft(_)))) if f.is_ft() => {}
+                (f, Some(Ok(Calibration::Tof(t)))) if !f.is_ft() && matches!(t.kind, 3 | 10) => {}
                 (_, Some(Ok(c))) => {
                     return Err(unsupported(format!(
-                        "spectrum {id} has a {} calibration; only FT-ICR calibrations of apex acquisitions and time-of-flight kinds 3 and 10 of maXis/impact/compact acquisitions are verified",
+                        "spectrum {id} has a {} calibration; only FT-ICR calibrations of apex and solariX acquisitions and time-of-flight kinds 3 and 10 of Q-TOF acquisitions are verified",
                         c.name()
                     )));
                 }
@@ -483,12 +621,13 @@ impl BafData {
                 }
                 (_, None) => return Err(unsupported(format!("spectrum {id} has no calibration"))),
             }
-            if s.scan_type[0] != 0 {
+            let Some(positive) = polarity_verified(family, &writer, &instrument, s.scan_type[0])
+            else {
                 return Err(unsupported(format!(
-                    "spectrum {id} has polarity code {}; only positive-mode spectra (code 0) are verified",
+                    "spectrum {id} has polarity code {}; only the polarities an oracle fixture verified for {family:?} acquisitions written by {writer:?} are read",
                     s.scan_type[0]
                 )));
-            }
+            };
             if family == Family::Ftms && s.rt_ms != 0 {
                 return Err(unsupported(format!(
                     "spectrum {id} has retention time {} ms; only FT-ICR spectra at retention time 0 are verified (the vendor API's time for others is unverified)",
@@ -535,9 +674,30 @@ impl BafData {
                         charge: charge as i32,
                     })
                 }
+                // solariX XR MS/MS (PXD048811: ftmsControl 2.3, positive, ECD switched on in
+                // the method): the vendor API reports the record's m/z as selected ion and
+                // isolation target, CID, and no isolation width, collision energy or charge.
+                1 if family == Family::SolariX
+                    && instrument == SOLARIX_MSMS_INSTRUMENT
+                    && writer == SOLARIX_MSMS_WRITER
+                    && positive =>
+                {
+                    let mz = f64::from(s.precursors[0]);
+                    if !mz.is_finite() || mz <= 0.0 {
+                        return Err(unsupported(format!(
+                            "spectrum {id}: precursor m/z {mz} is not a positive number"
+                        )));
+                    }
+                    Some(BafPrecursor {
+                        mz,
+                        isolation_width: 0.0,
+                        collision_energy: 0.0,
+                        charge: 0,
+                    })
+                }
                 k => {
                     return Err(unsupported(format!(
-                        "spectrum {id} is MS{}; only MS2 spectra of maXis/impact/compact acquisitions are verified (precursors, isolation and activation of other BAF MS/MS spectra are unverified)",
+                        "spectrum {id} is MS{}; only MS2 spectra of maXis/impact/compact acquisitions and positive MS2 of {SOLARIX_MSMS_INSTRUMENT} acquisitions written by {SOLARIX_MSMS_WRITER} are verified (precursors, isolation and activation of other BAF MS/MS spectra are unverified)",
                         k + 1
                     )));
                 }
@@ -548,15 +708,23 @@ impl BafData {
                 let h = read_at(&mut file, &baf, poff, 28)?;
                 let coding = h.get(20..24).unwrap_or(&[]);
                 let size = match coding {
-                    [0x09, 0x04, 0xFF, 0x00] => le_u32(&h, 24).unwrap_or(0) as usize,
-                    [_, 0x01, c, _] if family == Family::MaxisImpactCompact && *c != 9 => {
+                    [0x09, 0x04, 0xFF, 0x00] if family.is_ft() => {
+                        le_u32(&h, 24).unwrap_or(0) as usize
+                    }
+                    [_, 0x01, c, _] if !family.is_ft() && *c != 9 => {
                         let hdr = u64::from(le_u32(&h, 8).unwrap_or(0));
                         let p = read_at(&mut file, &baf, poff + hdr, 8)?;
+                        let marker = le_u32(&p, 0).unwrap_or(0);
+                        if !packed_marker_verified(family, &writer, marker) {
+                            return Err(unsupported(format!(
+                                "spectrum {id}: packed profile marker {marker:#x}; this coding is unverified for {family:?} acquisitions written by {writer:?}"
+                            )));
+                        }
                         le_u32(&p, 4).unwrap_or(0) as usize
                     }
                     _ => {
                         return Err(unsupported(format!(
-                            "spectrum {id}: profile coding {coding:02x?}; only float32 profiles (09 04 ff 00) of apex acquisitions and the packed coding of maXis/impact/compact acquisitions are verified"
+                            "spectrum {id}: profile coding {coding:02x?}; only float32 profiles (09 04 ff 00) of FT-ICR acquisitions and the packed coding of Q-TOF acquisitions are verified"
                         )));
                     }
                 };
@@ -566,20 +734,33 @@ impl BafData {
                     )));
                 }
                 (size, false)
-            } else if family == Family::MaxisImpactCompact
+            } else if !family.is_ft()
                 && let Some(&loff) = lines_at.get(&id)
             {
+                // Element code 3 on otofControl 4.0 Q-TOFs, 1 on the micrOTOF-Q II (MTBLS2).
                 let h = read_at(&mut file, &baf, loff, 28)?;
-                if le_u32(&h, 20) != Some(3) {
+                let code = le_u32(&h, 20);
+                let verified = match family {
+                    Family::MicrOtofQ => code == Some(1),
+                    _ => code == Some(3),
+                };
+                if !verified {
                     return Err(unsupported(format!(
-                        "spectrum {id}: line block element code {:?}; only code 3 (f64 positions, f32 intensities) is verified",
-                        le_u32(&h, 20)
+                        "spectrum {id}: line block element code {code:?}; only code 3 of otofControl 4.0 Q-TOFs and code 1 of the micrOTOF-Q II are verified"
                     )));
                 }
                 (le_u32(&h, 24).unwrap_or(0) as usize, true)
+            } else if !lines_at.contains_key(&id) && empty_spectrum_verified(family, &writer) {
+                // Neither block (the first 135 spectra of the maXis 4G PXD013039): the vendor
+                // API reports an empty line spectrum with no scan range.
+                (0, true)
+            } else if lines_at.contains_key(&id) {
+                return Err(unsupported(format!(
+                    "spectrum {id} has no profile block; line-only spectra are verified only for Q-TOF acquisitions"
+                )));
             } else {
                 return Err(unsupported(format!(
-                    "spectrum {id} has no profile block; line-only spectra are verified only for maXis/impact/compact acquisitions"
+                    "spectrum {id} has neither a profile nor a line block; such spectra are verified only for maXis 4G acquisitions written by {MAXIS_4G_WRITER} (PXD013039)"
                 )));
             };
             let sm = summary.get(&id).ok_or_else(|| {
@@ -587,41 +768,64 @@ impl BafData {
                     "spectrum {id} has no summary-table entry: its TIC and base peak intensity are unknown"
                 ))
             })?;
-            let Some(Some([low, high])) = windows.get(&u64::from(id)).copied() else {
-                return Err(unsupported(format!(
-                    "spectrum {id} lacks a scan range (Mode_ScanBegin/Mode_ScanEnd or MW_low/MW_high): the scan window is unknown"
-                )));
+            let (low_name, high_name) = if family.is_ft() {
+                ("MW_low", "MW_high")
+            } else {
+                ("Mode_ScanBegin", "Mode_ScanEnd")
             };
-            let (low_name, high_name) = match family {
-                Family::Ftms => ("MW_low", "MW_high"),
-                Family::MaxisImpactCompact => ("Mode_ScanBegin", "Mode_ScanEnd"),
+            // Only a spectrum without any data block lacks a scan range (an empty line block
+            // keeps it: 14 compact PXD073886 spectra).
+            let no_block = !profiles_at.contains_key(&id) && !lines_at.contains_key(&id);
+            let scan_range = if no_block {
+                (0.0, 0.0)
+            } else {
+                let Some(Some([low, high])) = windows.get(&u64::from(id)).copied() else {
+                    return Err(unsupported(format!(
+                        "spectrum {id} lacks a scan range (Mode_ScanBegin/Mode_ScanEnd or MW_low/MW_high): the scan window is unknown"
+                    )));
+                };
+                // Q-TOF bounds were whole in every fixture: a fractional one stays unverified.
+                if !family.is_ft() && (low.fract() != 0.0 || high.fract() != 0.0) {
+                    return Err(unsupported(format!(
+                        "spectrum {id}: scan range {low}-{high} is not whole; only whole Q-TOF scan ranges are verified"
+                    )));
+                }
+                (scan_bound(low_name, low)?, scan_bound(high_name, high)?)
             };
             spectra.push(BafSpectrum {
                 id,
                 ms_level: 1 + i32::from(precursor.is_some()),
                 retention_time: f64::from(s.rt_ms) / 1000.0,
-                scan_range: (scan_bound(low_name, low)?, scan_bound(high_name, high)?),
-                positive: true,
-                tic: f64::from(sm.stats[4]),
-                bpi: f64::from(sm.stats[3]),
+                scan_range,
+                positive,
+                // A spectrum without data blocks has TIC and base peak 0 in the vendor API's
+                // chromatograms (maXis 4G PXD013039), whatever its summary entry holds.
+                tic: if no_block {
+                    0.0
+                } else {
+                    f64::from(sm.stats[4])
+                },
+                bpi: if no_block {
+                    0.0
+                } else {
+                    f64::from(sm.stats[3])
+                },
                 data_size,
                 centroid,
                 precursor,
             });
         }
 
-        // BAF+U2: only the empty HyStar trace file is verified (no LC spectra).
+        // BAF+U2: the `.u2` is named in the source files only; its traces are not reported.
         let u2_name = match dir.file_name().map(|n| Path::new(n).with_extension("u2")) {
             Some(n) if dir.join(&n).exists() => {
-                let bytes = std::fs::read(dir.join(&n))?;
-                use sha2::{Digest, Sha256};
-                let h: String = Sha256::digest(&bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                if h != EMPTY_U2_SHA256 {
+                let mut head = [0u8; 12];
+                let ok = File::open(dir.join(&n))
+                    .and_then(|mut f| f.read_exact(&mut head))
+                    .is_ok();
+                if !ok || head != U2_MAGIC {
                     return Err(unsupported(format!(
-                        "{} is not the empty HyStar trace file (SHA-256 {h}); LC traces of BAF+U2 acquisitions are unverified (no open U2 decoder)",
+                        "{} does not start with the HyStar trace header #BFALCCHROM#; only HyStar trace files are verified beside a BAF",
                         n.display()
                     )));
                 }
@@ -650,6 +854,9 @@ impl BafData {
     /// intensities of spectrum `index` (0-based).
     pub(crate) fn data(&self, index: usize) -> Result<(Vec<f64>, Vec<f64>)> {
         let want = &self.spectra[index];
+        if want.data_size == 0 {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let mut ds = self
             .dataset
             .lock()
@@ -748,16 +955,157 @@ mod tests {
             qtof_source(&meta(&[11.0, 11.0])).unwrap(),
             IonSource::NanoEsi
         );
+        assert_eq!(qtof_source(&meta(&[9.0])).unwrap(), IonSource::NanoEsi);
         assert!(qtof_source(&meta(&[2.0])).is_err());
         assert!(qtof_source(&meta(&[1.0, 11.0])).is_err());
         assert!(qtof_source(&meta(&[])).is_err());
     }
 
     #[test]
+    fn solarix_serial_is_the_third_string() {
+        let r = instrument_record(&["1272500", "FTMS", "1272500.00192"]);
+        assert_eq!(solarix_serial(&r).unwrap(), "1272500.00192");
+        // the third string does not extend the first, or the second is not FTMS: fail closed
+        let r = instrument_record(&["1272500", "FTMS", "1272501.00192"]);
+        assert!(solarix_serial(&r).is_err());
+        let r = instrument_record(&["1272500", "solariX", "1272500.00192"]);
+        assert!(solarix_serial(&r).is_err());
+        assert!(solarix_serial(&[0u8; 20]).is_err());
+    }
+
+    #[test]
+    fn verified_writers_name_families() {
+        let family = |w: &str, i: &str| {
+            let l = i.to_ascii_lowercase();
+            VERIFIED_WRITERS.iter().find_map(|(vw, p, f)| {
+                (*vw == w && p.iter().any(|p| l.starts_with(&p.to_ascii_lowercase()))).then_some(*f)
+            })
+        };
+        assert_eq!(
+            family("AIDA4.7.374.0", "maXis"),
+            Some(Family::MaxisImpactCompact)
+        );
+        assert_eq!(
+            family("BCC4_4_4_8", "micrOTOF-Q II"),
+            Some(Family::MicrOtofQ)
+        );
+        assert_eq!(
+            family("AIDA4.7.436.6", "solariX 2xR"),
+            Some(Family::SolariX)
+        );
+        assert_eq!(family("AIDA4.7.436.6", "maXis"), None);
+        assert_eq!(family("BCC4_4_4_8", "micrOTOF"), None);
+    }
+
+    /// Each packed coding is read only for the family and writer whose fixture verified it:
+    /// 0xEE77 on otofControl 4.0 (PXD078006, PXD073886, PXD071586) and 3.2 (PXD013039)
+    /// maXis/impact/compact acquisitions, 0xBCA2 on the micrOTOF-Q II (MTBLS2).
+    #[test]
+    fn packed_markers_follow_their_fixtures() {
+        use Family::*;
+        assert!(packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(packed_marker_verified(
+            MaxisImpactCompact,
+            MAXIS_4G_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(packed_marker_verified(
+            MicrOtofQ,
+            MICROTOF_Q_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            MAXIS_4G_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MicrOtofQ,
+            MICROTOF_Q_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            0x1234
+        ));
+        assert!(!packed_marker_verified(
+            Ftms,
+            VERIFIED_FTMS_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            SolariX,
+            SOLARIX_WRITER,
+            GOLOMB_MARKER
+        ));
+    }
+
+    /// Positive spectra are read where a positive fixture exists (apex CsI_Pos_0_G1_000003.d,
+    /// PXD078006/PXD073886/PXD071586, PXD013039, MTBLS2, solariX XR PXD048811), negative ones
+    /// only on the maXis written by otofControl 4.0 (MTBLS7727) and the solariX 2xR (MTBLS14041).
+    #[test]
+    fn polarities_follow_their_fixtures() {
+        use Family::*;
+        let p = |f, w, c| {
+            let i = if f == SolariX { "solariX 2xR" } else { "" };
+            polarity_verified(f, w, i, c)
+        };
+        assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 0), Some(true));
+        assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 1), Some(false));
+        assert_eq!(p(SolariX, SOLARIX_WRITER, 1), Some(false));
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX XR", 0),
+            Some(true)
+        );
+        // no fixture: fail closed
+        assert_eq!(p(SolariX, SOLARIX_WRITER, 0), None);
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX XR", 1),
+            None
+        );
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX", 1),
+            None
+        );
+        assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 1), None);
+        assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 1), None);
+        assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 1), None);
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 2), None);
+    }
+
+    /// A spectrum with no data block is read as empty only on the maXis 4G written by
+    /// otofControl 3.2 (PXD013039).
+    #[test]
+    fn empty_spectra_follow_their_fixture() {
+        use Family::*;
+        assert!(empty_spectrum_verified(MaxisImpactCompact, MAXIS_4G_WRITER));
+        assert!(!empty_spectrum_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER
+        ));
+        assert!(!empty_spectrum_verified(MicrOtofQ, MICROTOF_Q_WRITER));
+        assert!(!empty_spectrum_verified(Ftms, VERIFIED_FTMS_WRITER));
+        assert!(!empty_spectrum_verified(SolariX, SOLARIX_WRITER));
+    }
+
+    #[test]
     fn scan_bound_rounding_gate() {
         assert_eq!(scan_bound("MW_low", 346.5081143496826).unwrap(), 347.0);
         assert_eq!(scan_bound("MW_high", 2000.0).unwrap(), 2000.0);
-        assert!(scan_bound("MW_low", 346.25).is_err());
+        assert_eq!(scan_bound("MW_low", 100.35360432809158).unwrap(), 100.0);
         assert!(scan_bound("MW_low", 346.5).is_err());
         assert!(scan_bound("MW_low", 0.0).is_err());
     }

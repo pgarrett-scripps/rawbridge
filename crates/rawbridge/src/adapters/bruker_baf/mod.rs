@@ -7,7 +7,7 @@
 //! A port of pwiz `Reader_Bruker_BAF` (the BAF code path of `Reader_Bruker`,
 //! `SpectrumList_Bruker` and `ChromatogramList_Bruker`) at ed8dc8a onto the open BAF decoder in
 //! `sage-plus-baf`, a fork of OpenReadout `openreadout-bruker-tims` (MIT OR Apache-2.0). pwiz answers its vendor-API
-//! calls with Bruker's BAF2SQL; [`baf`] reconstructs those answers from the file and from
+//! calls with Bruker's BAF2SQL; `baf` reconstructs those answers from the file and from
 //! black-box study of msconvert output.
 //!
 //! | pwiz | here |
@@ -21,11 +21,12 @@
 //! recognises every Bruker format. This reader identifies BAF, BAF+U2, YEP, FID and U2 sources
 //! with pwiz's names and leaves TDF and TSF to `rawbridge::adapters::bruker` (whose `identify` claims only
 //! those two), so the two readers never claim the same input. BAF is read, and BAF+U2 when the
-//! `.u2` is the empty HyStar trace file; YEP, FID and U2 traces fail closed (no open decoder
-//! verified against oracle output). Within BAF, only what the oracle fixtures verified is
-//! written (the apex FT-ICR CsI_Pos_0_G1_000003.d, and maXis plus, compact and impact II DDA
-//! from PRIDE PXD078006, PXD073886 and PXD071586); everything else fails closed with the reason
-//! (docs/differences/reader-bruker-baf.md).
+//! `.u2` is a HyStar trace file (pwiz reports nothing from it); YEP, FID and U2 alone fail
+//! closed (no open decoder verified against oracle output). Within BAF, only what the oracle
+//! fixtures verified is written (the apex FT-ICR CsI_Pos_0_G1_000003.d; maXis plus, compact and
+//! impact II DDA from PRIDE PXD078006, PXD073886 and PXD071586; maXis negative MTBLS7727,
+//! micrOTOF-Q II MTBLS2, solariX 2xR MTBLS14041 and maXis 4G PXD013039); everything else fails
+//! closed with the reason (docs/differences/reader-bruker-baf.md).
 
 mod baf;
 mod chromatogram_list;
@@ -318,12 +319,14 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         }
     }
 
-    // initializeInstrumentConfigurationPtrs. BafData::open admits apex acquisitions (vendor API
-    // InstrumentFamily_FTMS) and maXis/impact/compact ones; the instrument description is empty
+    // initializeInstrumentConfigurationPtrs. BafData::open admits apex and solariX acquisitions
+    // (vendor API FTMS, SOLARIX), maXis/impact/compact and micrOTOF-Q II ones; the description is empty
     // for all of them (no `instrument model` userParam in any oracle output).
     let family = match data.family {
         baf::Family::Ftms => InstrumentFamily::Ftms,
+        baf::Family::SolariX => InstrumentFamily::SolariX,
         baf::Family::MaxisImpactCompact => InstrumentFamily::MaXis,
+        baf::Family::MicrOtofQ => InstrumentFamily::Otofq,
     };
     let mut common = ParamGroup::new("CommonInstrumentParams");
     common.set_cv(translate_as_instrument_series(family));
@@ -340,7 +343,9 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     source.set_cv(inlet);
     ic.component_list.push(source);
     let rest: &[(CVID, i32)] = match family {
-        InstrumentFamily::Ftms => &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)],
+        InstrumentFamily::Ftms | InstrumentFamily::SolariX => {
+            &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)]
+        }
         _ => &[
             (MS_quadrupole, 2),
             (MS_time_of_flight, 3),

@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 /// A Bruker acquisition format, as [`detect`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Format {
     /// timsTOF TDF: `analysis.tdf` and `analysis.tdf_bin`. Read with the `tdf` feature.
     Tdf,

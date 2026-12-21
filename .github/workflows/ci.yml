@@ -79,6 +79,21 @@ jobs:
           cargo run $F -- info smoke-out/BSA-FT-HCD.mzMLb
           cargo run $F -- convert crates/app/tests/data/mini-parity/inputs/BSA-FT-HCD.mzML --mz5 -o smoke-out
           cargo run $F -- info smoke-out/BSA-FT-HCD.mz5
+  # The API docs build with no rustdoc warnings (broken, private or ambiguous intra-doc links,
+  # stray HTML). All features, so the hdf5-c-write and pwiz-zlib-bytes items are documented too;
+  # hdf5-metno-sys builds HDF5 from source as in the build job, so no system packages are needed.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo doc --workspace --all-features --no-deps (rustdoc warnings are errors)
+        run: cargo doc --locked --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -Dwarnings
   # Every crate rawbridge-cli and rawbridge need still packages for crates.io (metadata, path
   # dependency versions, no fixtures). --no-verify keeps it cheap; docs/rawbridge/PUBLISH.md has
   # the full dry run.

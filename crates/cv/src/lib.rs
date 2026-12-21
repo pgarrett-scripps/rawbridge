@@ -163,6 +163,7 @@ pub fn cv(prefix: &str) -> Result<CV, CvError> {
 /// pwiz counterpart: `pwiz::cv::CVTermInfo`. Fields are `'static` slices into
 /// the generated table instead of owned vectors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct CVTermInfo {
     /// The term's CVID.
     pub cvid: CVID,

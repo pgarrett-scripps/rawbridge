@@ -128,6 +128,7 @@ impl AcquisitionState {
 /// `acquisition` in `info`, `info --view structure`, `check` and `planes`: present only for
 /// files that are not finished. See `book/src/guides/lab-shares.md`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Acquisition {
     /// `in_progress` or `interrupted`.
     pub state: AcquisitionState,

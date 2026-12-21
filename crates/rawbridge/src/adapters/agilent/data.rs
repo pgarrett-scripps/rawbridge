@@ -41,6 +41,51 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
     rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
+/// Mass spectrometer model (Devices.xml `ModelNumber`) and writer (Contents.xml
+/// `AcqSoftwareVersion`) of each oracle fixture that verifies a mode; any other instrument or
+/// writer fails closed for that mode.
+type Verified = &'static [(&'static str, &'static str)];
+/// 6560 ion mobility: MTBLS427 and the pwiz `ImsSynth*.d` fixtures, positive polarity.
+const IMS_VERIFIED: Verified = &[
+    ("G6560A", "6560 IM-QTOF B.06.00 (B6032)"),
+    (
+        "G6560sim",
+        "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
+    ),
+];
+/// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`, positive.
+const ALL_IONS_VERIFIED: Verified = &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
+/// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334, negative.
+const TARGETED_MSMS_VERIFIED: Verified = &[(
+    "G6545B",
+    "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+)];
+/// DAD next to pumps, and the DAD's kind-2 curves skipped: MTBLS8088.
+const DAD_SIGNALS_VERIFIED: Verified =
+    &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
+
+fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
+    list.iter().any(|&(m, w)| m == model && w == writer)
+}
+
+/// The round-2 modes this acquisition's instrument and writer are verified for.
+#[derive(Clone, Copy, Default)]
+struct ModeGates {
+    all_ions: bool,
+    targeted_msms: bool,
+    dad_signals: bool,
+}
+
+impl ModeGates {
+    fn of(model: &str, writer: &str) -> Self {
+        Self {
+            all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
+            targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
+            dad_signals: is_verified(DAD_SIGNALS_VERIFIED, model, writer),
+        }
+    }
+}
+
 /// A file or directory of `dir` by name, matched case-insensitively (Windows semantics).
 pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let direct = dir.join(name);
@@ -258,13 +303,18 @@ impl MassHunterData {
                 ));
             }
         };
+        let ms_model = ms_device.model.clone().unwrap_or_default();
+        let writer = read_text(&acq, "Contents.xml")
+            .and_then(|c| tag_text(&c, "AcqSoftwareVersion"))
+            .unwrap_or_default();
+        let gates = ModeGates::of(ms_model.trim(), writer.trim());
         let expected_layout = match device_type {
             DeviceType::TimeOfFlight => 4,
             DeviceType::TandemQuadrupole => 5,
             DeviceType::QuadrupoleTimeOfFlight => 6,
         };
         if is_ims {
-            return Self::open_ims(dir, &acq, ds, device_type, &devs);
+            return Self::open_ims(dir, &acq, ds, device_type, &devs, ms_model.trim());
         }
         if header.layout_version != expected_layout || header.block_count < 1 {
             return Err(unsupported(format!(
@@ -287,6 +337,7 @@ impl MassHunterData {
                 profile_path.is_some(),
                 peak_path.is_some(),
                 &mut ion_modes,
+                gates,
             )?;
             if let Some(v) = scale_field.and_then(|k| r.values.get(k).copied()) {
                 if !(v.is_finite() && v > 0.0) {
@@ -378,7 +429,7 @@ impl MassHunterData {
             software_version: "8.0".into(),
         };
         data.transitions = data.mrm_transitions()?;
-        data.signals = signals(&acq, &devs)?;
+        data.signals = signals(&acq, &devs, gates)?;
         data.dad = dad_spectra(&acq)?;
         Ok(data)
     }
@@ -393,10 +444,20 @@ impl MassHunterData {
         ds: AgilentDataset,
         device_type: DeviceType,
         devs: &[Device],
+        ms_model: &str,
     ) -> Result<Self> {
         if device_type != DeviceType::QuadrupoleTimeOfFlight {
             return Err(unsupported(format!(
                 "ion-mobility data from device type {device_type:?} is not verified (verified: Q-TOF)"
+            )));
+        }
+        // MIDAC reports the instrument and software of Contents.xml, and no serial number
+        let contents = read_text(acq, "Contents.xml")
+            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
+        let software_version = tag_text(&contents, "AcqSoftwareVersion").unwrap_or_default();
+        if !is_verified(IMS_VERIFIED, ms_model, software_version.trim()) {
+            return Err(unsupported(format!(
+                "ion-mobility data from {ms_model:?} written by {software_version:?} is not verified (verified: {IMS_VERIFIED:?})"
             )));
         }
         let (frames, methods) = ds
@@ -471,12 +532,14 @@ impl MassHunterData {
                     m.id
                 )));
             }
+            // every IMS fixture is positive
             let polarity = m
                 .ion_polarity
                 .and_then(IonPolarity::from_code)
+                .filter(|&p| p == IonPolarity::Positive)
                 .ok_or_else(|| {
                     unsupported(format!(
-                        "frame method {}: IonPolarity {:?} is not verified",
+                        "frame method {}: IonPolarity {:?} is not verified (verified: positive)",
                         m.id, m.ion_polarity
                     ))
                 })?;
@@ -562,13 +625,9 @@ impl MassHunterData {
             )));
         }
 
-        // MIDAC reports the instrument and software of Contents.xml, and no serial number
-        let contents = read_text(acq, "Contents.xml")
-            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
         let acquired = tag_text(&contents, "AcquiredTime").unwrap_or_default();
         let acquisition_time = start_time_stamp(&acquired)?;
         let device_name = tag_text(&contents, "InstrumentName").unwrap_or_default();
-        let software_version = tag_text(&contents, "AcqSoftwareVersion").unwrap_or_default();
         let mut sample_name = None;
         if let Some(info) = read_text(acq, "sample_info.xml") {
             let fields = rawbridge_agilent::dataset::sample_fields(&info);
@@ -586,7 +645,7 @@ impl MassHunterData {
                 ));
             }
         }
-        if !signals(acq, devs)?.is_empty() || dad_spectra(acq)?.is_some() {
+        if !signals(acq, devs, ModeGates::default())?.is_empty() || dad_spectra(acq)?.is_some() {
             return Err(unsupported(
                 "device signals or DAD spectra next to ion-mobility data are not verified",
             ));
@@ -950,6 +1009,7 @@ fn classify(
     has_profile_file: bool,
     has_peak_file: bool,
     ion_modes: &mut Vec<IonizationMode>,
+    gates: ModeGates,
 ) -> Result<Row> {
     let id = r.scan_id;
     let scan_type = MSScanType::from_code(r.scan_type).ok_or_else(|| {
@@ -996,10 +1056,13 @@ fn classify(
         )));
     }
     let ce = r.collision_energy.unwrap_or(0.0);
-    // Q-TOF All Ions: MS1 scans at a positive collision energy (MTBLS8088 P_UV2_2_allions.d)
+    // Q-TOF All Ions: MS1 scans at a positive collision energy (MTBLS8088 P_UV2_2_allions.d:
+    // G6546A, positive; see ALL_IONS_VERIFIED)
     let all_ions = device_type == DeviceType::QuadrupoleTimeOfFlight
         && scan_type == MSScanType::Scan
-        && ce > 0.0;
+        && ce > 0.0
+        && gates.all_ions
+        && polarity == IonPolarity::Positive;
     if expected_level == 1 && ce != 0.0 && !all_ions {
         return Err(unsupported(format!(
             "scan {id}: MS1 scan with collision energy {ce} (all-ions MS2) is not verified"
@@ -1030,7 +1093,9 @@ fn classify(
     // is unverified
     if scan_type == MSScanType::ProductIon
         && r.parent_scan_id == Some(id)
-        && device_type != DeviceType::QuadrupoleTimeOfFlight
+        && !(device_type == DeviceType::QuadrupoleTimeOfFlight
+            && gates.targeted_msms
+            && polarity == IonPolarity::Negative)
     {
         return Err(unsupported(format!(
             "scan {id}: its survey scan (DDScanID) is the scan itself"
@@ -1322,7 +1387,7 @@ fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
 /// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
 /// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
 /// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
-fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
+fn signals(acq: &Path, devs: &[Device], gates: ModeGates) -> Result<Vec<Signal>> {
     let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
         .flatten()
         .map(|e| e.path())
@@ -1376,9 +1441,15 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
         let cg_bytes = std::fs::read(&cg)?;
         for def in &dir.signals {
             // a VWD or DAD also records lamp, reference and temperature curves (kind 2): pwiz
-            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A).
-            // Any other kind but 1 is unverified and reaches dad_signal's Unsupported.
+            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A;
+            // DAD_SIGNALS_VERIFIED). Any other kind but 1 is unverified and reaches dad_signal's
+            // Unsupported.
             if def.kind == 2 {
+                if module == "DAD" && !gates.dad_signals {
+                    return Err(unsupported(format!(
+                        "{stem}.cd: DAD curves other than detector signals are not verified for this instrument and writer (verified: {DAD_SIGNALS_VERIFIED:?})"
+                    )));
+                }
                 continue;
             }
             out.push((
@@ -1392,6 +1463,11 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
         return Err(unsupported(
             "several DAD signals or detectors: their chromatogram order is unverified (verified: one VWD with two signals)",
         ));
+    }
+    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() && !gates.dad_signals {
+        return Err(unsupported(format!(
+            "DAD and pump signals in one acquisition: their chromatogram order is verified only for {DAD_SIGNALS_VERIFIED:?}"
+        )));
     }
     if !out.is_empty() && !pump.is_empty() && out.iter().any(|(p, _)| *p == usize::MAX) {
         return Err(unsupported(
@@ -1515,42 +1591,56 @@ mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
 
     /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
-    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef.
+    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
+    /// verified instrument, writer and polarity (G6545B, B.08.00, negative) are read.
     #[test]
     fn self_referencing_qtof_precursor_is_read() {
-        for charge in [0, 2] {
-            let r = ScanRecord {
-                scan_id: 7,
-                ms_level: 2,
-                scan_type: 512,
-                ion_polarity: Some(0),
-                ion_mode: Some(64),
-                mz_of_interest: Some(500.0),
-                charge_state: Some(charge),
-                parent_scan_id: Some(7),
-                blocks: vec![
-                    SpectrumBlock {
-                        format_id: rawbridge_agilent::layout::FORMAT_PROFILE,
-                        point_count: 10,
-                        ..SpectrumBlock::default()
-                    },
-                    SpectrumBlock {
-                        format_id: rawbridge_agilent::layout::FORMAT_PEAK,
-                        point_count: 5,
-                        ..SpectrumBlock::default()
-                    },
-                ],
-                ..ScanRecord::default()
-            };
-            let row = super::classify(
-                &r,
-                crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
-                true,
-                true,
-                &mut Vec::new(),
-            )
-            .unwrap_or_else(|e| panic!("charge {charge}: {e}"));
-            assert_eq!(row.rec.parent_scan_id, Some(7));
+        let verified = super::ModeGates::of(
+            "G6545B",
+            "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+        );
+        for (gates, polarity, ok) in [
+            (verified, 1, true),
+            (verified, 0, false),
+            (super::ModeGates::default(), 1, false),
+        ] {
+            for charge in [0, 2] {
+                let r = ScanRecord {
+                    scan_id: 7,
+                    ms_level: 2,
+                    scan_type: 512,
+                    ion_polarity: Some(polarity),
+                    ion_mode: Some(64),
+                    mz_of_interest: Some(500.0),
+                    charge_state: Some(charge),
+                    parent_scan_id: Some(7),
+                    blocks: vec![
+                        SpectrumBlock {
+                            format_id: rawbridge_agilent::layout::FORMAT_PROFILE,
+                            point_count: 10,
+                            ..SpectrumBlock::default()
+                        },
+                        SpectrumBlock {
+                            format_id: rawbridge_agilent::layout::FORMAT_PEAK,
+                            point_count: 5,
+                            ..SpectrumBlock::default()
+                        },
+                    ],
+                    ..ScanRecord::default()
+                };
+                let row = super::classify(
+                    &r,
+                    crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
+                    true,
+                    true,
+                    &mut Vec::new(),
+                    gates,
+                );
+                assert_eq!(row.is_ok(), ok, "polarity {polarity} charge {charge}");
+                if let Ok(row) = row {
+                    assert_eq!(row.rec.parent_scan_id, Some(7));
+                }
+            }
         }
     }
 
@@ -1608,13 +1698,32 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
             std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &[]);
+            let got = super::signals(&dir, &[], super::ModeGates::default());
             if ok {
                 assert!(got.unwrap().is_empty(), "kind {kind}");
             } else {
                 assert!(
                     matches!(got, Err(super::Error::Unsupported(_))),
                     "kind {kind}: {:?}",
+                    got.map(|s| s.len())
+                );
+            }
+        }
+        // a DAD's kind-2 curves are skipped only for the verified instrument and writer
+        let verified =
+            super::ModeGates::of("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)");
+        for (gates, ok) in [(verified, true), (super::ModeGates::default(), false)] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("DAD1.cd"), cd_file(&[("Lamp", 2)])).unwrap();
+            std::fs::write(dir.join("DAD1.cg"), [0u8; 64]).unwrap();
+            let got = super::signals(&dir, &[], gates);
+            if ok {
+                assert!(got.unwrap().is_empty(), "verified DAD");
+            } else {
+                assert!(
+                    matches!(got, Err(super::Error::Unsupported(_))),
+                    "unverified DAD: {:?}",
                     got.map(|s| s.len())
                 );
             }

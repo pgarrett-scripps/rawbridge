@@ -16,6 +16,7 @@ pub struct Peak {
 /// by interpolating this function at each peak's m/z (see
 /// [`ScanDataPacket::noise_at`]).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct NoiseNode {
     pub mz: f32,
     pub noise: f32,
@@ -24,6 +25,7 @@ pub struct NoiseNode {
 
 /// A contiguous chunk of profile signal data.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ProfileChunk {
     pub first_bin: u32,
     pub signal: Vec<f32>,
@@ -32,6 +34,7 @@ pub struct ProfileChunk {
 
 /// Profile spectrum data.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Profile {
     pub first_value: f64,
     pub step: f64,
@@ -42,6 +45,7 @@ pub struct Profile {
 
 /// The header of a scan data packet (40 bytes).
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct PacketHeader {
     pub profile_size: u32,
     pub peak_list_size: u32,
@@ -55,6 +59,7 @@ pub struct PacketHeader {
 
 /// A complete scan data packet.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ScanDataPacket {
     pub header: PacketHeader,
     pub profile: Option<Profile>,

@@ -148,6 +148,7 @@ impl Write for SharedBuffer {
 
 /// How a conversion failed, by the C++ exception type msconvert would have seen.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConvertError {
     /// `pwiz::util::user_error` (bad filter name, no run matches `--runIndexSet`, output path
     /// equals input path, ...): msconvert prints the message to stderr and exits 1 at once,

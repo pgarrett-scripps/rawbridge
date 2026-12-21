@@ -18,6 +18,7 @@ pub enum Polarity {
 /// The unit of an ion mobility value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IonMobilityUnit {
     /// Inverse reduced ion mobility 1/K0, in V·s/cm² (Bruker timsTOF).
     InverseK0VsPerCm2,
@@ -46,6 +47,7 @@ pub struct IonMobilityArray {
 /// A dissociation method applied to a precursor.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Dissociation {
     /// Collision-induced dissociation (resonance, ion trap).
     Cid,
@@ -76,6 +78,7 @@ pub enum Dissociation {
 /// ([`accession`](Self::accession), [`name`](Self::name)).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum MassAnalyzer {
     /// MS:1000484 orbitrap.
     Orbitrap,
@@ -186,6 +189,7 @@ impl MassAnalyzer {
 
 /// One precursor of an MSn spectrum.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Precursor {
     /// Selected ion m/z (the monoisotopic m/z when the instrument refined it).
     pub selected_mz: Option<f64>,
@@ -216,6 +220,7 @@ pub struct Precursor {
 ///
 /// Times are in **seconds**; m/z in Th; intensities as the instrument reports them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Spectrum {
     /// Position in the run, `0..Run::len()`.
     pub index: usize,

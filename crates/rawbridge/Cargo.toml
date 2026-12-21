@@ -25,7 +25,7 @@ thermo-msconvert = ["thermo", "msc"]
 # spectra view. Lean.
 bruker-frames = ["dep:rawbridge-bruker"]
 # Bruker .d: the frame-level API plus the spectra view (TDF, TSF, BAF) via the msconvert adapters.
-bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "dep:sha1", "dep:sha2", "dep:serde_json"]
+bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "dep:sha1", "dep:serde_json"]
 # ProteoScape miniTDF spectra (Parquet) in the frame-level module: rawbridge::bruker::MiniTdfReader.
 bruker-minitdf = ["bruker-frames", "rawbridge-bruker/minitdf"]
 waters = ["msc", "dep:rawbridge-waters"]
@@ -62,9 +62,8 @@ rawbridge-msdata = { version = "0.1.0", path = "../msdata", optional = true }
 # msconvert's --filter peakPicking (Settings.peak_picking); the Waters adapter's lock mass.
 rawbridge-filters = { version = "0.1.0", path = "../filters", optional = true }
 rawbridge-formats = { version = "0.1.0", path = "../formats", optional = true, default-features = false }
-# Adapters: bruker (sha1), bruker BAF (sha1, sha2, serde_json), sciex (sha1, serde_json).
+# Adapters: bruker (sha1), bruker BAF (sha1, serde_json), sciex (sha1, serde_json).
 sha1 = { version = "0.11", optional = true }
-sha2 = { version = "0.11", optional = true }
 serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -120,6 +119,10 @@ required-features = ["bruker"]
 
 [[test]]
 name = "sciex_dda"
+required-features = ["sciex"]
+
+[[test]]
+name = "sciex_round2"
 required-features = ["sciex"]
 
 [[test]]

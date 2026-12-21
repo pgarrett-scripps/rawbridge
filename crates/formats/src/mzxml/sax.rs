@@ -8,8 +8,8 @@
 //! pwiz parses from an `istream` position: text up to the next `<` (trimmed of `" \n\r\t"`)
 //! is a characters event, a tag is read up to the `>` outside quotes, a self-closing tag
 //! gives a start then an end event, and the parse stops when a handler returns `Done` or
-//! when the root handler's outermost element closes. [`Walker`] reproduces that: it checks
-//! that end tags match (`Illegal end tag`) and reports [`Ev::Finished`] once the first
+//! when the root handler's outermost element closes. `Walker` reproduces that: it checks
+//! that end tags match (`Illegal end tag`) and reports `Ev::Finished` once the first
 //! element it saw has closed. Positions are byte offsets of a tag's `<`.
 //!
 //! Differences from pwiz, all fail-closed: attribute syntax is checked strictly, a tag left

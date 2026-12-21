@@ -193,6 +193,57 @@ fn ims_unverified_options_fail_closed() {
     }
 }
 
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.is_dir() {
+            copy_dir(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+/// Ion mobility from a writer no oracle fixture verifies, or with a MaxMsPerFrame past i32,
+/// fails closed.
+#[test]
+fn ims_unverified_writer_and_frame_size_fail_closed() {
+    let Some(d) = corpus().map(|c| c.join("ImsSynthCCS.d")) else {
+        return;
+    };
+    if !d.is_dir() {
+        return;
+    }
+    let edits: [(&str, &str, &str); 2] = [
+        ("Contents.xml", "B.06.00 (B6000)", "B.07.00 (B7000)"),
+        (
+            "IMSFrameMeth.xml",
+            "MaxMsPerFrame>355<",
+            "MaxMsPerFrame>4000000000<",
+        ),
+    ];
+    for (k, (file, from, to)) in edits.into_iter().enumerate() {
+        let tmp = std::env::temp_dir().join(format!("agilent-ims-gate-{}-{k}", std::process::id()));
+        let copy = tmp.join("ImsSynthCCS.d");
+        copy_dir(&d, &copy);
+        let path = copy.join("AcqData").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file} holds no {from}");
+        std::fs::write(&path, text.replace(from, to)).unwrap();
+        let err = ReaderAgilent
+            .read(copy.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .map(|_| ())
+            .expect_err(file);
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not verified") || msg.contains("MaxMsPerFrame"),
+            "{file}: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
 /// pwiz's own reference for globalChromatogramsAreMs1Only on all-ions frames
 /// (ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML in the pwiz checkout): the TIC
 /// keeps the 49 low-energy frames. Chromatograms only, as in Reader_Agilent_Test.cpp.

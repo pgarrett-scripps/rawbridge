@@ -37,6 +37,7 @@ const ANALOG_INDEX_ENTRY: usize = 72;
 
 /// The instrument block of a non-MS controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ControllerInstrument {
     /// Device name ("LoadingPump_Pressure", "CAD_1").
     pub name: String,
@@ -156,6 +157,7 @@ impl RawFileReader {
 
 /// One PDA scan index entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct PdaScanInfo {
     /// Retention time in minutes.
     pub time: f64,
@@ -171,6 +173,7 @@ pub struct PdaScanInfo {
 
 /// One PDA spectrum.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PdaSpectrum {
     /// Wavelengths in nm, from the first one, adding the step once per point.
     pub wavelengths: Vec<f64>,

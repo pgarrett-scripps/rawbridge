@@ -5,6 +5,7 @@ use std::io::{Cursor, Read, Seek};
 
 /// A field descriptor within a GenericDataHeader.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GenericDataDescriptor {
     pub field_type: GenericType,
     pub length: u32,
@@ -13,6 +14,7 @@ pub struct GenericDataDescriptor {
 
 /// Self-describing header for GenericRecord streams.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct GenericDataHeader {
     pub fields: Vec<GenericDataDescriptor>,
 }
