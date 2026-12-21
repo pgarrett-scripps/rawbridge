@@ -1013,11 +1013,22 @@ fn mutate_streams(vendor: &str, name: &str, prefixes: &[&str], default_cases: us
     let Some(source) = fixture(vendor, name) else {
         return;
     };
+    mutate_streams_source(vendor, name, &source, prefixes, default_cases);
+}
+
+/// [`mutate_streams`] of the compound file at `source`.
+fn mutate_streams_source(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    prefixes: &[&str],
+    default_cases: usize,
+) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_usize("ROBUSTNESS_CASES", default_cases);
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join(source.file_name().unwrap());
-    copy_with_siblings(&source, scratch.path());
+    copy_with_siblings(source, scratch.path());
     let streams: Vec<String> = {
         let file = cfb::open(&path).unwrap();
         file.walk()
@@ -1113,4 +1124,74 @@ fn shimadzu_single_quad_lcd() {
 #[test]
 fn sciex_wiff_stream_headers() {
     mutate_streams("ABI", "PressureTrace1.wiff", &["/"], 48);
+}
+
+/// A public SCIEX file under `~/Data/public/rawbridge/sciex/<accession>/` (the round-2 modes'
+/// oracle inputs), skipped when absent.
+fn public_sciex(accession: &str, wiff: &str) -> Option<PathBuf> {
+    let Some(p) = home().map(|h| h.join(format!("Data/public/rawbridge/sciex/{accession}/{wiff}")))
+    else {
+        require_fixtures::skip(format!("SCIEX {accession}/{wiff}: no HOME or USERPROFILE"));
+        return None;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return None;
+    }
+    Some(p)
+}
+
+/// Bytes of the `.wiff` and its `.wiff.scan`, then the `.wiff`'s stream headers.
+fn sciex_public(accession: &str, wiff: &str, cases: usize, stream_cases: usize) {
+    let Some(p) = public_sciex(accession, wiff) else {
+        return;
+    };
+    let scan = format!("{wiff}.scan");
+    let name = format!("{wiff} ({accession})");
+    mutate_source("ABI", &name, &p, &["", &scan], cases);
+    if stream_cases > 0 {
+        mutate_streams_source("ABI", &name, &p, &["/"], stream_cases);
+    }
+}
+
+/// Scheduled MRM switching polarity between experiments (QTRAP 6500).
+#[test]
+fn sciex_wiff_polarity_switching_mrm() {
+    sciex_public("MTBLS14720", "e11.wiff", 64, 48);
+}
+
+/// Negative-polarity MRM (QTRAP 5500).
+#[test]
+fn sciex_wiff_negative_mrm() {
+    sciex_public("ZEN22807392", "Data_1_4-HNE_SWY_CRFD_20.wiff", 64, 48);
+}
+
+/// Per-sample acquisition methods: Q1, product ion and MRM samples in one file (QTRAP 5500).
+#[test]
+fn sciex_wiff_q1_and_product_ion_scans() {
+    sciex_public("MTBLS15115", "C13-AKG-NEG.wiff", 64, 64);
+}
+
+/// MRM-triggered EPI (QTRAP 5500).
+#[test]
+fn sciex_wiff_mrm_triggered_epi_5500() {
+    sciex_public("PXD009850", "B5801_rep2.wiff", 48, 48);
+}
+
+/// MRM-triggered EPI (QTRAP 6500+).
+#[test]
+fn sciex_wiff_mrm_triggered_epi_6500_plus() {
+    sciex_public("PXD022088", "Rcor2KOESC1.wiff", 48, 48);
+}
+
+/// SWATH with rolling collision energy (TripleTOF 5600, 87,000 spectra: few cases).
+#[test]
+fn sciex_wiff_swath_rolling_ce() {
+    sciex_public("PXD066161", "SWATH_mFPE_no_15.wiff", 16, 0);
+}
+
+/// Negative-polarity SWATH (TripleTOF 5600).
+#[test]
+fn sciex_wiff_negative_swath() {
+    sciex_public("MTBLS851", "fresh_Mar1_neg.wiff", 16, 0);
 }
