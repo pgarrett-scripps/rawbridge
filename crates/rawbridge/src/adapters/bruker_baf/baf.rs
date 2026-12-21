@@ -344,7 +344,7 @@ use SourceRule::{FtmsSource, QtofSource};
 
 /// `getInstrumentSerialNumber` of a Q-TOF: the instrument record holds three strings, a
 /// number, the instrument name and a second number; the vendor API reports
-/// "<first>.<third>". Observed: "1822843", "maXis plus", "20208" -> "1822843.20208";
+/// `"<first>.<third>"`. Observed: "1822843", "maXis plus", "20208" -> "1822843.20208";
 /// "8255754", "compact", "20128" -> "8255754.20128"; "1825265", "impact II", "10020" ->
 /// "1825265.10020".
 pub(crate) fn qtof_serial(rec: &[u8], instrument: &str) -> Result<String> {
@@ -368,7 +368,7 @@ pub(crate) fn qtof_serial(rec: &[u8], instrument: &str) -> Result<String> {
 }
 
 /// `getInstrumentSerialNumber` of a solariX: its instrument record holds a number, "FTMS" and
-/// "<number>.<digits>"; the vendor API reports the third string. Observed: "1272500",
+/// `"<number>.<digits>"`; the vendor API reports the third string. Observed: "1272500",
 /// "FTMS", "1272500.00192" -> "1272500.00192" (solariX 2xR, MTBLS14041).
 pub(crate) fn solarix_serial(rec: &[u8]) -> Result<String> {
     let body = rec.get(40..).unwrap_or(&[]);

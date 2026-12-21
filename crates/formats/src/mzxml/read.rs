@@ -12,7 +12,7 @@
 //! [`crate::mzxml::SpectrumListMzXML`].
 //!
 //! pwiz builds the header by mutating shared pointers (software registered while parsing is
-//! later renamed in place). Here the header is built in a [`HeaderBuilder`] that refers to
+//! later renamed in place). Here the header is built in a `HeaderBuilder` that refers to
 //! software by index, and turned into `Arc`s once complete.
 
 use crate::mzxml::common::{

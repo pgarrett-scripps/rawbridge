@@ -629,7 +629,7 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
 /// PXD070496 (ProteomeTools, Orbitrap Fusion Lumos, RAW format 66).
 const CHAINED: u32 = 0x1000;
 
-/// Whether a reaction word carries the chained-activation flag ([`CHAINED`]).
+/// Whether a reaction word carries the chained-activation flag (`CHAINED`).
 pub fn is_chained(word: u32) -> bool {
     word & CHAINED != 0
 }
@@ -699,7 +699,7 @@ pub struct ScanInfo<'a> {
 /// (word 11) second, and the electron-transfer flag set. The oracle writes one precursor with
 /// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
 /// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
-/// the same pwiz path. The supplemental word may carry the [`CHAINED`] flag (PXD070496:
+/// the same pwiz path. The supplemental word may carry the `CHAINED` flag (PXD070496:
 /// `766.3613@etd123.04@hcd28.00`, the same oracle activation). Any other shape is not a
 /// supplemental activation.
 pub fn supplemental_reaction(

@@ -5,7 +5,7 @@
 //!
 //! A port of pwiz `Reader_ABI`, `SpectrumList_ABI` and `ChromatogramList_ABI` at ed8dc8a onto
 //! the open decoder `sage-plus-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
-//! vendor-API calls with the SCIEX WIFF SDK; [`wiff`] reconstructs those answers from the file's
+//! vendor-API calls with the SCIEX WIFF SDK; `wiff` reconstructs those answers from the file's
 //! streams and from black-box comparison with msconvert output, for the acquisitions verified
 //! against oracle fixtures only: single-period, single-experiment, positive MRM from Analyst
 //! QTRAP instruments, unscheduled or scheduled (sMRM), with LC pressure and flow traces;

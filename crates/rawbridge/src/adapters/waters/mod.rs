@@ -5,7 +5,7 @@
 //!
 //! A port of pwiz `Reader_Waters`, `SpectrumList_Waters` and `ChromatogramList_Waters` at
 //! ed8dc8a onto the open sage-plus-waters decoder, a fork of openreadout-waters (MIT OR Apache-2.0). pwiz answers its
-//! MassLynx API calls with the vendor library; [`raw`] reconstructs those answers from the
+//! MassLynx API calls with the vendor library; `raw` reconstructs those answers from the
 //! `.raw` directory files and from black-box study of msconvert output on the pwiz corpus.
 //! Modes that are not reconstructed fail closed with a precise reason; the list is in
 //! docs/differences/reader-waters.md.

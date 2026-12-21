@@ -7,7 +7,7 @@
 //! pwiz builds three null distributions in the constructor (m/z spacing error,
 //! Kullback-Leibler divergence of relative intensities against a Poisson
 //! model, and intensity rank sums) from `srand(1234)`/`rand()`. The oracle is
-//! the Windows build, so [`msvc::Rand`] reproduces the MSVC CRT generator
+//! the Windows build, so `msvc::Rand` reproduces the MSVC CRT generator
 //! exactly, and every `std::sort` whose ties are observable uses
 //! [`msvc_sort`]. pwiz's undefined behaviour (integer division by zero,
 //! reading past an empty vector, null binary arrays) fails closed with a

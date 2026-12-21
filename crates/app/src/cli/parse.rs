@@ -274,7 +274,7 @@ fn utf8_args(argv: &[OsString]) -> Result<Vec<String>, CliOutcome> {
 
 /// `parseCommandLine` plus the parts of `main` before `go()`. `argv[0]` is the program name.
 ///
-/// On success the returned [`Config`] is ready for [`crate::cli::run`]; text msconvert printed to
+/// On success the returned [`Config`] is ready for [`crate::cli::run()`]; text msconvert printed to
 /// stdout while parsing (the configuration file notice) is in `Config::parse_notices`.
 /// Relative filemasks, `--filelist` and `-c` paths are resolved against the current directory.
 ///
