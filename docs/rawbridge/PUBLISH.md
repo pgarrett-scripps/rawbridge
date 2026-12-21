@@ -28,7 +28,9 @@ Licences after folding: every module folded into rawbridge, rawbridge-cli and ra
 was `Apache-2.0`, so those stay `Apache-2.0`. rawbridge-msdata takes rawbridge-msc-model's
 `Apache-2.0 AND BSL-1.0` (src/model/lexical.rs); io and numcodec were `Apache-2.0`. rawbridge-cv and
 rawbridge-filters keep their expressions (table "Licence expressions" below). `LICENSE` and
-`NOTICE` in every msconvert-layer crate are symlinks to the root files; the root NOTICE names the
+`NOTICE` in every msconvert-layer crate are copies of the root files (symlinks until `rb/readiness`,
+which packaged as their target path on Windows; crates/app/tests/package_files.rs keeps the copies
+equal to the root), and rawbridge-msdata also ships `LICENSE-BSL-1.0`; the root NOTICE names the
 new paths.
 
 Not published (`publish = false`): `rawbridge-msc-diff` (crates/diff, msdiff port, a
@@ -41,7 +43,9 @@ publish. The standalone fuzz and `compare-sage-plus` projects are outside the wo
 ## Publish order
 
 Dependencies first. `cargo publish --workspace --exclude rawbridge-msc-diff --exclude
-rawbridge-cli-contract` (cargo 1.90 or newer) works the order out itself; done by hand it is
+rawbridge-cli-contract --exclude rawbridge-robustness` (cargo 1.90 or newer; it skips
+`publish = false` crates anyway, the excludes make that explicit; CI job `publish-dry-run` runs it
+with `--dry-run` on Linux, macOS and Windows) works the order out itself; done by hand it is
 (`scripts/publish.sh` checks its list against `cargo metadata`):
 
 1. rawbridge-cv, rawbridge-core, rawbridge-thermo, rawbridge-shimadzu
