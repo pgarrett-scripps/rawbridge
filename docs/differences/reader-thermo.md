@@ -121,7 +121,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     `sa`, scan type, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
     is unknown (enhanced `E`, wideband `w`, ultra `u`, `lock`, and others) are never written, so a
-    file using them gives a different filter string.
+    file using them gives a different filter string. Wideband (preamble byte 32 = 1) fails closed
+    (`check_named_codes`); enhanced, ultra and lock have no known preamble byte and are not checked.
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With

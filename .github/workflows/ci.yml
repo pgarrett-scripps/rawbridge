@@ -88,7 +88,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --no-verify
+      - run: cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --exclude rawbridge-robustness --no-verify
+  # The full publish dry run on all three OSes: every published crate is packaged into a local
+  # overlay registry and built from its .crate file, in dependency order. The three test-only
+  # crates (publish = false) are excluded by name. Then each .crate must carry its licence and
+  # notice files as real text (a symlink checked out on Windows would package as its target path).
+  publish-dry-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --exclude rawbridge-robustness
+      - name: Exactly the 13 published crates, each with real licence and notice files
+        shell: bash
+        run: |
+          set -euo pipefail
+          # publish --dry-run keeps its .crate files in a temporary directory; package again
+          # (no build) into target/package to inspect them.
+          cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --exclude rawbridge-robustness --no-verify
+          cd target/package
+          want="rawbridge rawbridge-agilent rawbridge-bruker rawbridge-cli rawbridge-core rawbridge-cv rawbridge-filters rawbridge-formats rawbridge-msdata rawbridge-sciex rawbridge-shimadzu rawbridge-thermo rawbridge-waters"
+          got=$(ls *.crate | sed 's/-[0-9][0-9.]*\.crate$//' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+          [ "$got" = "$want" ] || { echo "packaged: $got"; echo "expected: $want"; exit 1; }
+          for c in *.crate; do
+            d=${c%.crate}
+            rm -rf "x-$d" && mkdir "x-$d" && tar -xzf "$c" -C "x-$d"
+            lic=$(ls "x-$d/$d" | grep -E '^LICEN[CS]E' || true)
+            [ -n "$lic" ] || { echo "$c: no LICENSE file"; exit 1; }
+            ls "x-$d/$d" | grep -qE '^NOTICE' || { echo "$c: no NOTICE file"; exit 1; }
+            for f in $lic; do
+              [ "$(wc -c < "x-$d/$d/$f")" -gt 500 ] || { echo "$c: $f is not a licence text"; exit 1; }
+            done
+          done
+          ls x-rawbridge-msdata-*/rawbridge-msdata-*/LICENSE-BSL-1.0 > /dev/null || { echo "rawbridge-msdata: no LICENSE-BSL-1.0"; exit 1; }
   advisories:
     runs-on: ubuntu-latest
     steps:

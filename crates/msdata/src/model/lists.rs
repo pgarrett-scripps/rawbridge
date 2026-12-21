@@ -263,6 +263,14 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
     fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
         None
     }
+
+    /// rawbridge, not pwiz: why the open peak pickers (`peakPicking`, any form) are known not to
+    /// reproduce pwiz on this list's profile spectra, so the picker refuses to run (fail closed).
+    /// `None` (the default) lets it run. Wrappers ask their inner list.
+    fn open_peak_picking_refusal(&self) -> Option<String> {
+        self.wrapper()
+            .and_then(|w| w.inner.open_peak_picking_refusal())
+    }
 }
 
 /// Shared spectrum list. pwiz: `SpectrumListPtr`.

@@ -15,10 +15,10 @@ repository, commit and SPDX licence.
 - crates/cv/src/generated.rs (rawbridge-cv): CV term data from pwiz cv.hpp/cv.cpp at ed8dc8a (pwiz cvgen output);
   see crates/cv/tools/PROVENANCE.txt. UNIMOD rows carry accession, name and is_a only (no definitions or
   property values).
-- PSI-MS CV 4.1.232 (HUPO-PSI), CC BY 4.0, https://github.com/HUPO-PSI/psi-ms-CV
-- Units of Measurement Ontology releases/2026-01-16, CC BY 4.0, https://github.com/bio-ontology-research-group/unit-ontology
+- PSI-MS CV 4.1.232 (HUPO-PSI), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/HUPO-PSI/psi-ms-CV
+- Units of Measurement Ontology releases/2026-01-16, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/bio-ontology-research-group/unit-ontology
 - crates/msdata/src/model/lexical.rs (rawbridge-msdata): real-number formatting reimplemented from boost::spirit::karma real_inserter
-  (boost 1.86, BSL-1.0)
+  (boost 1.86, BSL-1.0; licence text in crates/msdata/LICENSE-BSL-1.0)
 - crates/filters/src/msvc_sort.rs (rawbridge-filters) and crates/filters/tools/msvc_sort_reference.cpp: std::sort from
   microsoft/STL (https://github.com/microsoft/STL) commit 7581ffdf333eb8d85f5daf254687a0cc332f9336,
   stl/inc/algorithm and stl/inc/__msvc_heap_algorithms.hpp, Copyright (c) Microsoft Corporation,
@@ -29,7 +29,6 @@ repository, commit and SPDX licence.
 - crates/filters/src/spectrum/demultiplex/spline.rs: cubic spline written from the textbook algorithm (Burden & Faires
   Alg. 3.4); its input checks follow ProteoWizard libraries/CSpline at ed8dc8a, Copyright James Bremner,
   modified BSD licence with attribution.
-- crates/filters/src/spectrum/msvc_sort.rs: microsoft/STL std::sort algorithm (Apache-2.0 WITH LLVM-exception)
 - crates/filters/src/spectrum/charge_state_predictor/libsvm.rs: prediction code of LIBSVM 3.0
   (https://www.csie.ntu.edu.tw/~cjlin/libsvm/) as bundled in ProteoWizard libraries/libsvm-3.0/svm.cpp at
   ed8dc8a, Copyright (c) 2000-2010 Chih-Chung Chang and Chih-Jen Lin, BSD-3-Clause (full text in that file);

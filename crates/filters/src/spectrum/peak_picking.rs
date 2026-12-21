@@ -470,6 +470,13 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
 
     let ms_levels_to_centroid = IntegerSet::parsed(&ms_level_sets)?;
 
+    // rawbridge: the vendor list knows its profile spectra pick differently from pwiz
+    if let Some(why) = inner.open_peak_picking_refusal() {
+        return Err(FilterError::runtime(format!(
+            "[SpectrumList_PeakPicker] peak picking is not supported for this input: {why}"
+        )));
+    }
+
     let algorithm: PeakDetectorPtr = if prefer_cwt {
         Arc::new(CwtPeakDetector::new(
             min_snr,

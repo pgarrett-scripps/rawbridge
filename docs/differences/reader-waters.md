@@ -152,6 +152,14 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). Before that,
   profile spectra failed closed. Centroid spectra pass through as pwiz passes them. Ion-mobility
   spectra, which pwiz hands to its own picker, fail closed because their m/z are not bit-identical (above).
+  The refusal moved with the picker (`rb/readiness`): `SpectrumList::open_peak_picking_refusal` makes every
+  `peakPicking` form on a file with profile drift-bin or SONAR-block functions fail before output on the
+  msconvert path. The `rawbridge` library opts in (`ReaderConfig::allow_unverified_open_peak_picking`) and
+  notes the difference in its read report.
+- `--ignoreCalibrationScans` on a file with a lock mass function (MSe_Short, HDMSe, HDDDA_Short_noLM,
+  ATEHLSTLSEK_*): pwiz's only reference (HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans)
+  is CWT-picked drift-bin data, which fails closed, so dropping the function is unverified. Without a lock
+  mass function the option is a no-op.
 - `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and

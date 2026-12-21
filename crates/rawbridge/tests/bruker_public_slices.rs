@@ -143,6 +143,35 @@ fn combined_spectra_match_the_oracle_digest() {
     assert_fixtures("combined", true);
 }
 
+/// Options with no oracle output fail closed with an error naming them, on a committed slice.
+#[test]
+fn unverified_options_fail_closed() {
+    let d = fixtures().join(format!("{}.d", FIXTURES[0]));
+    let cases = [
+        (
+            ReaderConfig {
+                pass_entire_dia_pasef_frame: true,
+                ..Default::default()
+            },
+            "--passEntireDiaPasefFrame",
+        ),
+        (
+            ReaderConfig {
+                combine_ion_mobility_spectra: true,
+                sort_and_jitter: true,
+                ..Default::default()
+            },
+            "sortAndJitter",
+        ),
+    ];
+    for (cfg, name) in cases {
+        let err = ReaderBruker
+            .read(d.to_str().unwrap(), &[], 0, &cfg)
+            .unwrap_err();
+        assert!(err.to_string().contains(name), "{name}: {err}");
+    }
+}
+
 fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     if !(d.exists() && reference.exists()) {
         eprintln!(

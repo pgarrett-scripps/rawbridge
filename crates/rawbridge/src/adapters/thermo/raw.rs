@@ -1084,6 +1084,13 @@ pub(crate) fn check_named_codes(event: &ScanEvent, scan: u32) -> Result<()> {
         None | Some(M::Centroid | M::Profile) => {}
         Some(_) => return unnamed("scan mode", 5),
     }
+    // Wideband activation (filter token "w") is never written by filter.rs: refused rather
+    // than written with a filter string unlike pwiz's.
+    if p.is_wideband() {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: wideband activation (preamble byte 32) is not supported: its filter string token is unverified"
+        )));
+    }
     match p.ionization() {
         None
         | Some(
@@ -1176,5 +1183,27 @@ mod tests {
         let other_flag = [reaction(766.36, 123.04, 9), reaction(766.36, 28.0, 0x200B)];
         assert_eq!(supplemental_reaction(&other_flag, 2, true), None);
         assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
+    }
+
+    /// Preamble byte 32 is the wideband activation flag (filter token "w"), which the filter
+    /// string renderer never writes: such a scan would get pwiz's filter string wrong, so it is
+    /// refused. 0 (off) and 2 (undefined) read.
+    #[test]
+    fn wideband_scans_fail_closed() {
+        use rawbridge_thermo::scan_event::{ScanEvent, ScanEventPreamble};
+        let event = |b32: u8| {
+            let mut bytes = vec![0u8; 41];
+            bytes[32] = b32;
+            ScanEvent {
+                preamble: ScanEventPreamble { bytes },
+                reactions: Vec::new(),
+                fraction_collectors: Vec::new(),
+                coefficients: Vec::new(),
+            }
+        };
+        assert!(check_named_codes(&event(0), 7).is_ok());
+        assert!(check_named_codes(&event(2), 7).is_ok());
+        let err = check_named_codes(&event(1), 7).unwrap_err().to_string();
+        assert!(err.contains("wideband") && err.contains("scan 7"), "{err}");
     }
 }
