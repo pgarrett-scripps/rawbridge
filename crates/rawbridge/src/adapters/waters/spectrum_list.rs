@@ -704,10 +704,8 @@ impl SpectrumList for SpectrumListWaters {
             }
             checked.push(ie.function);
             // continuum unknown counts as profile: reading it fails closed anyway
-            let profile = self
-                .raw
-                .function(ie.function)
-                .map_or(true, |f| f.continuum != Some(false));
+            let profile =
+                !matches!(self.raw.function(ie.function), Ok(f) if f.continuum == Some(false));
             if profile {
                 return Some(format!(
                     "Waters ion-mobility (drift-bin) profile spectra (function {}): their m/z differ from MassLynx by up to 2e-7 relative, which changes the picked peaks",
