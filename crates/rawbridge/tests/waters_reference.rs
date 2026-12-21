@@ -246,18 +246,54 @@ fn unsupported_modes_fail_closed() {
     if let Some(e) = read_err("160109_Mix1_calcurve_070.raw", &srm) {
         assert!(e.contains("srmAsSpectra"), "{e}");
     }
-    // pwiz's only ignoreCalibrationScans reference (HDDDA_Short_noLM, combined and CWT-picked)
-    // cannot be compared: CWT on drift-bin spectra fails closed. Dropping the lock mass function
-    // is therefore unverified (spectra and chromatograms).
-    let calib = ReaderConfig {
-        ignore_calibration_scans: true,
-        ..Default::default()
+}
+
+/// `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
+/// and nothing else (pwiz 3.0.26121 on public PXD026505 and PXD084819: every other spectrum and
+/// every chromatogram equal to the default conversion; docs/differences/reader-waters.md).
+#[test]
+fn ignore_calibration_scans_drops_the_lock_mass_function() {
+    let function_of = |id: &str| -> String {
+        id.split(' ')
+            .find(|t| t.starts_with("function="))
+            .unwrap()
+            .to_string()
     };
-    if let Some(e) = read_err("MSe_Short.raw", &calib) {
-        assert!(e.contains("ignoreCalibrationScans"), "{e}");
-    }
-    if let Some(e) = read_err("HDDDA_Short_noLM.raw", &calib) {
-        assert!(e.contains("ignoreCalibrationScans"), "{e}");
+    for raw in ["MSe_Short.raw", "HDDDA_Short_noLM.raw"] {
+        let d = data().join(raw);
+        if !present(&[&d]) {
+            continue;
+        }
+        let read = |ignore: bool| {
+            let cfg = ReaderConfig {
+                ignore_calibration_scans: ignore,
+                ..Default::default()
+            };
+            let msd = ReaderWaters
+                .read(d.to_str().unwrap(), &[], 0, &cfg)
+                .unwrap_or_else(|e| panic!("{raw} ignore={ignore}: {e}"));
+            let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+            let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+            let ids: Vec<String> = (0..sl.size())
+                .map(|i| sl.spectrum_identity(i).unwrap().id.clone())
+                .collect();
+            let chroms: Vec<String> = (0..cl.size())
+                .map(|i| cl.chromatogram_identity(i).unwrap().id.clone())
+                .collect();
+            (ids, chroms)
+        };
+        let (all, all_chroms) = read(false);
+        let (kept, kept_chroms) = read(true);
+        let dropped: std::collections::BTreeSet<String> = all
+            .iter()
+            .filter(|id| !kept.contains(id))
+            .map(|id| function_of(id))
+            .collect();
+        assert_eq!(dropped.len(), 1, "{raw}: dropped functions {dropped:?}");
+        let lock = dropped.iter().next().unwrap();
+        let expected: Vec<&String> = all.iter().filter(|id| &function_of(id) != lock).collect();
+        assert_eq!(kept.iter().collect::<Vec<_>>(), expected, "{raw}");
+        assert_eq!(kept_chroms, all_chroms, "{raw}");
     }
 }
 
