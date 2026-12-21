@@ -100,6 +100,17 @@ impl SpectrumListABI {
                 "[SpectrumList_ABI] srmAsSpectra on a method of several MRM experiments is not verified".into(),
             ));
         }
+        // srmAsSpectra is verified on positive MRM only (MTBLS6084, the pwiz enolase file).
+        if self
+            .wiff
+            .experiments
+            .iter()
+            .any(|e| e.polarity == super::detail::Polarity::Negative)
+        {
+            return Err(rawbridge_msdata::io::Error::Unsupported(
+                "[SpectrumList_ABI] srmAsSpectra on negative-polarity MRM is not verified".into(),
+            ));
+        }
         let wiff = self.wiff.clone();
         let sample = &wiff.samples[self.sample];
         let rows = wiff.rows(sample)?;

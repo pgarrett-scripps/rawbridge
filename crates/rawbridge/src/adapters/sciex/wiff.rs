@@ -192,7 +192,8 @@ fn mass_range_bounds(b: &[u8], count: usize) -> Option<Vec<(f32, f32)>> {
         return None;
     }
     let mut p = STREAM_PREAMBLE + 8;
-    let mut out = Vec::with_capacity(count);
+    // `count` is read from the file: each range takes at least 22 bytes, so cap the reservation.
+    let mut out = Vec::with_capacity(count.min(b.len() / 22));
     for _ in 0..count {
         out.push((le_f32(b, p)?, le_f32(b, p + 4)?));
         p += 22 + le_u16(b, p + 20)? as usize;
@@ -694,10 +695,6 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "Triple TOF 5600" => Some(InstrumentModel::API5600TripleTOF),
         // ZEN22807392, MTBLS15115, MTBLS143 SGN/SGP: "QTRAP 5500"
         "QTRAP 5500" => Some(InstrumentModel::API5500QTrap),
-        // PXD005017 (scheduled MRM): "QTRAP 4500"
-        "QTRAP 4500" => Some(InstrumentModel::API4500QTrap),
-        // MTBLS14273 001_Blank_1.wiff: "Triple Quad 7500"
-        "SCIEX Triple Quad 7500" => Some(InstrumentModel::TripleQuad7500),
         _ => None,
     }
 }
@@ -1124,6 +1121,50 @@ impl WiffFile {
             )));
         }
 
+        // Negative MRM: verified on the QTRAP 5500 (ZEN22807392, MTBLS15115) and 6500
+        // (MTBLS14720); polarity switching between experiments on the QTRAP 6500 (MTBLS14720).
+        let negative = mrm.iter().any(|e| e.polarity == Polarity::Negative);
+        let switching = mrm.windows(2).any(|w| w[0].polarity != w[1].polarity);
+        if negative
+            && !matches!(
+                instrument_model,
+                InstrumentModel::API5500QTrap | InstrumentModel::API6500QTrap
+            )
+        {
+            return Err(unsupported(format!(
+                "negative-polarity MRM on {component_id:?} is not verified (QTRAP 5500 and 6500 are)"
+            )));
+        }
+        if switching && instrument_model != InstrumentModel::API6500QTrap {
+            return Err(unsupported(format!(
+                "polarity switching on {component_id:?} is not verified (QTRAP 6500 is)"
+            )));
+        }
+
+        // Method shapes no oracle verifies: EPI after a scheduled MRM survey, more than one EPI
+        // experiment (PXD009850 and PXD022088 hold one, after an unscheduled survey), and more
+        // than one MRM experiment unless every one is scheduled (MTBLS14720).
+        if any_product_ion && any_scheduled {
+            return Err(unsupported(
+                "EPI after a scheduled MRM survey is not verified",
+            ));
+        }
+        let epi_count = mrm
+            .iter()
+            .filter(|e| e.product_ion.as_ref().is_some_and(|p| p.data_dependent))
+            .count();
+        if epi_count > 1 {
+            return Err(unsupported(format!(
+                "{epi_count} EPI experiments in one method are not verified (one is)"
+            )));
+        }
+        let mrm_only: Vec<&Experiment> = mrm.iter().filter(|e| e.product_ion.is_none()).collect();
+        if mrm_only.len() > 1 && mrm_only.iter().any(|e| !e.scheduled) {
+            return Err(unsupported(
+                "several MRM experiments, not all scheduled, are not verified",
+            ));
+        }
+
         // `.wiff.scan`: one block per sample, a 24-byte header (u32 0x11111111, u32, u32 sample
         // number, 12 zero bytes) then the scans its index points to.
         let mut h = std::fs::File::open(&scan_path)?;
@@ -1316,6 +1357,19 @@ fn open_mrm(
         let single_scan =
             count == 1 && [SCAN_TYPE_Q1, SCAN_TYPE_PRODUCT_ION].contains(&header.scan_type);
         if epi || single_scan {
+            // Polarity as the fixtures verify it: EPI positive (PXD009850, PXD022088), Q1 and
+            // product ion scans negative (MTBLS15115). The other polarity stays refused.
+            let verified = if epi {
+                Polarity::Positive
+            } else {
+                Polarity::Negative
+            };
+            if polarity != verified {
+                return Err(unsupported(format!(
+                    "experiment {number}: {} scans in {polarity:?} polarity are not verified",
+                    if epi { "EPI" } else { "Q1 and product ion" }
+                )));
+            }
             let ms_level = if header.scan_type == SCAN_TYPE_Q1 {
                 1
             } else {

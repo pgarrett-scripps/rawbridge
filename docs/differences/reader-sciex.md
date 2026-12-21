@@ -197,9 +197,9 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   and mass-range spreads are not reported.
 - **Instruments.** Component ID `TripleTOF 5600+` (D5) and `Triple TOF 5600` (W5) -> TripleTOF 5600,
   `TripleTOF 6600` -> TripleTOF 6600 (D6, W6), `ZenoTOF 7600+ system` -> ZenoTOF 7600 (D7), `QTRAP 6500+`
-  -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), as pwiz names them. Mapped from the pwiz names
-  of oracle output of files not yet read (refused for another reason): `QTRAP 4500` (PXD005017, scheduled
-  without stored windows) and `SCIEX Triple Quad 7500` (MTBLS14273).
+  -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), as pwiz names them. `QTRAP 4500` (PXD005017) and
+  `SCIEX Triple Quad 7500` (MTBLS14273) are not mapped: no oracle diff reads a file of either, so they
+  fail closed at the Component ID.
 - **Scheduled MRM targets (S).** `sMRM` u32 at 0x24 = 1, detection window (s) u32 at 0x28 (120). The
   `MassRangeEx` fourth value is the expected retention time; pwiz reports start/end = expected time -+ half
   the window ("start=6.7 end=8.7" for 7.7) and dwell time -1 (`MS_dwell_time` -0.001).
@@ -221,7 +221,10 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
 | more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
 | a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, or MRM then EPI (Q3, EMS, ER, precursor, neutral loss, SIM; ER's segment layout is unknown) | scan type code |
-| Q1 / product ion scans on instruments other than the QTRAP 5500 | instrument |
+| Q1 / product ion scans on instruments other than the QTRAP 5500, or in positive polarity (only negative is verified, E7) | instrument / polarity |
+| EPI in negative polarity (only positive is verified, E5 and E6) | polarity |
+| EPI after a scheduled MRM survey; more than one EPI experiment; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |
+| negative MRM on instruments other than the QTRAP 5500 / 6500 / 6500+; MRM polarity switching on instruments other than the QTRAP 6500 / 6500+ (MTBLS14720) | instrument |
 | EPI on instruments other than QTRAP 5500 / 6500 / 6500+ (4000 QTRAP: other isolation offsets); EPI precursor charge states; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
 | SWATH: window count not one per product-ion experiment, a stored CE of 0, no mass range | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only`; `peakPicking vendor` on TOF spectra | the setting |
@@ -232,7 +235,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | `srmAsSpectra` on several MRM experiments | srmAsSpectra on several MRM experiments |
 | several MRM experiments in the `MassRange` layout; an empty record of an unscheduled experiment | the layout / record |
 | sample storages outside the verified set (e.g. DAD data -> pwiz TWC chromatogram) | the storage path |
-| unknown instrument Component ID (mapped: 4000 Q TRAP, QTRAP 4500, QTRAP 5500, QTRAP 6500, QTRAP 6500+, SCIEX Triple Quad 7500, Triple TOF 5600, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 System and 7600+ system), or samples naming different instruments | the ID |
+| unknown instrument Component ID (mapped: 4000 Q TRAP, QTRAP 5500, QTRAP 6500, QTRAP 6500+, Triple TOF 5600, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 System and 7600+ system), or samples naming different instruments | the ID |
 | LC channels in other units or rates than psi / nL/min at 2 Hz | channel, unit, rate |
 | single-experiment MRM cycles with no data, truncated index, sample block not where expected in `.wiff.scan` | sample / cycle |
 | unnamed `MassRangeEx` transitions, transitions without CE | the transition |
