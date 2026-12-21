@@ -6,7 +6,7 @@
 //! `SpectrumList_ABI`.
 
 use crate::adapters::sciex::detail::{
-    ExperimentType, Polarity, translate_as_spectrum_type, translate_polarity,
+    ExperimentType, translate_as_spectrum_type, translate_polarity,
 };
 use crate::adapters::sciex::wiff::{DEPENDENT_ISOLATION_OFFSET, Sample, WiffFile};
 use rawbridge_msdata::io::ReaderConfig;
@@ -76,9 +76,11 @@ impl SpectrumListABI {
         if !self.config.srm_as_spectra {
             return Ok(());
         }
-        if self.wiff.experiment.scheduled {
+        // Scheduled MRM lists every transition in every cycle, as unscheduled MRM does
+        // (MTBLS6084 SL_ST_Blank2.wiff: 2800 spectra of 165 points each under pwiz).
+        if self.wiff.experiments.len() != 1 {
             return Err(rawbridge_msdata::io::Error::Unsupported(
-                "[SpectrumList_ABI] srmAsSpectra on scheduled MRM data is not verified".into(),
+                "[SpectrumList_ABI] srmAsSpectra on a method of several MRM experiments is not verified".into(),
             ));
         }
         let wiff = self.wiff.clone();
@@ -93,7 +95,7 @@ impl SpectrumListABI {
             }
         }
         by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let number = wiff.experiment.number;
+        let number = wiff.experiments[0].number;
         for (k, (_, record)) in by_time.into_iter().enumerate() {
             let id = format!(
                 "sample={} period=1 cycle={} experiment={number}",
@@ -328,11 +330,8 @@ impl SpectrumListABI {
         if scan_time > 0.0 {
             scan.set(MS_scan_start_time, scan_time, UO_minute);
         }
-        scan.set(
-            MS_preset_scan_configuration,
-            self.wiff.experiment.number,
-            CVID_Unknown,
-        );
+        let exp = &self.wiff.experiments[0];
+        scan.set(MS_preset_scan_configuration, exp.number, CVID_Unknown);
         scan.instrument_configuration_ptr = self.default_ic.clone();
 
         // MRM spectra are MS level 1 (observed on both fixtures).
@@ -340,7 +339,7 @@ impl SpectrumListABI {
         result.set(MS_ms_level, ms_level, CVID_Unknown);
         let spectrum_type = translate_as_spectrum_type(ExperimentType::MRM);
         result.set_cv(spectrum_type);
-        result.set_cv(translate_polarity(Polarity::Positive));
+        result.set_cv(translate_polarity(exp.polarity));
 
         // getAcquisitionMassRange of an MRM experiment: 0, 0.
         scan.scan_windows.push(ScanWindow::new(0.0, 0.0, MS_m_z));
@@ -377,7 +376,7 @@ impl SpectrumListABI {
         result.set(MS_total_ion_current, sum, MS_number_of_detector_counts);
 
         if get_binary_data {
-            let mz: Vec<f64> = self.wiff.experiment.targets.iter().map(|t| t.q3).collect();
+            let mz: Vec<f64> = exp.targets.iter().map(|t| t.q3).collect();
             let intensity: Vec<f64> = row.iter().map(|&v| f64::from(v)).collect();
             result
                 .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)

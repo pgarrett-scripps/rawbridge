@@ -1,0 +1,343 @@
+// SCIEX acquisition modes added in round 2, against ProteoWizard msconvert 3.0.26121 (docker
+// image `proteowizard/pwiz-skyline-i-agree-to-the-vendor-licenses:3.0.26121-ed8dc8a`) on the
+// same public files. The inputs are not in the repository; each case is skipped when its
+// .wiff, .wiff.scan or oracle output is missing. Inputs under
+// ~/Data/public/rawbridge/sciex/<accession>/, oracle output under <accession>/oracle/: a whole
+// conversion in `default-<file stem>/` (one mzML per sample, named by run id) or a pwiz
+// `--filter "index A-B"` slice in `index-A-B/` (see docs/differences/reader-sciex.md, Parity).
+
+#![allow(missing_docs)]
+
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
+use rawbridge::adapters::sciex::ReaderABI;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn root() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join("Data/public/rawbridge/sciex"))
+}
+
+fn present(paths: &[&Path]) -> bool {
+    let ok = paths.iter().all(|p| p.is_file());
+    if !ok {
+        eprintln!("skipped: missing one of {paths:?}");
+    }
+    ok
+}
+
+fn diff_config() -> DiffConfig {
+    DiffConfig {
+        ignore_versions: true,
+        ignore_data_processing: true,
+        ..DiffConfig::strict()
+    }
+}
+
+/// The only `.mzML` in `dir`.
+fn oracle_in(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "mzML"))
+}
+
+fn input(accession: &str, wiff: &str) -> Option<PathBuf> {
+    let w = root()?.join(accession).join(wiff);
+    let scan = PathBuf::from(format!("{}.scan", w.display()));
+    present(&[&w, &scan]).then_some(w)
+}
+
+/// Run metadata and every chromatogram of `ours` against `theirs`.
+fn assert_header_and_chromatograms(ours: &MSData, theirs: &MSData, what: &str) {
+    assert_eq!(ours.run.id, theirs.run.id, "{what}");
+    assert_eq!(
+        ours.run.start_time_stamp, theirs.run.start_time_stamp,
+        "{what}"
+    );
+    assert_eq!(
+        ours.instrument_configuration_ptrs[0].params.cv_params,
+        theirs.instrument_configuration_ptrs[0].params.cv_params,
+        "{what}"
+    );
+    let (mut ab, mut ba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(
+        ours.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &diff_config(),
+    )
+    .unwrap();
+    assert!(
+        ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+        "{what}: {} chromatograms differ, first ours={:?} oracle={:?}",
+        ab.chromatograms.len(),
+        ab.chromatograms.first().map(|c| c.id().to_string()),
+        ba.chromatograms.first().map(|c| c.id().to_string()),
+    );
+}
+
+/// What a diff kept of a spectrum: its id, parameters, scans, precursors and array lengths.
+fn sketch(s: Option<&SpectrumPtr>) -> String {
+    let Some(s) = s else {
+        return "none".into();
+    };
+    format!(
+        "{} params={:?} scans={:?} precursors={:?} arrays={:?}",
+        s.id(),
+        s.params,
+        s.scan_list,
+        s.precursors,
+        s.binary_data_array_ptrs
+            .iter()
+            .map(|a| a.data.len())
+            .collect::<Vec<_>>()
+    )
+}
+
+fn assert_spectra(a: &dyn SpectrumList, b: &dyn SpectrumList, what: &str) {
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(a, b, &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{what}: {} spectra differ\nours:   {}\noracle: {}",
+        ab.spectra.len(),
+        sketch(ab.spectra.first()),
+        sketch(ba.spectra.first()),
+    );
+}
+
+/// Run 0 of `wiff` against the oracle slice `index first..=last`: header, every chromatogram,
+/// and the slice's spectra (pwiz's index filter renumbers them from 0). `last_slice`: the slice
+/// reaches the end of the spectrum list.
+fn slice_case(accession: &str, wiff: &str, first: usize, last: usize, last_slice: bool) {
+    let Some(wiff) = input(accession, wiff) else {
+        return;
+    };
+    let dir = wiff
+        .parent()
+        .unwrap()
+        .join(format!("oracle/index-{first}-{last}"));
+    let Some(reference) = oracle_in(&dir) else {
+        eprintln!("skipped: no oracle mzML in {}", dir.display());
+        return;
+    };
+    let ours = ReaderABI
+        .read(wiff.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .expect("read .wiff");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle slice");
+    let what = reference.display().to_string();
+    assert_header_and_chromatograms(&ours, &theirs, &what);
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(b.size(), last + 1 - first, "{what}: slice size");
+    assert!(last < a.size(), "{what}: {} spectra", a.size());
+    if last_slice {
+        assert_eq!(a.size(), last + 1, "{what}: spectra past the oracle's last");
+    }
+    // The one known difference: on some SWATH records that store no base-peak position pwiz
+    // writes the m/z of TDC bin 0 (below 1, e.g. 1.03101711142e-04) as the base peak m/z, by a
+    // rule not found (docs/differences/reader-sciex.md); that parameter is left out of the diff
+    // on those spectra only, on both sides.
+    let is_bin0 = |s: &Spectrum| {
+        s.params
+            .cv_params
+            .iter()
+            .any(|p| p.cvid == MS_base_peak_m_z && p.value.parse::<f64>().is_ok_and(|v| v < 1.0))
+    };
+    let (mut subset, mut oracle) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    let mut bin0 = 0;
+    for k in 0..b.size() {
+        let mut s = (*a.spectrum(first + k, true).unwrap()).clone();
+        let mut t = (*b.spectrum(k, true).unwrap()).clone();
+        s.identity.index = k;
+        if is_bin0(&t) {
+            bin0 += 1;
+            s.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
+            t.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
+        }
+        subset.spectra.push(Arc::new(s));
+        oracle.spectra.push(Arc::new(t));
+    }
+    eprintln!("{what}: {bin0} spectra with pwiz's bin-0 base peak m/z");
+    assert!(bin0 * 5 < b.size(), "{what}: {bin0} bin-0 base peaks");
+    assert_spectra(&subset, &oracle, &what);
+}
+
+/// Every run of `wiff` against the whole default conversion in `oracle/default-<stem>/`, one
+/// mzML per sample named by run id; returns the number of runs compared.
+fn whole_case(accession: &str, wiff: &str, cfg: &ReaderConfig) -> usize {
+    let Some(wiff) = input(accession, wiff) else {
+        return 0;
+    };
+    let stem = wiff.file_stem().unwrap().to_string_lossy().into_owned();
+    let dir = wiff
+        .parent()
+        .unwrap()
+        .join(format!("oracle/default-{stem}"));
+    if !dir.is_dir() {
+        eprintln!("skipped: no oracle output in {}", dir.display());
+        return 0;
+    }
+    let path = wiff.to_str().unwrap();
+    let runs = ReaderABI.run_count(path, &[]).expect("run count");
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    for run in 0..runs {
+        let ours = ReaderABI
+            .read(path, &[], run, cfg)
+            .unwrap_or_else(|e| panic!("{path} run {run}: {e}"));
+        // msconvert names the k-th run with an id already written "<id> (k).mzML".
+        let k = seen.entry(ours.run.id.clone()).or_default();
+        *k += 1;
+        let file = if *k == 1 {
+            format!("{}.mzML", ours.run.id)
+        } else {
+            format!("{} ({k}).mzML", ours.run.id)
+        };
+        let reference = dir.join(file);
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference)
+            .unwrap_or_else(|e| panic!("{}: {e}", reference.display()));
+        // msconvert also gives the run of a repeated id that name; the reader does not.
+        let mut ours = ours;
+        if *k > 1 {
+            ours.run.id = format!("{} ({k})", ours.run.id);
+        }
+        let what = reference.display().to_string();
+        assert_header_and_chromatograms(&ours, &theirs, &what);
+        assert_spectra(
+            ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+            theirs.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+            &what,
+        );
+    }
+    runs
+}
+
+// Analyst TF SWATH with rolling collision energy: PXD066161 `SWATH_mFPE_no_15.wiff` (TripleTOF
+// 6600, Analyst TF, positive, 1 TOF MS + 100 variable windows, per-window CE 22.08..., spread 5).
+#[test]
+fn analyst_tf_swath_rolling_ce_start() {
+    slice_case("PXD066161", "SWATH_mFPE_no_15.wiff", 0, 299, false);
+}
+
+#[test]
+fn analyst_tf_swath_rolling_ce_middle() {
+    slice_case("PXD066161", "SWATH_mFPE_no_15.wiff", 40000, 40299, false);
+}
+
+#[test]
+fn analyst_tf_swath_rolling_ce_end() {
+    slice_case("PXD066161", "SWATH_mFPE_no_15.wiff", 87570, 87869, true);
+}
+
+// Negative SWATH: MTBLS851 `fresh_Mar1_neg.wiff` (TripleTOF 5600, Analyst TF 1.6, negative, 1
+// TOF MS + 48 windows, CE -45 with spread 35, two or three mass ranges per experiment).
+#[test]
+fn negative_swath_start() {
+    slice_case("MTBLS851", "fresh_Mar1_neg.wiff", 0, 299, false);
+}
+
+#[test]
+fn negative_swath_middle() {
+    slice_case("MTBLS851", "fresh_Mar1_neg.wiff", 30000, 30299, false);
+}
+
+#[test]
+fn negative_swath_end() {
+    slice_case("MTBLS851", "fresh_Mar1_neg.wiff", 59164, 59463, true);
+}
+
+/// `wiff` is refused with an `Unsupported` error whose text contains `why`.
+fn refused(accession: &str, wiff: &str, why: &str) {
+    let Some(wiff) = input(accession, wiff) else {
+        return;
+    };
+    match ReaderABI.read(wiff.to_str().unwrap(), &[], 0, &ReaderConfig::default()) {
+        Err(rawbridge_msdata::io::Error::Unsupported(m)) => {
+            assert!(
+                m.contains(why),
+                "{}: refused for another reason: {m}",
+                wiff.display()
+            )
+        }
+        Err(e) => panic!("{}: not an Unsupported error: {e}", wiff.display()),
+        Ok(_) => panic!("{}: read, but it should be refused", wiff.display()),
+    }
+}
+
+// Negative MRM, unscheduled: ZEN22807392 `Data_1_4-HNE_SWY_CRFD_20.wiff` (QTRAP 5500, 20
+// samples, 51 transitions, CE -50..; Zenodo, CC BY 4.0).
+#[test]
+fn negative_mrm_qtrap_5500() {
+    whole_case(
+        "ZEN22807392",
+        "Data_1_4-HNE_SWY_CRFD_20.wiff",
+        &ReaderConfig::default(),
+    );
+}
+
+// Negative MRM, unscheduled: MTBLS143 `51803_R016_GL_LU_20121121.wiff` (QTRAP 6500, 60 samples,
+// 104 transitions; MetaboLights).
+#[test]
+fn negative_mrm_qtrap_6500() {
+    whole_case(
+        "MTBLS143",
+        "51803_R016_GL_LU_20121121.wiff",
+        &ReaderConfig::default(),
+    );
+}
+
+// Polarity switching with scheduled MRM (sMRM Pro, stored windows per experiment): MTBLS14720
+// `e11.wiff` (QTRAP 6500+, experiment 1 negative with 78 transitions, experiment 2 positive
+// with 2; CC0).
+#[test]
+fn polarity_switching_scheduled_mrm() {
+    whole_case("MTBLS14720", "e11.wiff", &ReaderConfig::default());
+}
+
+#[test]
+fn polarity_switching_srm_as_spectra_fails_closed() {
+    let Some(wiff) = input("MTBLS14720", "e11.wiff") else {
+        return;
+    };
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    assert!(
+        ReaderABI
+            .read(wiff.to_str().unwrap(), &[], 0, &cfg)
+            .is_err()
+    );
+}
+
+// Scheduled MRM without stored windows: pwiz's SIC follows no rule derivable from the file.
+// ZEN7845394 `QC-1.wiff` (QTRAP 6500+, positive/negative switching) and MTBLS14273
+// `001_Blank_1.wiff` (SCIEX Triple Quad 7500, three experiments).
+#[test]
+fn scheduled_mrm_without_windows_is_refused() {
+    refused("ZEN7845394", "QC-1.wiff", "scheduled windows");
+    // Refused before its windows are looked at: its samples also hold `Wiff2SampleInfo`.
+    refused("MTBLS14273", "001_Blank_1.wiff", "");
+}
+
+// Several acquisition methods in one file, each sample naming its own: MTBLS15115
+// `C13-AKG-NEG.wiff` (QTRAP 5500, 7 samples on 7 methods: MRM, Q1 and Q3 scans) and MTBLS143
+// `51803_R014_SGN_PL_20121126.wiff` (QTRAP 5500, 66 samples on 3 methods of precursor-ion and
+// neutral-loss scans). Only Method1 is read, so both are refused.
+#[test]
+fn several_acquisition_methods_are_refused() {
+    refused("MTBLS15115", "C13-AKG-NEG.wiff", "acquisition methods");
+    refused(
+        "MTBLS143",
+        "51803_R014_SGN_PL_20121126.wiff",
+        "acquisition methods",
+    );
+}

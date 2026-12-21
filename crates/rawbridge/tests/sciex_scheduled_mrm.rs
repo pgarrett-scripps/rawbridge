@@ -6,7 +6,7 @@
 
 #![allow(missing_docs)]
 
-use msc_diff::{DiffConfig, diff_chromatogram_list};
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::sciex::ReaderABI;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -70,18 +70,53 @@ fn scheduled_mrm_chromatograms_match_the_oracle() {
     assert_eq!(ours.run.spectrum_list_ptr.as_ref().unwrap().size(), 0);
 }
 
+/// pwiz `--srmAsSpectra`: one spectrum per cycle with every transition, scheduled or not.
 #[test]
-fn scheduled_mrm_srm_as_spectra_fails_closed() {
+fn scheduled_mrm_srm_as_spectra_match_the_oracle() {
     let Some((wiff, _)) = inputs() else {
         return;
     };
+    let oracle = dir().unwrap().join("oracle/srmasspectra/SL_ST_Blank2.mzML");
+    if !oracle.is_file() {
+        eprintln!("skipped: the srmAsSpectra oracle output is missing");
+        return;
+    }
     let cfg = ReaderConfig {
         srm_as_spectra: true,
         ..Default::default()
     };
+    let ours = ReaderABI
+        .read(wiff.to_str().unwrap(), &[], 0, &cfg)
+        .expect("srmAsSpectra on scheduled MRM is read");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(b.size(), 2800);
+    let config = DiffConfig {
+        ignore_versions: true,
+        ignore_data_processing: true,
+        ..DiffConfig::strict()
+    };
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(a.as_ref(), b.as_ref(), &mut ab, &mut ba, &config).unwrap();
     assert!(
-        ReaderABI
-            .read(wiff.to_str().unwrap(), &[], 0, &cfg)
-            .is_err()
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{} spectra differ, first ours={:?} oracle={:?}",
+        ab.spectra.len(),
+        ab.spectra.first().map(|s| s.id().to_string()),
+        ba.spectra.first().map(|s| s.id().to_string()),
     );
+    let (mut ab, mut ba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(
+        ours.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &config,
+    )
+    .unwrap();
+    assert!(ab.chromatograms.is_empty() && ba.chromatograms.is_empty());
 }
