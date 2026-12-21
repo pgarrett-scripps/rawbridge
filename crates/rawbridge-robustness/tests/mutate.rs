@@ -580,6 +580,36 @@ fn bruker_baf() {
     mutate("Bruker", "CsI_Pos_0_G1_000003.d", &["analysis.baf"], 160);
 }
 
+/// The public BAF acquisitions of `crates/rawbridge/tests/bruker_baf_public/fixtures.json`
+/// small enough to copy per case (micrOTOF-Q II with the 0xBCA2 profile and a UV-trace `.u2`;
+/// solariX), under `$RAWBRIDGE_PUBLIC_DATA` or `~/Data/public/rawbridge`; skipped when absent
+/// (a failure under `RAWBRIDGE_REQUIRE_FIXTURES=1`).
+#[test]
+fn bruker_baf_public() {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("Data/public/rawbridge")
+        })
+        .join("baf");
+    for (dir, targets) in [
+        (
+            "MTBLS2/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d",
+            &["analysis.baf", "MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.u2"][..],
+        ),
+        ("MTBLS14041/1CB_000001.d", &["analysis.baf"][..]),
+    ] {
+        let source = root.join(dir);
+        if !source.exists() {
+            require_fixtures::skip(format!("{} is missing", source.display()));
+            continue;
+        }
+        let name = source.file_name().unwrap().to_string_lossy().into_owned();
+        mutate_source("Bruker", &name, &source, targets, 24);
+    }
+}
+
 #[test]
 fn waters_raw() {
     mutate("Waters", "Minimal_DDA.raw", &[], 160);

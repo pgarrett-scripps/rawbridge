@@ -1,5 +1,5 @@
 """Fetch the public BAF acquisitions of fixtures.json into <root>/baf/ (default
-~/.cache/rawbridge-public, or the first argument). Each archive is checked against its
+~/Data/public/rawbridge, or the first argument). Each archive is checked against its
 SHA-256 before anything is extracted. The RAR archive (PXD078006) needs `bsdtar`
 (libarchive-tools) on PATH. Run with `python3 -I fetch.py [ROOT]`.
 """
@@ -42,16 +42,22 @@ def extract(archive, into):
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
             for m in z.infolist():
-                name = pathlib.PurePosixPath(m.filename)
+                # Some deposits (MTBLS14041) store Windows separators in member names.
+                name = pathlib.PurePosixPath(m.filename.replace("\\", "/"))
                 if name.parts[0] == "__MACOSX" or ".." in name.parts or name.is_absolute():
                     continue
-                z.extract(m, into)
+                if m.is_dir() or m.filename.endswith(("/", "\\")):
+                    continue
+                dest = into.joinpath(*name.parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(m) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
     else:
         subprocess.run(["bsdtar", "-xf", str(archive), "-C", str(into)], check=True)
 
 
 def main():
-    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "~/.cache/rawbridge-public").expanduser() / "baf"
+    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "~/Data/public/rawbridge").expanduser() / "baf"
     spec = json.loads((HERE / "fixtures.json").read_text())
     for fx in spec["fixtures"]:
         target = root / fx["dir"]

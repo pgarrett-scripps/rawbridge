@@ -153,11 +153,17 @@ fn impact_ii_dda_first_500_match_oracle() {
         "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28/09d79eeecbc658e4",
         "4928_QTOF1_32IS_sample_03_BB8_01_63101.mzML",
     );
-    if !present(&[&d, &reference]) {
-        return;
+    if present(&[&d, &reference]) {
+        assert_first_500_match(&d, &reference);
     }
+}
+
+/// The first 500 spectra equal the oracle's (`--32 --zlib --filter "index 0-499"`), and so do
+/// the file-level metadata and the chromatograms (whole run in both).
+fn assert_first_500_match(d: &Path, reference: &Path) {
+    let d = d.to_path_buf();
     let ours = read(&d);
-    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     assert_eq!(b.size(), 500);
@@ -196,4 +202,65 @@ fn impact_ii_dda_first_500_match_oracle() {
     )
     .unwrap();
     assert!(ab.chromatograms.is_empty() && ba.chromatograms.is_empty());
+}
+
+/// maXis, otofControl 4.0 (writer AIDA5.2.0.3), negative ion mode: LC with targeted MS/MS of
+/// one precursor (CID, negative collision energies), 6047 line (centroid) spectra, TOF
+/// calibration kind 3, BAF+U2. MetaboLights MTBLS7727, `1-C14_CoM_standard.d.zip`.
+#[test]
+fn maxis_negative_matches_oracle() {
+    let d = public("MTBLS7727/1-C14 CoM standard.d");
+    let reference = oracle(
+        "7d874b0163afc12ac4df01dd523471c986df49506e9b188dca70a245ff3617f0/25d2ed733d1d7768",
+        "1-C14 CoM standard.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_document_matches(&d, &reference);
+    }
+}
+
+/// micrOTOF-Q II, micrOTOFcontrol 3.0 (writer BCC4_4_4_8), LC MS1 only: 3566 line (centroid)
+/// spectra, TOF calibration kind 3, BAF+U2. MetaboLights MTBLS2,
+/// `MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d.zip`.
+#[test]
+fn microtof_q_ii_matches_oracle() {
+    let d = public("MTBLS2/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d");
+    let reference = oracle(
+        "65aa45dff483b6cdf5f96b1f406954d5dd83dbf295f156b9b7060c071bc81e96/143cb05f602cff23",
+        "MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_document_matches(&d, &reference);
+    }
+}
+
+/// solariX 2xR, ftmsControl 2.3 (writer AIDA4.7.436.6), direct infusion in negative ion mode:
+/// one float32 profile spectrum with an FT-ICR calibration. MetaboLights MTBLS14041,
+/// `RAW_FILES/FTICR/1CB.d.zip` (the zip holds `1CB_000001.d`).
+#[test]
+fn solarix_negative_matches_oracle() {
+    let d = public("MTBLS14041/1CB_000001.d");
+    let reference = oracle(
+        "d378c9b0a9371ad3fdc0662f0e219826018a951b6d79835c5b353486513901a7/1a8120e128c6aea2",
+        "1CB_000001.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_document_matches(&d, &reference);
+    }
+}
+
+/// maXis 4G, otofControl 3.2 (writer AIDA4.7.374.0), nano-LC DDA (CID): 2030 spectra, 1895
+/// of them with a packed profile and the rest line-only, TOF calibration kind 10,
+/// nanoelectrospray, BAF+U2. PRIDE PXD013039, `X19643QF.d.zip`. The oracle cell is the first
+/// 500 spectra (a full profile conversion is 4 GB).
+#[test]
+fn maxis_4g_otofcontrol_3_first_500_match_oracle() {
+    let d = public("PXD013039/X19643QF.d");
+    let reference = oracle(
+        "5e03ffac51ef6a296e4364bc98467a31e99a67c8e9f6300d5db67bab1e9d6877/0071b55e14495145",
+        "X19643QF.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_first_500_match(&d, &reference);
+    }
 }
