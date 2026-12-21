@@ -1,5 +1,6 @@
 # Proposed parity/fixtures.toml entries for the public BAF fixtures (for sageplus-msconvert to
-# integrate; parity/fixtures.toml is shared). Paths assume fetch.py's default root.
+# integrate; parity/fixtures.toml is shared). Paths assume fetch.py's default root ~/Data/public/rawbridge;
+# the three 2026-12-19 entries are still under ~/.cache/rawbridge-public, the older default.
 
 [[fixture]]
 id = "public-baf-compact-pxd073886-nosqlite"
@@ -38,8 +39,56 @@ cellsets = ["vendor-first500"]
 tags = ["public"]
 
 
-# Profile conversions of the impact II file are several GB per cell; this cell keeps it to the
-# first 500 spectra.
+[[fixture]]
+id = "public-baf-maxis-neg-mtbls7727"
+path = "~/Data/public/rawbridge/baf/MTBLS7727/1-C14 CoM standard.d"
+sha256 = "7d874b0163afc12ac4df01dd523471c986df49506e9b188dca70a245ff3617f0"
+size = 444890415
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF maXis negative polarity, targeted MS/MS, .u2"
+licence = "CC0 (MetaboLights MTBLS7727)"
+cellsets = ["vendor"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-baf-micrqtof2-mtbls2"
+path = "~/Data/public/rawbridge/baf/MTBLS2/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d"
+sha256 = "65aa45dff483b6cdf5f96b1f406954d5dd83dbf295f156b9b7060c071bc81e96"
+size = 228580767
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF micrOTOF-Q II MS1, 0xBCA2 packed profile, UV trace .u2"
+licence = "CC0 (MetaboLights MTBLS2)"
+cellsets = ["vendor"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-baf-solarix2xr-mtbls14041"
+path = "~/Data/public/rawbridge/baf/MTBLS14041/1CB_000001.d"
+sha256 = "d378c9b0a9371ad3fdc0662f0e219826018a951b6d79835c5b353486513901a7"
+size = 46104964
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF solariX 2xR negative direct infusion"
+licence = "CC0 (MetaboLights MTBLS14041)"
+cellsets = ["vendor"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-baf-maxis4g-pxd013039"
+path = "~/Data/public/rawbridge/baf/PXD013039/X19643QF.d"
+sha256 = "5e03ffac51ef6a296e4364bc98467a31e99a67c8e9f6300d5db67bab1e9d6877"
+size = 240547105
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF maXis 4G otofControl 3.2 DDA, .u2"
+licence = "CC0 (PRIDE PXD013039)"
+cellsets = ["vendor-first500"]
+tags = ["public"]
+
+# Profile conversions of the impact II and maXis 4G files are several GB per cell; this cell
+# keeps them to the first 500 spectra.
 [cellset.vendor-first500]
 cells = [
   { id = "32-zlib-first500", args = ["--32", "--zlib", "--filter", "index 0-499"] },
