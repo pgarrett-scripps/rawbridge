@@ -658,6 +658,23 @@ pub fn supplemental_reaction(
     Some((kind, supplemental.energy))
 }
 
+/// Flat-peak scan data (TSQ, or a file whose first scan record is under 100 bytes) is not the
+/// packet layout `read_scan` decodes. SRM, CRM, Q1 and Q3 scans pass here and are refused by
+/// the spectrum and chromatogram lists with their own message.
+fn check_flat_peak_scan(flat_peaks: bool, scan_type: ScanType, scan: u32) -> Result<()> {
+    if flat_peaks
+        && !matches!(
+            scan_type,
+            ScanType::Srm | ScanType::Crm | ScanType::Q1 | ScanType::Q3
+        )
+    {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: Thermo flat-peak (TSQ) scan data of a {scan_type:?} scan is not supported"
+        )));
+    }
+    Ok(())
+}
+
 impl<'a> ScanInfo<'a> {
     fn new(raw: &'a RawFile, scan: u32) -> Result<ScanInfo<'a>> {
         let idx = raw.idx(scan)?;
@@ -667,6 +684,7 @@ impl<'a> ScanInfo<'a> {
         check_named_codes(event, scan)?;
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
+        check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
         let mut info = ScanInfo {
             raw,
             scan,
@@ -1199,6 +1217,26 @@ mod tests {
         let other_flag = [reaction(766.36, 123.04, 9), reaction(766.36, 28.0, 0x200B)];
         assert_eq!(supplemental_reaction(&other_flag, 2, true), None);
         assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
+    }
+
+    /// Flat-peak files (TSQ) open since their scan event templates are decoded, but only the
+    /// SRM-type scans the lists refuse may pass: any other scan type would be decoded as a
+    /// scan data packet, which flat-peak data is not.
+    #[test]
+    fn flat_peak_scans_fail_closed() {
+        for t in [
+            ScanType::Full,
+            ScanType::Sim,
+            ScanType::Zoom,
+            ScanType::Unknown,
+        ] {
+            let err = check_flat_peak_scan(true, t, 5).unwrap_err().to_string();
+            assert!(err.contains("flat-peak"), "{t:?}: {err}");
+        }
+        for t in [ScanType::Srm, ScanType::Crm, ScanType::Q1, ScanType::Q3] {
+            assert!(check_flat_peak_scan(true, t, 5).is_ok(), "{t:?}");
+        }
+        assert!(check_flat_peak_scan(false, ScanType::Full, 5).is_ok());
     }
 
     /// Preamble byte 32 is the wideband activation flag (filter token "w", written by
