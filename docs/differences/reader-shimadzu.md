@@ -110,9 +110,23 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   MS2 scans gets no TIC, with a warning on stderr, so its spectra stay readable. The oracle writes one (13283
   points for 13073 scans on the positive DDA run: one smoothed series per scan event, merged by time, plus MS2
   points with no scan), but in DDA files `Centroid SumTIC` holds whole-cycle sums and the smoothing differs
-  from the MS1-only rule, so it is not reproduced.
+  from the MS1-only rule, so it is not reproduced. What is known (positive run, 2026-12-20):
+  - There is one series per scan event (event 1 = MS1, events 2 and 3 = first and second dependent MS2),
+    merged by time. `Mass Data Load Format/Profile Load Parameter` is identical in the DDA runs and the MS1-only
+    fixture.
+  - MS1 series: a time-weighted triangular average of the MS1 spectra's TIC, weight (500 ms − |Δt|), floored,
+    is within ±3 of the oracle away from MS2 bursts (61-70% exact, best with Centroid TIC · 100 / divisor
+    unrounded). 490 and 510 ms are clearly worse. On the MS1-only fixture the same family with 600 ms gives
+    the verified (1 2 3 2 1) / 9 rule, so the width is not fixed, and the residual ±1 is unexplained.
+  - Near MS2 bursts, and for the MS2 series, no tested model fits (index or time kernels, per event or
+    combined, with the 210 extra points as zero, held or interpolated). The extra points sit about 51 ms
+    before the first MS2 scan of a burst and 1-6 ms after the burst's last MS1 scan. Their values follow their
+    neighbours after an isolated burst but dip towards 0 between nearby bursts.
 - **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere.
-  Which scans get it is not derivable from the streams, so the clone reports no charge.
+  All 13 belong to surveys with `DDA` field 40 = 1 (48 MS2 scans). Among those 48, an M+1 peak at +1.0034 in
+  the survey's vendor centroids is present for charged and uncharged precursors alike, at similar intensity
+  ratios, so the SDK's charge rule is not derivable from the streams or the survey spectrum. The clone reports
+  no charge.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
 
