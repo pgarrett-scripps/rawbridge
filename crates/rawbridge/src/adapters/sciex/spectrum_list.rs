@@ -9,7 +9,7 @@ use crate::adapters::sciex::detail::{
     ExperimentType, translate_as_spectrum_type, translate_polarity,
 };
 use crate::adapters::sciex::wiff::{
-    DEPENDENT_ISOLATION_OFFSET, PRODUCT_ION_ISOLATION_OFFSET, Sample, WiffFile,
+    DEPENDENT_ISOLATION_OFFSET, GridScan, PRODUCT_ION_ISOLATION_OFFSET, Sample, WiffFile,
 };
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
@@ -211,10 +211,11 @@ impl SpectrumListABI {
         scan.set(MS_preset_scan_configuration, exp.number, CVID_Unknown);
         scan.instrument_configuration_ptr = self.default_ic.clone();
         result.set(MS_ms_level, pi.ms_level, CVID_Unknown);
-        result.set_cv(translate_as_spectrum_type(if pi.ms_level == 1 {
-            ExperimentType::MS
-        } else {
-            ExperimentType::Product
+        result.set_cv(translate_as_spectrum_type(match pi.scan {
+            GridScan::PrecursorIon => ExperimentType::Precursor,
+            GridScan::NeutralLoss => ExperimentType::NeutralGainOrLoss,
+            GridScan::Other if pi.ms_level == 1 => ExperimentType::MS,
+            GridScan::Other => ExperimentType::Product,
         }));
         result.set_cv(translate_polarity(exp.polarity));
         if ms_levels_to_centroid(pi.ms_level) {
@@ -227,40 +228,81 @@ impl SpectrumListABI {
         scan.scan_windows
             .push(ScanWindow::new(pi.scan_window.0, pi.scan_window.1, MS_m_z));
 
-        // Product ion and EPI scans: the precursor (fixed, or DDERealTimeData's), isolation
-        // +-0.5 (PXD009850, PXD022088, MTBLS15115), beam-type CID at the method CE.
-        let target = if pi.data_dependent {
-            Some(self.wiff.product_ion_precursor(sample, ie.record)?)
-        } else {
-            pi.fixed_precursor
-        };
-        if let Some(target) = target {
-            let mut precursor = Precursor::default();
-            precursor
-                .isolation_window
-                .set(MS_isolation_window_target_m_z, target, MS_m_z);
-            precursor.isolation_window.set(
-                MS_isolation_window_lower_offset,
-                PRODUCT_ION_ISOLATION_OFFSET,
-                MS_m_z,
-            );
-            precursor.isolation_window.set(
-                MS_isolation_window_upper_offset,
-                PRODUCT_ION_ISOLATION_OFFSET,
-                MS_m_z,
-            );
-            let mut ion = SelectedIon::default();
-            ion.set(MS_selected_ion_m_z, target, MS_m_z);
-            precursor.selected_ions.push(ion);
-            precursor
-                .activation
-                .set_cv(MS_beam_type_collision_induced_dissociation);
-            if let Some(ce) = pi.collision_energy {
+        match (pi.scan, pi.fixed_precursor) {
+            // Precursor ion scan (MTBLS143 SGN): the fixed product ion as a product's
+            // isolation window target +-0.5, no precursor.
+            (GridScan::PrecursorIon, Some(product)) => {
+                let mut p = Product::default();
+                p.isolation_window
+                    .set(MS_isolation_window_target_m_z, product, MS_m_z);
+                p.isolation_window.set(
+                    MS_isolation_window_lower_offset,
+                    PRODUCT_ION_ISOLATION_OFFSET,
+                    MS_m_z,
+                );
+                p.isolation_window.set(
+                    MS_isolation_window_upper_offset,
+                    PRODUCT_ION_ISOLATION_OFFSET,
+                    MS_m_z,
+                );
+                result.products.push(p);
+            }
+            // Neutral loss scan: the loss as a selected ion m/z, beam-type CID, no collision
+            // energy or isolation window.
+            (GridScan::NeutralLoss, Some(loss)) => {
+                let mut precursor = Precursor::default();
+                let mut ion = SelectedIon::default();
+                ion.set(MS_selected_ion_m_z, loss, MS_m_z);
+                precursor.selected_ions.push(ion);
                 precursor
                     .activation
-                    .set(MS_collision_energy, ce, UO_electronvolt);
+                    .set_cv(MS_beam_type_collision_induced_dissociation);
+                result.precursors.push(precursor);
             }
-            result.precursors.push(precursor);
+            (GridScan::PrecursorIon | GridScan::NeutralLoss, None) => {
+                return Err(rawbridge_msdata::io::Error::Malformed(format!(
+                    "experiment {}: a precursor ion or neutral loss scan without its m/z",
+                    exp.number
+                )));
+            }
+            // Product ion and EPI scans: the precursor (fixed, or DDERealTimeData's),
+            // isolation +-0.5 (PXD009850, PXD022088, MTBLS15115), beam-type CID at the
+            // method CE.
+            (GridScan::Other, fixed) => {
+                let target = if pi.data_dependent {
+                    Some(self.wiff.product_ion_precursor(sample, ie.record)?)
+                } else {
+                    fixed
+                };
+                if let Some(target) = target {
+                    let mut precursor = Precursor::default();
+                    precursor
+                        .isolation_window
+                        .set(MS_isolation_window_target_m_z, target, MS_m_z);
+                    precursor.isolation_window.set(
+                        MS_isolation_window_lower_offset,
+                        PRODUCT_ION_ISOLATION_OFFSET,
+                        MS_m_z,
+                    );
+                    precursor.isolation_window.set(
+                        MS_isolation_window_upper_offset,
+                        PRODUCT_ION_ISOLATION_OFFSET,
+                        MS_m_z,
+                    );
+                    let mut ion = SelectedIon::default();
+                    ion.set(MS_selected_ion_m_z, target, MS_m_z);
+                    precursor.selected_ions.push(ion);
+                    precursor
+                        .activation
+                        .set_cv(MS_beam_type_collision_induced_dissociation);
+                    if let Some(ce) = pi.collision_energy {
+                        precursor
+                            .activation
+                            .set(MS_collision_energy, ce, UO_electronvolt);
+                    }
+                    result.precursors.push(precursor);
+                }
+            }
         }
         result.scan_list.scans.push(scan);
         if detail_level == DetailLevel::InstantMetadata {

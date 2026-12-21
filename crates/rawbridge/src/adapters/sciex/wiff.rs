@@ -102,7 +102,28 @@ pub(crate) struct ProductIon {
     pub fixed_precursor: Option<f64>,
     /// An EPI scan triggered by the MRM survey, its precursor in `DDERealTimeData`.
     pub data_dependent: bool,
+    /// Precursor ion or neutral loss scan (MTBLS143 SGN): `fixed_precursor` holds the product
+    /// ion (precursor ion scan) or the neutral loss (neutral loss scan).
+    pub scan: GridScan,
 }
+
+/// A grid scan's spectrum type as pwiz reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GridScan {
+    /// Q1 (MS1), product ion or EPI scan (MSn).
+    Other,
+    /// Precursor ion scan: pwiz's "precursor ion spectrum", the fixed product ion as an
+    /// isolation window target +-0.5 of a product, no precursor.
+    PrecursorIon,
+    /// Neutral loss scan: pwiz's "constant neutral loss spectrum", the loss as a selected ion
+    /// m/z with beam-type CID and no collision energy or isolation window.
+    NeutralLoss,
+}
+
+/// Scan type codes of a precursor ion and a neutral loss scan (MTBLS143 SGN: 50 precursor ion
+/// experiments, then one neutral loss).
+const SCAN_TYPE_PRECURSOR_ION: u16 = 5;
+const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 
 /// Scan type code of a product ion scan (MTBLS15115 methods 4 and 5; pwiz: MSn spectrum with
 /// the fixed precursor).
@@ -851,7 +872,14 @@ impl WiffFile {
             &format!("{}/ExperimentHeader", exp_dir(0)),
         )
         .and_then(|b| parse_experiment_header(&b))
-        .is_some_and(|h| h.scan_type == SCAN_TYPE_MRM);
+        .is_some_and(|h| {
+            [
+                SCAN_TYPE_MRM,
+                SCAN_TYPE_PRECURSOR_ION,
+                SCAN_TYPE_NEUTRAL_LOSS,
+            ]
+            .contains(&h.scan_type)
+        });
         let (layout, mrm, swath, starts) = if experiments == 1 || first_is_mrm {
             let (layout, mrm, starts) = open_mrm(&cfb, &mut f, path, method, experiments)?;
             (layout, mrm, None, starts)
@@ -1117,7 +1145,7 @@ impl WiffFile {
         // Q1 and product ion scans: verified on the QTRAP 5500 (MTBLS15115).
         if any_grid && !any_product_ion && instrument_model != InstrumentModel::API5500QTrap {
             return Err(unsupported(format!(
-                "Q1 and product ion scans on {component_id:?} are not verified (QTRAP 5500 is)"
+                "Q1, product ion, precursor ion and neutral loss scans on {component_id:?} are not verified (QTRAP 5500 is)"
             )));
         }
 
@@ -1139,6 +1167,22 @@ impl WiffFile {
             return Err(unsupported(format!(
                 "polarity switching on {component_id:?} is not verified (QTRAP 6500 is)"
             )));
+        }
+
+        // Precursor ion and neutral loss scans: verified as methods of those scans alone
+        // (MTBLS143 SGN: 50 precursor ion experiments then one neutral loss), on the QTRAP 5500.
+        let pi_nl = mrm
+            .iter()
+            .filter(|e| {
+                e.product_ion
+                    .as_ref()
+                    .is_some_and(|p| p.scan != GridScan::Other)
+            })
+            .count();
+        if pi_nl > 0 && pi_nl != mrm.len() {
+            return Err(unsupported(
+                "precursor ion or neutral loss scans mixed with other scan types are not verified",
+            ));
         }
 
         // Method shapes no oracle verifies: EPI after a scheduled MRM survey, more than one EPI
@@ -1356,9 +1400,16 @@ fn open_mrm(
         let epi = header.scan_type == SCAN_TYPE_ENHANCED_PRODUCT_ION && j > 0;
         let single_scan =
             count == 1 && [SCAN_TYPE_Q1, SCAN_TYPE_PRODUCT_ION].contains(&header.scan_type);
-        if epi || single_scan {
-            // Polarity as the fixtures verify it: EPI positive (PXD009850, PXD022088), Q1 and
-            // product ion scans negative (MTBLS15115). The other polarity stays refused.
+        let scan = match header.scan_type {
+            SCAN_TYPE_PRECURSOR_ION => GridScan::PrecursorIon,
+            SCAN_TYPE_NEUTRAL_LOSS => GridScan::NeutralLoss,
+            _ => GridScan::Other,
+        };
+        let pi_nl = scan != GridScan::Other;
+        if epi || single_scan || pi_nl {
+            // Polarity as the fixtures verify it: EPI positive (PXD009850, PXD022088); Q1,
+            // product ion, precursor ion and neutral loss scans negative (MTBLS15115, MTBLS143
+            // SGN). The other polarity stays refused.
             let verified = if epi {
                 Polarity::Positive
             } else {
@@ -1367,7 +1418,11 @@ fn open_mrm(
             if polarity != verified {
                 return Err(unsupported(format!(
                     "experiment {number}: {} scans in {polarity:?} polarity are not verified",
-                    if epi { "EPI" } else { "Q1 and product ion" }
+                    match (epi, pi_nl) {
+                        (true, _) => "EPI",
+                        (_, true) => "precursor ion and neutral loss",
+                        _ => "Q1 and product ion",
+                    }
                 )));
             }
             let ms_level = if header.scan_type == SCAN_TYPE_Q1 {
@@ -1384,7 +1439,7 @@ fn open_mrm(
             let hi = bounds.iter().map(|b| b.1).fold(f32::NEG_INFINITY, f32::max);
             let ces: Vec<Option<f32>> = ranges.iter().map(|r| r.parameter("CE")).collect();
             let ce = ces.first().copied().flatten().filter(|v| v.is_finite());
-            if ms_level == 2 && ce.is_none() {
+            if ms_level == 2 && !pi_nl && ce.is_none() {
                 return Err(unsupported(format!(
                     "experiment {number}: a product ion scan without a collision energy"
                 )));
@@ -1403,7 +1458,7 @@ fn open_mrm(
                     "experiment {number}: scan mass ranges with different collision energies or a spread are not verified"
                 )));
             }
-            let fixed_precursor = if header.scan_type == SCAN_TYPE_PRODUCT_ION {
+            let fixed_precursor = if header.scan_type == SCAN_TYPE_PRODUCT_ION || pi_nl {
                 Some(header.fixed_mz.filter(|&v| v > 0.0).ok_or_else(|| {
                     malformed(format!(
                         "experiment {number}: product ion scan without a precursor"
@@ -1426,6 +1481,7 @@ fn open_mrm(
                     collision_energy: ce.map(|c| f64::from(c.abs())),
                     fixed_precursor,
                     data_dependent: epi,
+                    scan,
                 }),
             });
             // A grid-scan method has no MRM layout; its ranges are in MassRangeEx.
@@ -1434,7 +1490,7 @@ fn open_mrm(
         }
         if header.scan_type != SCAN_TYPE_MRM {
             return Err(unsupported(format!(
-                "experiment {number} scan type {} is not supported (verified: MRM experiments, and EPI after an MRM survey; TOF, Q1/Q3, EMS, ER, precursor, neutral loss and SIM scans are not)",
+                "experiment {number} scan type {} is not supported (verified: MRM experiments, EPI after an MRM survey, single Q1 and product ion scans, precursor ion and neutral loss scans; Q3, EMS, ER and SIM scans are not)",
                 header.scan_type
             )));
         }
