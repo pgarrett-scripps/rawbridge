@@ -164,13 +164,17 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   scan 1: 10376 stored points become 10005). The merge distance is bracketed by ATEHLSTLSEK only, between
   1.5e-5 (four pairs merged) and 3.1e-5 (kept apart): PXD084819 has no merged spectra. The floor lies
   between 1.33 (reported as 0) and 2 (PXD084819 keeps every point of intensity 2). Only the function types of the references are accepted (0 and 18 survey,
-  16 TOF daughter MS/MS). Ion-mobility and SONAR data, other function types and other `_dda.inf` shapes fail
-  closed.
+  16 TOF daughter MS/MS). Ion-mobility DDA reads its drift-summed DAT scans without drift times
+  (HDDDA_Short_noLM: 2 spectra, equal to pwiz 3.0.26121 run on it; oracle under
+  `~/Data/public/rawbridge/waters/pwiz-fixtures/`). Other function types and other `_dda.inf` shapes fail
+  closed; no public DDA file with other MS/MS function types was found (PRIDE PXD039145 FastDDA stores
+  codes 18 and 16).
 
 ## Fail closed (precise errors)
 
-- `--ddaProcessing` on ion-mobility or SONAR data (pwiz: the SDK DDA processor does not support ion
-  mobility), on function types other than 0, 16 and 18, and with an unverified `_dda.inf` shape.
+- `--ddaProcessing` on SONAR data or files without a TOF MS/MS function (MSe, HDMSe), as pwiz 3.0.26121
+  ("Incorrect acquisition type"); on function types other than 0, 16 and 18; with an unverified
+  `_dda.inf` shape.
 - `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no oracle data). With both
   m/z at 0 the stored spectra are returned, as pwiz does.
 - `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
@@ -206,7 +210,7 @@ acquisitions (QC_LCMS2 with indexRange 0-9), `globalChromatogramsAreMs1Only`, an
 `combineIonMobilitySpectra` on HDMSe, HDDDA, HDMRM and SONAR, all equal to the references at precision
 1e-5; `ddaProcessing` on ATEHLSTLSEK_LM_684.3469, Minimal_DDA and DDA_IsolationWindow, equal to the
 `-ddaProcessing` references; `srmAsSpectra` on 160109 and HDMRM and the public MTBLS209 QC10 (SIR,
-MRM, MS2, PDA) against pwiz 3.0.26121 run on them; plus fail-closed checks for ddaProcessing on HDDDA,
+MRM, MS2, PDA) against pwiz 3.0.26121 run on them; `ddaProcessing` on HDDDA; plus fail-closed checks for ddaProcessing on HDMSe, SONAR and MSe,
 reportSonarBins and vendor centroiding.
 Not ported: the CWT peak-picking, vendor peak-picking and isolation m/z + mobility filter
 cases (the filter is not a `ReaderConfig` option in this build).

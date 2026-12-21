@@ -207,9 +207,10 @@ impl SpectrumListWaters {
                     )));
                 }
             };
-            if f.continuum.is_none() || f.drift_bins > 0 {
+            // drift functions: the processor reads the drift-summed DAT scans (HDDDA_Short_noLM)
+            if f.continuum.is_none() {
                 return Err(crate::adapters::waters::raw::unsupported(format!(
-                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout or drift data",
+                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout",
                     f.number
                 )));
             }
