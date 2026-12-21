@@ -153,11 +153,17 @@ fn impact_ii_dda_first_500_match_oracle() {
         "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28/09d79eeecbc658e4",
         "4928_QTOF1_32IS_sample_03_BB8_01_63101.mzML",
     );
-    if !present(&[&d, &reference]) {
-        return;
+    if present(&[&d, &reference]) {
+        assert_first_500_match(&d, &reference);
     }
+}
+
+/// The first 500 spectra equal the oracle's (`--32 --zlib --filter "index 0-499"`), and so do
+/// the file-level metadata and the chromatograms (whole run in both).
+fn assert_first_500_match(d: &Path, reference: &Path) {
+    let d = d.to_path_buf();
     let ours = read(&d);
-    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     assert_eq!(b.size(), 500);
@@ -240,5 +246,21 @@ fn solarix_negative_matches_oracle() {
     );
     if present(&[&d, &reference]) {
         assert_document_matches(&d, &reference);
+    }
+}
+
+/// maXis 4G, otofControl 3.2 (writer AIDA4.7.374.0), nano-LC DDA (CID): 2030 spectra, 1895
+/// of them with a packed profile and the rest line-only, TOF calibration kind 10,
+/// nanoelectrospray, BAF+U2. PRIDE PXD013039, `X19643QF.d.zip`. The oracle cell is the first
+/// 500 spectra (a full profile conversion is 4 GB).
+#[test]
+fn maxis_4g_otofcontrol_3_first_500_match_oracle() {
+    let d = public("PXD013039/X19643QF.d");
+    let reference = oracle(
+        "5e03ffac51ef6a296e4364bc98467a31e99a67c8e9f6300d5db67bab1e9d6877/0071b55e14495145",
+        "X19643QF.mzML",
+    );
+    if present(&[&d, &reference]) {
+        assert_first_500_match(&d, &reference);
     }
 }
