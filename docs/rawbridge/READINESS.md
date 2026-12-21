@@ -140,7 +140,8 @@ Findings (read without an oracle and without an error), most severe first:
    The local gate script sets it; CI does not. `#[ignore]` tests are unchanged: they run only
    with `--ignored` and already panic when their data or variable is missing. The Bruker
    `SAGE_PLUS_PWIZ_BRUKER` / `SAGE_PLUS_TSF_URINE` tests now fall back to the pwiz checkout and
-   fixture cache under `~/.cache/msconvert-rs` when the variable is unset. The parity matrix
+   fixture cache under `~/.cache/msconvert-rs` when the variable is unset; the miniTDF test still
+   needs `SAGE_PLUS_MINITDF_ZENODO` (Zenodo 10908040), which the local gate sets. The parity matrix
    was re-run after the 2026-12-19 change (`docs/differences/matrix-cells.md`).
 4. The Waters drift-bin refusal (F2) now refuses the whole file whenever any profile drift-bin
    function exists, also under `msLevel` choices that would not pick those spectra. Narrower
