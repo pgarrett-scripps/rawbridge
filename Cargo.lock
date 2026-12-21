@@ -932,6 +932,7 @@ dependencies = [
  "flate2",
  "lzf",
  "parquet",
+ "peak_alloc",
  "rawbridge-core",
  "ruzstd",
  "serde",
