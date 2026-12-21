@@ -15,6 +15,7 @@ use rawbridge::adapters::waters::{ReaderWaters, SpectrumListWaters};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 fn data() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -41,11 +42,24 @@ fn diff_config() -> DiffConfig {
 /// Spectra `range` (all when `None`, pwiz `indexRange`) and all chromatograms of `raw` read
 /// with `cfg`, diffed against `reference`.
 fn assert_matches(raw: &str, reference: &str, cfg: &ReaderConfig, range: Option<(usize, usize)>) {
-    assert_matches_at(&data().join(raw), &data().join(reference), cfg, range);
+    assert_matches_at(
+        &data().join(raw),
+        &data().join(reference),
+        cfg,
+        range,
+        false,
+    );
 }
 
-/// [`assert_matches`] for any input and reference path.
-fn assert_matches_at(d: &Path, r: &Path, cfg: &ReaderConfig, range: Option<(usize, usize)>) {
+/// [`assert_matches`] for any input and reference path. `wine_ties`: the reference is the
+/// docker (wine) oracle's output, whose TIC ties differ from the Windows references.
+fn assert_matches_at(
+    d: &Path,
+    r: &Path,
+    cfg: &ReaderConfig,
+    range: Option<(usize, usize)>,
+    wine_ties: bool,
+) {
     if !present(&[d, r]) {
         return;
     }
@@ -53,7 +67,7 @@ fn assert_matches_at(d: &Path, r: &Path, cfg: &ReaderConfig, range: Option<(usiz
     let ours = ReaderWaters
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{raw}: {e}"));
-    let theirs = rawbridge_formats::mzml::read::read_mzml(&r).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(r).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let take = |l: &dyn SpectrumList| SpectrumListSimple {
@@ -67,7 +81,24 @@ fn assert_matches_at(d: &Path, r: &Path, cfg: &ReaderConfig, range: Option<(usiz
         },
         dp: None,
     };
-    let (sa, sb) = (take(a.as_ref()), take(b.as_ref()));
+    let (sa, mut sb) = (take(a.as_ref()), take(b.as_ref()));
+    if wine_ties {
+        // The docker oracle (pwiz under wine) rounds a stored TIC ending in .5 away from zero;
+        // the Windows-made pwiz references, which the reader follows, round it to even
+        // (docs/differences/reader-waters.md). Only that one-count difference is accepted.
+        for (x, y) in sa.spectra.iter().zip(sb.spectra.iter_mut()) {
+            let tic = |s: &Spectrum| s.cv_param(MS_total_ion_current).value_as::<f64>().ok();
+            if let (Some(ours), Some(theirs)) = (tic(x), tic(y))
+                && ours != theirs
+                && (ours - theirs).abs() <= 1.0
+                && (ours / 2.0).fract() == 0.0
+            {
+                let mut fixed = (**y).clone();
+                fixed.set(MS_total_ion_current, ours, CVID_Unknown);
+                *y = Arc::new(fixed);
+            }
+        }
+    }
     if range.is_none() {
         assert_eq!(a.size(), b.size(), "{reference}: spectrum count");
     }
@@ -244,13 +275,6 @@ fn unsupported_modes_fail_closed() {
     if let Some(e) = read_err("SONAR_Short.raw", &bins) {
         assert!(e.contains("reportSonarBins"), "{e}");
     }
-    let srm = ReaderConfig {
-        srm_as_spectra: true,
-        ..Default::default()
-    };
-    if let Some(e) = read_err("160109_Mix1_calcurve_070.raw", &srm) {
-        assert!(e.contains("srmAsSpectra"), "{e}");
-    }
 }
 
 /// `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
@@ -378,6 +402,7 @@ fn public_xevo_tq_sir_mrm_ms2_pda() {
         &root.join("pwiz-3.0.26121/default/QC10.mzML"),
         &ReaderConfig::default(),
         None,
+        true,
     );
     let srm = ReaderConfig {
         srm_as_spectra: true,
@@ -388,5 +413,28 @@ fn public_xevo_tq_sir_mrm_ms2_pda() {
         &root.join("pwiz-3.0.26121/srmAsSpectra/QC10.mzML"),
         &srm,
         None,
+        true,
     );
+}
+
+/// `--srmAsSpectra` on pwiz's two MRM fixtures, against pwiz 3.0.26121 run on them (the pwiz
+/// test suite has no such reference), kept under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/srmAsSpectra/`.
+#[test]
+fn srm_as_spectra() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/srmAsSpectra");
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    for raw in ["160109_Mix1_calcurve_070", "HDMRM_Short_noLM"] {
+        assert_matches_at(
+            &data().join(format!("{raw}.raw")),
+            &refs.join(format!("{raw}.mzML")),
+            &cfg,
+            None,
+            true,
+        );
+    }
 }
