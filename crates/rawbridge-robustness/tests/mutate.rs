@@ -575,6 +575,23 @@ fn agilent_d() {
     );
 }
 
+/// Agilent 6560 ion mobility: frames, frame methods, drift-bin records and their profiles.
+#[test]
+fn agilent_ims_d() {
+    mutate(
+        "Agilent",
+        "ImsSynthAllIons.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/MSProfile.bin",
+            "AcqData/DefaultMassCal.xml",
+        ],
+        160,
+    );
+}
+
 /// mzMLb written by pwiz (libhdf5: version 2 superblock, B-tree chunk indexes).
 #[test]
 fn hdf5_mzmlb_pwiz() {

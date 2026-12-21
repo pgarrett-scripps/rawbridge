@@ -41,7 +41,7 @@ converted by the ed8dc8a oracle with a scratch manifest (cells default, `--32 --
 | Thyrxox 5 TS Diff Scan B.d | 6410 QQQ, negative, scan + product ion + MRM | A | A | A | A | A (1) |
 | 3T3-L1_LD.d (4) | G6549A Q-TOF (layout 6), data-dependent MS/MS, profiles + centroids, LowflowPump signals | A (5) | | | | A (5) |
 | reserpine-MS2sim-010.d | 6410 QQQ, SIM | fails closed (2) | (2) | (2) | (2) | (2) |
-| ImsSynth*.d (3) | 6560 IM-QTOF | fails closed (out of scope) | | | | |
+| ImsSynth*.d (6) | 6560 IM-QTOF: drift scans, all-ions frames | A (6) | | | | |
 
 The image's msdiff agrees with tier A on all 36 mzML outputs. The tarball's reference mzML files predate
 ed8dc8a (no instrument serial number, no TIC `ms level` array, no neutral-loss spectra, different lowest
@@ -56,6 +56,10 @@ local maximum picker with pwiz's warning, as the oracle does. The MRM Neg C5 cel
 picker reads no zero-intensity one-point spectra there (MRM scans stay chromatograms without
 `--srmAsSpectra`).
 (2) and (3): see "Modes that fail closed".
+(6) ImsSynthCCS.d, ImsSynthAllIons.d and ImsSynth_Chrom.d against oracle output made for round 2
+(`~/Data/public/rawbridge/agilent/oracle/ims/{default,combine}`, default and
+`--combineIonMobilitySpectra`), spectra and chromatograms in full: `crates/rawbridge/tests/agilent_ims.rs`.
+See "Ion mobility (6560)".
 (4) A 904 MB proteomics run (1934 scans: 958 MS1, 976 MS/MS), not a pwiz fixture, kept at
 `~/.cache/msconvert-rs/large/inputs/agilent/3T3-L1_LD.d` (`crates/rawbridge/tests/agilent_qtof.rs` skips without it).
 (5) Oracle slices only (a whole default conversion is several GB): `--filter "index 0-299"` and
@@ -102,27 +106,57 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | sourceFile list | every file of AcqData except .mzxml/.mzdata/.mgf/.ms2/.txt, NTFS order (upper-cased ordinal); default = last `.bin` | |
 | `globalChromatogramsAreMs1Only` | TIC of the rows with MS level 1 | pwiz reference GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML (Reader::Config only; msconvert has no option for it) |
 
+## Ion mobility (6560)
+
+pwiz reads 6560 data through MIDAC, not MHDAC. What it reports was reconstructed from the oracle on
+ImsSynth*.d (pwiz fixtures) and MTBLS427 `20150813_1_pos_GC.d` (G6560A, 12480 drift scans, 30 frames).
+
+| MIDAC value | Taken from | Rule |
+| --- | --- | --- |
+| frames | `IMSFrame.bin` (through `IMSFrame.xsd`), `IMSFrameMeth.xml` | every frame in file order, named 1, 2, ... (frames without drift scans included) |
+| drift bins per frame | first frame's method `MaxMsPerFrame` | less one (the frame-summed spectrum): 355 gives 354 (ImsSynth*), 417 gives 416 (MTBLS427); `scanId` = frame index * that + drift bin - 1 |
+| drift scan | MSScan drift-bin records (`DriftBin` > 0) | listed when stored (non-empty) in drift order; drift time (bin - 1) * `FrameDtPeriod` |
+| drift-scan array | the stored bins of the MSProfile.bin block | bin 0 at zero intensity (not when the first stored bin is 0 or 1), every stored bin (stored zeros included), a zero before and after each run of non-zero bins where at least two bins are missing, nothing after the last stored bin; then pwiz's zero-run filter. A one-bin gap between non-zero bins gets no zero (MTBLS427) |
+| scan window | that array | its first and last m/z |
+| combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero at the bin after its last stored bin; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin` |
+| TIC, base peak, lowest and highest m/z | the written arrays | pwiz's `calculatePeakMetadata` (points of non-zero intensity) |
+| MS level, collision energy | frame `FragClass`, method `FragEnergySegments` | `FragClass` 2: MS2 all-ions, collision energy = the ramp's last (and largest) energy (ImsSynthAllIons: 20, 20, 30 eV gives 30), precursor CID with a window over the scan window; 0 or 1: MS1, no energy allowed |
+| TIC chromatogram | frame `FrameScanTime`, `FrameTic` | one point per frame; `FrameTic` as stored (NaN when unset, as pwiz writes it); ms level 1 for every frame; MS1-only keeps the low-energy frames (pwiz reference ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML) |
+| metadata | Contents.xml | instrument model `InstrumentName`, MassHunter version `AcqSoftwareVersion`, no serial number, no ionization mode (no componentList) |
+
+Fail closed: frame methods other than sample frames with a single gate, no demultiplexing and a single trap
+(`FrameType`, `ImsGateMode`, `ImsMuxProcessing`, `ImsTrapMode` all 1); compressed drift-bin blocks; a drift
+scan whose first stored bin is a zero; frames out of order; drift-bin widths that change between methods; a fixed or
+low-energy collision energy; drift records with an m/z of interest; device signals or DAD spectra next to
+ion-mobility data; `--acceptZeroLengthSpectra` and `ignoreZeroIntensityPoints` (MIDAC's empty bins and
+zero-free frames are unverified).
+
 ## Modes that fail closed
 
 - (2) SIM scans (`ScanType` 2): MHDAC's SIM transition Q1 is 609.25 where the record stores 609.3 and the
-  point 609.296875 (reserpine-MS2sim-010.d); the rule is not reproducible from one example. The whole file
+  point 609.296875 (reserpine-MS2sim-010.d); the rule is not reproducible from one example, and no public
+  LC/MS SIM acquisition was found (PRIDE, MetaboLights, MassIVE, Zenodo, figshare; round 2, 2026-12-20). The whole file
   fails because the chromatogram list always holds the SIM transitions.
 - (3) Spectra of fewer than 10 points without a positive intensity, written with binary data: pwiz's lowest
   observed m/z loop reads indexes 0..9 regardless of the array size, so the value it writes is undefined (MRM
   Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra, nothing for 13, 2.2e-308 for 2). Same for DAD spectra.
-- Ion-mobility data (`IMSFrame.bin`, Agilent 6560): out of scope.
+- Ion-mobility data outside the verified frame modes (see "Ion mobility (6560)").
 - Devices.xml type codes other than 4, 5, 6, 14, 15, 21, 22, 30, 31, 35, 40 (single quadrupole, ion trap,
   other pumps and detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
   MSProfile.bin. TOF profiles are verified on one G6230B acquisition (PXD073416) only.
 - Q-TOF (device type 6): records with a profile block but no MSProfile.bin; centroid-only records with an
-  empty centroid block or more than one block; scan types other than 1 and 512 (all-ions, targeted MS/MS);
+  empty centroid block or more than one block; scan types other than 1 and 512;
   neighbouring MS/MS precursors 9.89-10.09 ppm apart (between the chained and split gaps observed);
-  `ChromScaleFactor` not positive. The Q-TOF profile rule (extra zero bin always) is from 3T3-L1_LD.d alone.
+  `ChromScaleFactor` not positive. Q-TOF All Ions (MS1 scans at a positive collision energy, reported as MS2
+  with a window over the scan window; MTBLS8088) and Targeted MS/MS (product-ion scans naming themselves as
+  survey scan: no precursor spectrumRef; MTBLS1334) are read. Profiles, TOF and Q-TOF alike, end with one zero
+  bin past the last stored one only when that bin is non-zero (PXD073416, 3T3-L1_LD.d, MTBLS1334, MTBLS8088;
+  the earlier "always" rule for Q-TOF came from 3T3-L1_LD.d alone and fails on 6545/6546 data).
 - `ScanType` codes other than 1, 256, 512, 2048 (precursor ion, neutral gain, total ion, ...); MS levels that
   do not match the scan type; `IonMode` codes other than 1, 32, 64, 512, or more than one per file; polarity codes
   other than 0 and 1.
-- MS1 scans with a non-zero collision energy (pwiz's all-ions MS2 path), negative collision energies in
+- MS1 scans with a non-zero collision energy outside Q-TOF All Ions, negative collision energies in
   positive scans, MS/MS scans without an m/z of interest, records with parent scan or precursor charge fields
   (except Q-TOF product-ion scans).
 - Quadrupole profiles sampled at a step other than 0.1 m/z (the m/z grid and its decimal conversion are
@@ -132,9 +166,10 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 - MRM: two groups giving the same (Q1, Q3); transitions of both polarities; a group whose rows hold
   different product counts (order and merging unverified).
 - Device signals other than DAD and VWD detector signals and pump (LowflowPump, BinPump, IsoPump) pressure
-  (bar) and flow (µL/min or mL/min), DAD instrument curves (signal kind other than 1), unnamed signals, more
-  than one DAD signal, detector or `.sd` file, DAD and pump signals in one acquisition, a pump or detector
-  file that names no Devices.xml device (order unverified).
+  (bar) and flow (µL/min or mL/min) (DAD and VWD instrument curves, signal kind other than 1, are skipped as
+  pwiz does: MTBLS8088, PXD073416; DAD before pumps in Devices.xml order: MTBLS8088), unnamed signals, more
+  than one DAD signal, detector or `.sd` file, a pump or detector file that names no Devices.xml device
+  (order unverified). No public FLD, ELSD, MWD or ADC acquisition was found (round 2, 2026-12-20).
 - Chip-cube acquisitions without an MSPeak.bin (PXD031927 SNT_Rat_1_2.d): pwiz fails on them too ("Could
   not find file ...MSPeak.bin"); the reader reports why it cannot read the file.
 - Contents.xml `AcquiredTime` in a form other than the three above; `sample_info.xml` with both a Sample Name
@@ -143,7 +178,9 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 
 ## Public data
 
-Six public PRIDE acquisitions (downloaded 2026-12-19, all CC0 except PXD007772, "EBI terms of use"),
+Six public PRIDE acquisitions (downloaded 2026-12-19, all CC0 except PXD007772, "EBI terms of use") and
+four MetaboLights acquisitions (downloaded 2026-12-20, "EMBL-EBI Terms of Use"; the MetaboLights oracle
+output of MTBLS427 with `--combineIonMobilitySpectra` is under `oracle/MTBLS427/combine/`),
 unzipped under `~/Data/public/rawbridge/agilent/<accession>/` with their oracle default output under
 `oracle/<accession>/`; `crates/rawbridge/tests/agilent_public_data.rs` diffs spectra and chromatograms in full and
 skips a case whose files are missing (`RAWBRIDGE_PUBLIC_DATA` overrides the root). None is committed: the
@@ -157,9 +194,15 @@ smallest `.d` is 7 MB unzipped.
 | PXD032664 | 210217_SEC4_AspN.zip (b0f90ffd...762cc3) | 6550 Q-TOF, peptide DDA (AspN), nanoESI, BinPump + LowflowPump | matches (16200 spectra, 105 MS/MS) |
 | PXD073416 | 240725BP42568-1.zip (a985d729...bb1051) | G6230B TOF, profile + centroids, MSMassCal.bin, VWD + 2 BinPumps (intact protein) | matches (297 profile spectra) |
 | PXD031927 | SNT_Rat_1_2.d.zip (9b4d6f94...6a0661) | 6550A Q-TOF Chip-cube, profile only, no MSPeak.bin | fails closed; pwiz fails too |
+| MTBLS1334 | STD_neg_MSMS_1min0069.d.zip (3b654ca1...522348) | G6545B Q-TOF, Targeted MS/MS by infusion, profiles + centroids, negative | matches (575 spectra) |
+| MTBLS8088 | Me_27_UV_auto_POs_2.d.zip (1d33bef7...e1f63bf09) | G6546A Q-TOF, Auto MS/MS (DDA), DAD, HiP-ALS, IsoPump, BinPump, TCC | matches (4030 spectra incl. DAD, 6 chromatograms) |
+| MTBLS8088 | P_UV2_2_allions.d.zip (4763ea4f...38a333) | G6546A Q-TOF, All Ions (0, 10, 20, 40 eV), LC modules as above | matches (3510 spectra incl. DAD) |
+| MTBLS427 | 20150813_1_pos_GC.d.zip (23b0ac17...1ce52) | G6560A IM-QTOF, MS1 frames, single gate, MSMassCal-free two-step calibration | matches, drift scans (12480) and combined (30 frames) |
 
 Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD007772/`, `2021/09/PXD020215/`,
-`2020/09/PXD020434/`, `2023/01/PXD031927/`, `2023/11/PXD032664/`, `2026/09/PXD073416/` + the file name.
+`2020/09/PXD020434/`, `2023/01/PXD031927/`, `2023/11/PXD032664/`, `2026/09/PXD073416/` + the file name; MetaboLights:
+`https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/` + `MTBLS1334/FILES/`,
+`MTBLS8088/FILES/RAW_FILES/MSMS/POS/`, `MTBLS427/FILES/` + the file name.
 Not found as small public files: 6545 peptide DDA with a complete `.d` (PXD066660 ships the AcqData files
 flattened, without Devices.xml or Contents.xml), and a Q-TOF peptide DDA profile acquisition other than
 3T3-L1_LD.d (every small 6550 file found stores centroids only).
