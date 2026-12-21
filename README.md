@@ -160,7 +160,7 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`.
 | Thermo | SIM chromatograms, `--simAsSpectra`, MS3 without SPS (RAW 64, 66), FAIMS DDA | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs` |
 | Thermo | `Pump Pressure` chromatograms | unsupported: not written, warning; spectra unaffected | `parity/fixtures.toml` (`local-thermo-qehf-dda`, `local-thermo-lumos-dda`) |
 | Thermo | source CID | fails closed | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs` |
-| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65 | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
+| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65, wideband activation | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
 | Bruker TDF | ddaPASEF (timsTOF Pro 2, HT, Ultra, SCP), per scan and combined, empty frames | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs`, `parity/fixtures.toml` (`local-bruker-ht-ddapasef`) |
 | Bruker TDF | prm-PASEF | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
@@ -174,7 +174,7 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`.
 | Waters | public Xevo G2-S (PXD026505) and G2-XS (PXD084819) layouts | matched pwiz once by hand (docs/differences/reader-waters.md); no full-file test | `crates/rawbridge/src/adapters/waters/raw.rs` (unit tests on the layout constants) |
 | Waters | HDMSe, HDDDA, HDMRM, SONAR, `--combineIonMobilitySpectra` | reads and matches pwiz | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | `--ddaProcessing` (no ion mobility) | reads and matches pwiz (Xevo G2-XS peptide DDA, PXD084819: 1899 of 1899 spectra matched once by hand, not in a test) | `crates/rawbridge/tests/waters_reference.rs` |
-| Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins` | fails closed | `crates/rawbridge/tests/waters_reference.rs` |
+| Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins`, `--ignoreCalibrationScans` with a lock mass function, `peakPicking` on profile drift-bin spectra | fails closed | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | SIR functions, `lockmassRefiner` with a reference m/z | fails closed | `crates/filters/src/spectrum/lockmass_refiner/tests.rs` (lockmass); SIR: none (check in `crates/rawbridge/src/adapters/waters/detail.rs`) |
 | SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/rawbridge/tests/sciex_reference.rs` |
 | SCIEX | scheduled MRM (sMRM, QTRAP 6500+, public MTBLS6084) | reads and matches pwiz (TIC, BPC, every SRM chromatogram) | `crates/rawbridge/tests/sciex_scheduled_mrm.rs` |
