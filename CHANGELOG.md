@@ -68,13 +68,19 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   - negative SIM chromatograms (`- SIM SIC`, MSV000100659); SIM chromatograms now follow
     RawFileReader's sorted filter list instead of first use.
 
-  Still refused: FAIMS with `t` or `sid=`; wideband with `t`, `cv=` or `sa`; source CID with
-  `r`, `w` or `sa`, and lock mass on any scan but full MS1 (both unobserved, refused since branch
+  Since branch `rb/thermo-srm-land2`: TSQ SRM, as `SRM SIC q1,q3` chromatograms and with
+  `--srmAsSpectra`, on the verified files only: TSQ Altis (RAW 66, Xcalibur 3.4.3268.22;
+  PXD072595, PXD064022) and TSQ Quantum (RAW 63, Xcalibur 1.4, flat peak records; PXD020246),
+  positive polarity; FAIMS with turbo ion trap (`cv= t d`, MSV000098360). Filters are listed
+  with numbers compared as numbers (330.681 before 1008.046).
+
+  Still refused: FAIMS with `sid=`; wideband with `t`, `cv=` or `sa`; source CID with `r`, `w`
+  or `sa`, and lock mass on any scan but full MS1 (both unobserved, refused since branch
   `rb/thermo-land`); SIM chromatograms of files with both polarities or whose filter string order
-  differs from their m/z order; UV-labelled analog channels; controller type 1. TSQ flat-peak
-  files now open (their scan event templates are decoded) but every scan in them is refused:
-  SRM/CRM/Q1/Q3 by the spectrum and chromatogram lists, any other scan type because flat-peak
-  data is not the packet layout read (branch `rb/thermo-land`).
+  differs from their m/z order; UV-labelled analog channels; controller type 1; SRM on any other
+  instrument, format, writer version or polarity, an SRM scan without Q3 ranges, analyzer code 6
+  on any scan type but SRM; CRM/Q1/Q3; any non-SRM scan of a flat-peak file (branch
+  `rb/thermo-land`); format 63 outside the verified TSQ Quantum layout.
 
   rawbridge-thermo public API: `ScanEvent` gains the public field `source_fragmentations:
   Vec<f64>` (breaks struct literals outside the crate; `ScanEvent` is not `#[non_exhaustive]`),

@@ -191,7 +191,7 @@ pub struct RawFileReader {
     pub scan_index: Vec<ScanIndexEntry>,
     pub scan_events: Vec<ScanEvent>,
     /// Scan event templates by segment, for files without per-scan events (TSQ SRM, format
-    /// 64+); empty otherwise. See [`RawFileReader::scan_event_at`].
+    /// 63+: TSQ Quantum PXD020246, TSQ Altis PXD072595); empty otherwise. See [`RawFileReader::scan_event_at`].
     pub scan_event_templates: Vec<Vec<ScanEvent>>,
     pub scan_parameters_header: GenericDataHeader,
     /// Every per-scan trailer record, when the reader was asked to keep them
@@ -752,12 +752,19 @@ impl RawFileReader {
         // Files without per-scan events (TSQ SRM) keep one event per (segment, event) pair
         // in a template table right after the error log (see `event_stream::decode_templates`).
         let scan_event_templates =
-            if scan_events.is_empty() && version >= 64 && run_header.ntrailer == 0 {
+            if scan_events.is_empty() && version >= 63 && run_header.ntrailer == 0 {
+                // an empty error log still has its u32 preamble (PXD072595: the table starts
+                // 4 bytes after error_log_addr)
+                let start = template_table_start(after_error_log, n_errors).unwrap_or(u64::MAX);
                 let len = run_header
                     .scan_trailer_addr
-                    .saturating_sub(after_error_log)
+                    .saturating_sub(start)
                     .min(16 << 20);
-                let templates = if len > 0 && r.check_count(len, 1).is_ok() {
+                let templates = if len > 0
+                    && start != u64::MAX
+                    && r.seek_to(start).is_ok()
+                    && r.check_count(len, 1).is_ok()
+                {
                     let bytes = r.read_bytes(len as usize)?;
                     crate::event_stream::decode_templates(&bytes, version).unwrap_or_default()
                 } else {
@@ -1800,6 +1807,29 @@ fn extract_utf16le_text(buf: &[u8], min_chars: usize) -> Option<String> {
         flush(&run_chars, run_start, &mut best, &mut best_len);
     }
     best
+}
+
+/// Where the scan event template table starts: right after the error log, whose empty form
+/// still has a 4-byte preamble (PXD072595). None when a crafted address overflows.
+fn template_table_start(after_error_log: u64, n_errors: u32) -> Option<u64> {
+    if n_errors == 0 {
+        after_error_log.checked_add(4)
+    } else {
+        Some(after_error_log)
+    }
+}
+
+#[cfg(test)]
+mod template_start_tests {
+    use super::template_table_start;
+
+    /// A crafted error log address near u64::MAX must not overflow (debug builds panic).
+    #[test]
+    fn template_table_start_does_not_overflow() {
+        assert_eq!(template_table_start(u64::MAX - 1, 0), None);
+        assert_eq!(template_table_start(100, 0), Some(104));
+        assert_eq!(template_table_start(100, 2), Some(100));
+    }
 }
 
 #[cfg(test)]
