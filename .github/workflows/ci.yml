@@ -46,8 +46,8 @@ jobs:
       # writers produce (mzMLb through hdf5-pure and libhdf5, mz5 through libhdf5) is read by both libraries
       # and compared value for value. hdf5-metno-sys builds HDF5 from source with CMake and the
       # runner's C compiler (preinstalled on all three runner images).
-      - name: msc-hdf5fmt with the HDF5 C library (mz5 and mzMLb writing, libhdf5 cross-check)
-        run: cargo test --locked -p rawbridge-msc-hdf5fmt --features hdf5-c-write --no-fail-fast
+      - name: rawbridge-formats (hdf5fmt) with the HDF5 C library (mz5 and mzMLb writing, libhdf5 cross-check)
+        run: cargo test --locked -p rawbridge-formats --features hdf5-c-write --no-fail-fast
       - name: Mini parity (real conversions compared with cached oracle output)
         run: cargo test --locked -p rawbridge-cli --test mini_parity
       # The release configuration (HDF5, C zlib) plus msconvert-bin: mzMLb/mz5 output in
@@ -85,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo package --locked --workspace --exclude rawbridge-msc-diff --no-verify
+      - run: cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --no-verify
   advisories:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,4 @@
-# mzMLb and mz5 (S5-hdf5, crate `msc-hdf5fmt`)
+# mzMLb and mz5 (S5-hdf5, crate `rawbridge_formats::hdf5fmt`)
 
 Port of pwiz `pwiz/data/msdata/mzmlb/*`, `pwiz/data/msdata/mz5/*`, `Serializer_mz5`,
 `SpectrumList_mz5`, `ChromatogramList_mz5`, `Reader_mzMLb`, `Reader_mz5` and the mzMLb
@@ -7,7 +7,7 @@ branches of `Serializer_mzML`, `IO` and `Index_mzML` at ed8dc8a.
 ## Parity
 
 Comparator: semantic only (the harness has no mzMLb/mz5 comparator). The test
-`crates/hdf5fmt/tests/oracle_parity.rs` covers 4 pwiz corpus mzML inputs (BSA-FT-ETD,
+`crates/formats/tests/hdf5fmt/oracle_parity.rs` covers 4 pwiz corpus mzML inputs (BSA-FT-ETD,
 DDA_IsolationWindow, Enolase SRM, Hela PASEF 6 frames) × 9 flag sets:
 `--mzMLb`, `--mzMLb --mzMLbCompressionLevel 0 --mzMLbChunkSize 4096`, `--mzMLb --32 -z`,
 `--mzMLb --mzTruncation 7 --intenTruncation 3 --mzLinear --intenDelta`,
@@ -44,7 +44,7 @@ every build. Writing depends on the build:
   `--mz5` fails, naming the feature.
 
 Values are what
-the tests check: the round-trip guard (`crates/hdf5fmt/src/verify.rs`) reads every dataset,
+the tests check: the round-trip guard (`crates/formats/src/hdf5fmt/verify.rs`) reads every dataset,
 attribute and variable-length member of every file the writers produce, and of every pwiz
 oracle file, with hdf5-pure, and with the C library when `hdf5-c-write` is on, and the two
 readings must be equal value for value. The bytes differ from pwiz's in these ways, none of
@@ -88,14 +88,14 @@ files. Other third-party filters stay unsupported (error naming the filter).
 
 | What | pwiz | here | Why |
 | --- | --- | --- | --- |
-| numpress payload bytes in mzMLb | zlib stream from zlib 1.x | zlib stream from `msc-numcodec` (flate2/zlib-rs) | Same decompressed bytes and decoded values; the encoded length (`encodedLength`, external offsets) can differ by a few bytes. Owned by `msc-numcodec`; tier A unaffected. |
+| numpress payload bytes in mzMLb | zlib stream from zlib 1.x | zlib stream from `rawbridge_msdata::numcodec` (flate2/zlib-rs) | Same decompressed bytes and decoded values; the encoded length (`encodedLength`, external offsets) can differ by a few bytes. Owned by `rawbridge_msdata::numcodec`; tier A unaffected. |
 | mz5 `FileInformation.deltaMZ/translateInten` without zlib | `doTranslating_` is uninitialised in `Configuration_mz5::init` when compression is off; the reference build writes 26 (true) | 1 | Both mean "translated"; readers test for non-zero. Data are written translated in both. |
 | mz5 writer, m/z and intensity arrays of different lengths | writes them, giving a corrupt index | fails with an error naming the spectrum | Fail closed. |
 | mz5 nested param groups | a group referenced from inside another group gets the same index as its parent (index collision) | the parent's slot is reserved first | pwiz bug; not reachable from mzML inputs without nested `referenceableParamGroupRef`. |
 | mz5 file names with non-ASCII characters | Windows build: 8.3 short-name workaround or "MZ5 does not support Unicode in filepaths" | accepted | No such limit in this build. |
-| mzMLb reader index | `mzML_spectrumIndex` / `mzML_chromatogramIndex` datasets (the XML has no `<indexList>`) | offsets from a scan of the XML (msc-mzml's reader) | Same elements for files written by pwiz or this crate. pwiz's `mzML_spectrumIndex_spotID` handling assigns every spot ID to the last index entry (bug); not reproduced, spot IDs come from the spectra. |
+| mzMLb reader index | `mzML_spectrumIndex` / `mzML_chromatogramIndex` datasets (the XML has no `<indexList>`) | offsets from a scan of the XML (rawbridge_formats::mzml's reader) | Same elements for files written by pwiz or this crate. pwiz's `mzML_spectrumIndex_spotID` handling assigns every spot ID to the last index entry (bug); not reproduced, spot IDs come from the spectra. |
 | mzMLb reader, integer array with prediction or numpress | undefined (pwiz's `predict()` dereferences the float array) | error | Fail closed; pwiz never writes such files. |
-| `msc_io::Writer::write` (stream) for mzMLb/mz5 | pwiz writes to the file path only | writes to a temporary file in `$TMPDIR`, then copies it to the stream | The stream interface cannot seek into HDF5; see the proposed extension below. |
+| `rawbridge_msdata::io::Writer::write` (stream) for mzMLb/mz5 | pwiz writes to the file path only | writes to a temporary file in `$TMPDIR`, then copies it to the stream | The stream interface cannot seek into HDF5; see the proposed extension below. |
 | mzMLb from a build without feature `hdf5-c-write` | HDF5 1.8 format | HDF5 1.10 format, a note on stderr | hdf5-pure cannot write chunked datasets in the 1.8 format (above). |
 | `--mz5` in a build without feature `hdf5-c-write` | writes mz5 | error naming the feature, nothing written | hdf5-pure cannot write compound types with variable-length members (and writes dangling heap references if made to); mz5 writing needs the HDF5 C library. |
 | reading a damaged HDF5 file | libhdf5 error (or crash on some inputs) | error; a dataset whose declared storage exceeds what the file can hold is refused before it is read, and a variable-length reference that names no global heap object is an error, not an empty value | Bounded memory on untrusted input (`crates/rawbridge-robustness`, HDF5 cases). |
@@ -107,7 +107,7 @@ than the isolation window; unreferenced param groups; `spectrumRef`s to later sp
 whose accession is not `PREFIX:` + 7 digits. On reading, contacts appear twice and components
 come back grouped as sources, analyzers, detectors.
 
-## Proposed msc-io extension (coordinator)
+## Proposed rawbridge_msdata::io extension (coordinator)
 
 ```rust
 /// Write directly to `path` (formats that cannot stream, such as mz5 and mzMLb).
@@ -124,6 +124,6 @@ fn write_path(
 }
 ```
 
-`msc-convert`'s `write_file` would call it with its sibling temporary path before falling back
+`rawbridge_cli::convert`'s `write_file` would call it with its sibling temporary path before falling back
 to the stream (keeping its write-then-rename behaviour). `MzMLbWriter` and `Mz5Writer` would
-return `Some(msc_hdf5fmt::write_to_path(...))`.
+return `Some(rawbridge_formats::hdf5fmt::write_to_path(...))`.

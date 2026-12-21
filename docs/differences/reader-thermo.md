@@ -1,4 +1,4 @@
-# Thermo RAW reader (crates/reader-thermo, unit S4-thermo)
+# Thermo RAW reader (crates/rawbridge/src/adapters/thermo, unit S4-thermo)
 
 Port of pwiz `Reader_Thermo`, `SpectrumList_Thermo`, `ChromatogramList_Thermo` and
 `Reader_Thermo_Detail` at ed8dc8a onto sage-plus-raw 0.3.0. pwiz's vendor_api layer (the
@@ -99,7 +99,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - "Multi Inject Info:" values pwiz cannot parse, except the observed `IT=a;b;c` form
     (FT-HCD-MSX), which gives no MultiFillTime as in the oracle.
 - **Output atomicity:** errors raised while writing spectra leave no output file: the driver
-  writes to a temporary file and renames it on success (crates/convert/src/output.rs). The
+  writes to a temporary file and renames it on success (crates/app/src/convert/output.rs). The
   exception is an output name too long for a temporary name, which pwiz also writes in place.
 - **Consumer-side parse pending upstream API** (sage-plus-raw 0.3.0 does not expose these, so
   `src/raw.rs` reads them from fixed offsets found by black-box study):
@@ -149,7 +149,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
 
 Every mode below is checked against the oracle (pwiz 3.0.26121 docker image) on a whole public
 file, `default` cell, compared with `parity compare --precision 1e-2`, and pinned by an ignored
-test in `crates/reader-thermo/tests/public_data.rs` (files under
+test in `crates/rawbridge/tests/thermo_public_data.rs` (files under
 `~/Data/public/rawbridge/thermo/<accession>/`, PRIDE, CC0, SHA-256 in the test header) or
 `tests/pwiz_fixtures.rs`. RAW files cannot be sliced, so none is committed.
 

@@ -1,12 +1,12 @@
-# mzXML reader and writer (crates/mzxml, unit S2-mzxml)
+# mzXML reader and writer (crates/formats/src/mzxml, unit S2-mzxml)
 
 Port of pwiz `Serializer_mzXML.cpp`, `SpectrumList_mzXML.cpp` and `Reader_mzXML` at ed8dc8a.
 
 ## Parity measured
 
-- **Writer, oracle cells** (`crates/mzxml/tests/oracle_parity.rs`, `oracle_mzxml_writer_parity`):
+- **Writer, oracle cells** (`crates/formats/tests/mzxml/oracle_parity.rs`, `oracle_mzxml_writer_parity`):
   every cached `--mzXML` cell whose mzML input is on disk (12 cells, 2326 scans). The input
-  mzML is parsed with the test-only parser of `crates/mzml/tests/write_oracle.rs`, given what
+  mzML is parsed with the test-only parser of `crates/formats/tests/mzml/write_oracle.rs`, given what
   pwiz's `Reader_mzML` adds (`fillInCommonMetadata`, references resolved), and written with
   msconvert's defaults. Result: 2 byte-identical (tier C), 10 identical after masking only the
   `<peaks>` text, `compressedLen`, `<offset>` values, `<indexOffset>` and `<sha1>`, with equal
@@ -23,7 +23,7 @@ Port of pwiz `Serializer_mzXML.cpp`, `SpectrumList_mzXML.cpp` and `Reader_mzXML`
 
 ## Differences
 
-- **zlib payload bytes.** Peaks compressed by `msc-numcodec` (zlib-rs) can differ byte for byte
+- **zlib payload bytes.** Peaks compressed by `rawbridge_msdata::numcodec` (zlib-rs) can differ byte for byte
   from pwiz's zlib, so `<peaks>` text and `compressedLen` differ (10 of 12 oracle cells). Decoded
   values are identical. Cause and the C-zlib note: see [numcodec](numcodec.md), [mzml-write](mzml-write.md).
 - **parentFile `fileName` separator.** pwiz joins `location` and `name` with the platform

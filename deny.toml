@@ -11,7 +11,7 @@ version = 2
 yanked = "deny"
 ignore = [
     # chrono unmaintained: a notice, not a vulnerability, with no fixed release. Reached via
-    # parquet (rawbridge-bruker `minitdf`, mzpeak) and by msc-ms12's
+    # parquet (rawbridge-bruker `minitdf`, rawbridge-formats `mzpeak`) and by rawbridge-formats `ms12`'s
     # ctime_now(). Same entry as .cargo/audit.toml.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed release" },
 ]
@@ -58,9 +58,9 @@ license-files = []
 # Our own mixed-licence crates (docs/rawbridge/PUBLISH.md, "Licence expressions"): only these
 # may carry MPL-2.0 (Eigen NNLS port) and CC-BY-4.0 (PSI-MS and UO term data).
 [[licenses.exceptions]]
-crate = "rawbridge-msc-filters"
+crate = "rawbridge-filters"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "rawbridge-msc-cv"
+crate = "rawbridge-cv"
 allow = ["CC-BY-4.0"]

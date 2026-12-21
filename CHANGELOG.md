@@ -7,6 +7,30 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Breaking: crate names (branch `rb/rename`, option 1 of docs/rawbridge/NAMING.md on
+  `rb/naming-proposal`).** The 33 published crates become 13; no `rawbridge-msc-*` crate is
+  published. Nothing had been published under the old names.
+  - `rawbridge`: unchanged name and public API (`rawbridge::open`, `rawbridge::bruker::tdf::*`,
+    the vendor features). The 7 `rawbridge-msc-reader-*` adapters are now its module `adapters`
+    (`msc_reader_thermo::` -> `rawbridge::adapters::thermo::`, ..., `msc_reader_bruker_baf::` ->
+    `rawbridge::adapters::bruker_baf::`), public but `#[doc(hidden)]` and outside semver.
+    `spectrum_from_msconvert` now takes `&rawbridge_msdata::model::Spectrum`.
+  - `rawbridge-cli`: also holds `rawbridge-msc-cli`, `-convert`, `-report` as modules `cli`,
+    `convert`, `report` (`msc_cli::` -> `rawbridge_cli::cli::`).
+  - `rawbridge-msdata`: `rawbridge-msc-model`, `-io`, `-numcodec` as modules `model`, `io`,
+    `numcodec` (`msc_model::` -> `rawbridge_msdata::model::`). Its feature `zstd-encode` is off by
+    default (rawbridge-msc-numcodec had it on; rawbridge-cli turns it on).
+  - `rawbridge-formats`: `rawbridge-msc-mzml`, `-mgf`, `-ms12`, `-mzxml`, `-text`, `-hdf5fmt`,
+    `-mzpeak` as modules, one cargo feature per format (all on by default; `hdf5-c-write` off).
+    `msc_mzml::` -> `rawbridge_formats::mzml::`.
+  - `rawbridge-cv` (was `rawbridge-msc-cv`) and `rawbridge-filters` (was `rawbridge-msc-filters`):
+    renamed only; `msc_cv::` -> `rawbridge_cv::`, `msc_filters::` -> `rawbridge_filters::`.
+  - The decoders `rawbridge-core`, `-thermo`, `-bruker`, `-waters`, `-sciex`, `-agilent`,
+    `-shimadzu` are unchanged.
+  - Unpublished: `rawbridge-msc-diff` (unchanged), `rawbridge-robustness`, and the new
+    `rawbridge-cli-contract`, which holds the `msc-cli-contract` stub binary and its oracle
+    contract tests so `cargo install rawbridge-cli` installs only `rawbridge`.
+
 - **mzMLb and mz5 in the default build, through pure-Rust HDF5 (branch `rb/hdf5-pure`).**
   rawbridge-msc-hdf5fmt reads mzMLb and mz5 with `hdf5-pure` 0.48.0 (pinned; no C, no CMake) in
   every build. `rawbridge-cli`'s feature `mzmlb` is replaced by `hdf5-c-write` (off by default;

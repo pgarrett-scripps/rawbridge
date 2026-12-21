@@ -1,4 +1,4 @@
-# mzRefiner (msc-filters `spectrum/mz_refiner`)
+# mzRefiner (rawbridge-filters `spectrum/mz_refiner`)
 
 Append-only. One entry per difference: what differs, measured effect, cause.
 

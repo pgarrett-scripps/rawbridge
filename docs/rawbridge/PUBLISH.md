@@ -3,49 +3,57 @@
 Status 2026-12-19 (branch `rb/publish-ready`). Nothing has been published. Versions, tags and
 the publish itself are the owner's call.
 
-Update (branch `rb/bruker-merge`): rawbridge-bruker-tdf and rawbridge-bruker-baf are merged into
-rawbridge-bruker (modules `tdf` and `baf`, features `tdf`, `baf`, `minitdf`), so 31 crates are
-published, not 33. The counts and checks below are those of `rb/publish-ready`; the order and the
-table above it are current.
+Update (branch `rb/rename`, option 1 of the naming proposal, docs/rawbridge/NAMING.md on
+`rb/naming-proposal`): 13 crates are published. The 22 `rawbridge-msc-*` crates are folded into
+the crates below as modules; nothing named `msc` is published. Sections further down that count 33
+or 31 crates describe the earlier `rb/publish-ready` state; their old crate names map as in the
+table below.
 
 ## What is published
 
 The command line `rawbridge-cli` (binary `rawbridge`), the library `rawbridge`, and every crate
-they depend on by path: 33 crates. All were `publish = false`; this branch removes that flag from
-all 33, because crates.io cannot take a crate whose normal dependencies are not on crates.io.
+they depend on by path: 13 crates.
 
-Not published: `rawbridge-msc-diff` (still `publish = false`). It is only a dev-dependency of other
-crates; `cargo package` drops path-only dev-dependencies, so it does not block anything.
-The standalone fuzz and `compare-sage-plus` projects are outside the workspace and not published.
+| crate | made of (old crates) | licence | needed by |
+|---|---|---|---|
+| rawbridge | umbrella + `rawbridge-msc-reader-{thermo,bruker,bruker-baf,waters,sciex,agilent,shimadzu}` as module `adapters` (hidden, behind the vendor features) | Apache-2.0 | entry point; rawbridge-cli |
+| rawbridge-cli | `rawbridge-cli` (app) + `rawbridge-msc-cli`, `-convert`, `-report` as modules `cli`, `convert`, `report` | Apache-2.0 | entry point |
+| rawbridge-msdata | `rawbridge-msc-model`, `-io`, `-numcodec` as modules `model`, `io`, `numcodec` | Apache-2.0 AND BSL-1.0 | rawbridge (feature `msc`), rawbridge-filters, rawbridge-formats, rawbridge-cli |
+| rawbridge-cv | `rawbridge-msc-cv` | Apache-2.0 AND CC-BY-4.0 | rawbridge-msdata and every crate above it |
+| rawbridge-formats | `rawbridge-msc-mzml`, `-mgf`, `-ms12`, `-mzxml`, `-text`, `-hdf5fmt`, `-mzpeak`, one feature per format (all default; `hdf5-c-write` off) | Apache-2.0 | rawbridge (features `mzml`, `mgf`, `mzmlb`), rawbridge-cli |
+| rawbridge-filters | `rawbridge-msc-filters` | Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | rawbridge (feature `msc`), rawbridge-cli |
+| rawbridge-core, rawbridge-thermo, rawbridge-bruker, rawbridge-waters, rawbridge-sciex, rawbridge-agilent, rawbridge-shimadzu | unchanged | their own (IMPORT.md) | rawbridge |
 
-Crates flipped from `publish = false`, and why each is needed:
+Licences after folding: every module folded into rawbridge, rawbridge-cli and rawbridge-formats
+was `Apache-2.0`, so those stay `Apache-2.0`. rawbridge-msdata takes rawbridge-msc-model's
+`Apache-2.0 AND BSL-1.0` (src/model/lexical.rs); io and numcodec were `Apache-2.0`. rawbridge-cv and
+rawbridge-filters keep their expressions (table "Licence expressions" below). `LICENSE` and
+`NOTICE` in every msconvert-layer crate are symlinks to the root files; the root NOTICE names the
+new paths.
 
-| crate | needed by |
-|---|---|
-| rawbridge-cli, rawbridge | the two published entry points |
-| rawbridge-msc-cv, rawbridge-msc-model, rawbridge-msc-numcodec, rawbridge-msc-io, rawbridge-msc-filters | rawbridge (feature `msc`) and every rawbridge-msc-* crate |
-| rawbridge-msc-cli, rawbridge-msc-convert, rawbridge-msc-text, rawbridge-msc-ms12, rawbridge-msc-mzxml, rawbridge-msc-mzpeak, rawbridge-msc-report | rawbridge-cli |
-| rawbridge-msc-mzml, rawbridge-msc-mgf, rawbridge-msc-hdf5fmt | rawbridge (features `mzml`, `mgf`, `mzmlb`) and rawbridge-cli |
-| rawbridge-msc-reader-thermo, -bruker, -bruker-baf, -waters, -sciex, -agilent, -shimadzu | rawbridge (vendor features) and rawbridge-cli |
-| rawbridge-thermo, rawbridge-bruker | rawbridge, rawbridge-msc-reader-* |
-| rawbridge-core, rawbridge-waters, rawbridge-sciex, rawbridge-agilent, rawbridge-shimadzu | rawbridge-msc-reader-* |
+Not published (`publish = false`): `rawbridge-msc-diff` (crates/diff, msdiff port, a
+dev-dependency only), `rawbridge-cli-contract` (crates/cli-contract: the msconvert command line
+with a stub engine, binary `msc-cli-contract`, and its oracle contract tests; kept out of
+rawbridge-cli so `cargo install rawbridge-cli` installs only `rawbridge`) and
+`rawbridge-robustness`. `cargo package` drops path-only dev-dependencies, so none of them blocks a
+publish. The standalone fuzz and `compare-sage-plus` projects are outside the workspace.
 
 ## Publish order
 
-Dependencies first. `cargo publish --workspace --exclude rawbridge-msc-diff` (cargo 1.90 or newer) works the
-order out itself; done by hand it is:
+Dependencies first. `cargo publish --workspace --exclude rawbridge-msc-diff --exclude
+rawbridge-cli-contract` (cargo 1.90 or newer) works the order out itself; done by hand it is
+(`scripts/publish.sh` checks its list against `cargo metadata`):
 
-1. rawbridge-msc-cv, rawbridge-msc-numcodec, rawbridge-core, rawbridge-shimadzu, rawbridge-thermo
-2. rawbridge-msc-model, rawbridge-agilent, rawbridge-bruker, rawbridge-sciex, rawbridge-waters
-3. rawbridge-msc-io, rawbridge-msc-filters
-4. rawbridge-msc-cli, rawbridge-msc-mzml, rawbridge-msc-mgf, rawbridge-msc-text, rawbridge-msc-mzpeak, rawbridge-msc-reader-thermo, rawbridge-msc-reader-bruker,
-   rawbridge-msc-reader-bruker-baf, rawbridge-msc-reader-waters, rawbridge-msc-reader-sciex, rawbridge-msc-reader-agilent,
-   rawbridge-msc-reader-shimadzu
-5. rawbridge-msc-convert, rawbridge-msc-ms12, rawbridge-msc-mzxml, rawbridge-msc-hdf5fmt
-6. rawbridge-msc-report, rawbridge
-7. rawbridge-cli
+1. rawbridge-cv, rawbridge-core, rawbridge-thermo, rawbridge-shimadzu
+2. rawbridge-msdata, rawbridge-bruker, rawbridge-agilent, rawbridge-sciex, rawbridge-waters
+3. rawbridge-filters, rawbridge-formats
+4. rawbridge
+5. rawbridge-cli
 
-## What this branch changed
+13 new crates at crates.io's default new-crate rate (burst 5, then one per 10 minutes) take about
+(13 - 5) x 10 min = 80 minutes.
+
+## What `rb/publish-ready` changed (33 crates, before the rename)
 
 - `publish = false` removed (33 crates, table above).
 - Every path dependency in `[dependencies]` now also carries `version = "0.1.0"`. A version bump
@@ -71,7 +79,7 @@ order out itself; done by hand it is:
   (no compilation, under a minute). CI already builds and tests on Linux, macOS and Windows plus
   Rust 1.97.1 on Linux.
 
-## Checks run
+## Checks run on `rb/publish-ready` (33 crates, before the rename)
 
 - `cargo package --list` for all 33 crates: no fixtures, no files over 3 MB (rawbridge-msc-cv's generated
   CV table, `src/generated.rs`, is the largest source file).
@@ -96,7 +104,7 @@ rawbridge-agilent, rawbridge-shimadzu, and every rawbridge-msc-* name (checked a
 Nearby names that are taken and unrelated: `msc` (Smash 4 MotionScript), `msc-rs`, `msc-weather`,
 `cotton-usb-host-msc` (USB mass storage).
 
-## Package rename (branch `rb/rename`)
+## Package rename, first step (branch `rb/rename`, superseded by option 1 above)
 
 The 22 former `msc-*` packages are now `rawbridge-msc-*` (msc-model -> rawbridge-msc-model, and so on;
 msc-diff -> rawbridge-msc-diff, still `publish = false`). Only manifests changed: each renamed crate sets
@@ -112,50 +120,51 @@ licence fields and files. The three crates below now carry an exact SPDX express
 
 | crate | SPDX `license` | evidence |
 |---|---|---|
-| rawbridge-msc-filters | `Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception` | crates/filters/src/spectrum/demultiplex/nnls.rs:1 (`SPDX-License-Identifier: MPL-2.0`, Eigen NNLS); crates/filters/src/spectrum/charge_state_predictor/libsvm.rs:2,6 (LIBSVM, BSD-3-Clause); crates/filters/src/msvc_sort.rs:6 (`Apache-2.0 WITH LLVM-exception`, microsoft/STL); NOTICE:22-28,33-37 |
-| rawbridge-msc-model | `Apache-2.0 AND BSL-1.0` | crates/model/src/lexical.rs:2-3 (boost::spirit::karma real_inserter, reimplemented from boost 1.86 real_utils.hpp); NOTICE:20-21. Arguably not a copy (the header says "reimplemented from its documented algorithm"); BSL-1.0 kept to be safe |
-| rawbridge-msc-cv | `Apache-2.0 AND CC-BY-4.0` | crates/cv/src/generated.rs (PSI-MS 4.1.232 and UO term names and definitions); crates/cv/tools/PROVENANCE.txt:10-15; NOTICE:14-19 |
+| rawbridge-filters | `Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception` | crates/filters/src/spectrum/demultiplex/nnls.rs:1 (`SPDX-License-Identifier: MPL-2.0`, Eigen NNLS); crates/filters/src/spectrum/charge_state_predictor/libsvm.rs:2,6 (LIBSVM, BSD-3-Clause); crates/filters/src/msvc_sort.rs:6 (`Apache-2.0 WITH LLVM-exception`, microsoft/STL); NOTICE:22-28,33-37 |
+| rawbridge-msdata (was rawbridge-msc-model) | `Apache-2.0 AND BSL-1.0` | crates/msdata/src/model/lexical.rs:2-3 (boost::spirit::karma real_inserter, reimplemented from boost 1.86 real_utils.hpp); NOTICE:20-21. Arguably not a copy (the header says "reimplemented from its documented algorithm"); BSL-1.0 kept to be safe |
+| rawbridge-cv | `Apache-2.0 AND CC-BY-4.0` | crates/cv/src/generated.rs (PSI-MS 4.1.232 and UO term names and definitions); crates/cv/tools/PROVENANCE.txt:10-15; NOTICE:14-19 |
 
 Open points for Ty:
 
-1. **CSpline input checks** in rawbridge-msc-filters (crates/filters/src/spectrum/demultiplex/spline.rs:1-17,
+1. **CSpline input checks** in rawbridge-filters (crates/filters/src/spectrum/demultiplex/spline.rs:1-17,
    NOTICE:29-31) are under James Bremner's "modified BSD" licence (old Berkeley advertising-clause
    wording, with "Web server pages" added). It has no exact SPDX identifier; it is close to
    `BSD-4.3TAHOE`. Not in the expression; options: add `LicenseRef-CSpline` plus `license-file`, or
    drop the ported checks (a few lines) and rewrite them.
 2. **UNIMOD** rows in crates/cv/src/generated.rs (accession, name, is_a only): licence unconfirmed
    (PROVENANCE.txt:16).
-3. **rawbridge-msc-hdf5fmt** stays `Apache-2.0`: hdf5-pure (MIT OR Apache-2.0) and blosc-decode (MIT)
+3. **rawbridge-formats** (hdf5fmt, formerly rawbridge-msc-hdf5fmt) stays `Apache-2.0`: hdf5-pure (MIT OR Apache-2.0) and blosc-decode (MIT)
    are dependencies, and with its feature `hdf5-c-write` HDF5 (BSD-3-Clause) and zlib are built by its
    dependency hdf5-metno-src; none of them is shipped in this crate's source.
-4. Checked and left `Apache-2.0`: rawbridge-msc-cli (po.rs:1-3, Boost program_options behaviour,
+4. Checked and left `Apache-2.0` (old crate names; now modules of rawbridge-cli, rawbridge, rawbridge-msdata, rawbridge-formats): rawbridge-msc-cli (po.rs:1-3, Boost program_options behaviour,
    "no Boost code is copied"), rawbridge-msc-reader-waters / -bruker-baf (build on the MIT OR Apache-2.0
    readers through the dependency, no code copied: reader-waters/src/raw.rs:3, reader-bruker-baf/src/baf.rs:3),
    rawbridge-msc-numcodec (MS-Numpress, Apache-2.0), rawbridge-msc-mzpeak (spec text not copied).
 
 ## Decisions for the owner
 
-1. **Prefix.** Done on `rb/rename`: `rawbridge-msc-*` instead of `msc-*` (section above).
+1. **Prefix and layout.** Done on `rb/rename`: first `rawbridge-msc-*` instead of `msc-*`, then
+   option 1 (13 crates, no `msc`; section "What is published").
 2. **Licence expressions.** Done on `rb/rename` for the three mixed crates; confirm the table above.
 3. **Version and first release.** All crates are 0.1.0. Publishing is permanent (yank only).
    rawbridge-msc-* crates are internal; the READMEs say so.
 4. **crates.io new-crate rate limit.** crates.io's rate limiter defaults (src/rate_limiter.rs in
    rust-lang/crates.io, read 2026-12-19): new crates burst 5, then one per 10 minutes; new versions
    of existing crates burst 30, then one per minute. Production may override these through config.
-   33 new crates therefore take about (33 - 5) x 10 min = 4 h 40 min, unless crates.io support
-   raises the limit first. `scripts/publish.sh` paces itself to this.
+   13 new crates therefore take about (13 - 5) x 10 min = 80 minutes. `scripts/publish.sh` paces
+   itself to this.
 5. **NOTICE title.** Done: the root NOTICE now opens with "rawbridge".
 
 ## Publishing, when decided
 
 ```sh
 git checkout main && git pull
-cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff
+cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract
 scripts/publish.sh                                                  # dry run, crate by crate
 RAWBRIDGE_PUBLISH_CONFIRM=yes scripts/publish.sh --for-real         # owner only; resumable
 ```
 
-rawbridge-msc-hdf5fmt reads and writes mzMLb with hdf5-pure (pure Rust). Only its feature
+rawbridge-formats reads and writes mzMLb with hdf5-pure (pure Rust). Only its feature
 `hdf5-c-write` builds the HDF5 C library, so the verify step needs a C compiler and CMake only when
 that feature is verified.
 

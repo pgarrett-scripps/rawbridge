@@ -2,6 +2,6 @@
 ignore = [
     # chrono unmaintained: an "unmaintained" notice, not a vulnerability, with no fixed
     # release. Reached transitively via sage-plus-tdf -> turso_core (not ours to change)
-    # and directly by msc-ms12's ctime_now(), which needs local-timezone formatting.
+    # and directly by rawbridge-formats' ms12 ctime_now(), which needs local-timezone formatting.
     "RUSTSEC-2026-0543",
 ]

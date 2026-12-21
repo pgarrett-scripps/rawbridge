@@ -46,7 +46,7 @@ and why, notes.
 The brief preferred building every vendor on the bare reader crates with the adapters' conversion
 factored out. That was done where the shared piece is self-contained: **Thermo profile padding**
 (the zero-intensity bins RawFileReader adds around each profile chunk) moved from
-`msc-reader-thermo` into rawbridge-thermo as `Profile::padded_mz_intensity`; the adapter now calls
+`rawbridge::adapters::thermo` into rawbridge-thermo as `Profile::padded_mz_intensity`; the adapter now calls
 it, and the API calls it for `thermo.centroid = false`. The rest of each adapter's conversion
 (Thermo's pwiz precursor rules, SIM/SRM handling, Waters lock mass and drift bins, SCIEX
 transitions, Agilent IMS frames) is woven into building the msconvert model; lifting it out would
@@ -55,7 +55,7 @@ precursors the API offers both: `thermo.precursors = "reader"` (default, sage-pl
 `"msconvert"` (feature `thermo-msconvert`: precursors from the adapter, peaks still direct).
 
 Lean build: `default-features = false, features = ["thermo", "bruker-frames"]` links only the two
-reader crates. Adapter-backed features bring `msc-model`/`msc-cv` (the in-memory model and PSI-MS
+reader crates. Adapter-backed features bring `rawbridge_msdata::model`/`rawbridge-cv` (the in-memory model and PSI-MS
 term table) but no writer, filter or CLI crate; `mzmlb` (HDF5 C) is opt-in.
 
 ## timsTOF choice
@@ -118,7 +118,7 @@ pinned per fixture and checked against ProteoWizard's own reference mzML by nati
 | Agilent RS080806 / Shimadzu 10nmol | quadrupole / time-of-flight |
 
 The Thermo direct path takes the pwiz model table, analyzer translation and configuration
-analyzers from `rawbridge_thermo::pwiz`, which msc-reader-thermo now re-exports and uses (moved
+analyzers from `rawbridge_thermo::pwiz`, which rawbridge::adapters::thermo now re-exports and uses (moved
 there, as the profile padding was); a reader-thermo test checks the shared configuration analyzers
 against its full configuration templates for every model.
 

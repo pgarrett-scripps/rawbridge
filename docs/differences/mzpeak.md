@@ -1,4 +1,4 @@
-# mzPeak (extra, crate `msc-mzpeak`)
+# mzPeak (extra, crate `rawbridge_formats::mzpeak`)
 
 `--mzPeak` writes the HUPO-PSI mzPeak format. It is an msconvert-rs extra: ProteoWizard
 3.0.26121 has no mzPeak support, so there is no oracle and no parity cell. It is
@@ -76,7 +76,7 @@ scan. Both then round-trip unchanged.
 
 ## Round trip (what is kept)
 
-The test `crates/mzpeak/src/tests.rs` writes and reads back, and compares with msc-diff in strict
+The test `crates/formats/src/mzpeak/tests.rs` writes and reads back, and compares with msc-diff in strict
 mode (parity tier A), at 64-bit and at msconvert's default precision:
 
 - the 5 mini-parity inputs (`crates/app/tests/data/mini-parity/inputs`, Thermo and Waters

@@ -38,7 +38,7 @@ because the port keeps pwiz's float/double mix expression by expression.
 - **mzXML `msInstrumentID`.** pwiz reads the pseudo spectra back from its spill file, so their
   `instrumentConfigurationPtr` is a different object from the document's; pwiz's mzXML writer maps
   configurations by pointer and writes `msInstrumentID="0"`. The port gives each scan an equal copy
-  (a distinct `Arc`), but `crates/mzxml` maps by id and writes `1`. Fix belongs in the mzXML writer
+  (a distinct `Arc`), but `crates/formats/src/mzxml` maps by id and writes `1`. Fix belongs in the mzXML writer
   (map by `Arc::ptr_eq`); reported to the coordinator.
 - **Determinism.** pwiz collects smoothed curves and per-window results in thread completion order and
   sorts with `std::sort`, so ties (equal target m/z and apex RT, or equal scan time, m/z and charge)

@@ -1,6 +1,6 @@
 # reader-waters
 
-Waters MassLynx `.raw` input (`crates/reader-waters`, package `rawbridge-msc-reader-waters`).
+Waters MassLynx `.raw` input (`crates/rawbridge/src/adapters/waters`, package `rawbridge::adapters::waters`).
 
 pwiz reads these directories through the MassLynx raw data library. The clone reads the files with
 openreadout-waters 0.4.0 (crates.io, MIT OR Apache-2.0) and reconstructs what the library reports from the
@@ -163,7 +163,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - `can_convert_ion_mobility_and_ccs` is false: pwiz converts with the acquisition's CCS calibration
   (`mob_cal.csv`), which is not reconstructed. No conversion path in this build uses it.
 - Parity cells reach tier A, not B: the zlib streams of some binary arrays differ from the oracle's while the
-  decoded values are identical (msc-numcodec, outside this unit).
+  decoded values are identical (rawbridge_msdata::numcodec, outside this unit).
 
 ## Parity and tests
 
