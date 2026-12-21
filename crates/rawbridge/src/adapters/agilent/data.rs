@@ -1698,13 +1698,32 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
             std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &[]);
+            let got = super::signals(&dir, &[], super::ModeGates::default());
             if ok {
                 assert!(got.unwrap().is_empty(), "kind {kind}");
             } else {
                 assert!(
                     matches!(got, Err(super::Error::Unsupported(_))),
                     "kind {kind}: {:?}",
+                    got.map(|s| s.len())
+                );
+            }
+        }
+        // a DAD's kind-2 curves are skipped only for the verified instrument and writer
+        let verified =
+            super::ModeGates::of("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)");
+        for (gates, ok) in [(verified, true), (super::ModeGates::default(), false)] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("DAD1.cd"), cd_file(&[("Lamp", 2)])).unwrap();
+            std::fs::write(dir.join("DAD1.cg"), [0u8; 64]).unwrap();
+            let got = super::signals(&dir, &[], gates);
+            if ok {
+                assert!(got.unwrap().is_empty(), "verified DAD");
+            } else {
+                assert!(
+                    matches!(got, Err(super::Error::Unsupported(_))),
+                    "unverified DAD: {:?}",
                     got.map(|s| s.len())
                 );
             }
