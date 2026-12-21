@@ -76,7 +76,12 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     (pumps without oracle chromatograms; hcdot-phospho) and 5 (RawFileReader `Device.Other`,
     pwiz's 64-bit `Controller_Other`, for which ChromatogramList_Thermo writes nothing; the
     PXD028735 Q Exactive HF-X and deephela Exploris 480 files, table `[2, 2, 5, 0]`). pwiz's
-    ControllerType and Thermo's Device numbering disagree on UV and PDA, so 1 and 3 are not guessed. More than one MS controller, or
+    ControllerType and Thermo's Device numbering disagree on UV and PDA, so 1 and 3 are not guessed.
+    Table type 3 is a PDA detector (MSV000096510, a Q Exactive Focus UHPLC-PDA file, table
+    `[5, 4, 5, 0, 3]`): pwiz writes its 10801 absorption spectra (`controllerType=4`) and a
+    "PDA 1" chromatogram, and the type-4 controller there gives "CAD 1"; no decoder for PDA or
+    analog detector data exists, so the file fails closed when opened. No public or local file
+    with table type 1 was found (537 local RAW files, PRIDE and MassIVE searches). More than one MS controller, or
     a run header chosen by sage-plus-raw that is not the single type-0 controller's.
   - Reaction words other than the verified 1 (CID), 9 (ETD) and 11 (HCD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
@@ -87,6 +92,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     first SPS mass is not the MSn-1 reaction m/z (within the trailer's 0.005 rounding).
   - FAIMS together with a scan-rate token (`t`, `r`) or `sa`: the position of `cv=` against them
     is not observed. Preamble byte 129 values other than 0, 1 and 2; turbo and rapid together.
+  - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `r`, `cv=` or `sa`: only
+    `d w` is observed.
   - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is not SIM.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
@@ -118,11 +125,11 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   with `unknownInstrumentIsError`).
 - **Reimplemented from observation, not ported** (vendor_api is not opened):
   - Filter strings: tokens for analyzer, polarity, data type, ionization, `t`, `r`, `cv=`, `d`,
-    `sa`, scan type, `msx`, MS order, precursors with activation and energy (chained
+    `w`, `sa`, scan type, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
-    is unknown (enhanced `E`, wideband `w`, ultra `u`, `lock`, and others) are never written, so a
-    file using them gives a different filter string. Wideband (preamble byte 32 = 1) fails closed
-    (`check_named_codes`); enhanced, ultra and lock have no known preamble byte and are not checked.
+    is unknown (enhanced `E`, ultra `u`, `lock`, and others) are never written, so a file using
+    them gives a different filter string. Enhanced, ultra and lock have no known preamble byte and
+    are not checked.
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
@@ -166,7 +173,9 @@ test in `crates/rawbridge/tests/thermo_public_data.rs` (files under
 | FAIMS DIA | local-thermo-astral-dia (PXD066701) | tier A, unchanged |
 | SIM as spectra (`--simAsSpectra`) | pwiz LTQ Velos; PXD066444 NB_Q_06_tSIM1.raw (Q Exactive HF msx tSIM) | reads, tier B and A (was fail closed); msx SIM (`SIM msx ms`, preamble byte 124 = 1) |
 | SIM chromatograms, a range shared by two filters | PXD066444 | reads, tier B (was fail closed): each filter's chromatogram of that range holds the scans of both, as RawFileReader's partial filter match does |
+| Wideband activation (`w`, preamble byte 32 = 1) | PXD022452 16-1103_Govorun_PGC_M_6_b_ORBI1968.raw (LTQ Orbitrap Velos, RAW 64, 25754 `d w` CID MS2) | reads, tier A (was fail closed) |
 | Source CID | pwiz source_cid_test_3scans | still fails closed (energy not readable) |
+| PDA detector (controller table type 3) | MSV000096510 20220301_OK_75_OK2_50_29_1_neg.raw (Q Exactive Focus, UHPLC-PDA) | still fails closed: pwiz writes 10801 PDA spectra, "PDA 1" and "CAD 1"; no PDA or analog data decoder |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
 for an MS2 whose isolation m/z falls in its range (only visible with `--simAsSpectra` on LTQ

@@ -14,10 +14,13 @@
 //! | PXD066444 | NB_Q_06_tSIM1.raw | 70977980 | e8282429df7fe6ade5b4e7c8bc6736cd3b31a353b5f7b29160f69f235fe96d4d |
 //! | PXD066683 | 240612_HA_64.raw | 275086761 | 1d6274ccd018fe4404792a7f2eac1aee0a969af3d482c84f3d59c92f7353bb42 |
 //! | PXD021708 | PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw | 627493928 | 851730f22b8bf412efe419f1bafde3b8f7456eed57f1b32b07e880101a549680 |
+//! | PXD022452 | 16-1103_Govorun_PGC_M_6_b_ORBI1968.raw | 271162861 | e0e59f289f57984fa85c6a8e45a9eccb82745ab0e9c9dd8168274a28619eca4d |
+//! | MSV000096510 | 20220301_OK_75_OK2_50_29_1_neg.raw | 36898341 | c4079f99ff6030e33ddb3fbc543e4d2efd3f63b97d663fc418e2c3d4220285e2 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
-//! `.../2021/03/PXD021708/<file>`.
+//! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`; MSV000096510 is on MassIVE
+//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -235,4 +238,38 @@ fn pxd021708_ms3_without_sps_matches_oracle() {
         .map(|p| p.selected_ions[0].cv_param(MS_charge_state).value.clone())
         .collect();
     assert_eq!(charges, ["2", "2"]);
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd022452_wideband_matches_oracle() {
+    // LTQ Orbitrap Velos (RAW format 64), CID with wideband activation: the oracle writes the
+    // wideband token "w" right after the dependent-scan "d"
+    let path = public("PXD022452", "16-1103_Govorun_PGC_M_6_b_ORBI1968.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 28017);
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(s.default_array_length, 9325);
+    assert_eq!(filter(&s), "FTMS + p NSI Full ms [400.00-1800.00]");
+    let s = spectrum_by_scan(&msd, 20);
+    assert_eq!(s.default_array_length, 17);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI d w Full ms2 736.75@cid35.00 [190.00-1485.00]"
+    );
+}
+
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000096510_pda_controller_fails_closed() {
+    // Q Exactive Focus UHPLC-PDA (controller table [5, 4, 5, 0, 3]): the oracle writes 10801 PDA
+    // absorption spectra and "PDA 1" / "CAD 1" chromatograms, which nothing here decodes
+    let path = public("MSV000096510", "20220301_OK_75_OK2_50_29_1_neg.raw");
+    let Err(err) = ReaderThermo.read(&path, &[], 0, &ReaderConfig::default()) else {
+        panic!("a PDA controller fails closed");
+    };
+    let err = err.to_string();
+    assert!(err.contains("controller 4 has device type 3"), "{err}");
 }
