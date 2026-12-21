@@ -403,7 +403,10 @@ fn open_picking_refused_by_the_inner_list_fails_closed() {
         fn size(&self) -> usize {
             self.0.size()
         }
-        fn spectrum_identity(&self, index: usize) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
+        fn spectrum_identity(
+            &self,
+            index: usize,
+        ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
             self.0.spectrum_identity(index)
         }
         fn spectrum(&self, index: usize, b: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
@@ -431,7 +434,11 @@ fn open_picking_refused_by_the_inner_list_fails_closed() {
             }
         }
         let err = err.unwrap_or_else(|| panic!("{chain:?} was accepted"));
-        assert!(err.what().contains("drift-bin m/z unverified"), "{chain:?}: {}", err.what());
+        assert!(
+            err.what().contains("drift-bin m/z unverified"),
+            "{chain:?}: {}",
+            err.what()
+        );
     }
     // a list without the refusal still picks
     let mut msd = tiny();

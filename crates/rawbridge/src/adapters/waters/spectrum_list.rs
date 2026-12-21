@@ -691,6 +691,33 @@ impl SpectrumList for SpectrumListWaters {
         self.base.warn_once(msg);
     }
 
+    /// The open pickers on drift-bin (ion-mobility or SONAR block) profile spectra differ from
+    /// pwiz: their m/z differ from MassLynx by up to 2 single-precision ulps (see `build`).
+    fn open_peak_picking_refusal(&self) -> Option<String> {
+        if self.config.allow_unverified_open_peak_picking {
+            return None;
+        }
+        let mut checked: Vec<i32> = Vec::new();
+        for ie in self.index.iter().filter(|ie| ie.block.is_some()) {
+            if checked.contains(&ie.function) {
+                continue;
+            }
+            checked.push(ie.function);
+            // continuum unknown counts as profile: reading it fails closed anyway
+            let profile = self
+                .raw
+                .function(ie.function)
+                .map_or(true, |f| f.continuum != Some(false));
+            if profile {
+                return Some(format!(
+                    "Waters ion-mobility (drift-bin) profile spectra (function {}): their m/z differ from MassLynx by up to 2e-7 relative, which changes the picked peaks",
+                    ie.function + 1
+                ));
+            }
+        }
+        None
+    }
+
     fn calibration_spectra_are_omitted(&self) -> bool {
         self.config.ignore_calibration_scans && self.raw.lockmass_function.is_some()
     }

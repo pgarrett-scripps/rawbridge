@@ -24,13 +24,18 @@ fn licence_and_notice_are_real_copies_of_the_root_files() {
         let want = std::fs::read(root.join(name)).unwrap();
         for krate in ROOT_LICENSED {
             let p = root.join("crates").join(krate).join(name);
-            let meta = std::fs::symlink_metadata(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            let meta =
+                std::fs::symlink_metadata(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
             assert!(
                 meta.file_type().is_file(),
                 "{} must be a regular file (a symlink packages as its target path on Windows)",
                 p.display()
             );
-            assert!(std::fs::read(&p).unwrap() == want, "{} differs from the root {name}", p.display());
+            assert!(
+                std::fs::read(&p).unwrap() == want,
+                "{} differs from the root {name}",
+                p.display()
+            );
         }
     }
 }
@@ -64,5 +69,8 @@ fn notice_paths_exist() {
             missing.push(path.to_string());
         }
     }
-    assert!(missing.is_empty(), "NOTICE names missing paths: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "NOTICE names missing paths: {missing:?}"
+    );
 }

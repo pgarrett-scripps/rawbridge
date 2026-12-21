@@ -228,6 +228,8 @@ impl Settings {
             Format::Waters => {
                 c.combine_ion_mobility_spectra = self.waters.combine_ion_mobility_spectra;
                 c.ignore_calibration_scans = self.waters.ignore_calibration_scans;
+                // drift-bin spectra pick slightly differently from pwiz; Run's read report says so
+                c.allow_unverified_open_peak_picking = true;
             }
             Format::SciexWiff | Format::SciexWiff2 => {
                 c.sim_as_spectra = self.sciex.sim_as_spectra;
