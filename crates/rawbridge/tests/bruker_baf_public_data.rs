@@ -154,22 +154,29 @@ fn impact_ii_dda_first_500_match_oracle() {
         "4928_QTOF1_32IS_sample_03_BB8_01_63101.mzML",
     );
     if present(&[&d, &reference]) {
-        assert_first_500_match(&d, &reference);
+        assert_oracle_spectra_match(&d, &reference, 500);
     }
 }
 
-/// The first 500 spectra equal the oracle's (`--32 --zlib --filter "index 0-499"`), and so do
-/// the file-level metadata and the chromatograms (whole run in both).
-fn assert_first_500_match(d: &Path, reference: &Path) {
+/// The oracle's `expected` spectra (a filtered cell such as `--32 --zlib --filter "index 0-499"`)
+/// equal ours of the same ids, and so do the file-level metadata and the chromatograms (whole
+/// run in both).
+fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
     let d = d.to_path_buf();
     let ours = read(&d);
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
-    assert_eq!(b.size(), 500);
+    assert_eq!(b.size(), expected);
+    // The oracle's filtered list is re-indexed from 0: find each spectrum of ours by id.
     let mut first = SpectrumListSimple::default();
     for i in 0..b.size() {
-        first.spectra.push(a.spectrum(i, true).unwrap());
+        let id = b.spectrum_identity(i).unwrap().id.clone();
+        let j = a.find(&id);
+        assert!(j < a.size(), "{id} not found");
+        let mut s = (*a.spectrum(j, true).unwrap()).clone();
+        s.identity.index = i;
+        first.spectra.push(Arc::new(s));
     }
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
     diff_spectrum_list(&first, b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
@@ -261,6 +268,23 @@ fn maxis_4g_otofcontrol_3_first_500_match_oracle() {
         "X19643QF.mzML",
     );
     if present(&[&d, &reference]) {
-        assert_first_500_match(&d, &reference);
+        assert_oracle_spectra_match(&d, &reference, 500);
+    }
+}
+
+/// solariX XR, ftmsControl 2.3 (writer AIDA4.7.436.6), LC with data-dependent MS/MS (ECD
+/// switched on in the method): 1335 float32 profile spectra, 1334 of them MS2 of m/z 946.0,
+/// which pwiz reports as CID with no isolation width, collision energy or charge; the last
+/// spectrum is MS1. PRIDE PXD048811 `FTocSGamL.d.zip` (analysis.baf, _idx, _xtr and calib.bin
+/// only). Oracle cells: the first 20 spectra, and the last one.
+#[test]
+fn solarix_xr_msms_matches_oracle() {
+    let d = public("PXD048811/FTocSGamL.d");
+    let key = "b1f616fff97a12cf1c167af5bdbd56b1727d2a66e9be8bd3f7593882013c2f4f";
+    let first = oracle(&format!("{key}/09f19be8fe8e9ce9"), "FTocSGamL.mzML");
+    let last = oracle(&format!("{key}/512a8a5f227c52df"), "FTocSGamL.mzML");
+    if present(&[&d, &first, &last]) {
+        assert_oracle_spectra_match(&d, &first, 20);
+        assert_oracle_spectra_match(&d, &last, 1);
     }
 }
