@@ -697,13 +697,14 @@ fn shimadzu_lcd_stream_headers() {
 /// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
 #[test]
 fn shimadzu_single_quad_lcd() {
-    let Some(p) = home()
-        .map(|h| h.join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd"))
-        .filter(|p| p.exists())
-    else {
-        eprintln!("skipped: MTBLS1960/st.lcd is not under ~/Data/public/rawbridge/shimadzu");
+    let Some(p) = home().map(|h| h.join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd")) else {
+        require_fixtures::skip("Shimadzu MTBLS1960/st.lcd: no HOME or USERPROFILE");
         return;
     };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
     mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
 }
 

@@ -9,6 +9,9 @@
 //! Known difference, asserted here (docs/differences/reader-shimadzu.md): no TIC chromatogram
 //! (the vendor's smoothing is not reproduced).
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_spectrum_list};
 use rawbridge::adapters::shimadzu::ReaderShimadzu;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -27,7 +30,7 @@ fn root() -> PathBuf {
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.exists());
     if !ok {
-        eprintln!("skipping: missing {paths:?}");
+        require_fixtures::skip(format!("missing {paths:?}"));
     }
     ok
 }
