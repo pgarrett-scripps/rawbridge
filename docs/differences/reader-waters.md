@@ -183,7 +183,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
   (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
   `open_peak_picking_runs_on_drift_bins`.
-- SIR functions with more than one channel.
+- SIR functions with more than one channel; positive-ion SIR (code 1) and MS2 (code 11) functions (QC10,
+  the only oracle, is negative-ion).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and
   `_CHROMS.INF` shapes, non-finite analog samples, drift bins that do not sum to the DAT spectrum.

@@ -106,6 +106,19 @@ impl Reader for ReaderWaters {
             )));
         }
         let raw = Arc::new(RawData::open(Path::new(path))?);
+        // SIR (code 1) and MS2 (code 11) are verified on negative-ion functions only (public
+        // MTBLS209 QC10, ES-); a positive-ion one fails closed until an oracle shows it.
+        if let Some(f) = raw
+            .functions
+            .iter()
+            .find(|f| matches!(f.function_type(), 1 | 11) && !f.is_negative())
+        {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Waters] function {}: positive-ion {} functions are unverified (only negative-ion ones are)",
+                f.number,
+                if f.function_type() == 1 { "SIR" } else { "MS2" }
+            )));
+        }
         // pwiz 3.0.26121 itself fails --ddaProcessing on SONAR, MSe and HDMSe ("Incorrect
         // acquisition type"): only DDA acquisitions (a TOF MS/MS function, code 16) are read.
         // Ion-mobility DDA (HDDDA_Short_noLM) gives the drift-summed scans.
