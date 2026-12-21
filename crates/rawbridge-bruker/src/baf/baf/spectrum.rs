@@ -387,6 +387,15 @@ pub fn decode_golomb(data: &[u8]) -> Result<Vec<i64>> {
             "Only header word 1 and a first sample of 0 are known; read the centroids instead (`spectrum --view centroid`).",
         ));
     }
+    // The first sample is one byte and every later code at least 6 bits (q = 0: a one and 5
+    // bits), so the stream bounds the count before any buffer is sized from it.
+    let most = 1 + stream.len().saturating_mul(8).saturating_sub(8) / (1 + K as usize);
+    if n > most {
+        return Err(bad(format!(
+            "packed profile of {n} samples in {} bytes (at most {most})",
+            stream.len()
+        )));
+    }
     let mut out = Vec::with_capacity(n);
     if n == 0 {
         return Ok(out);
