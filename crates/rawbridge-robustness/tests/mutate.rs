@@ -539,7 +539,8 @@ fn bruker_baf() {
 
 /// The public BAF acquisitions of `crates/rawbridge/tests/bruker_baf_public/fixtures.json`
 /// small enough to copy per case (micrOTOF-Q II with the 0xBCA2 profile and a UV-trace `.u2`;
-/// solariX), under `$RAWBRIDGE_PUBLIC_DATA` or `~/Data/public/rawbridge`; skipped when absent.
+/// solariX), under `$RAWBRIDGE_PUBLIC_DATA` or `~/Data/public/rawbridge`; skipped when absent
+/// (a failure under `RAWBRIDGE_REQUIRE_FIXTURES=1`).
 #[test]
 fn bruker_baf_public() {
     let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
@@ -558,7 +559,7 @@ fn bruker_baf_public() {
     ] {
         let source = root.join(dir);
         if !source.exists() {
-            eprintln!("skipped: {} not found", source.display());
+            require_fixtures::skip(format!("{} is missing", source.display()));
             continue;
         }
         let name = source.file_name().unwrap().to_string_lossy().into_owned();
