@@ -1,0 +1,139 @@
+# Release readiness (branch `rb/readiness`, 2026-12-20)
+
+Base: main `f5546d9` (PR #20, 13 published crates after the rename). No versions, tags or
+publishing changed. Three checks, each with the fixes made on this branch.
+
+## 1. Publish dry run on three OSes
+
+CI job `publish-dry-run` (.github/workflows/ci.yml), on ubuntu-latest, macos-latest and
+windows-latest:
+
+1. `cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --exclude rawbridge-robustness`
+   (all 13 crates packaged into a local overlay registry and built from their `.crate` files).
+2. `cargo package ... --no-verify`, then a check that exactly the 13 crates were packaged and
+   each `.crate` carries `LICENSE*` and `NOTICE*` files of real licence text (over 500 bytes), and
+   that rawbridge-msdata carries `LICENSE-BSL-1.0`.
+
+Exclusions: the three `publish = false` crates are excluded by name. cargo 1.100 already skips
+`publish = false` crates in `publish --workspace` (rawbridge-robustness was skipped without the
+exclude), but `cargo package --workspace` does package it, so the older `package` job now
+excludes it too.
+
+Local run (ajs job, cargo 1.100.1, Linux): all 13 crates verified, "aborting upload due to dry
+run" for each, exit 0; the `.crate` check passes.
+
+| crate | description | license (SPDX) | repository | readme | keywords / categories | rust-version | licence files in .crate |
+|---|---|---|---|---|---|---|---|
+| rawbridge | yes | Apache-2.0 | yes | README.md | 5 / 2 | 1.97 | LICENSE, NOTICE |
+| rawbridge-cli | yes | Apache-2.0 | yes | README.md | 5 / 2 | 1.97 | LICENSE, NOTICE |
+| rawbridge-msdata | yes | Apache-2.0 AND BSL-1.0 | yes | README.md | 5 / 2 | 1.97 | LICENSE, LICENSE-BSL-1.0 (new), NOTICE |
+| rawbridge-cv | yes | Apache-2.0 AND CC-BY-4.0 | yes | README.md | 5 / 2 | 1.97 | LICENSE, NOTICE (CC BY URI added) |
+| rawbridge-formats | yes | Apache-2.0 | yes | README.md | 5 / 2 | 1.97 | LICENSE, NOTICE |
+| rawbridge-filters | yes | Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | yes | README.md | 5 / 2 | 1.97 | LICENSE, NOTICE; BSD text in libsvm.rs and spline.rs, MPL notice in nnls.rs |
+| rawbridge-core | yes | MIT OR Apache-2.0 | yes | README.md | 3 / 2 | 1.91 | LICENSE-APACHE, LICENSE-MIT, NOTICE |
+| rawbridge-thermo | yes | Apache-2.0 | yes | README.md | 5 / 2 | 1.85 | LICENSE, NOTICE |
+| rawbridge-bruker | yes | Apache-2.0 AND MIT | yes | README.md | 5 / 2 | 1.97 | LICENSE, LICENSE-APACHE, LICENSE-MIT(-SAGE, -TDFPY), NOTICE.md, NOTICE-OPENREADOUT |
+| rawbridge-waters | yes | MIT OR Apache-2.0 | yes | README.md | 4 / 2 | 1.91 | LICENSE-APACHE, LICENSE-MIT, NOTICE |
+| rawbridge-sciex | yes | MIT OR Apache-2.0 | yes | README.md | 4 / 2 | 1.91 | LICENSE-APACHE, LICENSE-MIT, NOTICE |
+| rawbridge-agilent | yes | MIT OR Apache-2.0 | yes | README.md | 4 / 2 | 1.91 | LICENSE-APACHE, LICENSE-MIT, NOTICE |
+| rawbridge-shimadzu | yes | Apache-2.0 | yes | README.md | 4 / 2 | 1.88 | LICENSE, NOTICE |
+
+Findings and fixes:
+
+| finding | fix | test |
+|---|---|---|
+| `LICENSE`/`NOTICE` in the six msconvert-layer crates were symlinks; a Windows checkout packages them as a one-line path | real copies of the root files | `crates/app/tests/package_files.rs` (`licence_and_notice_are_real_copies_of_the_root_files`), CI `.crate` check |
+| rawbridge-msdata declares BSL-1.0 but shipped no Boost licence text (BSL asks for it with the source) | `crates/msdata/LICENSE-BSL-1.0` | `msdata_ships_the_boost_licence_text`, CI `.crate` check |
+| NOTICE named `crates/filters/src/spectrum/msvc_sort.rs`, which does not exist (duplicate line) | line removed; CC BY entries carry the licence URI | `notice_paths_exist` |
+| CI `package` job packaged rawbridge-robustness | `--exclude rawbridge-robustness` | CI |
+
+## 2. README and DIFFERENCES against the evidence
+
+Most vendor rows are backed only by tests that skip (or are `#[ignore]`) when the pwiz corpus or
+public data are absent; CI has none of them. The always-run vendor oracle tests are
+`bruker_public_slices.rs` (committed timsTOF slices) and the unit tests in `src/`. This is the
+"local" note below.
+
+| row | evidence | verdict |
+|---|---|---|
+| `--mz5` without `hdf5-c-write` errors naming the feature | `crates/app/tests/hdf5_default.rs` `mz5_output_names_the_feature` | backed |
+| `--mzMLb` default: hdf5-pure, HDF5 1.10, one stderr note | `hdf5_default.rs` `mzmlb_output_and_input_work` | backed |
+| mzMLb and mz5 input pure Rust | `hdf5_default.rs` `mzmlb_output_and_input_work`, `mz5_input_works` | backed |
+| pwiz reads the libhdf5 mzMLb/mz5 | `crates/formats/tests/hdf5fmt/oracle_parity.rs` (local) + `scripts/candidate_back.sh` (manual) | backed, local |
+| `--threads N` byte-identical | `crates/app/tests/threads_identical.rs` (mini parity mzML cells) | backed |
+| `--mzPeak` round trip at tier A | `crates/formats/src/mzpeak/tests.rs`; flag parsing `config_contents.rs` `mzpeak_extra` | backed (library; no end-to-end CLI read-back test) |
+| `--report` schema and unchanged outputs | `crates/app/tests/report.rs` (every mini parity cell, errors, `-`, `--merge`, threads) | backed (`skipped` status, per-file RSS and vendor fields: code only) |
+| peak picker comparison numbers (113 PSMs etc.) | a manual run outside the repository | **fixed**: README says so |
+| `peakPicking vendor` runs local maximum + warning | `crates/app/tests/peak_picking_vendor.rs` | backed |
+| Thermo DDA/MSX/SPS/turbo, DIA, EThcD, SIM, FAIMS | `thermo_pwiz_fixtures.rs`, `thermo_public_data.rs` (ignored), `parity/fixtures.toml` | backed, local |
+| Thermo Pump Pressure not written | `parity/fixtures.toml` | **fixed**: names `local-thermo-lumos-dda` too |
+| Thermo source CID fails closed | `thermo_pwiz_fixtures.rs` `source_cid_fails_closed` | **fixed**: the assert no longer accepts a turbo error |
+| Thermo SRM/neutral loss/RAW 65 fail closed | code only (`adapters/thermo/raw.rs`, `filter.rs`) | **fixed**: column names the checks (was "none") |
+| Bruker ddaPASEF Pro 2/HT/Ultra/SCP | `bruker_public_slices.rs` (committed), `bruker_reference.rs`, parity `local-bruker-ht-ddapasef` | backed; HT fixture added to the row |
+| Bruker prm-PASEF, diaPASEF, TSF | `bruker_reference.rs`, `bruker_public_slices.rs`, matrix | backed, local |
+| Bruker `--passEntireDiaPasefFrame`, schema > 3 fail closed | was "none" | **fixed**: new always-run `bruker_public_slices.rs` `unverified_options_fail_closed`; `tims.rs` `schema_versions` |
+| Bruker BAF apex, Q-TOF | `bruker_baf_reference.rs`, `bruker_baf_public_data.rs` | backed, local |
+| Bruker BAF other writers fail closed | code only (`adapters/bruker_baf/`) | **fixed**: column names the checks |
+| Bruker YEP/FID/U2 | `bruker_baf_reference.rs`, unit tests in `adapters/bruker_baf/mod.rs` | backed |
+| Waters "public Xevo G2-S / G2-XS layouts", "PXD084819 1899 spectra" | unit tests on layout constants; one manual comparison | **overstated, fixed**: split into its own row saying "matched once by hand, no full-file test" |
+| Waters HDMSe/HDDDA/SONAR/combine, ddaProcessing | `waters_reference.rs` | backed, local |
+| Waters SIR, lockmassRefiner fail closed | `lockmass_refiner/tests.rs`; SIR code only | **fixed**: column |
+| SCIEX MRM, sMRM, SWATH, DDA | `sciex_reference.rs`, `sciex_scheduled_mrm.rs`, `sciex_swath.rs`, `sciex_dda.rs` | backed, local |
+| SCIEX other modes fail closed | only `--srmAsSpectra` on sMRM is tested | **fixed**: column says "other modes: untested" |
+| Agilent QQQ, TOF, Q-TOF | `agilent_reference.rs`, `agilent_public_data.rs`, `agilent_qtof.rs` | backed, local |
+| Agilent ion mobility "unsupported" | test asserts an error naming ion mobility | **fixed**: "fails closed" |
+| Agilent zero-intensity one-point MRM with `--srmAsSpectra` | `agilent_reference.rs` `zero_intensity_mrm_spectrum_fails_closed` | **understated, fixed**: added to README and DIFFERENCES |
+| Shimadzu MS1, DDA | `shimadzu_reference.rs`, `shimadzu_dda.rs` | backed, local |
+| Shimadzu IT-TOF/GC-MS/QQQ/SQ/PDA fail closed | QQQ tested; others share the `QTFL RawData` check | **fixed**: column says so |
+| DIFFERENCES "no vendor centroider for any format" | Agilent and Shimadzu adapters have oracle-tested `spectrum_centroided` | **overstated, fixed**: `rawbridge convert` does not call it |
+| DIFFERENCES mz5/mzMLb row | mz5 check is in the writer, mzMLb integer check in the reader | **fixed** wording |
+| README fuzz targets | four targets exist | **fixed** |
+
+## 3. Every vendor mode equals pwiz or fails closed
+
+The msconvert command line passes eight reader options (`crates/app/src/cli/parse.rs`):
+simAsSpectra, srmAsSpectra, combineIonMobilitySpectra, ddaProcessing, ignoreCalibrationScans,
+acceptZeroLengthSpectra, ignoreMissingZeroSamples, ignoreUnknownInstrumentError. "local" = the
+oracle test skips without its fixture.
+
+| adapter | matches pwiz (oracle test) | fails closed (check, test) |
+|---|---|---|
+| thermo | FT/IT DDA, ETD, EThcD/ETciD, SPS-MS3, turbo, SIM, `--simAsSpectra`, FAIMS (`thermo_pwiz_fixtures.rs`, `thermo_public_data.rs`, ignored); DIA (parity, local) | source CID (`raw.rs`, `source_cid_fails_closed`); SRM/CRM/Q1/Q3, `--srmAsSpectra`, neutral loss/gain/parent, unknown codes (`spectrum_list.rs`, `raw.rs`, no test); **wideband (new: `check_named_codes`, `wideband_scans_fail_closed`)**; unknown instrument without `--ignoreUnknownInstrumentError` (`mod.rs`) |
+| bruker (TDF/TSF) | ddaPASEF per scan and combined (`bruker_public_slices.rs`, committed); diaPASEF, prm, TSF, MALDI (`bruker_reference.rs`, local) | `--passEntireDiaPasefFrame`, sortAndJitter + combine (**new test** `unverified_options_fail_closed`); MsMsType, overlapping windows, schema > 3 (`tims.rs`, `schema_versions`) |
+| bruker_baf | apex FT-ICR, Q-TOF DDA (`bruker_baf_reference.rs`, `bruker_baf_public_data.rs`, local) | preferOnlyMsLevel, globalChromatogramsAreMs1Only (`unverified_config_fails_closed`); YEP/FID/U2 (`yep_and_fid_fail_closed`); other writers, MS3, ETD, negative (code only) |
+| waters | MSe, DDA, MRM, SONAR, HDMSe/HDDDA, `--combineIonMobilitySpectra`, `--ddaProcessing`, analog/PDA (`waters_reference.rs`, local) | ddaProcessing on IMS/SONAR, reportSonarBins, srmAsSpectra (`unsupported_modes_fail_closed`); SIR (`detail.rs` unit test); lockmassRefiner m/z (`lockmass_refiner/tests.rs`); **peakPicking on drift-bin profile spectra (new, see F2)**; **ignoreCalibrationScans with a lock mass function (new, see F3)** |
+| sciex | MRM, `--srmAsSpectra`, sMRM, SWATH, DDA, pressure/flow (`sciex_*.rs`) | `.wiff2` (`wiff2_cases_fail_closed`); srmAsSpectra on sMRM (`sciex_scheduled_mrm.rs`); SIM/Q1/Q3/EMS/EPI, negative MRM, polarity switching, DynaMRM, option combinations (`wiff.rs`, `mod.rs`, no test) |
+| agilent | QQQ, `--srmAsSpectra`, TOF/Q-TOF, DAD/VWD/pumps (`agilent_*.rs`, local) | SIM (`sim_fails_closed`), ion mobility (`ion_mobility_fails_closed`), zero-intensity MRM (`zero_intensity_mrm_spectrum_fails_closed`); all-ions, mixed ion modes, unknown devices (`data.rs`, no test) |
+| shimadzu | LCMS-9030 MS1, DDA (`shimadzu_reference.rs`, `shimadzu_dda.rs`, local) | SRM / triple quad, MS level > 2 (`srm_fails_closed`), globalChromatogramsAreMs1Only TIC |
+
+Findings (read without an oracle and without an error), most severe first:
+
+| # | finding | status |
+|---|---|---|
+| F1 | `peakPicking vendor`, `true` and bare `peakPicking` run the local maximum picker on every vendor's profile data; output differs from pwiz's vendor centroids (Thermo FT most of all). Only `vendor` warns. The adapters' vendor-centroid refusals and their `*_vendor_centroiding_fails_closed` tests now cover code the CLI never calls. | documented decision of 2026-12-19 (DIFFERENCES "Vendor peak picking"); **Ty decides** (below) |
+| F2 | Waters drift-bin profile spectra: the peak picking refusal lived in `spectrum_centroided`, unreachable since F1's change, so `peakPicking` on HDMSe/HDDDA/SONAR wrote output unlike pwiz's (99 of 400 spectra on HDDDA_Short_noLM) with no message | **fixed**: `SpectrumList::open_peak_picking_refusal`; the picker fails closed. Tests: filters `open_picking_refused_by_the_inner_list_fails_closed`, `waters_reference.rs` `open_peak_picking_of_drift_bins_fails_closed`. The library keeps its documented opt-in |
+| F3 | Waters `--ignoreCalibrationScans` with a lock mass function: no oracle (pwiz's one reference file has no lock mass function) | **fixed**: fails closed; `unsupported_modes_fail_closed` |
+| F4 | Thermo wideband scans read with a filter string missing `w` | **fixed**: fails closed; `wideband_scans_fail_closed`. Enhanced `E`, ultra `u` and `lock` have no known preamble byte: unchecked, open |
+| F5 | Thermo non-MS controllers (pump pressure, UV, PDA): chromatograms dropped with a warning (parity: chromatogram count differs on qehf-dda and lumos-dda) | documented as "unsupported: not written, warning"; **Ty decides** |
+| F6 | Shimadzu DDA files: TIC dropped with a warning | documented; **Ty decides** (same pattern as F5) |
+| F7 | Vendor oracle tests skip silently without fixtures; the parity matrix (2026-12-16) predates the 2026-12-19 vendor-picking change | open: proposal below |
+| F8 | Refusals without a test: Thermo SRM family, SCIEX SIM/negative/polarity switching, Agilent all-ions/devices, BAF other writers | open: needs mock lists or fixtures |
+| F9 | Bruker: a `PasefFrameMsMsInfo` row naming a precursor missing from `Precursors` becomes isolation m/z with intensity 0, charge 0; NULL `IsolationWidth`/`PrecursorCharge` in `FrameMsMsInfo` become 0 (`tims.rs`). pwiz behaviour unverified | open (low): a fail-closed check needs a new synthetic TDF fixture |
+| F10 | Waters MS1-only TIC: a missing Collision Energy stat counts the function as MS1 (`chromatogram_list.rs`; library settings only) | open (low) |
+
+## Only Ty can decide
+
+1. F1: keep `peakPicking vendor/true` as the open picker for vendor input (today), fail closed,
+   or route it to the oracle-tested vendor centroiders (Thermo stored centroids, Agilent TOF,
+   Shimadzu Q-TOF, Bruker TSF line) and fail closed elsewhere.
+2. F5/F6: keep dropping Thermo non-MS controller chromatograms and the Shimadzu DDA TIC with a
+   warning, or fail closed unless an opt-in is given (failing closed would refuse common QE HF
+   and Lumos files).
+3. F7: make the vendor oracle tests fail when a fixture is missing under an env var (e.g.
+   `RAWBRIDGE_REQUIRE_FIXTURES=1`) in the local gate, and re-run the vendor and peak picking
+   parity matrix after the 2026-12-19 change.
+4. The Waters drift-bin refusal (F2) now refuses the whole file whenever any profile drift-bin
+   function exists, also under `msLevel` choices that would not pick those spectra. Narrower
+   per-spectrum refusal is possible if Ty prefers it.
+5. Library behaviour: `rawbridge` (library) still picks Waters drift-bin spectra with a note
+   (`ReaderConfig::allow_unverified_open_peak_picking`); say if it should fail closed too.
