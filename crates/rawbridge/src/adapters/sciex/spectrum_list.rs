@@ -199,43 +199,58 @@ impl SpectrumListABI {
         }
         scan.set(MS_preset_scan_configuration, exp.number, CVID_Unknown);
         scan.instrument_configuration_ptr = self.default_ic.clone();
-        result.set(MS_ms_level, 2, CVID_Unknown);
-        result.set_cv(translate_as_spectrum_type(ExperimentType::Product));
+        result.set(MS_ms_level, pi.ms_level, CVID_Unknown);
+        result.set_cv(translate_as_spectrum_type(if pi.ms_level == 1 {
+            ExperimentType::MS
+        } else {
+            ExperimentType::Product
+        }));
         result.set_cv(translate_polarity(exp.polarity));
-        if ms_levels_to_centroid(2) {
+        if ms_levels_to_centroid(pi.ms_level) {
             return Err(rawbridge_msdata::io::Error::Unsupported(
-                "[SpectrumList_ABI] vendor centroiding of EPI spectra is not verified".into(),
+                "[SpectrumList_ABI] vendor centroiding of ion-trap and quadrupole scans is not verified"
+                    .into(),
             ));
         }
         result.set_cv(MS_profile_spectrum);
         scan.scan_windows
             .push(ScanWindow::new(pi.scan_window.0, pi.scan_window.1, MS_m_z));
 
-        let target = self.wiff.product_ion_precursor(sample, ie.record)?;
-        let mut precursor = Precursor::default();
-        precursor
-            .isolation_window
-            .set(MS_isolation_window_target_m_z, target, MS_m_z);
-        precursor.isolation_window.set(
-            MS_isolation_window_lower_offset,
-            PRODUCT_ION_ISOLATION_OFFSET,
-            MS_m_z,
-        );
-        precursor.isolation_window.set(
-            MS_isolation_window_upper_offset,
-            PRODUCT_ION_ISOLATION_OFFSET,
-            MS_m_z,
-        );
-        let mut ion = SelectedIon::default();
-        ion.set(MS_selected_ion_m_z, target, MS_m_z);
-        precursor.selected_ions.push(ion);
-        precursor
-            .activation
-            .set_cv(MS_beam_type_collision_induced_dissociation);
-        precursor
-            .activation
-            .set(MS_collision_energy, pi.collision_energy, UO_electronvolt);
-        result.precursors.push(precursor);
+        // Product ion and EPI scans: the precursor (fixed, or DDERealTimeData's), isolation
+        // +-0.5 (PXD009850, PXD022088, MTBLS15115), beam-type CID at the method CE.
+        let target = if pi.data_dependent {
+            Some(self.wiff.product_ion_precursor(sample, ie.record)?)
+        } else {
+            pi.fixed_precursor
+        };
+        if let Some(target) = target {
+            let mut precursor = Precursor::default();
+            precursor
+                .isolation_window
+                .set(MS_isolation_window_target_m_z, target, MS_m_z);
+            precursor.isolation_window.set(
+                MS_isolation_window_lower_offset,
+                PRODUCT_ION_ISOLATION_OFFSET,
+                MS_m_z,
+            );
+            precursor.isolation_window.set(
+                MS_isolation_window_upper_offset,
+                PRODUCT_ION_ISOLATION_OFFSET,
+                MS_m_z,
+            );
+            let mut ion = SelectedIon::default();
+            ion.set(MS_selected_ion_m_z, target, MS_m_z);
+            precursor.selected_ions.push(ion);
+            precursor
+                .activation
+                .set_cv(MS_beam_type_collision_induced_dissociation);
+            if let Some(ce) = pi.collision_energy {
+                precursor
+                    .activation
+                    .set(MS_collision_energy, ce, UO_electronvolt);
+            }
+            result.precursors.push(precursor);
+        }
         result.scan_list.scans.push(scan);
         if detail_level == DetailLevel::InstantMetadata {
             return Ok(result);

@@ -199,7 +199,8 @@ impl ChromatogramListABI {
         } else {
             s.index.iter().map(|r| r.tic).collect()
         };
-        // multimap by time: a stable sort; MRM experiments report MS level 1, EPI 2.
+        // multimap by time: a stable sort; MRM experiments report MS level 1, grid scans
+        // theirs (Q1 1, product ion and EPI 2).
         let mut order: Vec<usize> = (0..times.len()).collect();
         order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
         Ok((
@@ -207,7 +208,13 @@ impl ChromatogramListABI {
             order.iter().map(|&i| values[i]).collect(),
             order
                 .iter()
-                .map(|&i| if is_epi(i) { 2 } else { 1 })
+                .map(|&i| {
+                    self.wiff
+                        .experiments
+                        .get(i % n_exp)
+                        .and_then(|e| e.product_ion.as_ref())
+                        .map_or(1, |p| i64::from(p.ms_level))
+                })
                 .collect(),
         ))
     }

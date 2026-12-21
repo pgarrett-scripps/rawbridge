@@ -328,18 +328,28 @@ fn scheduled_mrm_without_windows_is_refused() {
     refused("MTBLS14273", "001_Blank_1.wiff", "");
 }
 
-// Several acquisition methods in one file, each sample naming its own: MTBLS15115
-// `C13-AKG-NEG.wiff` (QTRAP 5500, 7 samples on 7 methods: MRM, Q1 and Q3 scans) and MTBLS143
-// `51803_R014_SGN_PL_20121126.wiff` (QTRAP 5500, 66 samples on 3 methods of precursor-ion and
-// neutral-loss scans). Only Method1 is read, so both are refused.
+// Several acquisition methods in one file, each sample naming its own in SampleTable, and
+// single-experiment Q1 and product ion scans: MTBLS15115 `C13-AKG-NEG.wiff` (+ scan; QTRAP 5500,
+// Analyst; 7 samples on 7 methods: 3 Q1 scans, 2 product ion scans, 2 MRM; MetaboLights, CC0).
+// Every chromatogram and spectrum of every run, strict.
 #[test]
-fn several_acquisition_methods_are_refused() {
-    refused("MTBLS15115", "C13-AKG-NEG.wiff", "acquisition methods");
-    refused(
-        "MTBLS143",
-        "51803_R014_SGN_PL_20121126.wiff",
-        "acquisition methods",
+fn per_sample_methods_q1_and_product_ion_scans() {
+    assert_eq!(
+        whole_case("MTBLS15115", "C13-AKG-NEG.wiff", &ReaderConfig::default()),
+        if input("MTBLS15115", "C13-AKG-NEG.wiff").is_some() {
+            7
+        } else {
+            0
+        }
     );
+}
+
+// MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (QTRAP 5500, 66 samples on 3 methods of
+// precursor-ion and neutral-loss scans, many experiments each) is refused: those scans are not
+// read yet.
+#[test]
+fn precursor_and_neutral_loss_methods_are_refused() {
+    refused("MTBLS143", "51803_R014_SGN_PL_20121126.wiff", "SWATHMethod");
 }
 
 /// m/z bound for QTRAP ion-trap scans (lead's call, 2026-12-21): pwiz's m/z arithmetic is not

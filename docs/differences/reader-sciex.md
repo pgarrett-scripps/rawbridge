@@ -80,6 +80,17 @@ not reproduced exactly; on unit-resolution ion-trap scans the reader is held to 
 0.001 below the grid, and two SRM transitions whose Q1/Q3 pwiz reports in a form other than the f32's
 shortest decimal, e.g. stored 751.30145263671875, pwiz 751.3015).
 
+Files of several acquisition methods (each sample names its own in `SampleSubtree/SampleTable`:
+u16 method and sample counts at 0x28, 30-byte records from 0x30, method number at +0x16): each run
+is read with its own sample's method; a sample with no scan index (`Idx`) is listed but fails to
+open, as in pwiz. Single-experiment Q1 scans (MS1 profile spectra) and product ion scans (MSn,
+precursor = `ExperimentHeader` fixed m/z at 0x2A, isolation +-0.5, beam-type CID at the method CE)
+on the QTRAP 5500, from the same grid-scan decode as EPI; one spectrum per record with data and a
+non-zero TIC; BPC = the scan's largest intensity. Unnamed transitions in the `MassRangeEx` layout
+are named "Q1 / Q3" to one decimal, and MRM records of one value per transition are read in either
+method shape. **E7** = MTBLS15115 `C13-AKG-NEG.wiff` (+ scan; Analyst, QTRAP 5500, 7 samples on 7
+methods: 3 Q1, 2 product ion, 2 MRM; MetaboLights, CC0): every run strict, m/z exact.
+
 `.wiff2` (SCIEX OS 2 and later, e.g. the `.wiff2` beside D7 on PRIDE) is encrypted and stays unsupported:
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
 `.wiff.scan` when the instrument wrote both, or with the vendor's own software.
@@ -209,7 +220,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | more than one period | period count |
 | a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
 | more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
-| a single experiment other than MRM, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, or MRM then EPI (Q1/Q3, EMS, ER, precursor, neutral loss, SIM; ER's segment layout is unknown) | scan type code |
+| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, or MRM then EPI (Q3, EMS, ER, precursor, neutral loss, SIM; ER's segment layout is unknown) | scan type code |
+| Q1 / product ion scans on instruments other than the QTRAP 5500 | instrument |
 | EPI on instruments other than QTRAP 5500 / 6500 / 6500+ (4000 QTRAP: other isolation offsets); EPI precursor charge states; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
 | SWATH: window count not one per product-ion experiment, a stored CE of 0, no mass range | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only`; `peakPicking vendor` on TOF spectra | the setting |
@@ -230,6 +242,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 pwiz's `read(results)` logs a failing sample and continues; here a failing sample fails the input.
 
 ## Parity
+
+Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tests that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) fails closed.
 
 Round 2 batch 2, 2026-12-21: `sciex_round2.rs` diffs every chromatogram and spectrum of E5 (3 samples)
 and E6 against the default conversion with the m/z bound above (largest |m/z diff| printed: E5
