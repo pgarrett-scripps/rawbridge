@@ -163,8 +163,13 @@ pub(crate) fn packed_marker_verified(family: Family, writer: &str, marker: u32) 
 }
 
 /// The polarity of scan-type code `code` (`true` positive), when it is verified for this
-/// family and writer.
-pub(crate) fn polarity_verified(family: Family, writer: &str, code: u8) -> Option<bool> {
+/// family and writer (and, for the solariX, the exact instrument string).
+pub(crate) fn polarity_verified(
+    family: Family,
+    writer: &str,
+    instrument: &str,
+    code: u8,
+) -> Option<bool> {
     match (code, family) {
         // Positive: apex CsI_Pos_0_G1_000003.d.
         (0, Family::Ftms) => (writer == VERIFIED_FTMS_WRITER).then_some(true),
@@ -176,8 +181,14 @@ pub(crate) fn polarity_verified(family: Family, writer: &str, code: u8) -> Optio
         (0, Family::MicrOtofQ) => (writer == MICROTOF_Q_WRITER).then_some(true),
         // Negative: maXis MTBLS7727 (otofControl 4.0).
         (1, Family::MaxisImpactCompact) => (writer == VERIFIED_QTOF_WRITER).then_some(false),
-        // Negative: solariX 2xR MTBLS14041. No positive solariX fixture.
-        (1, Family::SolariX) => (writer == SOLARIX_WRITER).then_some(false),
+        // Negative: solariX 2xR MTBLS14041 (ftmsControl 2.3).
+        (1, Family::SolariX) => {
+            (writer == SOLARIX_WRITER && instrument == "solariX 2xR").then_some(false)
+        }
+        // Positive: solariX XR PXD048811 (ftmsControl 2.3, LC MS/MS).
+        (0, Family::SolariX) => {
+            (writer == SOLARIX_WRITER && instrument == SOLARIX_MSMS_INSTRUMENT).then_some(true)
+        }
         _ => None,
     }
 }
@@ -610,7 +621,8 @@ impl BafData {
                 }
                 (_, None) => return Err(unsupported(format!("spectrum {id} has no calibration"))),
             }
-            let Some(positive) = polarity_verified(family, &writer, s.scan_type[0]) else {
+            let Some(positive) = polarity_verified(family, &writer, &instrument, s.scan_type[0])
+            else {
                 return Err(unsupported(format!(
                     "spectrum {id} has polarity code {}; only the polarities an oracle fixture verified for {family:?} acquisitions written by {writer:?} are read",
                     s.scan_type[0]
@@ -1039,20 +1051,35 @@ mod tests {
     }
 
     /// Positive spectra are read where a positive fixture exists (apex CsI_Pos_0_G1_000003.d,
-    /// PXD078006/PXD073886/PXD071586, PXD013039, MTBLS2), negative ones only on the maXis
-    /// written by otofControl 4.0 (MTBLS7727) and the solariX (MTBLS14041).
+    /// PXD078006/PXD073886/PXD071586, PXD013039, MTBLS2, solariX XR PXD048811), negative ones
+    /// only on the maXis written by otofControl 4.0 (MTBLS7727) and the solariX 2xR (MTBLS14041).
     #[test]
     fn polarities_follow_their_fixtures() {
         use Family::*;
-        let p = polarity_verified;
+        let p = |f, w, c| {
+            let i = if f == SolariX { "solariX 2xR" } else { "" };
+            polarity_verified(f, w, i, c)
+        };
         assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 0), Some(true));
         assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 0), Some(true));
         assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 0), Some(true));
         assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 0), Some(true));
         assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 1), Some(false));
         assert_eq!(p(SolariX, SOLARIX_WRITER, 1), Some(false));
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX XR", 0),
+            Some(true)
+        );
         // no fixture: fail closed
         assert_eq!(p(SolariX, SOLARIX_WRITER, 0), None);
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX XR", 1),
+            None
+        );
+        assert_eq!(
+            polarity_verified(SolariX, SOLARIX_WRITER, "solariX", 1),
+            None
+        );
         assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 1), None);
         assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 1), None);
         assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 1), None);
