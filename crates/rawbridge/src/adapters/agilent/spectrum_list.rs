@@ -41,7 +41,7 @@ fn ims_scan_id(frame_index: usize, drift_bins_per_frame: i64, drift_bin: i64) ->
         .and_then(|i| i.checked_mul(drift_bins_per_frame))
         .and_then(|s| s.checked_add(drift_bin))
         .ok_or_else(|| {
-            Error::Unsupported(format!(
+            runtime(format!(
                 "[Reader_Agilent] frame {frame_index} drift bin {drift_bin}: scanId past i64 ({drift_bins_per_frame} drift bins per frame)"
             ))
         })
