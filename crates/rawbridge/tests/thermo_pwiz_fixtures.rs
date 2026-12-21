@@ -100,9 +100,9 @@ fn source_cid_fails_closed() {
     let err = ReaderThermo
         .read(&path, &[], 0, &ReaderConfig::default())
         .unwrap_err();
-    // scan 1 is a turbo scan; scans 2 and 3 have source CID on
+    // scan 1 is a turbo scan (read since 2026-12-19); scans 2 and 3 have source CID on
     let msg = err.to_string();
-    assert!(msg.contains("turbo") || msg.contains("source CID"), "{msg}");
+    assert!(msg.contains("source CID"), "{msg}");
 }
 
 #[test]
