@@ -95,14 +95,41 @@ fn ion_trap_turbo_sps_ms3_matches_oracle() {
 
 #[test]
 #[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
-fn source_cid_fails_closed() {
+fn source_cid_matches_oracle() {
+    // scan 1 is a turbo scan without source CID; scans 2 and 3 have source CID at 10 and 20 V,
+    // the event's source fragmentation values
     let path = fixture("source_cid_test_3scans.raw");
-    let err = ReaderThermo
+    let msd = ReaderThermo
         .read(&path, &[], 0, &ReaderConfig::default())
-        .unwrap_err();
-    // scan 1 is a turbo scan (read since 2026-12-19); scans 2 and 3 have source CID on
-    let msg = err.to_string();
-    assert!(msg.contains("source CID"), "{msg}");
+        .unwrap();
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 3);
+    let expected = [
+        (
+            "ITMS + c NSI t Full ms2 413.2496@hcd30.00 [200.0000-1500.0000]",
+            None,
+        ),
+        (
+            "ITMS + c NSI sid=10.00 t Full ms2 413.2496@hcd30.00 [200.0000-1500.0000]",
+            Some(10.0),
+        ),
+        (
+            "ITMS + c NSI sid=20.00 t Full ms2 413.2496@hcd30.00 [200.0000-1500.0000]",
+            Some(20.0),
+        ),
+    ];
+    for (i, (filter, volts)) in expected.into_iter().enumerate() {
+        let s = sl.spectrum(i, false).unwrap();
+        let scan = &s.scan_list.scans[0];
+        assert_eq!(scan.cv_param(MS_filter_string).value, filter);
+        match volts {
+            None => assert!(!scan.has_cv_param(MS_offset_voltage), "scan {}", i + 1),
+            Some(x) => assert_eq!(
+                scan.cv_param(MS_offset_voltage).value_as::<f64>().unwrap(),
+                x
+            ),
+        }
+    }
 }
 
 #[test]

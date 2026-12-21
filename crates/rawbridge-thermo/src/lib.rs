@@ -43,6 +43,7 @@ pub(crate) mod bytes;
 mod test_util;
 
 pub mod audit_tag;
+pub mod controller_data;
 pub mod device;
 pub mod error_log;
 pub mod generic_data;

@@ -32,6 +32,11 @@ pub struct ScanEvent {
     pub reactions: Vec<Reaction>,
     pub fraction_collectors: Vec<FractionCollector>,
     pub coefficients: Vec<f64>,
+    /// Source fragmentation (in-source CID) values, in volts: the "sid=" filter token and
+    /// pwiz's "source offset voltage". Read from the self-describing v66 event layout only
+    /// (empty elsewhere); scans 2 and 3 of the pwiz source_cid_test_3scans fixture hold 10
+    /// and 20.
+    pub source_fragmentations: Vec<f64>,
 }
 
 impl ScanEventPreamble {
@@ -499,6 +504,7 @@ impl ScanEvent {
             reactions,
             fraction_collectors,
             coefficients,
+            source_fragmentations: Vec::new(),
         })
     }
 
@@ -527,6 +533,7 @@ impl ScanEvent {
             reactions,
             fraction_collectors: vec![fc],
             coefficients,
+            source_fragmentations: Vec::new(),
         })
     }
 }
