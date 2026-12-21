@@ -284,38 +284,34 @@ fn vendor_centroiding_fails_closed_on_profile_data() {
     }
 }
 
-/// Open peak picking (`peakPicking` in any form) of drift-bin profile spectra fails closed on the
-/// msconvert path: their m/z differ from MassLynx by up to 2e-7 relative and the pickers depend
-/// on the exact spacing. Non-IMS profile data still picks; the library opt-in still picks.
+/// Open peak picking (`peakPicking` in any form) runs the open local-maximum picker on every
+/// Waters file, drift-bin (ion-mobility) and SONAR-block profile spectra included, like every
+/// other vendor (decision 2026-12-20: one open picker). Their m/z differ from MassLynx by up to
+/// 2e-7 relative, so picked peaks may differ from pwiz; docs/differences/reader-waters.md says so.
 #[test]
-fn open_peak_picking_of_drift_bins_fails_closed() {
-    for (raw, refused) in [
-        ("HDMSe_Short_noLM.raw", true),
-        ("HDDDA_Short_noLM.raw", true),
-        ("MSe_Short.raw", false),
+fn open_peak_picking_runs_on_drift_bins() {
+    for raw in [
+        "HDMSe_Short_noLM.raw",
+        "HDDDA_Short_noLM.raw",
+        "SONAR_Short.raw",
+        "MSe_Short.raw",
     ] {
         let d = data().join(raw);
         if !present(&[&d]) {
             continue;
         }
-        for (allow, expect_refused) in [(false, refused), (true, false)] {
-            let cfg = ReaderConfig {
-                allow_unverified_open_peak_picking: allow,
-                ..Default::default()
-            };
-            for filter in ["peakPicking true 1-", "peakPicking vendor msLevel=1-"] {
-                let mut msd = ReaderWaters
-                    .read(d.to_str().unwrap(), &[], 0, &cfg)
-                    .unwrap_or_else(|e| panic!("{raw}: {e}"));
-                let r = rawbridge_filters::wrap(&mut msd, filter);
-                match (expect_refused, r) {
-                    (true, Err(e)) => assert!(e.to_string().contains("drift-bin"), "{raw}: {e}"),
-                    (false, Ok(())) => {}
-                    (want, got) => {
-                        panic!("{raw} {filter} allow={allow}: refused={want}, got {got:?}")
-                    }
-                }
-            }
+        for filter in ["peakPicking true 1-", "peakPicking vendor msLevel=1-"] {
+            let mut msd = ReaderWaters
+                .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+                .unwrap_or_else(|e| panic!("{raw}: {e}"));
+            rawbridge_filters::wrap(&mut msd, filter)
+                .unwrap_or_else(|e| panic!("{raw} {filter}: refused: {e}"));
+            let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+            assert!(sl.size() > 0, "{raw}");
+            let s = sl
+                .spectrum(0, true)
+                .unwrap_or_else(|e| panic!("{raw} {filter}: {e}"));
+            assert!(s.has_cv_param(MS_centroid_spectrum), "{raw} {filter}");
         }
     }
 }
