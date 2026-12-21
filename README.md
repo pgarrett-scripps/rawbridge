@@ -191,8 +191,9 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Agilent | SIM; `--srmAsSpectra` on one-point MRM spectra of zero intensity; Chip-cube without MSPeak.bin | fails closed | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
 | Agilent | ion mobility (6560) | fails closed | `crates/rawbridge/tests/agilent_reference.rs` |
 | Shimadzu | LCMS-9030 Q-TOF MS1 | reads and matches pwiz | `crates/rawbridge/tests/shimadzu_reference.rs` |
-| Shimadzu | DDA MS/MS, positive and negative | reads and matches pwiz, except no TIC chromatogram (warning) and 13 missing charges | `crates/rawbridge/tests/shimadzu_dda.rs` |
-| Shimadzu | IT-TOF, GC-MS, triple and single quadrupole, PDA only | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (triple quadrupole; the others hit the same `QTFL RawData` check, untested) |
+| Shimadzu | LCMS-9030 DDA MS/MS, positive and negative (public MTBLS13204, MTBLS14820) | reads and matches pwiz, except no TIC chromatogram (warning) and missing precursor charges (13 of 484 and 194 of 3645 MS2 scans) | `crates/rawbridge/tests/shimadzu_dda.rs` |
+| Shimadzu | single quadrupole (LCMS-2020, public MTBLS1960) | reads and matches pwiz, except no TIC chromatogram (warning) | `crates/rawbridge/tests/shimadzu_round2.rs` |
+| Shimadzu | IT-TOF, GC-MS, triple quadrupole, PDA only | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (triple quadrupole; the others hit the same no-`QTFL RawData`, no-`Mass Raw Data` check, untested) |
 
 ## Crates
 
