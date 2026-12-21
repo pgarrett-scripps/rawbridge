@@ -628,8 +628,13 @@ fn agilent_targeted_msms_d() {
     );
 }
 
-/// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088).
+/// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
+/// reads it in about 11 s in release and past CASE_TIMEOUT in a debug build, so it runs in release.
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "293 MB run: each case passes CASE_TIMEOUT in a debug build; run with --release"
+)]
 fn agilent_all_ions_dad_pumps_d() {
     mutate_public_agilent(
         "MTBLS8088/P_UV2_2_allions.d",
