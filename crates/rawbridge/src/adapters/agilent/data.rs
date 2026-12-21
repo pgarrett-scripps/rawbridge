@@ -186,6 +186,15 @@ pub(crate) struct ImsData {
     pub drift_bins_per_frame: i64,
 }
 
+/// MIDAC's drift bins per frame from a frame method's MaxMsPerFrame: one less, for the
+/// frame-summed spectrum (all three pwiz fixtures: 355 - 1).
+pub(crate) fn drift_bins_per_frame(max_ms_per_frame: Option<i64>) -> Result<i64> {
+    max_ms_per_frame
+        .filter(|&n| n > 1)
+        .map(|n| n - 1)
+        .ok_or_else(|| unsupported("frame method without MaxMsPerFrame"))
+}
+
 impl MassHunterData {
     /// `MassHunterData::create(path)`, with every gate checked up front.
     pub fn open(dir: &Path) -> Result<Self> {
@@ -420,11 +429,7 @@ impl MassHunterData {
             .ok_or_else(|| unsupported("the first frame's method is not in IMSFrameMeth.xml"))?;
         // MIDAC's drift bins per frame: MaxMsPerFrame less the frame-summed spectrum (all three
         // fixtures: 355 - 1; the oracle's scanId = frame index * 354 + drift bin)
-        let drift_bins_per_frame = first_method
-            .max_ms_per_frame
-            .filter(|&n| n > 1)
-            .map(|n| n - 1)
-            .ok_or_else(|| unsupported("frame method without MaxMsPerFrame"))?;
+        let drift_bins_per_frame = drift_bins_per_frame(first_method.max_ms_per_frame)?;
         let drift_period_ms = first_method
             .drift_period_ms
             .ok_or_else(|| unsupported("frame method without FrameDtPeriod"))?;
@@ -444,12 +449,8 @@ impl MassHunterData {
                     f.frame_id, f.method_id
                 ))
             })?;
-            if m.max_ms_per_frame.is_none_or(|n| n < 2) {
-                return Err(unsupported(format!(
-                    "frame method {}: MaxMsPerFrame missing",
-                    m.id
-                )));
-            }
+            drift_bins_per_frame(m.max_ms_per_frame)
+                .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
             let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
             if modes != (Some(1), Some(1), Some(1), Some(1)) {
                 return Err(unsupported(format!(
@@ -1561,6 +1562,26 @@ mod tests {
         }
         assert_eq!(super::read_block(&path, 8, 8).unwrap().len(), 8);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MaxMsPerFrame (IMSFrameMeth.xml) beyond what MIDAC's int holds is unsupported: a huge
+    /// value used to overflow the scanId arithmetic.
+    #[test]
+    fn huge_max_ms_per_frame_is_unsupported() {
+        assert_eq!(super::drift_bins_per_frame(Some(355)).unwrap(), 354);
+        for bad in [None, Some(1), Some(i64::from(i32::MAX) + 1), Some(i64::MAX)] {
+            assert!(
+                matches!(
+                    super::drift_bins_per_frame(bad),
+                    Err(super::Error::Unsupported(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            super::drift_bins_per_frame(Some(i64::from(i32::MAX))).unwrap(),
+            i64::from(i32::MAX) - 1
+        );
     }
     use super::*;
 

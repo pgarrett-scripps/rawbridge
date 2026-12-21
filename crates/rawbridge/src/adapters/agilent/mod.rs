@@ -94,7 +94,7 @@ impl Reader for ReaderAgilent {
                 "[Reader_Agilent] acceptZeroLengthSpectra and ignoreZeroIntensityPoints on ion-mobility data are not verified".into(),
             ));
         }
-        let sl = SpectrumListAgilent::new(data.clone(), config.clone());
+        let sl = SpectrumListAgilent::new(data.clone(), config.clone())?;
         let cl = ChromatogramListAgilent::new(data.clone(), config.clone());
         fill_in_metadata(&rawpath, &data, sl, cl)
     }

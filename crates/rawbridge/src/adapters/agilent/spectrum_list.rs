@@ -33,12 +33,18 @@ pub struct SpectrumListAgilent {
     id_to_index: HashMap<String, usize>,
 }
 
+/// The oracle's scanId of an ion-mobility drift scan: frame index * drift bins per frame +
+/// drift bin.
+fn ims_scan_id(frame_index: usize, drift_bins_per_frame: i64, drift_bin: i64) -> Result<i64> {
+    Ok(frame_index as i64 * drift_bins_per_frame + drift_bin)
+}
+
 fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
 
 impl SpectrumListAgilent {
-    pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Self {
+    pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
         let mut list = SpectrumListAgilent {
             data,
             config,
@@ -47,8 +53,8 @@ impl SpectrumListAgilent {
             index: Vec::new(),
             id_to_index: HashMap::new(),
         };
-        list.create_index();
-        list
+        list.create_index()?;
+        Ok(list)
     }
 
     pub(crate) fn set_default_instrument_configuration(
@@ -63,7 +69,7 @@ impl SpectrumListAgilent {
     }
 
     /// pwiz `createIndex`.
-    fn create_index(&mut self) {
+    fn create_index(&mut self) -> Result<()> {
         let data = self.data.clone();
         if let Some(ims) = &data.ims {
             // enumerate all drift scans (acceptZeroLengthSpectra fails closed in Reader::read)
@@ -74,13 +80,13 @@ impl SpectrumListAgilent {
                     self.index.last_mut().expect("pushed").ims = Some((i, None));
                 } else {
                     for (slot, &(drift_bin, _)) in frame.scans.iter().enumerate() {
-                        let scan_id = i as i64 * ims.drift_bins_per_frame + drift_bin;
+                        let scan_id = ims_scan_id(i, ims.drift_bins_per_frame, drift_bin)?;
                         self.push(format!("scanId={scan_id}"), i, scan_id);
                         self.index.last_mut().expect("pushed").ims = Some((i, Some(slot)));
                     }
                 }
             }
-            return;
+            return Ok(());
         }
         let scan_types = data.scan_types;
         let enumerated = [
@@ -94,7 +100,7 @@ impl SpectrumListAgilent {
         .any(|t| scan_types & t.bit() != 0);
         // if any of these types are present, we enumerate each spectrum
         if !enumerated {
-            return;
+            return Ok(());
         }
         for (i, row) in data.rows.iter().enumerate() {
             // these spectra are chromatogram-centric
@@ -110,6 +116,7 @@ impl SpectrumListAgilent {
             let index = self.index.len();
             self.push(format!("merged={index} row={i}"), i, -1);
         }
+        Ok(())
     }
 
     fn push(&mut self, id: String, row_number: usize, scan_id: i64) {
@@ -754,5 +761,13 @@ mod tests {
         assert_eq!(it, vec![0.0, 1.0, 0.0, 0.0, 2.0, 3.0, 0.0]);
         let (mz, _) = trim_zero_runs(&x[..3], &[0.0, 0.0, 0.0]);
         assert!(mz.is_empty());
+    }
+
+    /// A scanId past i64 is an error, not an overflow panic (MaxMsPerFrame is untrusted).
+    #[test]
+    fn ims_scan_id_overflow_is_an_error() {
+        assert_eq!(ims_scan_id(2, 354, 7).unwrap(), 715);
+        assert!(ims_scan_id(2, i64::MAX - 1, 0).is_err());
+        assert!(ims_scan_id(1, i64::MAX, 1).is_err());
     }
 }
