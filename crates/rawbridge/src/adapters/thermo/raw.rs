@@ -26,7 +26,8 @@ pub enum ControllerType {
     /// which the oracle writes "Pump Pressure n" chromatograms.
     Type2,
     /// Table type 4: pump controllers in the hcdot-phospho fixture, for which the oracle writes
-    /// no spectra and no chromatograms.
+    /// no spectra and no chromatograms; in MSV000096510 (Q Exactive Focus, table
+    /// [5, 4, 5, 0, 3]) the oracle writes its 10616 points as the "CAD 1" chromatogram.
     Type4,
     /// Table type 5: Thermo `Device.Other` (RawFileReader numbering MS 0, MSAnalog 1, Analog 2,
     /// UV 3, Pda 4, Other 5; pwiz's 64-bit `Controller_Other`). Seen last-but-one in the
@@ -449,7 +450,9 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
     }
     let p = found.ok_or_else(|| malformed("[Reader_Thermo] cannot locate the controller table"))?;
     // Only the table types seen in oracle fixtures are accepted: the type numbering differs
-    // between pwiz's ControllerType and Thermo's Device enumerations for UV and PDA.
+    // between pwiz's ControllerType and Thermo's Device enumerations for UV and PDA. Table type
+    // 3 is a PDA detector (MSV000096510: its 10801 scans are the oracle's "PDA 1" chromatogram
+    // and its 10801 controllerType=4 absorption spectra), which nothing here decodes.
     let mut out = Vec::with_capacity(addrs.len());
     for (k, &addr) in addrs.iter().enumerate() {
         let type_ = match u32_at(p + 16 * k - 8) {
@@ -1027,6 +1030,12 @@ impl<'a> ScanInfo<'a> {
         )))
     }
 
+    /// Wideband activation, the filter token "w" (preamble byte 32 is 1; 25754 "d w" MS2
+    /// scans in PXD022452).
+    pub fn wideband(&self) -> bool {
+        self.event.preamble.is_wideband()
+    }
+
     /// Turbo scan rate (preamble byte 9: 0 for every "t" filter token observed, 1 on every
     /// other scan; IT-HCD-SPS, source_cid_test_3scans scan 1, PXD016766 ITMS MS2).
     pub fn turbo_scan(&self) -> bool {
@@ -1083,13 +1092,6 @@ pub(crate) fn check_named_codes(event: &ScanEvent, scan: u32) -> Result<()> {
     match p.scan_mode() {
         None | Some(M::Centroid | M::Profile) => {}
         Some(_) => return unnamed("scan mode", 5),
-    }
-    // Wideband activation (filter token "w") is never written by filter.rs: refused rather
-    // than written with a filter string unlike pwiz's.
-    if p.is_wideband() {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: wideband activation (preamble byte 32) is not supported: its filter string token is unverified"
-        )));
     }
     match p.ionization() {
         None
@@ -1185,11 +1187,10 @@ mod tests {
         assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
     }
 
-    /// Preamble byte 32 is the wideband activation flag (filter token "w"), which the filter
-    /// string renderer never writes: such a scan would get pwiz's filter string wrong, so it is
-    /// refused. 0 (off) and 2 (undefined) read.
+    /// Preamble byte 32 is the wideband activation flag (filter token "w", written by
+    /// filter.rs as in the PXD022452 oracle): 0 (off), 1 (on) and 2 (undefined) all read.
     #[test]
-    fn wideband_scans_fail_closed() {
+    fn wideband_scans_read() {
         use rawbridge_thermo::scan_event::{ScanEvent, ScanEventPreamble};
         let event = |b32: u8| {
             let mut bytes = vec![0u8; 41];
@@ -1201,9 +1202,9 @@ mod tests {
                 coefficients: Vec::new(),
             }
         };
-        assert!(check_named_codes(&event(0), 7).is_ok());
-        assert!(check_named_codes(&event(2), 7).is_ok());
-        let err = check_named_codes(&event(1), 7).unwrap_err().to_string();
-        assert!(err.contains("wideband") && err.contains("scan 7"), "{err}");
+        for b32 in [0, 1, 2] {
+            assert!(check_named_codes(&event(b32), 7).is_ok());
+        }
+        assert!(event(1).preamble.is_wideband() && !event(2).preamble.is_wideband());
     }
 }

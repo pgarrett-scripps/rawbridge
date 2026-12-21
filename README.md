@@ -163,7 +163,7 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Thermo | SIM chromatograms, `--simAsSpectra`, MS3 without SPS (RAW 64, 66), FAIMS DDA | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs` |
 | Thermo | `Pump Pressure` chromatograms | unsupported: not written, warning; spectra unaffected | `parity/fixtures.toml` (`local-thermo-qehf-dda`, `local-thermo-lumos-dda`) |
 | Thermo | source CID | fails closed | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs` |
-| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65, wideband activation | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
+| Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65, wideband activation together with `t`, `r`, `cv=` or `sa` | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
 | Bruker TDF | ddaPASEF (timsTOF Pro 2, HT, Ultra, SCP), per scan and combined, empty frames | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs`, `parity/fixtures.toml` (`local-bruker-ht-ddapasef`) |
 | Bruker TDF | prm-PASEF | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
