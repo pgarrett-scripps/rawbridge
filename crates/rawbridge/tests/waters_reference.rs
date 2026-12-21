@@ -41,10 +41,15 @@ fn diff_config() -> DiffConfig {
 /// Spectra `range` (all when `None`, pwiz `indexRange`) and all chromatograms of `raw` read
 /// with `cfg`, diffed against `reference`.
 fn assert_matches(raw: &str, reference: &str, cfg: &ReaderConfig, range: Option<(usize, usize)>) {
-    let (d, r) = (data().join(raw), data().join(reference));
-    if !present(&[&d, &r]) {
+    assert_matches_at(&data().join(raw), &data().join(reference), cfg, range);
+}
+
+/// [`assert_matches`] for any input and reference path.
+fn assert_matches_at(d: &Path, r: &Path, cfg: &ReaderConfig, range: Option<(usize, usize)>) {
+    if !present(&[d, r]) {
         return;
     }
+    let (raw, reference) = (d.display().to_string(), r.display().to_string());
     let ours = ReaderWaters
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{raw}: {e}"));
@@ -357,4 +362,31 @@ fn open_peak_picking_runs_on_drift_bins() {
             assert!(s.has_cv_param(MS_centroid_spectrum), "{raw} {filter}");
         }
     }
+}
+
+/// Public MetaboLights MTBLS209 QC10.raw (Xevo TQ; MetaboLights, CC0): SIR functions 1-4 (code 1),
+/// MRM functions 5-9 (code 9), an MS2 quadrupole scan function 10 (code 11) and a PDA function 11
+/// (code 12), against pwiz 3.0.26121 run on it (default and `--srmAsSpectra`), kept beside the input
+/// under `~/Data/public/rawbridge/waters/MTBLS209/`.
+#[test]
+fn public_xevo_tq_sir_mrm_ms2_pda() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MTBLS209");
+    let raw = root.join("raw/QC10.raw");
+    assert_matches_at(
+        &raw,
+        &root.join("pwiz-3.0.26121/default/QC10.mzML"),
+        &ReaderConfig::default(),
+        None,
+    );
+    let srm = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    assert_matches_at(
+        &raw,
+        &root.join("pwiz-3.0.26121/srmAsSpectra/QC10.mzML"),
+        &srm,
+        None,
+    );
 }
