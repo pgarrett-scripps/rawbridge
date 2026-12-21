@@ -7,6 +7,15 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
+  Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
+  `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);
+  `sortAndJitter` with `--combineIonMobilitySpectra` (MSVC `std::sort` tie order); overlapping
+  isolation windows; MS/MS frames without isolation rows (TDF and TSF). TIC/BPC are built as
+  TimsDataImpl builds them. Matched against the oracle on CC0 slices of PRIDE PXD037766 and
+  PXD036594 (committed) and on edited slices, and accepted only for those runs' instrument,
+  writer version, polarity and ScanMode (anything else fails closed); TDF schema 4 stays refused, as the SDK refuses
+  it. See docs/differences/reader-bruker.md.
 - **Bruker BAF: round 2 (branch `rb/baf-round2-land`).** The BAF reader reads four more
   acquisitions and matches pwiz on each: maXis negative LC-MS/MS (otofControl 4.0, MetaboLights
   MTBLS7727), maXis 4G DDA (otofControl 3.2, PXD013039, first 500 spectra; spectra without a data

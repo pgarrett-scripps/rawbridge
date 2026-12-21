@@ -4,8 +4,10 @@ Bruker timsTOF TDF and TSF input (`crates/rawbridge/src/adapters/bruker`, packag
 
 pwiz reads these formats through Bruker's timsdata SDK. The clone reads them with sage-plus-tdf 0.3.0 and
 reconstructs what the SDK reports from the TDF/TSF tables and from msconvert 3.0.26121 output (no vendor
-binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `SpectrumList_Bruker`,
-`ChromatogramList_Bruker`) is ported line by line.
+binary, SDK header or vendor-authored source was consulted). The pwiz glue (`Reader_Bruker`, `SpectrumList_Bruker`,
+`ChromatogramList_Bruker`) is ported line by line, and so are the spectrum enumeration and TIC/BPC rules of
+the TimsDataImpl constructor in pwiz's own `pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp` (with
+TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
 
 ## Reconstructed SDK behaviour (evidence)
 
@@ -52,8 +54,54 @@ binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `Spe
   frame cut inside its `NumScans` scans fails closed (no reference shows what the SDK reports); a truncated
   Zstandard frame is an error in sage-plus-tdf.
 - **Schema versions** seen with oracle output: TDF 1.0 (ThyroglobMRM), 2.0 (Hela_QC_PASEF), 3.1 (diaPASEF.d),
-  3.7 (timsTOF SCP), 3.8 (timsTOF HT, Ultra 2); TSF 3.3 (urine, MALDI). A major version above 3, or a
-  missing SchemaVersionMajor, fails closed.
+  3.5 (PXD036594 prm-PASEF), 3.6 (PXD037766 Synchro-PASEF), 3.7 (timsTOF SCP), 3.8 (timsTOF HT, Ultra 2);
+  TSF 3.3 (urine, MALDI). A major version above 3, or a missing SchemaVersionMajor, fails closed. So does the
+  SDK of pwiz 3.0.26121: a copy of the PXD036134 slice relabelled 4.5 makes the oracle exit with "TDF schema
+  version 4.5 not supported.", and the reader's error carries the same words. No public file of schema 4 or
+  later is known (2026-12-20).
+- **Whole diaPASEF frames (Synchro-PASEF; `--passEntireDiaPasefFrame`).** The SDK reader passes each diaPASEF
+  frame whole when asked, or by itself when a window group has nearly one window per scan (`MAX(NumScans)`
+  of all frames minus the largest window count of a group is below 10, Bruker's DiagonalPASEF heuristic).
+  Such a frame is one window over MIN(ScanNumBegin)..MAX(ScanNumEnd) of its group: per scan, every scan
+  of the range; combined, one spectrum holding the peaks of the group's active scans (the scans of each
+  window row in table order) with two more arrays, `scanning quadrupole position lower/upper bound m/z
+  array`, giving each point its scan's isolation bounds (pwiz writes a scan's bounds over
+  ScanNumBegin..=ScanNumEnd of each row, the last row winning). The header has the group's whole m/z range
+  as isolation window, no selected ion and no collision energy; the TIC has one point per frame. Matches the
+  oracle per scan and combined on a CC0 Synchro-PASEF slice (PRIDE PXD037766, committed). The
+  `--passEntireDiaPasefFrame` option (Reader::Config only; msconvert 3.0.26121 has no flag for it) takes
+  the same code path on ordinary diaPASEF; no oracle output exists for that combination, so it fails
+  closed (below). pwiz's
+  array-based rewrite of the combined isolation window has no effect (it changes a copy already added to
+  the spectrum), so it is not ported.
+- **prm-PASEF (MsMsType 10).** Read from `PrmFrameMsMsInfo JOIN PrmTargets` when there are no ddaPASEF or
+  diaPASEF rows, as ddaPASEF windows: selected ion = PrmTargets.MonoisotopicMz (IsolationMz if not
+  positive), charge from PrmTargets, collision energy, no precursor intensity; combined spectra take 1/K0
+  (and so CCS) at scan 0, as pwiz's `avgScanNumber = 0` does; TIC points carry the frame's summed
+  intensity. Matches the oracle per scan and combined on a CC0 slice of a timsTOF Pro prm-PASEF run (PRIDE
+  PXD036594, committed). Other MsMsType values fail as the SDK reader does ("Unhandled msmsType").
+- **Both modes accept only the acquisition the oracle verified.** Whole diaPASEF frames need
+  InstrumentName `impacTEM-pt`, AcquisitionSoftwareVersion `3.0.21`, positive polarity and ScanMode 9 on
+  every frame (PXD037766); prm-PASEF needs `timsTOF Pro`, `2.0.18.0`, positive and ScanMode 10
+  (PXD036594). Any other instrument, writer version, polarity or scan mode fails with "… is verified only
+  on …" rather than being assumed to read the same way.
+- **MS/MS frames without isolation rows, overlapping windows.** Ported from TimsDataImpl: a ddaPASEF or
+  prm-PASEF frame without rows lists all its scans per scan with no precursor (or its FrameMsMsInfo row's);
+  combined, it has one spectrum but no TIC point, so msconvert fails writing the run with "number of
+  chromatogram times (N) does not match spectrum count (N+1)", and so does the reader. A diaPASEF frame
+  without a DiaFrameMsMsInfo row has no spectrum in either mode. An MS/MS frame of a non-PASEF file
+  without a FrameMsMsInfo row lists its scans without a precursor; a TSF MS/MS frame without one is an MS2
+  spectrum without a precursor. Overlapping windows each list their
+  scans (a scan under two ddaPASEF windows appears twice, once per precursor); a per-scan diaPASEF spectrum
+  takes the window with the largest first scan at or below it. diaPASEF windows of one frame with the same
+  isolation m/z and width are one window over their scan union (`GROUP BY Frame, IsolationMz,
+  IsolationWidth`). Matched against the oracle on edits of the public slices (`synthetic/` in
+  `tests/bruker_public_slices.rs`; local only).
+- **sortAndJitter (Reader::Config, `--combineIonMobilitySpectra`).** Combined points are ordered by m/z with
+  MSVC's `std::sort` over their indices (rawbridge-filters `msvc_sort`, so equal m/z values keep the order
+  pwiz's build gives them), then each run of equal m/z values is spread by 1e-8 steps. Matches pwiz's
+  `-combineIMS` references (Hela_QC_PASEF, ThyroglobMRM; the pwiz test writes them with sortAndJitter on)
+  in every array; their `ion mobility lower/upper limit` text differs in the last bits as above.
 - **Precursors.** ddaPASEF: selected ion = `Precursors.MonoisotopicMz` (else `LargestPeakMz`), charge,
   intensity, isolation from `PasefFrameMsMsInfo`; diaPASEF: selected ion = window centre, no charge;
   MS/MS frames (`FrameMsMsInfo`, TDF and TSF): selected ion = TriggerMass, no collision energy (the oracle
@@ -95,17 +143,14 @@ is worse, so the SDK does not compute the closed form exactly.
 
 ## Modes that fail closed
 
-- `--passEntireDiaPasefFrame` (isolation arrays of whole diaPASEF frames), and `sortAndJitter` with
-  `--combineIonMobilitySpectra`: no oracle output to verify against.
-- MS/MS frames without the isolation their type implies: MsMsType 8 without PasefFrameMsMsInfo rows,
-  MsMsType 9 without DiaFrameMsMsInfo, MsMsType 2 (TDF or TSF) without a FrameMsMsInfo row. No oracle shows
-  what the SDK reports for them, so they are refused rather than dropped or written without a precursor.
+- TDF schema major version above 3 (the SDK refuses it too), and TDF MsMsType values other than 0/2/8/9/10
+  (the SDK reader throws "Unhandled msmsType").
 - TSF profile spectra with no nonzero sample (the SDK may return the two edge samples or nothing, and pwiz
   would then fall back to the line spectrum), and frames whose `NumScans` scans reach past the end of
   `analysis.tdf_bin`.
 - TSF with MsMsType other than 0/2, or with neither HasLineSpectra nor HasProfileSpectra set.
 - A diaPASEF window table with more than one TimsCalibration row (the table uses one calibration).
-- Overlapping isolation windows within a frame, TDF MsMsType other than 0/2/8/9, InstrumentFamily other than 9,
+- InstrumentFamily other than 9,
   unmapped InstrumentSourceType codes, chromatography-data.sqlite traces with no chromatogram type, and
   traces whose unit mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is
   not `[psi]` (this also covers every unit pwiz scales: mAU, mL/min, nL/min, mW, mbar, kPa, MPa, cP, mJ, µJ).
