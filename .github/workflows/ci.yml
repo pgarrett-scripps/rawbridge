@@ -48,6 +48,9 @@ jobs:
       # runner's C compiler (preinstalled on all three runner images).
       - name: rawbridge-formats (hdf5fmt) with the HDF5 C library (mz5 and mzMLb writing, libhdf5 cross-check)
         run: cargo test --locked -p rawbridge-formats --features hdf5-c-write --no-fail-fast
+        env:
+          # rawbridge-formats also holds the mzML corpus tests; CI has no corpus.
+          MSC_MZML_CORPUS_OPTIONAL: '1'
       - name: Mini parity (real conversions compared with cached oracle output)
         run: cargo test --locked -p rawbridge-cli --test mini_parity
       # The release configuration (HDF5, C zlib) plus msconvert-bin: mzMLb/mz5 output in
