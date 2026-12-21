@@ -53,7 +53,7 @@ the rules below were found; the reader never reads it.
 | TIC, base peak intensity | summary table line sum and maximum (f32) | 5.704013312e9, 7.81485056e8 |
 | scan window | spectrum variables `MW_low`/`MW_high` | 346.5081143496826 -> 347.0, 2000.0 -> 2000.0. Round-to-nearest and round-up agree here; bounds with a fraction at or below 1/2 fail closed |
 | scan start time | spectrum record, ms | 0 in the fixture, so absent (pwiz writes it only when > 0). Spectra with a nonzero time fail closed |
-| polarity | scan-type byte 0 | 0 -> positive scan, 1 -> negative scan (solariX MTBLS14041, maXis MTBLS7727). Other codes fail closed |
+| polarity | scan-type byte 0 | 0 -> positive scan, 1 -> negative scan, each only for the writers a fixture of that polarity verified (`polarity_verified`): positive on apex `BCC4_3_72_0` (CsI_Pos_0_G1_000003.d), maXis/impact/compact `AIDA5.2.0.3` (PXD078006, PXD073886, PXD071586) and `AIDA4.7.374.0` (PXD013039), micrOTOF-Q `BCC4_4_4_8` (MTBLS2); negative on maXis/impact/compact `AIDA5.2.0.3` (MTBLS7727) and solariX `AIDA4.7.436.6` (MTBLS14041). Positive solariX spectra, negative apex, micrOTOF-Q and otofControl 3.2 spectra, and other codes fail closed |
 | startTimeStamp | header date block (UTC + offset) | UTC 16:55:29.157, offset -360 min -> `2008-11-04T10:55:29Z`: the local time, truncated to seconds, marked Z |
 | acquisition software | header string table, strings 4 and 5 | "Apex Control" -> apexControl (pwiz `translateAsAcquisitionSoftware`), version "ApexControl 3.0.0.alpha.35 (development version, April 18, 2008)". Parsed here, not with the decoder's `parse_strings` (upstream defect below) |
 | instrument series | instrument string "apex-Qe" | BAF2SQL InstrumentFamily FTMS -> `Bruker Daltonics apex series`; FT-ICR + inductive detector |
@@ -84,10 +84,10 @@ the rules below were found; the reader never reads it.
 | ion source | `Source_Type` of the segment variable lists | 1 -> ESI + electrospray inlet; 9 (maXis 4G) and 11 (compact) -> nanoelectrospray + nanospray inlet; other values or lists that disagree fail closed |
 | instrument serial number | record `0xBFA00024` (after the compressor record): three strings | "<first>.<third>": "1822843"/"maXis plus"/"20208" -> `1822843.20208`; also `8255754.20128`, `1825265.10020`. The middle string must equal the instrument name |
 | `instrument model` userParam | none | not written (empty instrument description) |
-| spectrum without a data block | neither profile nor line block (first 135 spectra of the maXis 4G) | centroid spectrum, 0 points with empty arrays, no scan window, TIC and base peak 0 (also in the chromatograms, whatever the summary entry holds); precursor written as usual. An empty line block keeps its scan window (14 compact spectra) |
+| spectrum without a data block | neither profile nor line block (first 135 spectra of the maXis 4G); only for `AIDA4.7.374.0` maXis (`empty_spectrum_verified`), other writers fail closed | centroid spectrum, 0 points with empty arrays, no scan window, TIC and base peak 0 (also in the chromatograms, whatever the summary entry holds); precursor written as usual. An empty line block keeps its scan window (14 compact spectra) |
 | acquisition software | header strings 4 and 5 | "otofControl" -> micrOTOFcontrol, version as stored |
 | startTimeStamp | header date block | the same local-time rule as the apex fixture (UTC + offset, truncated, marked Z) |
-| `.u2` contents | none | msconvert writes no spectrum or chromatogram from the `.u2`, empty (7168 bytes) or a 14 MB UV trace (MTBLS2); any `.u2` starting `#BFALCCHROM#` is admitted, others fail closed |
+| `.u2` contents | none | msconvert writes no spectrum or chromatogram from the `.u2`, empty (7168 bytes) or a 14 MB UV trace (MTBLS2); any `.u2` starting `#BFALCCHROM#` is admitted, others fail closed. Deliberately only the 12-byte header is checked, not the trace: pwiz reads the spectra from the BAF alone, so the `.u2`'s contents cannot change its output (a `.u2` with traces pwiz would report is not known) |
 | BAF+U2 sourceFile | `<name>.u2` | id and name `<name>.u2`, location the `.d`'s parent (pwiz `change_extension(rootpath, ".u2")` points beside the `.d`), U2 nativeID format and U2 format, no SHA-1 |
 | file content | BAF+U2 | `electromagnetic radiation spectrum` before MS1/MSn, though no LC spectrum is written |
 
@@ -97,7 +97,7 @@ the rules below were found; the reader never reads it.
 | --- | --- | --- |
 | instrument series, components (micrOTOF-Q II) | instrument name starts with micrOTOF-Q, writer `BCC4_4_4_8` | `Bruker Daltonics micrOTOF series` (vendor family OTOFQ); quadrupole, time-of-flight, microchannel plate detector, photomultiplier, as maXis |
 | serial number (micrOTOF-Q II) | record `0xBFA00024` | "<first>.<third>" as the Q-TOFs: "228888"/"micrOTOF-Q II"/"10224" -> `228888.10224` |
-| profile (micrOTOF-Q II) | packed coding with marker 0xBCA2 | exponential Golomb of order 5 over sign-in-the-lowest-bit deltas, first byte the first sample (decoder `decode_golomb`); all 69056 samples equal the oracle's |
+| profile (micrOTOF-Q II) | packed coding with marker 0xBCA2 | exponential Golomb of order 5 over sign-in-the-lowest-bit deltas, first byte the first sample (decoder `decode_golomb`); all 69056 samples equal the oracle's. Read only on micrOTOF-Q `BCC4_4_4_8` (`packed_marker_verified`); marker 0xEE77 only on maXis/impact/compact (`AIDA5.2.0.3`, `AIDA4.7.374.0`); any other pairing fails closed when the file is opened |
 | line data (micrOTOF-Q II) | line block, element code 1 | positions and intensities as the decoder reads them; equal to the oracle |
 | instrument series, components (solariX) | instrument name starts with solariX, writer `AIDA4.7.436.6` | `Bruker Daltonics solarix series`; FT-ICR + inductive detector, as apex |
 | serial number (solariX) | record `0xBFA00024`: "1272500", "FTMS", "1272500.00192" | the third string, which must be the first plus "." and digits |
@@ -127,10 +127,13 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
   `.baf` without `analysis.baf_xtr`, and PXD038066's maXis II ETD run used CID only), MS2 without
   `Quadrupole_IsolationResolution_Act`, `Collision_Energy_Act` or `MSMS_PreCursorChargeState`, isolation
   width 0, `Source_Type` other than 1, 9 or 11, line blocks with element codes other than 3 (1 on the
-  micrOTOF-Q II), MS/MS on the micrOTOF-Q II, spectra without data blocks outside maXis/impact/compact.
-- Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF, markers 0xEE77
-  and 0xBCA2); zlib float32 is decoded upstream but unverified here. Empty profiles.
-- Unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
+  micrOTOF-Q II), MS/MS on the micrOTOF-Q II, spectra without data blocks outside the otofControl 3.2
+  maXis (`AIDA4.7.374.0`, PXD013039).
+- Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF); packed marker
+  0xEE77 outside maXis/impact/compact (`AIDA5.2.0.3`, `AIDA4.7.374.0`), 0xBCA2 outside the micrOTOF-Q
+  (`BCC4_4_4_8`), other markers; zlib float32 is decoded upstream but unverified here. Empty profiles.
+- Polarities without a fixture for the writer (negative apex, micrOTOF-Q and otofControl 3.2 maXis; positive
+  solariX), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
   block), ids not 1..N.
 - No trailer index (unfinished acquisition), chromatography-data.sqlite present.
 - BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.

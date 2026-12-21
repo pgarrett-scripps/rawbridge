@@ -169,8 +169,8 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Bruker TSF | profile and line spectra (LC, MALDI) | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | `--passEntireDiaPasefFrame`, schema major version above 3 | fails closed | `crates/rawbridge/src/adapters/bruker/tims.rs` (`schema_versions`); `--passEntireDiaPasefFrame`: `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker BAF | apex FT-ICR profile MS1 | reads and matches pwiz | `crates/rawbridge/tests/bruker_baf_reference.rs` |
-| Bruker BAF | maXis, compact, impact II Q-TOF DDA (otofControl 4.0), BAF+U2 | reads and matches pwiz | `crates/rawbridge/tests/bruker_baf_public_data.rs` |
-| Bruker BAF | micrOTOF, solariX, amaZon, older otofControl, ETD, MS3, negative polarity | fails closed | none (checks in `crates/rawbridge/src/adapters/bruker_baf/`) |
+| Bruker BAF | maXis, compact, impact II Q-TOF DDA (otofControl 4.0), maXis negative LC-MS/MS (otofControl 4.0), maXis 4G DDA (otofControl 3.2), micrOTOF-Q II LC-MS (micrOTOFcontrol 3.0, 0xBCA2 profile), solariX 2xR negative (ftmsControl 2.3), BAF+U2 | reads and matches pwiz | `crates/rawbridge/tests/bruker_baf_public_data.rs` |
+| Bruker BAF | other writer and instrument pairs (micrOTOF without -Q, amaZon, other otofControl/micrOTOFcontrol/ftmsControl versions), ETD, MS3, polarities, packed-profile markers and data-less spectra outside the fixture that verified them | fails closed | unit tests in `crates/rawbridge/src/adapters/bruker_baf/baf.rs` (polarity, marker and empty-spectrum gates); other checks in that file, no test |
 | Bruker | YEP, FID, U2 alone | unsupported | `crates/rawbridge/tests/bruker_baf_reference.rs`, `crates/rawbridge/src/adapters/bruker_baf/mod.rs` (unit tests) |
 | Waters | MSe, DDA, MRM, files with lock mass scans, profile and centroid | reads and matches pwiz | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | public Xevo G2-S (PXD026505) and G2-XS (PXD084819) layouts | matched pwiz once by hand (docs/differences/reader-waters.md); no full-file test | `crates/rawbridge/src/adapters/waters/raw.rs` (unit tests on the layout constants) |
