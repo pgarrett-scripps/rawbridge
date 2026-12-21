@@ -5,6 +5,9 @@
 //! chymo scan 1335, the same shape at 887.3957). The
 //! files are large and not redistributed here: set `RAWBRIDGE_ETHCD_DIR` to
 //! the directory holding them and run with `--ignored`.
+
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use rawbridge_thermo::{Activation, RawFileReader};
 use std::path::PathBuf;
 
@@ -22,7 +25,7 @@ fn shared_precursor_ethcd_is_ethcd() {
         ("Peng2021_Herceptin_chymo.raw", 1335, 887.3957),
     ] {
         let Some(path) = fixture(name) else {
-            eprintln!("skipping {name}: not in RAWBRIDGE_ETHCD_DIR");
+            require_fixtures::skip(format!("{name}: not in RAWBRIDGE_ETHCD_DIR"));
             continue;
         };
         let raw = RawFileReader::open_path(&path).unwrap();

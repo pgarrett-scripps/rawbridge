@@ -3,6 +3,8 @@
 //! that scan failed and every later scan of the function was read at a shifted offset ("the
 //! position section does not decompress"). Skips when the file is missing.
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use std::path::PathBuf;
 
 use rawbridge_waters::WatersRawReader;
@@ -21,7 +23,7 @@ fn large() -> Option<PathBuf> {
     if p.join("_func001.ind").is_file() {
         Some(p)
     } else {
-        eprintln!("skipped: {} is missing", p.display());
+        require_fixtures::skip(format!("{} is missing", p.display()));
         None
     }
 }

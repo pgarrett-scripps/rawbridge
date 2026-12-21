@@ -10,6 +10,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::agilent::ReaderAgilent;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -36,7 +39,7 @@ fn diff_config() -> DiffConfig {
 /// Read `<accession>/<path>` and diff spectra and chromatograms against the oracle's `<name>.mzML`.
 fn assert_matches_oracle(accession: &str, path: &str) {
     let Some(root) = root() else {
-        eprintln!("skipped: no HOME");
+        require_fixtures::skip("no HOME");
         return;
     };
     let d = root.join(accession).join(path);
@@ -46,11 +49,11 @@ fn assert_matches_oracle(accession: &str, path: &str) {
         .join(accession)
         .join(format!("{name}.mzML"));
     if !d.is_dir() || !oracle.is_file() {
-        eprintln!(
-            "skipped: {} or {} is missing",
+        require_fixtures::skip(format!(
+            "{} or {} is missing",
             d.display(),
             oracle.display()
-        );
+        ));
         return;
     }
     let ours = ReaderAgilent
@@ -130,11 +133,12 @@ fn pxd073416_tof_profile() {
 #[test]
 fn pxd031927_without_mspeak_fails_closed() {
     let Some(root) = root() else {
+        require_fixtures::skip("no HOME");
         return;
     };
     let d = root.join("PXD031927/SNT_Rat_1_2.d");
     if !d.is_dir() {
-        eprintln!("skipped: {} is missing", d.display());
+        require_fixtures::skip(format!("{} is missing", d.display()));
         return;
     }
     let err = ReaderAgilent

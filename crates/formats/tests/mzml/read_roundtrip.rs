@@ -5,6 +5,8 @@
 //! - pwiz `Serializer_mzML_Test::testWriteRead`: tiny with every encoder config.
 //! - Every pwiz corpus mzML: read, write, read again; the two reads must not differ.
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use msc_diff::{DiffConfig, diff_msdata};
 use rawbridge_formats::mzml::read::read_mzml;
 use rawbridge_formats::mzml::write::{SerializerConfig, write_mzml};
@@ -122,7 +124,9 @@ fn corpus_read_write_read() {
             std::env::var_os("MSC_MZML_CORPUS_OPTIONAL").is_some(),
             "no corpus found; extract it or set MSC_MZML_CORPUS_OPTIONAL=1"
         );
-        eprintln!("no corpus found; skipped (MSC_MZML_CORPUS_OPTIONAL)");
+        require_fixtures::skip(
+            "no mzML corpus under ~/.cache/msconvert-rs/{pwiz/pwiz/data/vendor_readers,fixtures} or MSC_MZML_CORPUS (MSC_MZML_CORPUS_OPTIONAL is set)",
+        );
         return;
     }
     let mut failures = Vec::new();

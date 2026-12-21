@@ -6,6 +6,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge::adapters::agilent::{ReaderAgilent, SpectrumListAgilent};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -20,12 +23,12 @@ fn home() -> Option<PathBuf> {
 
 fn qtof() -> Option<PathBuf> {
     let Some(home) = home() else {
-        eprintln!("skipped: no HOME or USERPROFILE");
+        require_fixtures::skip("no HOME or USERPROFILE");
         return None;
     };
     let d = home.join(".cache/msconvert-rs/large/inputs/agilent/3T3-L1_LD.d");
     if !d.is_dir() {
-        eprintln!("skipped: {} is missing", d.display());
+        require_fixtures::skip(format!("{} is missing", d.display()));
         return None;
     }
     Some(d)

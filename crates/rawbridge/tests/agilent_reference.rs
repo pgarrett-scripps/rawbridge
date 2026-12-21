@@ -8,6 +8,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::agilent::{ReaderAgilent, SpectrumListAgilent};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -29,7 +32,7 @@ const TOF: &str = "TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile";
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.exists());
     if !ok {
-        eprintln!("skipping: missing {paths:?}");
+        require_fixtures::skip(format!("missing {paths:?}"));
     }
     ok
 }
@@ -88,7 +91,9 @@ fn assert_chromatograms_match(ours: &MSData, theirs: &MSData, what: &str) {
 fn assert_oracle(name: &str, input_sha256: &str, args: &[&str], cfg: &ReaderConfig) {
     let d = tarball_data().join(format!("{name}.d"));
     let Some(oracle) = cached_oracle(input_sha256, args, name) else {
-        eprintln!("skipping: no cached oracle output for {name} {args:?}");
+        require_fixtures::skip(format!(
+            "no cached oracle output for {name} {args:?} under ~/.cache/msconvert-rs/oracle/{input_sha256}"
+        ));
         return;
     };
     if !present(&[&d]) {
@@ -210,7 +215,9 @@ fn tof_vendor_centroiding_matches_oracle() {
         &["--filter", "peakPicking vendor msLevel=1-"],
         TOF,
     ) else {
-        eprintln!("skipping: no cached oracle output for peakPicking vendor");
+        require_fixtures::skip(format!(
+            "no cached oracle output for {TOF} peakPicking vendor under ~/.cache/msconvert-rs/oracle/{TOF_SHA256}"
+        ));
         return;
     };
     if !present(&[&d]) {
@@ -251,7 +258,9 @@ fn tof_vendor_centroiding_matches_oracle() {
 fn tof_dad_matches_oracle() {
     let d = pwiz_data().join(format!("{TOF}.d"));
     let Some(oracle) = cached_oracle(TOF_SHA256, &[], TOF) else {
-        eprintln!("skipping: no cached oracle output");
+        require_fixtures::skip(format!(
+            "no cached oracle output for {TOF} under ~/.cache/msconvert-rs/oracle/{TOF_SHA256}"
+        ));
         return;
     };
     if !present(&[&d]) {
