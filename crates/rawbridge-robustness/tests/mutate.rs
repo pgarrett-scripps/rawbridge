@@ -506,6 +506,12 @@ fn thermo_raw_isolation_offsets() {
     );
 }
 
+/// Source CID scans (read since Thermo round 2): the scan events' source fragmentation values.
+#[test]
+fn thermo_raw_source_cid() {
+    mutate("Thermo", "source_cid_test_3scans.raw", &[""], 160);
+}
+
 #[test]
 fn bruker_tdf() {
     mutate(
