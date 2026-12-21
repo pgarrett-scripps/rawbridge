@@ -364,6 +364,78 @@ fn merge_dia_windows(windows: &[Window]) -> Vec<Window> {
     by_begin.into_values().collect()
 }
 
+/// An acquisition an oracle fixture verifies a reader mode on: GlobalMetadata
+/// `InstrumentName` and `AcquisitionSoftwareVersion`, and every frame's polarity and ScanMode.
+struct VerifiedAcquisition {
+    mode: &'static str,
+    instrument: &'static str,
+    software_version: &'static str,
+    positive: bool,
+    scan_mode: u32,
+}
+
+/// prm-PASEF: PXD036594 (tests/bruker_fixtures/PXD036594_prm_frames_3204-3224.d).
+const PRM_VERIFIED: [VerifiedAcquisition; 1] = [VerifiedAcquisition {
+    mode: "prm-PASEF",
+    instrument: "timsTOF Pro",
+    software_version: "2.0.18.0",
+    positive: true,
+    scan_mode: 10,
+}];
+
+/// Whole diaPASEF frames (Synchro-PASEF): PXD037766
+/// (tests/bruker_fixtures/PXD037766_SyS_frames_601-611.d and the full 3 min run).
+const WHOLE_FRAME_VERIFIED: [VerifiedAcquisition; 1] = [VerifiedAcquisition {
+    mode: "whole diaPASEF frames",
+    instrument: "impacTEM-pt",
+    software_version: "3.0.21",
+    positive: true,
+    scan_mode: 9,
+}];
+
+/// Fails closed unless the run matches one acquisition in `verified` exactly: a mode read
+/// only from one public run is not assumed to hold for other instruments, writers or polarity.
+fn verified_mode(
+    meta: &rawbridge_bruker::tdf::GlobalMetadata,
+    frames: &[TdfFrame],
+    verified: &[VerifiedAcquisition],
+) -> Result<()> {
+    let instrument = meta.text("InstrumentName").unwrap_or("");
+    let version = meta.text("AcquisitionSoftwareVersion").unwrap_or("");
+    let ok = verified.iter().any(|v| {
+        v.instrument == instrument
+            && v.software_version == version
+            && frames.iter().all(|f| {
+                f.info.scan_mode == Some(v.scan_mode)
+                    && matches!(
+                        (v.positive, f.info.polarity),
+                        (true, rawbridge_bruker::tdf::Polarity::Positive)
+                            | (false, rawbridge_bruker::tdf::Polarity::Negative)
+                    )
+            })
+    });
+    if ok {
+        return Ok(());
+    }
+    let list: Vec<String> = verified
+        .iter()
+        .map(|v| {
+            format!(
+                "{} {} ({} mode, ScanMode {})",
+                v.instrument,
+                v.software_version,
+                if v.positive { "positive" } else { "negative" },
+                v.scan_mode
+            )
+        })
+        .collect();
+    Err(Error::Unsupported(format!(
+        "[Reader_Bruker] {} is verified only on {}; this run is {instrument:?} {version:?}",
+        verified[0].mode,
+        list.join(", ")
+    )))
+}
+
 /// `PrmFrameMsMsInfo f JOIN PrmTargets t ON t.Id = f.Target`, as (frame id, window).
 fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
     let rows = optional_table(db, "PrmFrameMsMsInfo")?;
@@ -584,6 +656,9 @@ impl Tdf {
             Vec::new()
         };
         let has_prm_info = !prm.is_empty();
+        if has_prm_info {
+            verified_mode(reader.global_metadata(), &frames, &PRM_VERIFIED)?;
+        }
         for (frame, window) in prm {
             let Some(&pos) = frame_pos.get(&frame) else {
                 return Err(Error::Malformed(format!(
@@ -620,6 +695,7 @@ impl Tdf {
             pass_entire = pass_entire_dia_pasef_frame
                 || (max_scans >= max_per_group && max_scans - max_per_group < 10);
             if pass_entire {
+                verified_mode(reader.global_metadata(), &frames, &WHOLE_FRAME_VERIFIED)?;
                 let groups = optional_table(db, "DiaFrameMsMsWindowGroups")?.len();
                 active_scans = whole_frame_scans(groups, &dia_windows, max_scans)?;
                 for f in frames.iter_mut().filter(|f| f.window_group > 0) {

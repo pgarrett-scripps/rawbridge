@@ -13,7 +13,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `sortAndJitter` with `--combineIonMobilitySpectra` (MSVC `std::sort` tie order); overlapping
   isolation windows; MS/MS frames without isolation rows (TDF and TSF). TIC/BPC are built as
   TimsDataImpl builds them. Matched against the oracle on CC0 slices of PRIDE PXD037766 and
-  PXD036594 (committed) and on edited slices; TDF schema 4 stays refused, as the SDK refuses
+  PXD036594 (committed) and on edited slices, and accepted only for those runs' instrument,
+  writer version, polarity and ScanMode (anything else fails closed); TDF schema 4 stays refused, as the SDK refuses
   it. See docs/differences/reader-bruker.md.
 
 - **SCIEX: IDA/DDA TOF and scheduled MRM (branch `rb/sciex-gaps`).** rawbridge-msc-reader-sciex

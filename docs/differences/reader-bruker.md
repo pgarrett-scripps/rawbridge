@@ -68,7 +68,8 @@ binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `Spe
   as isolation window, no selected ion and no collision energy; the TIC has one point per frame. Matches the
   oracle per scan and combined on a CC0 Synchro-PASEF slice (PRIDE PXD037766, committed). The
   `--passEntireDiaPasefFrame` option (Reader::Config only; msconvert 3.0.26121 has no flag for it) takes
-  the same code path on ordinary diaPASEF; no oracle output exists for that combination. pwiz's
+  the same code path on ordinary diaPASEF; no oracle output exists for that combination, so it fails
+  closed (below). pwiz's
   array-based rewrite of the combined isolation window has no effect (it changes a copy already added to
   the spectrum), so it is not ported.
 - **prm-PASEF (MsMsType 10).** Read from `PrmFrameMsMsInfo JOIN PrmTargets` when there are no ddaPASEF or
@@ -77,6 +78,11 @@ binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `Spe
   (and so CCS) at scan 0, as pwiz's `avgScanNumber = 0` does; TIC points carry the frame's summed
   intensity. Matches the oracle per scan and combined on a CC0 slice of a timsTOF Pro prm-PASEF run (PRIDE
   PXD036594, committed). Other MsMsType values fail as the SDK reader does ("Unhandled msmsType").
+- **Both modes accept only the acquisition the oracle verified.** Whole diaPASEF frames need
+  InstrumentName `impacTEM-pt`, AcquisitionSoftwareVersion `3.0.21`, positive polarity and ScanMode 9 on
+  every frame (PXD037766); prm-PASEF needs `timsTOF Pro`, `2.0.18.0`, positive and ScanMode 10
+  (PXD036594). Any other instrument, writer version, polarity or scan mode fails with "… is verified only
+  on …" rather than being assumed to read the same way.
 - **MS/MS frames without isolation rows, overlapping windows.** Ported from TimsDataImpl: a ddaPASEF or
   prm-PASEF frame without rows lists all its scans per scan with no precursor (or its FrameMsMsInfo row's);
   combined, it has one spectrum but no TIC point, so msconvert fails writing the run with "number of

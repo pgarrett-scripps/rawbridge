@@ -511,6 +511,25 @@ fn bruker_tdf() {
     );
 }
 
+/// The round-2 modes: whole diaPASEF frames (Synchro-PASEF) and prm-PASEF, from the
+/// committed public slices.
+#[test]
+fn bruker_tdf_whole_frame_and_prm() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rawbridge/tests/bruker_fixtures");
+    for name in [
+        "PXD037766_SyS_frames_601-611.d",
+        "PXD036594_prm_frames_3204-3224.d",
+    ] {
+        mutate_source(
+            "Bruker",
+            name,
+            &fixtures.join(name),
+            &["analysis.tdf_bin", "analysis.tdf"],
+            160,
+        );
+    }
+}
+
 #[test]
 fn bruker_tsf() {
     mutate(

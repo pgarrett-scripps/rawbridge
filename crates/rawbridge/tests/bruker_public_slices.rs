@@ -356,3 +356,36 @@ fn schema_4_fails_as_the_sdk_does() {
         "{err}"
     );
 }
+
+/// Copies of the committed fixtures with one fact changed: the reader fails closed on what no
+/// oracle fixture verifies (another instrument for whole diaPASEF frames, negative-mode
+/// prm-PASEF) and on a Frames.NumScans too large to allocate (2^32 on an empty frame, refused
+/// by the TDF reader's `Limits` when the file is opened).
+#[test]
+fn unverified_or_oversized_runs_fail_closed() {
+    for (name, expected) in [
+        (
+            "synthetic/SyS_601-611_other_instrument.d",
+            "whole diaPASEF frames is verified only on impacTEM-pt 3.0.21",
+        ),
+        (
+            "synthetic/prm_3204-3224_negative.d",
+            "prm-PASEF is verified only on timsTOF Pro 2.0.18.0",
+        ),
+        (
+            "synthetic/SyS_601-611_numscans_huge.d",
+            "field NumScans: resource limit scans exceeded: observed 4294967296, maximum 100000",
+        ),
+    ] {
+        let d = public().join(name);
+        if !d.exists() {
+            eprintln!("skipping: missing {}", d.display());
+            continue;
+        }
+        let err = ReaderBruker
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected), "{name}: {err}");
+    }
+}
