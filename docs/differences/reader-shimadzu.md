@@ -36,7 +36,11 @@ Extra checks in `crates/rawbridge/tests/shimadzu_reference.rs`:
   spectrum is diffed against pwiz 3.0.26121 output, default and `peakPicking vendor msLevel=1-`, with the
   differences below removed. The files are not committed (52 MB each); the test reads them, and the oracle
   mzML beside them, from `$RAWBRIDGE_SHIMADZU_DATA` or `~/Data/public/rawbridge/shimadzu/MTBLS13204` and skips
-  when they are missing. The decoder rules for DDA (scan events, mass correction, precursor m/z) are in
+  when they are missing. A third run, MetaboLights MTBLS14820 (CC0) `Sibisi_Tugela_0hpi_S3.lcd` (LCMS-9030,
+  negative DDA, 7463 scans, 3645 MS2; deposited as "DIA", but it has a `DDA` stream), is diffed the same way
+  (default conversion only) from `$RAWBRIDGE_SHIMADZU_MTBLS14820` or `~/Data/public/rawbridge/shimadzu/MTBLS14820`.
+  Its oracle needed `--ignoreUnknownInstrumentError`: the system name `DESKTOP-5FQBARN-Instrument1` names no
+  model, so both write `Shimadzu instrument model` and a `system name` userParam. The decoder rules for DDA (scan events, mass correction, precursor m/z) are in
   `crates/rawbridge-shimadzu/docs/differences.md`.
 - MS2 precursor, as pwiz writes it: the precursor m/z as both `isolation window target m/z` and `selected ion
   m/z`, activation `beam-type collision-induced dissociation`, no isolation offsets and no collision energy.
@@ -60,15 +64,22 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - 0x10: base peak raw intensity. 0x14: scan index.
   - 0x18: payload size.
   - 0x1C: four u16 codes, (1, 1, 2, 1) for profile and (1, 1, 2, 0) for centroid.
-  - 0x24: value width (profile 3, centroid 4).
+  - 0x24: value width (profile 3, centroid 4), one byte.
+  - 0x25: a flag byte, 0 or 1. MTBLS14820 has 1 on 57 scans (MS1 and MS2, profile and centroid record
+    alike); their data decode and match pwiz like the rest. Meaning unknown; other values fail closed.
+    0x26..0x28 are zero.
   - 0x28 and 0x2C: window bins.
   - 0x30 and 0x34: profile stream start and end, in blocks of 512 bins.
 - **m/z calibration.** sqrt(m/z) = a + b·t is the unweighted least-squares line through the calibrant points
   (field 20: {10: m/z·1e9, 20: t·1e12}) of the **third** negative-mode table: field 20 of
   `LCMSQTOF Tuning/TOF Calibration Table`, which has 3 tables per polarity. Centroid t = raw u64 / 1e12. Profile
   bin k has t = k·2^32 / 1e12. The vendor reports m/z as `round(m/z·1e4)·1e-4`, which is bit-identical to the
-  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The SDK's way of choosing the
-  third table is not known.
+  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The fixture is the only file
+  seen that needs the third table, and the only one whose `LCMSQTOF Tuning/Tuning Results` field 5 (the
+  instrument serial) is `NotDecided`; it was written by a `5.XX (DEBUG)` LabSolutions build. Release-build
+  files (5.114: the MTBLS13204 DDA runs; 5.97 SP1: MTBLS14820, which has no mass correction) need the
+  **first** table. The reader takes the third table when the serial is `NotDecided`, else the first. This is
+  an inference from four files: the SDK's real rule is not known.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the single scan event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
   wire format). Ties cannot occur because D is odd. Every centroid and profile value matches.
@@ -110,18 +121,54 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   MS2 scans gets no TIC, with a warning on stderr, so its spectra stay readable. The oracle writes one (13283
   points for 13073 scans on the positive DDA run: one smoothed series per scan event, merged by time, plus MS2
   points with no scan), but in DDA files `Centroid SumTIC` holds whole-cycle sums and the smoothing differs
-  from the MS1-only rule, so it is not reproduced.
-- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere.
-  Which scans get it is not derivable from the streams, so the clone reports no charge.
+  from the MS1-only rule, so it is not reproduced. What is known (positive run, 2026-12-20):
+  - There is one series per scan event (event 1 = MS1, events 2 and 3 = first and second dependent MS2),
+    merged by time. `Mass Data Load Format/Profile Load Parameter` is identical in the DDA runs and the MS1-only
+    fixture.
+  - MS1 series: a time-weighted triangular average of the MS1 spectra's TIC, weight (500 ms − |Δt|), floored,
+    is within ±3 of the oracle away from MS2 bursts (61-70% exact, best with Centroid TIC · 100 / divisor
+    unrounded). 490 and 510 ms are clearly worse. On the MS1-only fixture the same family with 600 ms gives
+    the verified (1 2 3 2 1) / 9 rule, so the width is not fixed, and the residual ±1 is unexplained.
+  - Near MS2 bursts, and for the MS2 series, no tested model fits (index or time kernels, per event or
+    combined, with the 210 extra points as zero, held or interpolated). The extra points sit about 51 ms
+    before the first MS2 scan of a burst and 1-6 ms after the burst's last MS1 scan. Their values follow their
+    neighbours after an isolated burst but dip towards 0 between nearby bursts.
+- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere,
+  and on MTBLS14820 charge 1 on 193 and charge 2 on 1 of 3645 MS2 scans. A charge appears only where the
+  survey record in `QTFL RawData/DDA` has field 40 (and equals it), but most scans with field 40 get none
+  (negative run: 13 of 48; MTBLS14820: 194 of 513; neither the dependent record's fields nor the scan headers
+  separate them). Among the negative run's 48, an M+1 peak at +1.0034 in the survey's vendor centroids is
+  present for charged and uncharged precursors alike, at similar intensity ratios, so the SDK's charge rule is
+  not derivable from the streams or the survey spectrum. The clone reports no charge.
+
+## Single quadrupole (LCMS-2020, `Mass Raw Data`, since 2026-12-20)
+
+Verified on MetaboLights MTBLS1960 `st.lcd` (2400 centroid scans, positive and negative alternating, 200-1000 m/z)
+against pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, strict diff of every spectrum: equal).
+
+- Scan record: a 64-byte header, then one peak per record: u16 m/z in 1/20 m/z, then the intensity in w bytes (w =
+  header u16 at 0x34, 2 or 3; 3 when a count exceeds 65535). Peak count: header u16 at 0x36.
+- m/z = (m · 500) · (1/10000), pwiz's own `MassMultiplier` arithmetic; peaks sorted by m/z, equal m/z in stored order.
+- Polarity: header u16 at 0x2C, 0xA041 positive, 0xA045 negative; it must equal the scan event's value in the method.
+- Scan window: the method's mass parameters (`GUMM_Information/ShimadzuLCMS2020.1/GUC.1.METHOD`, `<UPD
+  ID="Mass">`, `CQLM2011Parameters`), per event, u32 1e-4 m/z.
+- TIC per scan: `Mass Raw Data/TIC Data` (u64; checked equal to the peak sum). Base peak: the first most intense
+  peak in m/z order. Scan time: `Retention Time` (ms).
+- As pwiz writes it: `ms level` 0 and `MSn spectrum` on every scan, fileContent `MS1 spectrum`, and the Q-TOF
+  instrument template (quadrupole, quadrupole, time-of-flight, microchannel plate detector).
+- **TIC chromatogram not written** (warning on stderr). pwiz writes 1200 points at the positive scans' times: a
+  smoothed per-cycle sum of both events (kernel about (1, 6, 11, 6, 1)/25), but it is 1-2 counts off and differs at
+  the ends, so the rule is not known.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
 
-- `.lcd` without `QTFL RawData`:
-  - IT-TOF (`TTFL Raw Data`);
+- `.lcd` without `QTFL RawData` or `Mass Raw Data`:
+  - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
-  - triple-quadrupole SRM and single-quadrupole files (for example the pwiz `20140312_六mix_column_1 (scheduled)
-    一个试.lcd`, whose 144 SRM chromatograms are therefore not produced);
+  - triple-quadrupole SRM files (for example the pwiz `20140312_六mix_column_1 (scheduled) 一个试.lcd`, whose 144
+    SRM chromatograms are therefore not produced);
   - PDA-only files.
+- Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
   `crates/rawbridge-shimadzu/docs/differences.md`.

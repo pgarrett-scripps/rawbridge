@@ -1,10 +1,35 @@
 #![cfg(feature = "tdf")]
+
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use rawbridge_bruker::tdf::{
     DecodeBuffers, Frame, Limits, MetadataDatabase, MobilityModel, MzCalibration, MzModel,
     Polarity, SqlValue, TdfReader,
 };
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+
+/// `name` under `SAGE_PLUS_PWIZ_BRUKER` when set, else in the pwiz checkout or the extracted
+/// `Reader_Bruker_Test.data` tarball under `~/.cache/msconvert-rs` (`parity/fixtures.toml`).
+fn pwiz_bruker(name: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = std::env::var_os("SAGE_PLUS_PWIZ_BRUKER")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    if let Some(home) = std::env::var_os("HOME") {
+        let cache = PathBuf::from(home).join(".cache/msconvert-rs");
+        roots.push(cache.join("pwiz/pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data"));
+        roots.push(cache.join("fixtures/Reader_Bruker_Test.data"));
+    }
+    let found = roots.iter().map(|r| r.join(name)).find(|p| p.exists());
+    if found.is_none() {
+        require_fixtures::skip(format!(
+            "{name} is not under SAGE_PLUS_PWIZ_BRUKER or ~/.cache/msconvert-rs \
+             (pwiz checkout, fixtures/Reader_Bruker_Test.data)"
+        ));
+    }
+    found
+}
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/synthetic.d")
@@ -753,7 +778,7 @@ fn truncated_frames_are_errors_unless_the_caller_opts_in() {
     assert!(reader.read_frame(10).is_ok());
 }
 
-/// Set `SAGE_PLUS_PWIZ_BRUKER` to ProteoWizard's
+/// ProteoWizard's (found by [`pwiz_bruker`])
 /// `pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data` (Apache-2.0).
 /// Its `Hela_QC_PASEF_Slot1-first-6-frames.d/analysis.tdf_bin`, sha256
 /// `39fce1867b0f11888222d12241a00c89e6014a9fbc93832a3ff1900a4509991e`, is cut
@@ -762,11 +787,9 @@ fn truncated_frames_are_errors_unless_the_caller_opts_in() {
 /// peaks msconvert writes for frame 6 in that directory's reference mzML.
 #[test]
 fn reads_the_truncated_pwiz_hela_frame_when_available() {
-    let Some(path) = std::env::var_os("SAGE_PLUS_PWIZ_BRUKER") else {
-        println!("skipped: SAGE_PLUS_PWIZ_BRUKER is not set");
+    let Some(path) = pwiz_bruker("Hela_QC_PASEF_Slot1-first-6-frames.d") else {
         return;
     };
-    let path = PathBuf::from(path).join("Hela_QC_PASEF_Slot1-first-6-frames.d");
     let reader = TdfReader::open(&path).unwrap();
     for id in 1..=5 {
         reader.read_frame(id).unwrap();

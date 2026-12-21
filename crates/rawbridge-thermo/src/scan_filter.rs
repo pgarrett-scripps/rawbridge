@@ -336,6 +336,7 @@ mod tests {
             reactions: vec![],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(100.0, 200.0);
         assert_eq!(
@@ -366,6 +367,7 @@ mod tests {
                 high_mz: 1500.0,
             }],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(350.0, 1500.0);
         let s = build_filter(&ev, &idx, None, None, None);
@@ -385,6 +387,7 @@ mod tests {
                 high_mz: 2000.0,
             }],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(150.0, 2000.0);
         let s = build_filter(&ev, &idx, Some(645.8311), Some(28.0), None);
@@ -404,6 +407,7 @@ mod tests {
             reactions: vec![],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let s = build_filter(&ev, &make_index(150.0, 2000.0), Some(402.0), None, None);
         assert!(s.starts_with("ASTMS + c NSI Full ms2 "), "{s}");
@@ -430,6 +434,7 @@ mod tests {
                 high_mz: 892.0,
             }],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(116.0, 892.0);
         let s = build_filter(&ev, &idx, Some(440.254), Some(35.0), None);
@@ -466,6 +471,7 @@ mod tests {
                 high_mz: 1000.0,
             }],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(100.0, 1000.0);
         let s = build_filter(&ev, &idx, Some(265.27), Some(35.0), None);
@@ -489,6 +495,7 @@ mod tests {
                 high_mz: 2000.0,
             }],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         let idx = make_index(150.0, 2000.0);
         let s = build_filter(&ev, &idx, Some(649.12), Some(35.0), Some(28.0));
@@ -522,6 +529,7 @@ mod tests {
             reactions,
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         }
     }
 
@@ -699,6 +707,7 @@ mod tests {
             reactions: vec![],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
         // This fork reports no activation from the preamble at all, and an
         // `Unknown` reaching the renderer from anywhere else is still no
@@ -800,6 +809,7 @@ mod tests {
             reactions: vec![],
             fraction_collectors: vec![collector(350.0, 1500.0)],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
 
         let mut pre = make_preamble(1, 0, 2, 0);
@@ -810,6 +820,7 @@ mod tests {
             reactions: vec![reaction(645.8311)],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
 
         let mut pre = make_preamble(1, 0, 3, 0);
@@ -821,6 +832,7 @@ mod tests {
             reactions: vec![reaction(810.50), reaction(265.27)],
             fraction_collectors: vec![collector(100.0, 1000.0)],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
 
         let mut pre = make_preamble(1, 0, 2, 0);
@@ -832,6 +844,7 @@ mod tests {
             reactions: vec![reaction(507.8661), reaction(0.0)],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
 
         let mut pre = make_preamble(0, 0, 2, 2); // negative, SIM
@@ -841,6 +854,7 @@ mod tests {
             reactions: vec![],
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         };
 
         vec![

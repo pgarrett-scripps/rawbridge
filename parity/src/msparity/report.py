@@ -81,8 +81,29 @@ def _fx(*names: str) -> Callable[[dict, str], bool]:
     return lambda c, t: c.get("fixture") in names
 
 
+def _open_picking(c: dict, t: str) -> bool:
+    """`peakPicking` on vendor input: the local maximum picker runs by design (decision of 2026-12-19)."""
+    return (
+        c.get("input_format") != "mzML"
+        and c.get("cell", "").startswith("peakPicking")
+        and c.get("fixture") != "pwiz-waters-hdmse-short"
+    )
+
+
 RULES: list[Rule] = [
     # ---- below tier A
+    Rule(
+        "vendor-peakpicking-open-picker",
+        ("fail",),
+        "`peakPicking` on vendor input: local maximum picker, not pwiz's vendor centroider",
+        "Decision of 2026-12-19: one open picker, no vendor picking. `peakPicking vendor`, `true` and a bare "
+        "`peakPicking` run the local maximum picker on every vendor's data (with a warning for `vendor`), so the "
+        "processing method and the picked peaks differ from pwiz's vendor centroids by design. Some of these "
+        "cells also have a reader difference listed elsewhere (diaPASEF `WindowGroup`); this cause is the one "
+        "that keeps them below tier A.",
+        "../DIFFERENCES.md#vendor-peak-picking",
+        _open_picking,
+    ),
     Rule(
         "thermo-non-ms-chromatograms",
         ("fail",),
@@ -96,9 +117,8 @@ RULES: list[Rule] = [
         "thermo-fails-closed",
         ("fail",),
         "Thermo: reader fails closed on unverified scan modes",
-        "Turbo scan rate (IT-HCD-SPS, source-CID scan 1), source CID energy (source-CID) and vendor "
-        "centroiding of ion-trap profile scans (`peakPicking vendor` on LTQ Velos; RawFileReader's centroider "
-        "is not available) are refused with a precise error instead of unverified output.",
+        "Source CID energy (source-CID) is refused with a precise error instead of unverified output. Turbo "
+        "scans (IT-HCD-SPS) are read since 2026-12-19, and `peakPicking` cells are listed under the open picker.",
         "reader-thermo.md",
         _fx("pwiz-thermo-it-hcd-sps", "pwiz-thermo-source-cid", "pwiz-thermo-ltqvelos"),
     ),
@@ -160,10 +180,10 @@ RULES: list[Rule] = [
     Rule(
         "waters-hdmse-picking",
         ("fail",),
-        "Waters HDMSe: local maximum picking on drift spectra",
+        "Waters HDMSe: peak picking on drift spectra fails closed",
         "pwiz falls back to the local maximum picker for ion mobility spectra; drift-bin m/z differ from MassLynx "
-        "by up to 2e-7 relative, so picked peaks differ on 150 of 400 spectra. Since 679cea5 these cells fail "
-        "closed instead.",
+        "by up to 2e-7 relative, so picked peaks differed on 150 of 400 spectra. Since 679cea5 any `peakPicking` "
+        "on files with profile drift-bin functions fails closed (exit code 1, no output).",
         "reader-waters.md",
         lambda c, t: c.get("fixture") == "pwiz-waters-hdmse-short" and "peakPicking" in c.get("cell", ""),
     ),

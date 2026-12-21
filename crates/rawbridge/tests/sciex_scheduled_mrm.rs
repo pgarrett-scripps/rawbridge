@@ -6,6 +6,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::sciex::ReaderABI;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -19,14 +22,22 @@ fn dir() -> Option<PathBuf> {
 }
 
 fn inputs() -> Option<(PathBuf, PathBuf)> {
-    let d = dir()?;
+    let Some(d) = dir() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return None;
+    };
     let wiff = d.join("SL_ST_Blank2.wiff");
     let oracle = d.join("oracle/default/SL_ST_Blank2.mzML");
     let scan = d.join("SL_ST_Blank2.wiff.scan");
     if wiff.is_file() && scan.is_file() && oracle.is_file() {
         Some((wiff, oracle))
     } else {
-        eprintln!("skipped: SL_ST_Blank2.wiff, its .scan or its oracle output is missing");
+        require_fixtures::skip(format!(
+            "missing one of {}, {}, {}",
+            wiff.display(),
+            scan.display(),
+            oracle.display()
+        ));
         None
     }
 }
@@ -78,7 +89,7 @@ fn scheduled_mrm_srm_as_spectra_match_the_oracle() {
     };
     let oracle = dir().unwrap().join("oracle/srmasspectra/SL_ST_Blank2.mzML");
     if !oracle.is_file() {
-        eprintln!("skipped: the srmAsSpectra oracle output is missing");
+        require_fixtures::skip("the srmAsSpectra oracle output is missing");
         return;
     }
     let cfg = ReaderConfig {

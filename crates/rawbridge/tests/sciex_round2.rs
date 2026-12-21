@@ -8,6 +8,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::sciex::ReaderABI;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -24,7 +27,7 @@ fn root() -> Option<PathBuf> {
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.is_file());
     if !ok {
-        eprintln!("skipped: missing one of {paths:?}");
+        require_fixtures::skip(format!("missing one of {paths:?}"));
     }
     ok
 }
@@ -126,7 +129,7 @@ fn slice_case(accession: &str, wiff: &str, first: usize, last: usize, last_slice
         .unwrap()
         .join(format!("oracle/index-{first}-{last}"));
     let Some(reference) = oracle_in(&dir) else {
-        eprintln!("skipped: no oracle mzML in {}", dir.display());
+        require_fixtures::skip(format!("no oracle mzML in {}", dir.display()));
         return;
     };
     let ours = ReaderABI
@@ -183,7 +186,7 @@ fn whole_case(accession: &str, wiff: &str, cfg: &ReaderConfig) -> usize {
         .unwrap()
         .join(format!("oracle/default-{stem}"));
     if !dir.is_dir() {
-        eprintln!("skipped: no oracle output in {}", dir.display());
+        require_fixtures::skip(format!("no oracle output in {}", dir.display()));
         return 0;
     }
     let path = wiff.to_str().unwrap();

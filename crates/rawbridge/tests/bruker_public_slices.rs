@@ -17,6 +17,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_spectrum_list};
 use rawbridge::adapters::bruker::ReaderBruker;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -174,11 +177,11 @@ fn unverified_options_fail_closed() {
 
 fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     if !(d.exists() && reference.exists()) {
-        eprintln!(
-            "skipping: missing {} or {}",
+        require_fixtures::skip(format!(
+            "missing {} or {}",
             d.display(),
             reference.display()
-        );
+        ));
         return;
     }
     let ours = ReaderBruker

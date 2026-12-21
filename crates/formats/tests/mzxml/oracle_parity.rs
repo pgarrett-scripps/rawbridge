@@ -18,6 +18,9 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge_formats::mzxml::{MzXMLWriter, Source};
 use rawbridge_msdata::io::{NoProgress, WriteConfig, Writer};
 use rawbridge_msdata::model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
@@ -875,7 +878,9 @@ fn check_writer(cell: &Cell) -> R<Outcome> {
 fn oracle_mzxml_writer_parity() {
     let cells = mzxml_cells();
     if cells.is_empty() {
-        eprintln!("no oracle mzXML cells; skipping");
+        require_fixtures::skip(
+            "no --mzXML oracle cell under MSC_ORACLE_DIR or ~/.cache/msconvert-rs/oracle",
+        );
         return;
     }
     let (mut identical, mut canonical) = (0, 0);
@@ -1195,7 +1200,9 @@ fn check_reader_round_trip(cell: &Cell, masked: &mut Masked) -> R<usize> {
 fn oracle_mzxml_reader_round_trip() {
     let cells = mzxml_cells();
     if cells.is_empty() {
-        eprintln!("no oracle mzXML cells; skipping");
+        require_fixtures::skip(
+            "no --mzXML oracle cell under MSC_ORACLE_DIR or ~/.cache/msconvert-rs/oracle",
+        );
         return;
     }
     let mut masked = Masked::default();

@@ -1091,7 +1091,15 @@ mod tests {
             .join(".cache/msconvert-rs")
             .join(rel);
         p.exists().then_some(p).or_else(|| {
-            eprintln!("skipping: missing {rel}");
+            // RAWBRIDGE_REQUIRE_FIXTURES (tests/support/require_fixtures.rs, not reachable from a
+            // published crate's unit tests): a missing fixture fails instead of skipping.
+            let required = std::env::var_os("RAWBRIDGE_REQUIRE_FIXTURES")
+                .is_some_and(|v| !v.is_empty() && v != "0");
+            assert!(
+                !required,
+                "RAWBRIDGE_REQUIRE_FIXTURES is set and a fixture is missing: ~/.cache/msconvert-rs/{rel}"
+            );
+            eprintln!("skipped: ~/.cache/msconvert-rs/{rel}");
             None
         })
     }

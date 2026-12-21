@@ -13,6 +13,8 @@
 //!
 //! Override with `MSC_MZML_CORPUS=dir1:dir2`. Data is never committed.
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
 use rawbridge_formats::mzml::read::ReaderMzML;
@@ -481,7 +483,10 @@ fn read_pwiz_corpus() {
             "no corpus found under {:?}; extract it (see the module docs) or set MSC_MZML_CORPUS_OPTIONAL=1",
             corpus_roots()
         );
-        eprintln!("no corpus found; skipped (MSC_MZML_CORPUS_OPTIONAL)");
+        require_fixtures::skip(format!(
+            "no mzML corpus under {:?} (MSC_MZML_CORPUS_OPTIONAL is set)",
+            corpus_roots()
+        ));
         return;
     }
     // a gzip copy of the first corpus file, checked against the plain parse

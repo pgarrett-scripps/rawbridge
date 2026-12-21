@@ -23,6 +23,9 @@ struct IndexEntry {
     scan_type: ScanType,
     ms_order: i32,
     isolation_mz: f64,
+    /// PDA spectra: the controller's position in the controller table and the scan's index
+    /// entry.
+    pda: Option<(usize, rawbridge_thermo::controller_data::PdaScanInfo)>,
 }
 
 /// m/z and intensity arrays of a cached precursor spectrum.
@@ -81,6 +84,8 @@ pub struct SpectrumListThermo {
     spectra_by_scan_type: [usize; SCAN_TYPE_COUNT],
     spectra_by_ms_order: [usize; 12],
     max_ms_level: i32,
+    /// Number of PDA spectra (pwiz `spectraByController[Controller_PDA]`).
+    pda_spectra: usize,
     precursor_cache: Mutex<PrecursorCache>,
 }
 
@@ -110,6 +115,7 @@ impl SpectrumListThermo {
             spectra_by_scan_type: [0; SCAN_TYPE_COUNT],
             spectra_by_ms_order: [0; 12],
             max_ms_level: 0,
+            pda_spectra: 0,
             precursor_cache: Mutex::new(PrecursorCache::default()),
         };
         list.create_index()?;
@@ -138,7 +144,7 @@ impl SpectrumListThermo {
             .unwrap_or(0)
     }
 
-    /// pwiz `createIndex` (MS controller only: PDA files are refused when the file is opened).
+    /// pwiz `createIndex`: the MS controller's scans, then the PDA controllers' (below).
     fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         let raw = self.raw.clone();
         let n_ms = raw.number_of_controllers_of_type(ControllerType::Ms);
@@ -199,9 +205,115 @@ impl SpectrumListThermo {
                 scan_type,
                 ms_order,
                 isolation_mz,
+                pda: None,
             });
         }
+        self.create_pda_index()?;
         Ok(())
+    }
+
+    /// pwiz `createIndex` for the PDA controllers: one spectrum per scan, after the MS
+    /// spectra, with the id "controllerType=4 controllerNumber=<n> scan=<scan>".
+    fn create_pda_index(&mut self) -> rawbridge_msdata::io::Result<()> {
+        if self.config.prefer_only_ms_level > 0 {
+            return Ok(());
+        }
+        let raw = self.raw.clone();
+        let mut n = 0;
+        for (k, c) in raw.controllers.iter().enumerate() {
+            if c.type_ != ControllerType::Pda {
+                continue;
+            }
+            n += 1;
+            let scans = raw.with_source(|src| {
+                raw.raw.pda_index(src, k).map_err(|e| {
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[SpectrumList_Thermo::createIndex] PDA controller {k}: {e}"
+                    ))
+                })
+            })?;
+            for (i, info) in scans.into_iter().enumerate() {
+                let scan = i as u32 + 1;
+                let index = self.index.len();
+                let id = format!("controllerType=4 controllerNumber={n} scan={scan}");
+                self.id_to_index.insert(id.clone(), index);
+                self.index.push(IndexEntry {
+                    identity: SpectrumIdentity {
+                        index,
+                        id,
+                        ..Default::default()
+                    },
+                    scan,
+                    scan_type: ScanType::Unknown,
+                    ms_order: 0,
+                    isolation_mz: 0.0,
+                    pda: Some((k, info)),
+                });
+                self.pda_spectra += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// pwiz `numSpectraOfController(Controller_PDA)`.
+    pub fn num_pda_spectra(&self) -> usize {
+        self.pda_spectra
+    }
+
+    /// A PDA spectrum (pwiz `spectrum()` for non-MS controllers).
+    fn build_pda_spectrum(
+        &self,
+        index: usize,
+        controller: usize,
+        info: &rawbridge_thermo::controller_data::PdaScanInfo,
+        detail_level: DetailLevel,
+    ) -> Result<Spectrum> {
+        let ie = &self.index[index];
+        let mut result = Spectrum::default();
+        result.identity.index = index;
+        result.identity.id = ie.identity.id.clone();
+        result.set_cv(MS_EMR_spectrum);
+        result.scan_list.set_cv(MS_no_combination);
+        let mut scan = Scan::default();
+        scan.set(MS_scan_start_time, info.time, UO_minute);
+        if detail_level == DetailLevel::InstantMetadata {
+            result.scan_list.scans.push(scan);
+            return Ok(result);
+        }
+        scan.instrument_configuration_ptr = self.instrument_configurations.last().cloned();
+        // no base peak: RawFileReader reports none for PDA scans (MSV000096510)
+        result.set_value(MS_total_ion_current, info.total_absorbance);
+        // RawFileReader's low and high mass of a PDA scan are 0 (MSV000096510), not the
+        // wavelength range in the scan index
+        scan.scan_windows
+            .push(ScanWindow::new(0.0, 0.0, UO_nanometer));
+        let raw = &*self.raw;
+        let mut spectrum = raw
+            .with_source(|src| {
+                raw.raw.pda_spectrum(src, controller, info).map_err(|e| {
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[SpectrumList_Thermo] PDA scan {}: {e}",
+                        ie.scan
+                    ))
+                })
+            })
+            .map_err(io_to_model)?;
+        result.default_array_length = spectrum.wavelengths.len();
+        if let (Some(&lo), Some(&hi)) = (spectrum.wavelengths.first(), spectrum.wavelengths.last())
+        {
+            result.set(MS_lowest_observed_wavelength, lo, UO_nanometer);
+            result.set(MS_highest_observed_wavelength, hi, UO_nanometer);
+        }
+        if detail_level == DetailLevel::FullData {
+            result.swap_mz_intensity_arrays(
+                &mut spectrum.wavelengths,
+                &mut spectrum.intensities,
+                MS_number_of_detector_counts,
+                UO_nanometer,
+            )?;
+        }
+        result.scan_list.scans.push(scan);
+        Ok(result)
     }
 
     /// pwiz `findInstrumentConfiguration`.
@@ -268,6 +380,9 @@ impl SpectrumListThermo {
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
     ) -> Result<Spectrum> {
         let ie = &self.index[index];
+        if let Some((controller, info)) = &ie.pda {
+            return self.build_pda_spectrum(index, *controller, info, detail_level);
+        }
         let raw = &*self.raw;
         let mut result = Spectrum::default();
         result.identity.index = index;
