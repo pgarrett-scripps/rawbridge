@@ -5,6 +5,16 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Added
+
+- **SCIEX: IDA/DDA TOF and scheduled MRM (branch `rb/sciex-gaps`).** rawbridge-msc-reader-sciex
+  reads data-dependent TOF `.wiff` files (TripleTOF 5600+ and 6600 under Analyst TF, ZenoTOF 7600
+  under SCIEX OS) in either polarity, and scheduled MRM (sMRM, QTRAP 6500+), matching pwiz on
+  public CC0 files (PXD069939, PXD070374, MTBLS11360, MTBLS6084). IDA MS2 spectra carry the
+  precursor m/z with an isolation window of +-0.5 m/z and no charge state, as pwiz writes them.
+  Still refused: `.wiff2`, `--srmAsSpectra` on scheduled MRM, DynaMRM, negative MRM or SWATH,
+  polarity switching, and SWATH not written by SCIEX OS. See docs/differences/reader-sciex.md.
+
 ### Changed
 
 - **mzMLb and mz5 in the default build, through pure-Rust HDF5 (branch `rb/hdf5-pure`).**
