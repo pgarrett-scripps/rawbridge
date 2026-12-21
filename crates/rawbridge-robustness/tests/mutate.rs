@@ -247,7 +247,7 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io:
 }
 
 /// Open `path` and read everything; errors are fine, the caller watches for panics and hangs.
-fn read_all(path: &Path) -> (usize, usize) {
+fn read_all(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> (usize, usize) {
     let mut ok = 0;
     let mut err = 0;
     match rawbridge::open(path) {
@@ -273,13 +273,20 @@ fn read_all(path: &Path) -> (usize, usize) {
     let Ok(head) = rawbridge_msdata::io::read_head(text, 512) else {
         return (ok, err + 1);
     };
-    match reader.read(
-        text,
-        &head,
-        0,
-        &rawbridge_msdata::io::ReaderConfig::default(),
-    ) {
+    match reader.read(text, &head, 0, cfg) {
         Ok(msd) => {
+            // A non-default config (a Waters mode such as --srmAsSpectra) also reads the
+            // adapter's spectra, which `rawbridge::open` does not reach with that config.
+            if *cfg != rawbridge_msdata::io::ReaderConfig::default()
+                && let Some(list) = msd.run.spectrum_list_ptr.as_ref()
+            {
+                for i in 0..list.size().min(MAX_ITEMS) {
+                    match list.spectrum(i, true) {
+                        Ok(_) => ok += 1,
+                        Err(_) => err += 1,
+                    }
+                }
+            }
             if let Some(list) = msd.run.chromatogram_list_ptr.as_ref() {
                 for i in 0..list.size().min(MAX_ITEMS) {
                     match list.chromatogram(i, true) {
@@ -318,14 +325,15 @@ fn install_abort_model() {
     });
 }
 
-fn run_case(path: &Path) -> Outcome {
+fn run_case(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> Outcome {
     install_abort_model();
     let hook_panics = HOOK_PANICS.load(Ordering::SeqCst);
     LARGEST.store(0, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     let owned = path.to_path_buf();
+    let cfg = cfg.clone();
     std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(|| read_all(&owned));
+        let result = std::panic::catch_unwind(|| read_all(&owned, &cfg));
         let _ = tx.send(result.map_err(|p| {
             p.downcast_ref::<String>()
                 .cloned()
@@ -407,8 +415,39 @@ fn mutate(vendor: &str, name: &str, targets: &[&str], default_cases: usize) {
     mutate_source(vendor, name, &source, targets, default_cases);
 }
 
+/// [`mutate`] reading through the msconvert adapter with `cfg` as well.
+fn mutate_with(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    targets: &[&str],
+    default_cases: usize,
+    cfg: &rawbridge_msdata::io::ReaderConfig,
+) {
+    mutate_source_with(vendor, name, source, targets, default_cases, cfg);
+}
+
 /// [`mutate`] of the fixture at `source`.
 fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], default_cases: usize) {
+    mutate_source_with(
+        vendor,
+        name,
+        source,
+        targets,
+        default_cases,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    );
+}
+
+/// [`mutate_source`] with the msconvert adapter's config.
+fn mutate_source_with(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    targets: &[&str],
+    default_cases: usize,
+    cfg: &rawbridge_msdata::io::ReaderConfig,
+) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_usize("ROBUSTNESS_CASES", default_cases);
     let seed = env_usize("ROBUSTNESS_SEED", 0x5EED) as u64;
@@ -439,7 +478,7 @@ fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], defa
             .collect()
     };
     let started = std::time::Instant::now();
-    let baseline = read_all(&open_path);
+    let baseline = read_all(&open_path, cfg);
     let mut failures = Vec::new();
     let mut run = 0;
     let per_file = (cases / files.len().max(1)).max(8);
@@ -463,7 +502,7 @@ fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], defa
                     format!("case {label}\n").as_bytes(),
                 );
             }
-            match run_case(&open_path) {
+            match run_case(&open_path, cfg) {
                 Outcome::Done => {}
                 Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
                 Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),
@@ -616,6 +655,91 @@ fn waters_raw() {
 }
 
 #[test]
+fn waters_raw_srm_as_spectra() {
+    let Some(source) = fixture("Waters", "160109_Mix1_calcurve_070.raw") else {
+        return;
+    };
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC001.DAT",
+        "_FUNC013.IDX",
+    ];
+    mutate_with(
+        "Waters",
+        "160109 --srmAsSpectra",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
+}
+
+#[test]
+fn waters_raw_dda_ion_mobility() {
+    let Some(source) = fixture("Waters", "HDDDA_Short_noLM.raw") else {
+        return;
+    };
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC002.IDX",
+        "_FUNC002.STS",
+    ];
+    mutate_with(
+        "Waters",
+        "HDDDA --ddaProcessing",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
+}
+
+/// Public MetaboLights MTBLS209 QC10.raw (Xevo TQ: SIR, MRM, MS2, PDA), under
+/// `~/Data/public/rawbridge/waters/MTBLS209/raw/`: the small SIR, MRM and MS2 files only.
+#[test]
+fn waters_raw_sir_mrm_ms2() {
+    let Some(source) = home()
+        .map(|h| h.join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw"))
+        .filter(|p| p.exists())
+    else {
+        require_fixtures::skip("fixture Waters/MTBLS209 QC10.raw");
+        return;
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC001.DAT",
+        "_FUNC005.IDX",
+        "_FUNC005.DAT",
+        "_FUNC010.IDX",
+        "_FUNC010.STS",
+    ];
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    mutate_source("Waters", "MTBLS209 QC10", &source, &targets, 160);
+    mutate_with(
+        "Waters",
+        "MTBLS209 QC10 --srmAsSpectra",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
+}
+
+#[test]
 fn waters_raw_ion_mobility() {
     mutate("Waters", "HDMRM_Short_noLM.raw", &[], 160);
 }
@@ -744,7 +868,7 @@ fn mutate_streams(vendor: &str, name: &str, prefixes: &[&str], default_cases: us
             write_stream(&path, stream, &bytes);
             run += 1;
             let label = format!("{stream} @{at} {pattern:?}");
-            match run_case(&path) {
+            match run_case(&path, &rawbridge_msdata::io::ReaderConfig::default()) {
                 Outcome::Done => {}
                 Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
                 Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),

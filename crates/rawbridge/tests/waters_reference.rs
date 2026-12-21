@@ -15,6 +15,7 @@ use rawbridge::adapters::waters::{ReaderWaters, SpectrumListWaters};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 fn data() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -41,14 +42,32 @@ fn diff_config() -> DiffConfig {
 /// Spectra `range` (all when `None`, pwiz `indexRange`) and all chromatograms of `raw` read
 /// with `cfg`, diffed against `reference`.
 fn assert_matches(raw: &str, reference: &str, cfg: &ReaderConfig, range: Option<(usize, usize)>) {
-    let (d, r) = (data().join(raw), data().join(reference));
-    if !present(&[&d, &r]) {
+    assert_matches_at(
+        &data().join(raw),
+        &data().join(reference),
+        cfg,
+        range,
+        false,
+    );
+}
+
+/// [`assert_matches`] for any input and reference path. `wine_ties`: the reference is the
+/// docker (wine) oracle's output, whose TIC ties differ from the Windows references.
+fn assert_matches_at(
+    d: &Path,
+    r: &Path,
+    cfg: &ReaderConfig,
+    range: Option<(usize, usize)>,
+    wine_ties: bool,
+) {
+    if !present(&[d, r]) {
         return;
     }
+    let (raw, reference) = (d.display().to_string(), r.display().to_string());
     let ours = ReaderWaters
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{raw}: {e}"));
-    let theirs = rawbridge_formats::mzml::read::read_mzml(&r).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(r).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let take = |l: &dyn SpectrumList| SpectrumListSimple {
@@ -62,7 +81,24 @@ fn assert_matches(raw: &str, reference: &str, cfg: &ReaderConfig, range: Option<
         },
         dp: None,
     };
-    let (sa, sb) = (take(a.as_ref()), take(b.as_ref()));
+    let (sa, mut sb) = (take(a.as_ref()), take(b.as_ref()));
+    if wine_ties {
+        // The docker oracle (pwiz under wine) rounds a stored TIC ending in .5 away from zero;
+        // the Windows-made pwiz references, which the reader follows, round it to even
+        // (docs/differences/reader-waters.md). Only that one-count difference is accepted.
+        for (x, y) in sa.spectra.iter().zip(sb.spectra.iter_mut()) {
+            let tic = |s: &Spectrum| s.cv_param(MS_total_ion_current).value_as::<f64>().ok();
+            if let (Some(ours), Some(theirs)) = (tic(x), tic(y))
+                && ours != theirs
+                && (ours - theirs).abs() <= 1.0
+                && (ours / 2.0).fract() == 0.0
+            {
+                let mut fixed = (**y).clone();
+                fixed.set(MS_total_ion_current, ours, CVID_Unknown);
+                *y = Arc::new(fixed);
+            }
+        }
+    }
     if range.is_none() {
         assert_eq!(a.size(), b.size(), "{reference}: spectrum count");
     }
@@ -228,9 +264,11 @@ fn unsupported_modes_fail_closed() {
         dda_processing: true,
         ..Default::default()
     };
-    // The SDK DDA processor does not read ion-mobility data (pwiz sets block -1); unverified.
-    if let Some(e) = read_err("HDDDA_Short_noLM.raw", &dda) {
-        assert!(e.contains("ddaProcessing"), "{e}");
+    // pwiz 3.0.26121 fails these too ("Incorrect acquisition type"): no DDA MS/MS function.
+    for raw in ["HDMSe_Short_noLM.raw", "SONAR_Short.raw", "MSe_Short.raw"] {
+        if let Some(e) = read_err(raw, &dda) {
+            assert!(e.contains("ddaProcessing"), "{raw}: {e}");
+        }
     }
     let bins = ReaderConfig {
         report_sonar_bins: true,
@@ -239,25 +277,61 @@ fn unsupported_modes_fail_closed() {
     if let Some(e) = read_err("SONAR_Short.raw", &bins) {
         assert!(e.contains("reportSonarBins"), "{e}");
     }
-    let srm = ReaderConfig {
-        srm_as_spectra: true,
-        ..Default::default()
+}
+
+/// `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
+/// and nothing else, chromatograms included (pwiz 3.0.26121 on public PXD026505 and PXD084819:
+/// docs/differences/reader-waters.md). HDDDA_Short_noLM has a lock mass function without
+/// spectra, so nothing is dropped, as in pwiz's
+/// HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans reference.
+#[test]
+fn ignore_calibration_scans_drops_the_lock_mass_function() {
+    let function_of = |id: &str| -> i32 {
+        id.split(' ')
+            .find_map(|t| t.strip_prefix("function="))
+            .unwrap()
+            .parse()
+            .unwrap()
     };
-    if let Some(e) = read_err("160109_Mix1_calcurve_070.raw", &srm) {
-        assert!(e.contains("srmAsSpectra"), "{e}");
-    }
-    // pwiz's only ignoreCalibrationScans reference (HDDDA_Short_noLM, combined and CWT-picked)
-    // cannot be compared: CWT on drift-bin spectra fails closed. Dropping the lock mass function
-    // is therefore unverified (spectra and chromatograms).
-    let calib = ReaderConfig {
-        ignore_calibration_scans: true,
-        ..Default::default()
-    };
-    if let Some(e) = read_err("MSe_Short.raw", &calib) {
-        assert!(e.contains("ignoreCalibrationScans"), "{e}");
-    }
-    if let Some(e) = read_err("HDDDA_Short_noLM.raw", &calib) {
-        assert!(e.contains("ignoreCalibrationScans"), "{e}");
+    for (raw, drops) in [("MSe_Short.raw", true), ("HDDDA_Short_noLM.raw", false)] {
+        let d = data().join(raw);
+        if !present(&[&d]) {
+            continue;
+        }
+        let read = |ignore: bool| {
+            let cfg = ReaderConfig {
+                ignore_calibration_scans: ignore,
+                ..Default::default()
+            };
+            ReaderWaters
+                .read(d.to_str().unwrap(), &[], 0, &cfg)
+                .unwrap_or_else(|e| panic!("{raw} ignore={ignore}: {e}"))
+        };
+        let ids = |msd: &MSData| -> (Vec<String>, Vec<String>) {
+            let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+            let cl = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+            (
+                (0..sl.size())
+                    .map(|i| sl.spectrum_identity(i).unwrap().id.clone())
+                    .collect(),
+                (0..cl.size())
+                    .map(|i| cl.chromatogram_identity(i).unwrap().id.clone())
+                    .collect(),
+            )
+        };
+        let all_msd = read(false);
+        let w = all_msd.run.spectrum_list_ptr.as_ref().unwrap();
+        let w = w.as_any().downcast_ref::<SpectrumListWaters>().unwrap();
+        let (all, all_chroms) = ids(&all_msd);
+        let (kept, kept_chroms) = ids(&read(true));
+        let expected: Vec<String> = all
+            .iter()
+            .filter(|id| !w.is_lock_mass_function(function_of(id) - 1))
+            .cloned()
+            .collect();
+        assert_eq!(kept, expected, "{raw}");
+        assert_eq!(kept.len() < all.len(), drops, "{raw}");
+        assert_eq!(kept_chroms, all_chroms, "{raw}");
     }
 }
 
@@ -284,38 +358,105 @@ fn vendor_centroiding_fails_closed_on_profile_data() {
     }
 }
 
-/// Open peak picking (`peakPicking` in any form) of drift-bin profile spectra fails closed on the
-/// msconvert path: their m/z differ from MassLynx by up to 2e-7 relative and the pickers depend
-/// on the exact spacing. Non-IMS profile data still picks; the library opt-in still picks.
+/// Open peak picking (`peakPicking` in any form) runs the open local-maximum picker on every
+/// Waters file, drift-bin (ion-mobility) and SONAR-block profile spectra included, like every
+/// other vendor (decision 2026-12-20: one open picker). Their m/z differ from MassLynx by up to
+/// 2e-7 relative, so picked peaks may differ from pwiz; docs/differences/reader-waters.md says so.
 #[test]
-fn open_peak_picking_of_drift_bins_fails_closed() {
-    for (raw, refused) in [
-        ("HDMSe_Short_noLM.raw", true),
-        ("HDDDA_Short_noLM.raw", true),
-        ("MSe_Short.raw", false),
+fn open_peak_picking_runs_on_drift_bins() {
+    for raw in [
+        "HDMSe_Short_noLM.raw",
+        "HDDDA_Short_noLM.raw",
+        "SONAR_Short.raw",
+        "MSe_Short.raw",
     ] {
         let d = data().join(raw);
         if !present(&[&d]) {
             continue;
         }
-        for (allow, expect_refused) in [(false, refused), (true, false)] {
-            let cfg = ReaderConfig {
-                allow_unverified_open_peak_picking: allow,
-                ..Default::default()
-            };
-            for filter in ["peakPicking true 1-", "peakPicking vendor msLevel=1-"] {
-                let mut msd = ReaderWaters
-                    .read(d.to_str().unwrap(), &[], 0, &cfg)
-                    .unwrap_or_else(|e| panic!("{raw}: {e}"));
-                let r = rawbridge_filters::wrap(&mut msd, filter);
-                match (expect_refused, r) {
-                    (true, Err(e)) => assert!(e.to_string().contains("drift-bin"), "{raw}: {e}"),
-                    (false, Ok(())) => {}
-                    (want, got) => {
-                        panic!("{raw} {filter} allow={allow}: refused={want}, got {got:?}")
-                    }
-                }
-            }
+        for filter in ["peakPicking true 1-", "peakPicking vendor msLevel=1-"] {
+            let mut msd = ReaderWaters
+                .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+                .unwrap_or_else(|e| panic!("{raw}: {e}"));
+            rawbridge_filters::wrap(&mut msd, filter)
+                .unwrap_or_else(|e| panic!("{raw} {filter}: refused: {e}"));
+            let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+            assert!(sl.size() > 0, "{raw}");
+            let s = sl
+                .spectrum(0, true)
+                .unwrap_or_else(|e| panic!("{raw} {filter}: {e}"));
+            assert!(s.has_cv_param(MS_centroid_spectrum), "{raw} {filter}");
         }
     }
+}
+
+/// Public MetaboLights MTBLS209 QC10.raw (Xevo TQ; MetaboLights, CC0): SIR functions 1-4 (code 1),
+/// MRM functions 5-9 (code 9), an MS2 quadrupole scan function 10 (code 11) and a PDA function 11
+/// (code 12), against pwiz 3.0.26121 run on it (default and `--srmAsSpectra`), kept beside the input
+/// under `~/Data/public/rawbridge/waters/MTBLS209/`.
+#[test]
+fn public_xevo_tq_sir_mrm_ms2_pda() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MTBLS209");
+    let raw = root.join("raw/QC10.raw");
+    assert_matches_at(
+        &raw,
+        &root.join("pwiz-3.0.26121/default/QC10.mzML"),
+        &ReaderConfig::default(),
+        None,
+        true,
+    );
+    let srm = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    assert_matches_at(
+        &raw,
+        &root.join("pwiz-3.0.26121/srmAsSpectra/QC10.mzML"),
+        &srm,
+        None,
+        true,
+    );
+}
+
+/// `--srmAsSpectra` on pwiz's two MRM fixtures, against pwiz 3.0.26121 run on them (the pwiz
+/// test suite has no such reference), kept under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/srmAsSpectra/`.
+#[test]
+fn srm_as_spectra() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/srmAsSpectra");
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    for raw in ["160109_Mix1_calcurve_070", "HDMRM_Short_noLM"] {
+        assert_matches_at(
+            &data().join(format!("{raw}.raw")),
+            &refs.join(format!("{raw}.mzML")),
+            &cfg,
+            None,
+            true,
+        );
+    }
+}
+
+/// `--ddaProcessing` on ion-mobility DDA (HDDDA_Short_noLM): the DDA processor reports each scan's
+/// drift-summed spectrum, without drift times (pwiz 3.0.26121 run on it, kept under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/ddaProcessing/`).
+#[test]
+fn dda_processing_on_ion_mobility_dda() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/ddaProcessing");
+    let cfg = ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    assert_matches_at(
+        &data().join("HDDDA_Short_noLM.raw"),
+        &refs.join("HDDDA_Short_noLM.mzML"),
+        &cfg,
+        None,
+        true,
+    );
 }
