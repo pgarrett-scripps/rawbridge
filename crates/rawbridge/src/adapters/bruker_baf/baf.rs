@@ -16,7 +16,9 @@ use rawbridge_bruker::baf::baf::records::{
     AcquisitionHeader, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY,
     TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
 };
-use rawbridge_bruker::baf::baf::spectrum::{parse_spectrum, variable};
+use rawbridge_bruker::baf::baf::spectrum::{
+    GOLOMB_MARKER, PACKED_MARKER, parse_spectrum, variable,
+};
 use rawbridge_bruker::baf::common::source::Input;
 use rawbridge_msdata::io::{Error, Result};
 use std::collections::BTreeMap;
@@ -33,6 +35,13 @@ pub(crate) const OBSERVED_FTMS_SERIAL: &str = "-1.3";
 /// The writer id of the Q-TOF (maXis, impact, compact) BAFs verified against oracle output
 /// (otofControl 4.0; PXD078006, PXD073886, PXD071586).
 pub(crate) const VERIFIED_QTOF_WRITER: &str = "AIDA5.2.0.3";
+/// The writer id of the maXis 4G BAF verified against oracle output (otofControl 3.2; PXD013039).
+pub(crate) const MAXIS_4G_WRITER: &str = "AIDA4.7.374.0";
+/// The writer id of the micrOTOF-Q II BAF verified against oracle output (micrOTOFcontrol 3.0;
+/// MTBLS2).
+pub(crate) const MICROTOF_Q_WRITER: &str = "BCC4_4_4_8";
+/// The writer id of the solariX BAF verified against oracle output (ftmsControl 2.3; MTBLS14041).
+pub(crate) const SOLARIX_WRITER: &str = "AIDA4.7.436.6";
 /// Tag of the instrument record (serial number, instrument name, second number) that Q-TOF
 /// writers put after the compressor record.
 const TAG_INSTRUMENT: u32 = 0xBFA0_0024;
@@ -126,10 +135,33 @@ const VERIFIED_WRITERS: &[(&str, &[&str], Family)] = &[
         &["maxis", "impact", "compact"],
         Family::MaxisImpactCompact,
     ),
-    ("AIDA4.7.374.0", &["maxis"], Family::MaxisImpactCompact),
-    ("BCC4_4_4_8", &["micrOTOF-Q"], Family::MicrOtofQ),
-    ("AIDA4.7.436.6", &["solarix"], Family::SolariX),
+    (MAXIS_4G_WRITER, &["maxis"], Family::MaxisImpactCompact),
+    (MICROTOF_Q_WRITER, &["micrOTOF-Q"], Family::MicrOtofQ),
+    (SOLARIX_WRITER, &["solarix"], Family::SolariX),
 ];
+
+/// Whether a packed profile whose first word is `marker` is verified for this family and
+/// writer (the decoder reads both codings whatever wrote the file).
+pub(crate) fn packed_marker_verified(family: Family, _writer: &str, marker: u32) -> bool {
+    !family.is_ft() && matches!(marker, PACKED_MARKER | GOLOMB_MARKER)
+}
+
+/// The polarity of scan-type code `code` (`true` positive), when it is verified for this
+/// family and writer.
+pub(crate) fn polarity_verified(_family: Family, _writer: &str, code: u8) -> Option<bool> {
+    match code {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a spectrum with neither a profile nor a line block is verified for this family and
+/// writer: the vendor API then reports an empty line spectrum, no scan range, TIC and base
+/// peak 0.
+pub(crate) fn empty_spectrum_verified(family: Family, _writer: &str) -> bool {
+    family == Family::MaxisImpactCompact
+}
 
 /// pwiz vendor_api `InstrumentSource` values observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,16 +586,11 @@ impl BafData {
                 }
                 (_, None) => return Err(unsupported(format!("spectrum {id} has no calibration"))),
             }
-            // Polarity: code 0 positive (every fixture), 1 negative (maXis MTBLS7727, solariX
-            // MTBLS14041).
-            let positive = match s.scan_type[0] {
-                0 => true,
-                1 => false,
-                code => {
-                    return Err(unsupported(format!(
-                        "spectrum {id} has polarity code {code}; only 0 (positive) and 1 (negative) are verified"
-                    )));
-                }
+            let Some(positive) = polarity_verified(family, &writer, s.scan_type[0]) else {
+                return Err(unsupported(format!(
+                    "spectrum {id} has polarity code {}; only the polarities an oracle fixture verified for {family:?} acquisitions written by {writer:?} are read",
+                    s.scan_type[0]
+                )));
             };
             if family == Family::Ftms && s.rt_ms != 0 {
                 return Err(unsupported(format!(
@@ -630,6 +657,12 @@ impl BafData {
                     [_, 0x01, c, _] if !family.is_ft() && *c != 9 => {
                         let hdr = u64::from(le_u32(&h, 8).unwrap_or(0));
                         let p = read_at(&mut file, &baf, poff + hdr, 8)?;
+                        let marker = le_u32(&p, 0).unwrap_or(0);
+                        if !packed_marker_verified(family, &writer, marker) {
+                            return Err(unsupported(format!(
+                                "spectrum {id}: packed profile marker {marker:#x}; this coding is unverified for {family:?} acquisitions written by {writer:?}"
+                            )));
+                        }
                         le_u32(&p, 4).unwrap_or(0) as usize
                     }
                     _ => {
@@ -660,13 +693,17 @@ impl BafData {
                     )));
                 }
                 (le_u32(&h, 24).unwrap_or(0) as usize, true)
-            } else if family == Family::MaxisImpactCompact && !lines_at.contains_key(&id) {
+            } else if !lines_at.contains_key(&id) && empty_spectrum_verified(family, &writer) {
                 // Neither block (the first 135 spectra of the maXis 4G PXD013039): the vendor
                 // API reports an empty line spectrum with no scan range.
                 (0, true)
-            } else {
+            } else if lines_at.contains_key(&id) {
                 return Err(unsupported(format!(
                     "spectrum {id} has no profile block; line-only spectra are verified only for Q-TOF acquisitions"
+                )));
+            } else {
+                return Err(unsupported(format!(
+                    "spectrum {id} has neither a profile nor a line block; such spectra are verified only for maXis 4G acquisitions written by {MAXIS_4G_WRITER} (PXD013039)"
                 )));
             };
             let sm = summary.get(&id).ok_or_else(|| {
@@ -895,6 +932,95 @@ mod tests {
         );
         assert_eq!(family("AIDA4.7.436.6", "maXis"), None);
         assert_eq!(family("BCC4_4_4_8", "micrOTOF"), None);
+    }
+
+    /// Each packed coding is read only for the family and writer whose fixture verified it:
+    /// 0xEE77 on otofControl 4.0 (PXD078006, PXD073886, PXD071586) and 3.2 (PXD013039)
+    /// maXis/impact/compact acquisitions, 0xBCA2 on the micrOTOF-Q II (MTBLS2).
+    #[test]
+    fn packed_markers_follow_their_fixtures() {
+        use Family::*;
+        assert!(packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(packed_marker_verified(
+            MaxisImpactCompact,
+            MAXIS_4G_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(packed_marker_verified(
+            MicrOtofQ,
+            MICROTOF_Q_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            MAXIS_4G_WRITER,
+            GOLOMB_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MicrOtofQ,
+            MICROTOF_Q_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER,
+            0x1234
+        ));
+        assert!(!packed_marker_verified(
+            Ftms,
+            VERIFIED_FTMS_WRITER,
+            PACKED_MARKER
+        ));
+        assert!(!packed_marker_verified(
+            SolariX,
+            SOLARIX_WRITER,
+            GOLOMB_MARKER
+        ));
+    }
+
+    /// Positive spectra are read where a positive fixture exists (apex CsI_Pos_0_G1_000003.d,
+    /// PXD078006/PXD073886/PXD071586, PXD013039, MTBLS2), negative ones only on the maXis
+    /// written by otofControl 4.0 (MTBLS7727) and the solariX (MTBLS14041).
+    #[test]
+    fn polarities_follow_their_fixtures() {
+        use Family::*;
+        let p = polarity_verified;
+        assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 0), Some(true));
+        assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 0), Some(true));
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 1), Some(false));
+        assert_eq!(p(SolariX, SOLARIX_WRITER, 1), Some(false));
+        // no fixture: fail closed
+        assert_eq!(p(SolariX, SOLARIX_WRITER, 0), None);
+        assert_eq!(p(Ftms, VERIFIED_FTMS_WRITER, 1), None);
+        assert_eq!(p(MicrOtofQ, MICROTOF_Q_WRITER, 1), None);
+        assert_eq!(p(MaxisImpactCompact, MAXIS_4G_WRITER, 1), None);
+        assert_eq!(p(MaxisImpactCompact, VERIFIED_QTOF_WRITER, 2), None);
+    }
+
+    /// A spectrum with no data block is read as empty only on the maXis 4G written by
+    /// otofControl 3.2 (PXD013039).
+    #[test]
+    fn empty_spectra_follow_their_fixture() {
+        use Family::*;
+        assert!(empty_spectrum_verified(MaxisImpactCompact, MAXIS_4G_WRITER));
+        assert!(!empty_spectrum_verified(
+            MaxisImpactCompact,
+            VERIFIED_QTOF_WRITER
+        ));
+        assert!(!empty_spectrum_verified(MicrOtofQ, MICROTOF_Q_WRITER));
+        assert!(!empty_spectrum_verified(Ftms, VERIFIED_FTMS_WRITER));
+        assert!(!empty_spectrum_verified(SolariX, SOLARIX_WRITER));
     }
 
     #[test]
