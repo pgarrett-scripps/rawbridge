@@ -264,9 +264,11 @@ fn unsupported_modes_fail_closed() {
         dda_processing: true,
         ..Default::default()
     };
-    // The SDK DDA processor does not read ion-mobility data (pwiz sets block -1); unverified.
-    if let Some(e) = read_err("HDDDA_Short_noLM.raw", &dda) {
-        assert!(e.contains("ddaProcessing"), "{e}");
+    // pwiz 3.0.26121 fails these too ("Incorrect acquisition type"): no DDA MS/MS function.
+    for raw in ["HDMSe_Short_noLM.raw", "SONAR_Short.raw", "MSe_Short.raw"] {
+        if let Some(e) = read_err(raw, &dda) {
+            assert!(e.contains("ddaProcessing"), "{raw}: {e}");
+        }
     }
     let bins = ReaderConfig {
         report_sonar_bins: true,
@@ -437,4 +439,24 @@ fn srm_as_spectra() {
             true,
         );
     }
+}
+
+/// `--ddaProcessing` on ion-mobility DDA (HDDDA_Short_noLM): the DDA processor reports each scan's
+/// drift-summed spectrum, without drift times (pwiz 3.0.26121 run on it, kept under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/ddaProcessing/`).
+#[test]
+fn dda_processing_on_ion_mobility_dda() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/ddaProcessing");
+    let cfg = ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    assert_matches_at(
+        &data().join("HDDDA_Short_noLM.raw"),
+        &refs.join("HDDDA_Short_noLM.mzML"),
+        &cfg,
+        None,
+        true,
+    );
 }
