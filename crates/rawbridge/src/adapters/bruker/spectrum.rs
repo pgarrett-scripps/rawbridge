@@ -508,7 +508,10 @@ fn combined_scans(t: &crate::adapters::bruker::tims::Tdf, index: usize) -> Vec<(
     let c = t.combined[index];
     let f = &t.frames[c.frame as usize];
     if t.pass_entire && f.ms_level > 1 && f.window_group > 0 {
-        t.active_scans[f.window_group as usize - 1]
+        t.active_scans
+            .get(&f.window_group)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
             .iter()
             .map(|a| (a.scan, a.low, a.high))
             .collect()

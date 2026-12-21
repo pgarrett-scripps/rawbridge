@@ -233,8 +233,12 @@ pub(crate) struct Tdf {
     /// in `DiaFrameMsMsWindows` row order (a scan covered twice is listed twice), each with
     /// the isolation bounds pwiz's table gives that scan (`getActiveScansByWindowGroup`,
     /// `isolationMzLow/HighByScanNumberByWindowGroup_`).
-    pub active_scans: Vec<Vec<ActiveScan>>,
+    pub active_scans: HashMap<u32, Vec<ActiveScan>>,
 }
+
+/// Most scans (summed over window rows) a whole-frame diaPASEF window table may cover. A
+/// Synchro-PASEF run covers about 4 groups x 927 rows; real tables are far below this.
+const MAX_WHOLE_FRAME_SCANS: u64 = 1 << 24;
 
 /// One scan of a whole diaPASEF frame: 0-based scan and its isolation bounds.
 #[derive(Clone, Copy, Debug)]
@@ -327,36 +331,37 @@ fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
 /// the average collision energy; windows keyed by first scan, a later one replacing an
 /// earlier one with the same first scan.
 fn merge_dia_windows(windows: &[Window]) -> Vec<Window> {
-    let mut merged: Vec<(Window, f64, usize)> = Vec::new();
+    // Linear in the number of windows: a hash map from isolation to merged window, then a
+    // map from first scan (a later window replaces an earlier one with the same first scan).
+    let mut index: HashMap<(u64, u64), usize> = HashMap::with_capacity(windows.len());
+    let mut merged: Vec<(Window, f64, usize)> = Vec::with_capacity(windows.len());
     for w in windows {
         let key = (
             w.isolation.isolation_mz.to_bits(),
             w.isolation.isolation_width.to_bits(),
         );
-        match merged.iter_mut().find(|(m, _, _)| {
-            (
-                m.isolation.isolation_mz.to_bits(),
-                m.isolation.isolation_width.to_bits(),
-            ) == key
-        }) {
-            Some((m, ce, n)) => {
+        match index.get(&key) {
+            Some(&k) => {
+                let (m, ce, n) = &mut merged[k];
                 m.begin = m.begin.min(w.begin);
                 m.end = m.end.max(w.end);
                 *ce += w.isolation.collision_energy;
                 *n += 1;
             }
-            None => merged.push((w.clone(), w.isolation.collision_energy, 1)),
+            None => {
+                index.insert(key, merged.len());
+                merged.push((w.clone(), w.isolation.collision_energy, 1));
+            }
         }
     }
-    let mut out: Vec<Window> = Vec::new();
+    let mut by_begin: std::collections::BTreeMap<u32, Window> = std::collections::BTreeMap::new();
     for (mut w, ce, n) in merged {
         if n > 1 {
             w.isolation.collision_energy = ce / n as f64;
         }
-        out.retain(|o| o.begin != w.begin);
-        out.push(w);
+        by_begin.insert(w.begin, w);
     }
-    out
+    by_begin.into_values().collect()
 }
 
 /// `PrmFrameMsMsInfo f JOIN PrmTargets t ON t.Id = f.Target`, as (frame id, window).
@@ -422,42 +427,44 @@ fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
 /// table order (the last row to write a scan wins; the exclusive end is written too), and the
 /// active scans are ScanNumBegin..ScanNumEnd of each row, in row order.
 fn whole_frame_scans(
-    db: &MetadataDatabase,
+    groups: usize,
     windows: &[(u32, Window)],
     max_scans: usize,
-) -> Result<Vec<Vec<ActiveScan>>> {
-    let groups = optional_table(db, "DiaFrameMsMsWindowGroups")?.len();
-    let mut low = vec![vec![0.0f64; max_scans + 1]; groups];
-    let mut high = vec![vec![0.0f64; max_scans + 1]; groups];
+) -> Result<HashMap<u32, Vec<ActiveScan>>> {
     let bad = |g: u32| {
         Error::Malformed(format!(
             "[Reader_Bruker] diaPASEF window group {g} is outside 1..{groups} or its scans outside the frames"
         ))
     };
+    // Bound the work before allocating: the bounds written and the active scans listed are at
+    // most the windows' scan counts (plus one each), so a crafted table cannot ask for more.
+    let mut points: u64 = 0;
     for (g, w) in windows {
-        let k = (*g as usize)
-            .checked_sub(1)
-            .filter(|&k| k < groups)
-            .ok_or_else(|| bad(*g))?;
-        if w.end as usize > max_scans {
+        if *g == 0 || *g as usize > groups || w.begin > w.end || w.end as usize > max_scans {
             return Err(bad(*g));
         }
+        points += u64::from(w.end - w.begin) + 1;
+    }
+    if points > MAX_WHOLE_FRAME_SCANS {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Bruker] diaPASEF windows cover {points} scans, more than the {MAX_WHOLE_FRAME_SCANS} a whole-frame table may hold"
+        )));
+    }
+    // (group, scan) -> isolation bounds, the last row to write a scan winning.
+    let mut bounds: HashMap<(u32, u32), (f64, f64)> = HashMap::with_capacity(points as usize);
+    for (g, w) in windows {
         let lo = w.isolation.isolation_mz - w.isolation.isolation_width / 2.0;
         let hi = w.isolation.isolation_mz + w.isolation.isolation_width / 2.0;
         for s in w.begin..=w.end {
-            low[k][s as usize] = lo;
-            high[k][s as usize] = hi;
+            bounds.insert((*g, s), (lo, hi));
         }
     }
-    let mut active = vec![Vec::new(); groups];
+    let mut active: HashMap<u32, Vec<ActiveScan>> = HashMap::new();
     for (g, w) in windows {
-        let k = *g as usize - 1;
+        let list = active.entry(*g).or_default();
         for s in w.begin..w.end {
-            active[k].push(ActiveScan {
-                scan: s,
-                low: low[k][s as usize],
-                high: high[k][s as usize],
-            });
+            let (low, high) = bounds[&(*g, s)];
+            list.push(ActiveScan { scan: s, low, high });
         }
     }
     Ok(active)
@@ -606,16 +613,17 @@ impl Tdf {
         // compares MAX(NumScans) of all frames with the largest window count of a group.
         let is_dia_pasef = kind == PasefKind::Dia;
         let mut pass_entire = false;
-        let mut active_scans = Vec::new();
+        let mut active_scans = HashMap::new();
         if is_dia_pasef {
             let max_scans = frames.iter().map(|f| f.info.scan_count).max().unwrap_or(0);
             let max_per_group = groups.values().map(Vec::len).max().unwrap_or(0);
             pass_entire = pass_entire_dia_pasef_frame
                 || (max_scans >= max_per_group && max_scans - max_per_group < 10);
             if pass_entire {
-                active_scans = whole_frame_scans(db, &dia_windows, max_scans)?;
+                let groups = optional_table(db, "DiaFrameMsMsWindowGroups")?.len();
+                active_scans = whole_frame_scans(groups, &dia_windows, max_scans)?;
                 for f in frames.iter_mut().filter(|f| f.window_group > 0) {
-                    if f.window_group as usize > active_scans.len() {
+                    if !active_scans.contains_key(&f.window_group) {
                         return Err(Error::Malformed(format!(
                             "[Reader_Bruker] frame {} uses diaPASEF window group {}, outside DiaFrameMsMsWindowGroups",
                             f.info.id, f.window_group
@@ -1424,5 +1432,79 @@ mod tests {
         );
         assert!(super::profile_points(&[4, 3], &[1, 1], 9).is_none());
         assert!(super::profile_points(&[10], &[1], 9).is_none());
+    }
+
+    fn window(begin: u32, end: u32, mz: f64) -> Window {
+        Window {
+            begin,
+            end,
+            isolation: Isolation {
+                selected_mz: mz,
+                isolation_mz: mz,
+                isolation_width: 2.0,
+                collision_energy: 30.0,
+                intensity: 0.0,
+                charge: 0,
+                precursor_scan: None,
+            },
+        }
+    }
+
+    /// A crafted table (huge group count and MAX(NumScans)) used to make the reader allocate
+    /// 2 * groups * (max_scans + 1) f64 values and abort; now the work is bounded by the window
+    /// rows, and rows covering too many scans are refused before anything is allocated.
+    #[test]
+    fn whole_frame_scans_is_bounded_by_the_window_rows() {
+        let rows = vec![(7u32, window(0, 3, 500.0)), (7, window(3, 5, 510.0))];
+        let active = whole_frame_scans(u32::MAX as usize, &rows, u32::MAX as usize).unwrap();
+        assert_eq!(active.len(), 1);
+        let scans: Vec<(u32, f64)> = active[&7].iter().map(|a| (a.scan, a.low)).collect();
+        // Scan 3 is written by both rows (ScanNumEnd is written too); the second row wins.
+        assert_eq!(
+            scans,
+            vec![(0, 499.0), (1, 499.0), (2, 499.0), (3, 509.0), (4, 509.0)]
+        );
+
+        let huge = vec![(1u32, window(0, u32::MAX - 1, 500.0))];
+        assert!(matches!(
+            whole_frame_scans(1, &huge, u32::MAX as usize),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            whole_frame_scans(1, &[(2, window(0, 3, 500.0))], 10),
+            Err(Error::Malformed(_))
+        ));
+        assert!(matches!(
+            whole_frame_scans(1, &[(1, window(0, 11, 500.0))], 10),
+            Err(Error::Malformed(_))
+        ));
+    }
+
+    /// Merging a frame's diaPASEF windows is linear: 200000 distinct windows (a crafted table)
+    /// used to take quadratic time.
+    #[test]
+    fn merge_dia_windows_is_linear() {
+        let windows: Vec<Window> = (0..200_000u32)
+            .map(|i| window(i, i + 1, 400.0 + f64::from(i)))
+            .collect();
+        let start = std::time::Instant::now();
+        let merged = merge_dia_windows(&windows);
+        assert_eq!(merged.len(), 200_000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+
+        // Same isolation: one window over the union with the mean collision energy; a later
+        // window with the same first scan replaces an earlier one.
+        let mut a = window(10, 20, 600.0);
+        a.isolation.collision_energy = 20.0;
+        let mut b = window(30, 40, 600.0);
+        b.isolation.collision_energy = 40.0;
+        let c = window(10, 15, 700.0);
+        let merged = merge_dia_windows(&[a, b, c]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].begin, merged[0].end), (10, 15));
+        assert_eq!(merged[0].isolation.isolation_mz, 700.0);
+        let merged = merge_dia_windows(&[window(10, 20, 600.0), window(30, 40, 600.0)]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].begin, merged[0].end), (10, 40));
     }
 }
