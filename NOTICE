@@ -71,13 +71,10 @@ repository, commit and SPDX licence.
   - crates/rawbridge/src/adapters/bruker (branch rb/tdf-round2): spectrum and chromatogram enumeration
     (per-scan and whole-frame diaPASEF window groups, PASEF isolation table choice, TIC/BPC) from the
     TimsDataImpl constructor in pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp (with TimsData.hpp),
-    fetched from ProteoWizard on GitHub on 2026-12-20; commit and licence header to be confirmed before merge.
+    fetched from ProteoWizard on GitHub on 2026-12-20; commit and licence header to be confirmed before merge;
+    and TSF handling from pwiz_aux/msrc/utility/vendor_api/Bruker/TsfData.cpp at ed8dc8a (Apache-2.0).
   - crates/rawbridge-bruker/src/tdf (TSF): the FrameMsMsInfo precursor mapping follows
     pwiz_aux/msrc/utility/vendor_api/Bruker (see crates/rawbridge-bruker/NOTICE.md).
-  - crates/rawbridge-shimadzu/src/srm.rs and crates/rawbridge/src/adapters/shimadzu (commit 22be3df,
-    triple-quadrupole SRM): chromatogram id format, collision energy sign and units, and segment handling
-    from pwiz_aux/msrc/utility/vendor_api/Shimadzu/ShimadzuRawData.cs, fetched 2026-12-20; commit and licence
-    header to be confirmed before merge.
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
   ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
