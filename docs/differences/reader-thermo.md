@@ -75,10 +75,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   configuration, "electromagnetic radiation spectrum" in the file content and a "PDA n" total
   scan chromatogram.
 - **Fails closed** (precise error, no output) on:
-  - TSQ/SRM flat-peak scan data of any scan type (`flat_peak_scans_fail_closed`; flat-peak
-    files open since round 2 so that their scan event templates are decoded, but their scan data
-    is not the packet layout the spectra are read from), SRM/CRM/Q1/Q3 scan types, SRM
-    chromatograms.
+  - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
+    (`flat_peak_scans_fail_closed`), and CRM, Q1 and Q3 scan types themselves.
   - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
     MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
     is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
@@ -94,8 +92,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     other than the chained-activation flag 0x1000 on an EThcD/ETciD supplemental step.
   - MSn above MS2 without SPS in RAW format 65 (formats 64 and 66 are verified); SPS scans whose
     first SPS mass is not the MSn-1 reaction m/z (within the trailer's 0.005 rounding).
-  - FAIMS together with turbo (`t`) or source CID (`sid=`): the position of `cv=` against them is
-    not observed (`cv= r` and `cv= d sa` are). Preamble byte 129 values other than 0, 1 and 2;
+  - FAIMS together with source CID (`sid=`): the position of `cv=` against it is not observed
+    (`cv= t`, `cv= r` and `cv= d sa` are). Preamble byte 129 values other than 0, 1 and 2;
     turbo and rapid together.
   - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `cv=` or `sa`: only
     `d w` and `r d w` are observed.
@@ -205,7 +203,9 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | Pump pressure chromatograms | PXD015669, MSV000100659, PXD081612, local qehf-dda and lumos-dda | written, tier A (was a known difference with a warning) |
 | CAD chromatogram, PDA spectra and chromatogram | MSV000096510 (Q Exactive Focus, Vanquish PDA, 10801 PDA scans) | reads, tier A (was fail closed): PDA packets decoded (rawbridge-thermo `pda_index`, `pda_spectrum`), wavelengths accumulated as RawFileReader does |
 | Lock mass (`lock`, preamble byte 42 = 0) | MSV000096510 (1073 `Full lock ms` MS1 scans) | reads, tier A; refused with msx or above MS1 (unseen) |
-| SRM, TSQ | PXD072595, PXD064022 (TSQ Altis), PXD020246 (TSQ Quantum, RAW 63) | not yet: the per-scan events are the template table after the error log (decoded, rawbridge-thermo `scan_event_at`); filter strings, SRM chromatograms and spectra still to port |
+| SRM, TSQ (format 64+) | PXD072595, PXD064022 (TSQ Altis) | reads, tier A, default and `--srmAsSpectra`: scan events from the template table after the error log (rawbridge-thermo `scan_event_at`; it starts 4 bytes after an empty error log), no analyzer token (byte 40 = 6, read as the triple quadrupole for the instrument configuration), reaction word 12 as an unknown activation (bare precursor mass, CID with the reaction energy), "SRM SIC q1,q3" chromatograms, trailer labels missing from the schema read as 0 |
+| SRM, TSQ Quantum/Vantage (RAW 63) | PXD020246 | refused: RAW format 63 is not read, and its oracle lists 330.681 before 1008.046, so RawFileReader's filter order is not string order (SRM and SIM filters out of numeric order are refused) |
+| FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
 for an MS2 whose isolation m/z falls in its range (only visible with `--simAsSpectra` on LTQ

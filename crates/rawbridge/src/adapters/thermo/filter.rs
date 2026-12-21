@@ -67,6 +67,9 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     let p = &info.event.preamble;
     let mut out = String::with_capacity(96);
     out.push_str(match p.analyzer() {
+        // byte 40 = 6 on the SRM scans of TSQ Altis files (PXD072595, PXD064022), for which
+        // the oracle writes no analyzer token ("+ c ESI SRM ms2 ...")
+        None if p.bytes.get(40) == Some(&6) => "",
         Some(A::ITMS) => "ITMS",
         Some(A::TQMS) => "TQMS",
         Some(A::SQMS) => "SQMS",
@@ -141,10 +144,11 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     };
     // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
     // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
-    // (PXD081612: "cv=" before the scan rate), "NSI d w Full" (PXD022452), "NSI r d w Full"
-    // (PXD029089), "NSI sid=10.00 t Full" (source_cid_test_3scans), "NSI sid=26.00 d Full"
-    // (PXD055586). Unobserved, refused: "cv=" with "t" or "sid=", "w" with "t", "cv=" or "sa",
-    // and "sid=" with "r", "w" or "sa" (checked above).
+    // (PXD081612: "cv=" before the scan rate), "NSI cv=-40.00 t d Full" (MSV000098360),
+    // "NSI d w Full" (PXD022452), "NSI r d w Full" (PXD029089), "NSI sid=10.00 t Full"
+    // (source_cid_test_3scans), "NSI sid=26.00 d Full" (PXD055586). Unobserved, refused:
+    // "cv=" with "sid=", "w" with "t", "cv=" or "sa", and "sid=" with "r", "w" or "sa"
+    // (checked above).
     if info.wideband() && (info.turbo_scan() || faims_cv.is_some() || has_sa(info)) {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"cv=\" or \"sa\" is not verified",
@@ -154,12 +158,6 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if faims_cv.is_some() && info.source_cid_on() {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"cv=\" is not verified",
-            info.scan
-        )));
-    }
-    if faims_cv.is_some() && info.turbo_scan() {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against the turbo scan-rate token \"t\" is not verified",
             info.scan
         )));
     }
@@ -224,7 +222,11 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         if !crate::adapters::thermo::raw::is_chained(r.unknown_long1) {
             let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
         }
-        let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));
+        // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
+        // precursor mass ("SRM ms2 546.593 [...]")
+        if !token.is_empty() {
+            let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));
+        }
     }
     let ranges = info.scan_ranges();
     if !ranges.is_empty() {
@@ -236,6 +238,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
             let _ = write!(out, "{}-{}", fixed(*lo, precision), fixed(*hi, precision));
         }
         out.push(']');
+    }
+    // no analyzer token (TSQ SRM): the filter starts with the polarity
+    if out.starts_with(' ') {
+        out.remove(0);
     }
     Ok(out)
 }

@@ -19,13 +19,16 @@
 //! | PXD015669 | QEHF1_09763_JB.raw | 41680407 | 30e7672320b7c2a1fda487aa6b397f2c32f3633f015415f487e3bb20b65d4f9a |
 //! | PXD067389 | 01_TK_THP-1_pool_ADPr_EThcD_mz400-900_CV-85.raw | 145580190 | e33b239cbc47a50df033ee7f4d698f518c5b6dfe3a12c3cdbf49c2fba0a4b757 |
 //! | PXD055586 | 01_TK_THP-1_ADPr_inSource_26V.raw | 448266207 | fe03b217f55b6eec58e9cf7114390a8cf5619b9f3368b658575a5f898c7b78ff |
+//! | MSV000098360 | 60010_SJ_co-culture_06_frac_f06_FAIMS_19May22_Merry_WBEH-2-04-02.raw | 1045768213 | f006005dc0111934c6bdad6bc990d8dd33187b9bd208bf7648e9f003a1774200 |
+//! | PXD072595 | 110724_Plasma_treated_sample_CalCurve_CalH_R02.raw | 12526356 | e63f7bfab01199e293461c46d97c1785d0ab863ad14f44892b79f3a13e328e01 |
+//! | PXD064022 | 122323_HbMu_MRM_Assay_Test_B3.raw | 22907117 | e80704c312c0f8c5d1ae94a7b02e949732ced9c205ece7452c6c876ca3b91572 |
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
-//! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
+//! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
 //! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`.
 
 use rawbridge::adapters::thermo::ReaderThermo;
@@ -497,4 +500,90 @@ fn pxd055586_source_cid_matches_oracle() {
     );
     let v = s.scan_list.scans[0].cv_param(MS_offset_voltage);
     assert_eq!(v.value_as::<f64>().unwrap(), 26.0);
+}
+
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000098360_faims_turbo_and_rapid_match_oracle() {
+    // Orbitrap Fusion Lumos FAIMS with ion-trap MS2 at both turbo and rapid rates: "cv=" goes
+    // before "t" as before "r"
+    let path = public(
+        "MSV000098360",
+        "60010_SJ_co-culture_06_frac_f06_FAIMS_19May22_Merry_WBEH-2-04-02.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 121613);
+    let s = spectrum_by_scan(&msd, 24);
+    assert_eq!(s.default_array_length, 1);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI cv=-40.00 t d Full ms2 543.0909@hcd32.00 [103.0000-1097.0000]"
+    );
+    let s = spectrum_by_scan(&msd, 925);
+    assert_eq!(s.default_array_length, 13);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI cv=-60.00 r d Full ms2 440.2357@hcd32.00 [117.0000-1331.0000]"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_tsq_srm_chromatograms_match_oracle() {
+    // TSQ Altis SRM: no per-scan events, so each scan's event is a template from the table
+    // after the error log; one "SRM SIC q1,q3" chromatogram per Q3 range of each SRM filter,
+    // sorted, and the pump pressure of the third type-2 controller
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 0);
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 34);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.identity.id, "SRM SIC 431.923,357.25");
+    assert_eq!(c.default_array_length, 288);
+    let t = c.get_time_array().unwrap();
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(t.data[0], 13.500189200266668);
+    assert_eq!(f64::from(v.data[2] as f32), 104.443_099_975_585_94);
+    assert_eq!(
+        cl.chromatogram(33, false).unwrap().identity.id,
+        "Pump Pressure 3"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_tsq_srm_as_spectra_match_oracle() {
+    // with srmAsSpectra: one SRM spectrum per scan, no analyzer token in the filter (byte 40 = 6)
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let config = ReaderConfig {
+        srm_as_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 2010);
+    let s = sl.spectrum(0, true).unwrap();
+    assert!(s.has_cv_param(MS_SRM_spectrum));
+    assert_eq!(s.default_array_length, 4);
+    assert_eq!(
+        filter(&s),
+        "+ c ESI SRM ms2 546.593 [506.271-506.273, 706.351-706.353, 711.349-711.351, 973.509-973.511]"
+    );
+    let p = &s.precursors[0];
+    assert!(p.activation.has_cv_param(MS_collision_induced_dissociation));
+    assert!(
+        !p.isolation_window
+            .has_cv_param(MS_isolation_window_lower_offset)
+    );
 }
