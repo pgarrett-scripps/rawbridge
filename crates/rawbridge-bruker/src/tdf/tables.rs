@@ -45,6 +45,7 @@ impl Polarity {
 
 /// One `Frames` row.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct FrameInfo {
     pub id: u64,
     /// `Time`, in seconds.
@@ -103,6 +104,7 @@ pub enum AcquisitionType {
 
 /// One `PasefFrameMsMsInfo` row: a ddaPASEF isolation in one MS2 frame.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PasefFrameMsMsInfo {
     pub frame: u64,
     pub scan_num_begin: u32,
@@ -118,6 +120,7 @@ pub struct PasefFrameMsMsInfo {
 
 /// One `Precursors` row.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Precursor {
     pub id: u64,
     pub largest_peak_mz: f64,
@@ -140,6 +143,7 @@ pub struct DiaFrameMsMsInfo {
 
 /// One `DiaFrameMsMsWindows` row: one isolation window of a window group.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DiaFrameMsMsWindow {
     pub window_group: u32,
     pub scan_num_begin: u32,
@@ -160,6 +164,7 @@ pub struct DiaFrameMsMsWindowGroup {
 
 /// One TSF `Frames` row: a single spectrum without a mobility dimension.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TsfFrameInfo {
     pub id: u64,
     /// `Time`, in seconds.
@@ -189,6 +194,7 @@ impl TsfFrameInfo {
 
 /// One TSF `FrameMsMsInfo` row: the isolation of one MS/MS frame.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TsfFrameMsMsInfo {
     pub frame: u64,
     /// MS1 frame the precursor was picked from.
@@ -204,6 +210,7 @@ pub struct TsfFrameMsMsInfo {
 /// A TSF line spectrum: fractional TOF indices (convert with
 /// [`crate::tdf::TsfReader::mz_model`]) and intensities, as stored.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LineSpectrum {
     pub frame_id: u64,
     pub indices: Vec<f64>,
@@ -214,6 +221,7 @@ pub struct LineSpectrum {
 /// each (a TOF index, convert with [`crate::tdf::TsfReader::mz_model`]) and its
 /// intensity, as stored. Samples are ascending; every sample not listed is 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProfileSpectrum {
     pub frame_id: u64,
     pub indices: Vec<u32>,
@@ -222,6 +230,7 @@ pub struct ProfileSpectrum {
 
 /// One `TimsCalibration` row. ModelType 2 rows feed [`crate::tdf::MobilityModel`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TimsCalibration {
     pub id: u64,
     pub model_type: i64,

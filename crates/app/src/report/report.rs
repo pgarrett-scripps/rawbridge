@@ -19,6 +19,7 @@ use std::time::Instant;
 pub const SCHEMA: &str = "msconvert-report/1";
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct Report {
     pub schema: &'static str,
     pub msconvert_version: String,
@@ -32,6 +33,7 @@ pub struct Report {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct InputJson {
     pub path: String,
     pub size_bytes: Option<u64>,
@@ -46,12 +48,14 @@ pub struct InputJson {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct OutputJson {
     pub path: String,
     pub size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct ErrorJson {
     /// `user` (aborts the run), `failed` (file counted as failed, conversion continues),
     /// `fatal` (unexpected error, aborts).
@@ -60,6 +64,7 @@ pub struct ErrorJson {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct FileEntry {
     pub input: InputJson,
     pub outputs: Vec<OutputJson>,
@@ -78,6 +83,7 @@ pub struct FileEntry {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct MergedEntry {
     pub outputs: Vec<OutputJson>,
     pub status: &'static str,
@@ -91,12 +97,14 @@ pub struct MergedEntry {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct FiltersJson {
     pub spectrum: Vec<String>,
     pub chromatogram: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct Totals {
     pub files: usize,
     pub ok: usize,

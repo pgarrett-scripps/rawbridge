@@ -58,6 +58,7 @@ pub(crate) fn bad_at(offset: u64, detail: impl Into<String>) -> Error {
 
 /// One record of a chain: where it starts (in the buffer it was found in), its length and tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RecordRef {
     /// Start of the record (its length field).
     pub offset: usize,
@@ -107,6 +108,7 @@ pub fn cstr(buf: &[u8], at: usize, end: usize) -> String {
 
 /// The pointer record's offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Pointers {
     /// Offset of the acquisition header.
     pub acquisition: u64,
@@ -130,6 +132,7 @@ pub fn parse_pointers(rec: &[u8]) -> Option<Pointers> {
 
 /// A variable definition (sub-record `0xBFA03002` of the acquisition header).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VariableDef {
     /// Permanent name (e.g. `Collision_Energy_Act`).
     pub name: String,
@@ -253,6 +256,7 @@ pub fn parse_variable_list(rec: &[u8], hdr: usize, count: usize) -> Result<BTree
 
 /// The acquisition header.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct AcquisitionHeader {
     /// Acquisition start, `YYYY-MM-DDThh:mm:ss.mmm` in UTC, and the local offset in minutes.
     pub started_utc: Option<(String, i16)>,
@@ -358,6 +362,7 @@ pub fn parse_acquisition(rec: &[u8]) -> Result<AcquisitionHeader> {
 
 /// One per-scan-type list of a segment.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SegmentList {
     /// The four scan-type bytes (polarity, ?, scan mode, ?).
     pub scan_type: [u8; 4],
@@ -367,6 +372,7 @@ pub struct SegmentList {
 
 /// An acquisition segment.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Segment {
     /// Segment number.
     pub number: u32,
@@ -404,6 +410,7 @@ pub fn parse_segment(rec: &[u8]) -> Result<Segment> {
 
 /// One entry of the summary table.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SummaryEntry {
     /// Spectrum id (1-based).
     pub id: u32,

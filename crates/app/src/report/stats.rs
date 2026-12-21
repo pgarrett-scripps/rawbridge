@@ -54,6 +54,7 @@ impl Range {
 
 /// What one spectrum contributes. Computed outside any lock.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SpectrumSummary {
     /// MS level, `None` if the spectrum has none.
     pub ms_level: Option<i32>,
@@ -127,6 +128,7 @@ impl SpectrumSummary {
 
 /// Statistics over the spectra of one or more runs.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct RunStats {
     /// Spectrum count per MS level (`0`: no MS level).
     pub by_ms_level: BTreeMap<i32, u64>,
@@ -237,12 +239,14 @@ impl RunStats {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct RangeJson {
     pub min: f64,
     pub max: f64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct SpectraJson {
     pub total: u64,
     pub by_ms_level: BTreeMap<String, u64>,
@@ -252,6 +256,7 @@ pub struct SpectraJson {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct IonMobilityJson {
     pub present: bool,
     pub terms: Vec<String>,
@@ -259,6 +264,7 @@ pub struct IonMobilityJson {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct StatsJson {
     pub spectra: SpectraJson,
     pub chromatograms: u64,

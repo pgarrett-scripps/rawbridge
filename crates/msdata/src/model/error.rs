@@ -8,6 +8,7 @@ use std::fmt;
 
 /// Error raised by model operations. Variant = the pwiz exception type.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// pwiz `std::runtime_error`.
     Runtime(String),

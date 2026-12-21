@@ -20,6 +20,7 @@ use std::io::Write;
 
 /// Errors from readers and writers. Messages follow pwiz's exception text where pwiz throws.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The input or a mode in it is not supported. Fail closed with the precise mode named.
     Unsupported(String),

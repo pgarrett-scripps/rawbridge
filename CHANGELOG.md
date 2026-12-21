@@ -37,6 +37,49 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **API: types marked `#[non_exhaustive]` before the first 0.1 publish (branch
+  `rb/non-exhaustive`).** Outside the defining crate these can no longer be built with a struct
+  literal (also not with `..Default::default()`) or matched without a wildcard arm, so 0.1.x can add
+  fields and variants without a breaking release. Read their fields as before; build the few that
+  have `Default` with `T::default()` and assign fields. The policy is in
+  docs/rawbridge/PUBLISH.md ("API stability in 0.1.x"). Marked:
+  - rawbridge: `Spectrum`, `Precursor`, `ReadReport`, `MassAnalyzer`, `Dissociation`,
+    `IonMobilityUnit`, `PeakPickingAlgorithm`, `ThermoPrecursors` (`Error`, `ErrorKind` and
+    `Format` already were).
+  - rawbridge-thermo: `Error`, `ErrorContext`, `ScanEvent`, `ScanEventPreamble`, `Reaction`,
+    `FractionCollector`, `SpectrumRecord`, `PrecursorInfo`, `SpectrumArrays`, `ScanIndexEntry`,
+    `ScanDataPacket`, `PacketHeader`, `Profile`, `ProfileChunk`, `NoiseNode`, `FileHeader`,
+    `RunHeader`, `RawFileInfo`, `RawFileInfoPreamble`, `SampleInfo`, `SeqRow`, `InjectionData`,
+    `AuditTag`, `ErrorEntry`, `StatusLogRecord`, `GenericDataHeader`, `GenericDataDescriptor`,
+    `ControllerInfo`, `ControllerInstrument`, `DetectedInstrument`, `PdaScanInfo`, `PdaSpectrum`.
+    `ScanEvent`, `ScanEventPreamble` and `Reaction` now derive `Default`.
+  - rawbridge-bruker: `Format`; `tdf`: `FrameInfo`, `TsfFrameInfo`, `PasefFrameMsMsInfo`,
+    `TsfFrameMsMsInfo`, `DiaFrameMsMsWindow`, `Precursor`, `TimsCalibration`, `LineSpectrum`,
+    `ProfileSpectrum`, `FrameTruncation`, `ErrorContext`; `baf`: `FileInfo`, `SpectrumRecord`,
+    `LineBlock`, `SpectrumEntry`, `AcquisitionHeader`, `Pointers`, `RecordRef`, `Segment`,
+    `SegmentList`, `SummaryEntry`, `VariableDef`, `Calibration`, `CalibrationIssue`,
+    `TofCalibration`, `FtCalibration`, `ReferenceCalibration`.
+  - rawbridge-shimadzu: `Error`, `lcd::QtofSpectrum`, `lcd::Calibration`.
+  - rawbridge-core: computed outputs and reports (`InfoOutput`, `DetectOutput`, `ExtractOutput`,
+    `FormatsOutput`, `PlanesOutput`, `SpectrumOutput`, `StatsOutput`, `WellStatsOutput`,
+    `WellStatsRow`, `TableExportReport`, `TraceExportReport`, `TableFilterSummary`, `TableSlice`,
+    `Dump`, `Listing`, `PlaneHash`, `ScanList`, `ScanPage`, `ScanHeader`, `MsPeak`,
+    `HeaderSource`, `CfbEntry`, `PlacedTile`, `live::Acquisition`), the stats types
+    (`ChannelStats`, `ComponentStats`, `Histogram`, `ImageStats`, `Percentiles`, `PlaneStats`,
+    `SampleStats`), the flow summaries (`GateOutput`, `GateColumn`, `GateDimension`,
+    `AppliedTransform`, `CompensationSummary`, `GroupSummary`, `PopulationNode`, `PopulationRow`,
+    `SampleSummary`, `TableProcessing`, `TransformSummary`, `WorkspaceSummary`), the assurance
+    types (`Assurance`, `Assumed`, `Calibration`, `Feature`, `Inferred`, `InferredFields`,
+    `InferredValue`, `Observations`, `Undecoded`, `Validated`, `VariantFeature`, `Withheld`),
+    `PlateSummary`, `Experiment`, `ExperimentInstrument`, `Method`, `Sample`,
+    `experiment::Acquisition`, `AttachmentInfo`,
+    `ChannelInfo`, `MosaicInfo`, `ObjectiveInfo`, `PhysicalSize`.
+  - rawbridge-cli: `cli::run::ConvertError` and the `--report` JSON types (`Report`, `FileEntry`,
+    `MergedEntry`, `Totals`, `InputJson`, `OutputJson`, `ErrorJson`, `FiltersJson`, `RunStats`,
+    `SpectrumSummary`, `StatsJson`, `SpectraJson`, `RangeJson`, `IonMobilityJson`).
+  - rawbridge-msdata: `io::Error`, `model::Error`, `numcodec::Error`, `numcodec::Compression`.
+  - rawbridge-cv: `CVTermInfo`.
+
 - **Shimadzu: calibration table by instrument serial; scan header flag 0x25 (branch
   `rb/shimadzu-round2`).** The LCMS-9030 TOF calibration is now the first table of the polarity,
   or the third when `Tuning Results` names the serial `NotDecided` (only the pwiz fixture, a

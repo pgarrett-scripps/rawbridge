@@ -107,6 +107,7 @@ fn regression_test(config: &Config, expect_numpress_ignored: bool) -> &'static s
         (Bits32, _, C::ByteShuffleZstd) => SAMPLE_ENCODED_32_SHUFFLE_ZSTD,
         (Bits64, _, C::DictZstd) => SAMPLE_ENCODED_64_DICT_ZSTD,
         (Bits32, _, C::DictZstd) => SAMPLE_ENCODED_32_DICT_ZSTD,
+        (_, _, c) => panic!("no sample encoding for compression {c:?}"),
     }
 }
 

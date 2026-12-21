@@ -14,6 +14,7 @@ pub use rawbridge_core::reader::SpectrumView;
 
 /// Output of `info` (and the `file` part of `info --view full`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FileInfo {
     /// The path as given by the caller.
     pub path: String,

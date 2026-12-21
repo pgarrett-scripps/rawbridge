@@ -471,6 +471,7 @@ impl ScanTrailer {
 
 /// One instrument status-log record.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct StatusLogRecord {
     /// Time the record was written, in minutes (the same scale as scan start
     /// times).
