@@ -5,12 +5,12 @@
 //! Thermo scan filter strings.
 //!
 //! Grammar, in the order the oracle writes the tokens:
-//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t|r] [cv=<voltage>] [d] [w] [sa]
-//! <scan type> [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa]
+//! <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
 //! [<low>-<high>[, ...]]`.
 //! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
 //! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
-//! ultra "u", lock mass "lock") are never written.
+//! ultra "u") are never written.
 
 use crate::adapters::thermo::detail::ScanType;
 use crate::adapters::thermo::raw::ScanInfo;
@@ -118,10 +118,16 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
             }
         });
     }
+    let rapid = info.rapid_scan()?;
     if info.source_cid_on() {
+        if let Some(token) = unverified_with_sid(rapid, info.wideband(), has_sa(info)) {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"{token}\" is not verified",
+                info.scan
+            )));
+        }
         let _ = write!(out, " sid={}", fixed(info.source_offset_voltage()?, 2));
     }
-    let rapid = info.rapid_scan()?;
     if info.turbo_scan() && rapid {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: both turbo and rapid scan rate are set",
@@ -134,29 +140,37 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         None
     };
     // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
-    // "NSI d sa Full"; where "cv=" goes against "t", "r" and "sa" is not observed
-    // "w" is observed only as "NSI d w Full" (PXD022452); its order against the other
-    // optional tokens is not
-    if info.wideband() && (info.turbo_scan() || rapid || faims_cv.is_some() || has_sa(info)) {
+    // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
+    // (PXD081612: "cv=" before the scan rate), "NSI d w Full" (PXD022452), "NSI r d w Full"
+    // (PXD029089), "NSI sid=10.00 t Full" (source_cid_test_3scans), "NSI sid=26.00 d Full"
+    // (PXD055586). Unobserved, refused: "cv=" with "t" or "sid=", "w" with "t", "cv=" or "sa",
+    // and "sid=" with "r", "w" or "sa" (checked above).
+    if info.wideband() && (info.turbo_scan() || faims_cv.is_some() || has_sa(info)) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"r\", \"cv=\" or \"sa\" is not verified",
+            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"cv=\" or \"sa\" is not verified",
             info.scan
         )));
     }
-    if faims_cv.is_some() && (info.turbo_scan() || rapid || has_sa(info)) {
+    if faims_cv.is_some() && info.source_cid_on() {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against a scan-rate or \"sa\" token is not verified",
+            "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"cv=\" is not verified",
             info.scan
         )));
+    }
+    if faims_cv.is_some() && info.turbo_scan() {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against the turbo scan-rate token \"t\" is not verified",
+            info.scan
+        )));
+    }
+    if let Some(cv) = faims_cv {
+        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     if info.turbo_scan() {
         out.push_str(" t");
     }
     if rapid {
         out.push_str(" r");
-    }
-    if let Some(cv) = faims_cv {
-        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     if info.is_dependent() {
         out.push_str(" d");
@@ -179,6 +193,17 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         ScanType::Q3 => "Q3MS",
         ScanType::Unknown => "Full",
     });
+    // lock mass: preamble byte 42 = 0 ("Full lock ms" on 1073 MS1 scans of MSV000096510;
+    // 1 on its 122 other MS1 scans, 2 in files without lock mass)
+    if info.lock_mass() {
+        if !lock_verified(info.scan_type, info.is_msx, info.ms_order) {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {}: the lock mass token \"lock\" is verified on plain full MS1 scans only",
+                info.scan
+            )));
+        }
+        out.push_str(" lock");
+    }
     if info.is_msx {
         out.push_str(" msx");
     }
@@ -215,6 +240,25 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     Ok(out)
 }
 
+/// The token among "r", "w" and "sa" whose order against "sid=" no fixture shows. "sid=" is
+/// observed with "t" (source_cid_test_3scans) and "d" (PXD055586) only.
+fn unverified_with_sid(rapid: bool, wideband: bool, sa: bool) -> Option<&'static str> {
+    if rapid {
+        Some("r")
+    } else if wideband {
+        Some("w")
+    } else if sa {
+        Some("sa")
+    } else {
+        None
+    }
+}
+
+/// "lock" is observed on full MS1 scans only ("Full lock ms", MSV000096510).
+fn lock_verified(scan_type: ScanType, is_msx: bool, ms_order: i32) -> bool {
+    scan_type == ScanType::Full && !is_msx && ms_order <= 1
+}
+
 /// The scan has a supplemental activation, the filter token "sa".
 fn has_sa(info: &ScanInfo) -> bool {
     info.supplemental_activation_type != crate::adapters::thermo::detail::activation::UNKNOWN
@@ -222,9 +266,25 @@ fn has_sa(info: &ScanInfo) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Token combinations no oracle file shows fail closed instead of guessing an order.
+    #[test]
+    fn unverified_sid_and_lock_combinations_fail_closed() {
+        assert_eq!(unverified_with_sid(false, false, false), None);
+        assert_eq!(unverified_with_sid(true, false, false), Some("r"));
+        assert_eq!(unverified_with_sid(false, true, false), Some("w"));
+        assert_eq!(unverified_with_sid(false, false, true), Some("sa"));
+        assert!(lock_verified(ScanType::Full, false, 1));
+        assert!(!lock_verified(ScanType::Sim, false, 1));
+        assert!(!lock_verified(ScanType::Zoom, false, 1));
+        assert!(!lock_verified(ScanType::Unknown, false, 1));
+        assert!(!lock_verified(ScanType::Full, true, 1));
+        assert!(!lock_verified(ScanType::Full, false, 2));
+    }
+
     #[test]
     fn number_formatting() {
-        use super::fixed;
         assert_eq!(fixed(722.32421875, 2), "722.32");
         assert_eq!(fixed(419.3155517578125, 4), "419.3156");
         assert_eq!(fixed(111.3924789428711, 2), "111.39");
