@@ -1084,6 +1084,13 @@ pub(crate) fn check_named_codes(event: &ScanEvent, scan: u32) -> Result<()> {
         None | Some(M::Centroid | M::Profile) => {}
         Some(_) => return unnamed("scan mode", 5),
     }
+    // Wideband activation (filter token "w") is never written by filter.rs: refused rather
+    // than written with a filter string unlike pwiz's.
+    if p.is_wideband() {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: wideband activation (preamble byte 32) is not supported: its filter string token is unverified"
+        )));
+    }
     match p.ionization() {
         None
         | Some(
