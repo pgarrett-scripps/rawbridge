@@ -22,6 +22,8 @@ use std::path::Path;
 
 /// `TLM Raw Data/Mass Parameters` starts with this name.
 const MASS_PARAMETERS_MAGIC: &[u8] = b"CTLM3030Parameters\0";
+/// Method storage present in every verified file (the pwiz fixture and the three LCMS-8060 runs).
+const METHOD_STORAGE: &str = "/GUMM_Information/ShimadzuLCMS3030.1";
 /// Record versions of the parameter records seen: 9 (2014 fixture) and 11 (2018-2026 files).
 const RECORD_VERSIONS: [u16; 2] = [9, 11];
 /// Sizes of an event record and of a channel record in the parameters.
@@ -138,9 +140,23 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Method> {
     Ok(events)
 }
 
-fn inflate(b: &[u8], what: &str) -> Result<Vec<u8>> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(b)
-        .map_err(|e| malformed(format!("{what}: zlib data does not decompress ({e:?})")))
+/// Most channels one block may hold. The verified files have at most a few hundred per event;
+/// this bounds the decompressed size a crafted header can ask for.
+const MAX_BLOCK_CHANNELS: usize = 65_536;
+
+/// Inflates one block to at most `limit` bytes, the size its header claims, itself bounded
+/// by [`MAX_BLOCK_CHANNELS`], so a crafted block cannot expand without bound.
+fn inflate(b: &[u8], limit: usize, what: &str) -> Result<Vec<u8>> {
+    if limit > BLOCK_HEADER + MAX_BLOCK_CHANNELS * BLOCK_CHANNEL {
+        return Err(malformed(format!(
+            "{what}: claims {limit} decompressed bytes, over the {MAX_BLOCK_CHANNELS}-channel limit"
+        )));
+    }
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(b, limit).map_err(|e| {
+        malformed(format!(
+            "{what}: zlib data does not decompress to its claimed size ({e:?})"
+        ))
+    })
 }
 
 /// One channel's points while reading: (block Q1, block Q3, [(ms, intensity)]).
@@ -155,6 +171,13 @@ impl SrmFile {
             return Err(unsupported(
                 "no TLM Raw Data/MS Raw Data stream (not triple-quadrupole data)",
             ));
+        }
+        // every verified file (LCMS-8050 and LCMS-8060) has the LCMS-3030 family's method
+        // storage; another family's TLM layout was not checked against an oracle
+        if !c.is_storage(METHOD_STORAGE) {
+            return Err(unsupported(format!(
+                "triple-quadrupole file without {METHOD_STORAGE}; only the LCMS-8050/8060 layout was verified"
+            )));
         }
         let method = parse_mass_parameters(&read_stream(&mut c, "/TLM Raw Data/Mass Parameters")?)?;
         let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
@@ -184,7 +207,7 @@ impl SrmFile {
             if marker != u32::MAX || clen as usize + 12 != size {
                 return Err(malformed(format!("{what}: not a verified block header")));
             }
-            let d = inflate(&blk[12..], &what)?;
+            let d = inflate(&blk[12..], ulen, &what)?;
             if d.len() != ulen
                 || d.len() < BLOCK_HEADER
                 || !(d.len() - BLOCK_HEADER).is_multiple_of(BLOCK_CHANNEL)
@@ -347,5 +370,28 @@ impl SrmFile {
     /// TIC: the sum of each block's stored intensities, at the block's time (seconds).
     pub fn tic(&self) -> (&[f64], &[f64]) {
         (&self.tic.0, &self.tic.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// zlib of 4096 zero bytes (26 bytes compressed).
+    const ZEROS_4096: [u8; 26] = [
+        0x78, 0xda, 0xed, 0xc1, 0x01, 0x0d, 0x00, 0x00, 0x00, 0xc2, 0xa0, 0xf7, 0x4f, 0x6d, 0x0f,
+        0x07, 0x14, 0x00, 0x00, 0x00, 0xf0, 0x6e, 0x10, 0x00, 0x00, 0x01,
+    ];
+
+    #[test]
+    fn inflate_stops_at_the_claimed_size() {
+        assert_eq!(inflate(&ZEROS_4096, 4096, "t").unwrap().len(), 4096);
+        // a header claiming less than the data expands to is refused, not inflated in full
+        assert!(inflate(&ZEROS_4096, 100, "t").is_err());
+    }
+
+    #[test]
+    fn inflate_refuses_a_huge_claim() {
+        assert!(inflate(&ZEROS_4096, u32::MAX as usize, "t").is_err());
     }
 }
