@@ -10,6 +10,12 @@ ProteoWizard test files next to the output of ProteoWizard msconvert
 (https://github.com/ProteoWizard/pwiz, Apache-2.0). No Shimadzu SDK, DLL or vendor source
 was used, opened or analysed, and no code was taken from other readers.
 
+Exception (DRAFT, pending Ty's decision): src/srm.rs (triple-quadrupole SRM, TLM Raw Data)
+takes its chromatogram id format, collision energy sign and units, and segment handling from
+ProteoWizard's pwiz-authored pwiz_aux/msrc/utility/vendor_api/Shimadzu/ShimadzuRawData.cs
+(Apache-2.0, Copyright the ProteoWizard contributors), fetched 2026-12-20. No Shimadzu SDK
+code, header or binary is included.
+
 The OLE2 container is read with the cfb crate (MIT, https://github.com/mdsteele/rust-cfb).
 
 Shimadzu Corporation is not affiliated with or endorsing this project.

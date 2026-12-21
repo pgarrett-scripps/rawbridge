@@ -18,7 +18,12 @@ Read this, `docs/CLONE-PLAN.md` and your work-unit brief before writing code.
 - **pwiz code is Apache-2.0.** Port it directly. Every Rust file that ports pwiz logic starts with:
   `// Ported from ProteoWizard <path> at ed8dc8a (Apache-2.0). See NOTICE.`
 - **Check each pwiz file's licence header before porting.** Anything not Apache-2.0 (for example LGPL `ScanFilter.cpp`) must not be ported. Reimplement it from observed behaviour and say so in the header.
-- **Never decompile, disassemble or reflect on vendor DLLs or SDKs.** Never open `vendor-archives/*.7z` or `pwiz_aux/msrc/utility/vendor_api`. Vendor formats come only from the open readers listed in the plan, and from black-box study of data files and oracle output.
+- **Never decompile, disassemble or reflect on vendor DLLs or SDKs.** Never open `vendor-archives/*.7z`. Vendor formats come only from the open readers listed in the plan, from black-box study of data files and oracle output, and from the pwiz-authored vendor_api files below.
+- **`pwiz_aux/msrc/utility/vendor_api`: pwiz-authored Apache-2.0 files may be ported** (DRAFT, option (a), pending Ty's decision).
+  - Allowed: files whose licence header names the ProteoWizard authors (or their institutions) and Apache-2.0. Check the header first, as for any pwiz file. Files ported so far: `thermo/RawFileTypes.h` (on main), `Bruker/TimsData.cpp` and `Shimadzu/ShimadzuRawData.cs` (held branches; their headers must be confirmed before they merge).
+  - Forbidden: vendor-authored files (vendor copyright, vendor SDK headers or wrappers shipped by the vendor), any file without an Apache-2.0 pwiz header, and all vendor SDKs, DLLs and `.7z` archives. When unsure, do not open it; ask the coordinator.
+  - Port at the pinned pwiz commit (ed8dc8a) where the file exists there. Each Rust file that ports one starts with `// Ported from ProteoWizard pwiz_aux/msrc/utility/vendor_api/<path> at <commit> (Apache-2.0). See NOTICE.` and gets a NOTICE entry naming the vendor_api file, the commit and the rawbridge file.
+  - pwiz's vendor_api code calls vendor SDKs; port only its logic over data rawbridge decodes itself (tables, heuristics, ids, units). Behaviour that lives inside the SDK stays black-box.
 - **Code from other open projects:** record its repository, commit and SPDX licence in `NOTICE` and in the file header. Only MIT, Apache-2.0, BSD-2/3 or equivalent permissive licences are allowed. Ask the coordinator before using anything else.
 
 ## Ownership
