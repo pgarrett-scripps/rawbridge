@@ -3,7 +3,7 @@ name = "rawbridge-shimadzu"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Pure-Rust reader for Shimadzu LabSolutions .lcd (LCMS-9030 Q-TOF, single quadrupole) files (formerly sage-plus-shimadzu)."
+description = "Pure-Rust reader for Shimadzu LabSolutions .lcd (LCMS-9030 Q-TOF, single quadrupole, triple-quadrupole SRM) files (formerly sage-plus-shimadzu)."
 authors = ["Patrick Garrett", "Sage Plus contributors"]
 license = "Apache-2.0"
 readme = "README.md"
@@ -18,9 +18,10 @@ unsafe_code = "forbid"
 [dependencies]
 # OLE2 compound-file container of .lcd files (MIT, https://github.com/mdsteele/rust-cfb).
 cfb = "0.16"
+# zlib blocks of triple-quadrupole `TLM Raw Data` (pure Rust, MIT OR Zlib OR Apache-2.0).
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 # Decoding the ProteoWizard reference mzML in tests/public_fixtures.rs only.
 base64 = "0.22"
-miniz_oxide = "0.8"
 sha2 = "0.10"

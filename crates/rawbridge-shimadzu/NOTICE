@@ -10,6 +10,14 @@ ProteoWizard test files next to the output of ProteoWizard msconvert
 (https://github.com/ProteoWizard/pwiz, Apache-2.0). No Shimadzu SDK, DLL or vendor source
 was used, opened or analysed, and no code was taken from other readers.
 
+Two numeric constants and how they are applied (MASS_MULTIPLIER = 1/10000 and
+TIME_MULTIPLIER = 0.001, both multiplied; used in src/srm.rs and src/quad.rs) and three facts
+about pwiz's SRM output (absolute collision energy, unsmoothed chromatogram intensities, TIC as
+a per-time sum) were taken from ProteoWizard
+pwiz/data/vendor_readers/Shimadzu/ShimadzuRawData.cs (https://github.com/ProteoWizard/pwiz,
+master as of 2026-12-20), Copyright the ProteoWizard contributors, licensed under the Apache
+License, Version 2.0.
+
 The OLE2 container is read with the cfb crate (MIT, https://github.com/mdsteele/rust-cfb).
 
 Shimadzu Corporation is not affiliated with or endorsing this project.

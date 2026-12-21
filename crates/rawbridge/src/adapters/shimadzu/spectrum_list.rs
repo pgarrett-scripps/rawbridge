@@ -122,6 +122,7 @@ impl SpectrumListShimadzu {
 
         if ms_level == 1 {
             result.set_cv(MS_MS1_spectrum);
+            // (SRM spectra: srmAsSpectra is refused in read_lcd)
         } else {
             result.set_cv(MS_MSn_spectrum);
         }

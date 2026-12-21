@@ -198,8 +198,9 @@ Each of these needs a fixture with oracle output to be verified. `peakPicking ve
   This matches its own README ("QTOF m/z values are wrong") and gives the cause. OpenSZRaw also has no
   decoder for `QTFL RawData/Profile Data`; the token format above would add one.
 
-## Single quadrupole (2026-12-20)
+## Single quadrupole and SRM (2026-12-20)
 
-`quad::QuadFile` (LCMS-2020, `Mass Raw Data`); `kind()` picks the reader by storage. Its record layout, the file it
-was verified on, and the differences from pwiz are in `docs/differences/reader-shimadzu.md` of the rawbridge
-repository (section "Single quadrupole").
+`quad::QuadFile` (LCMS-2020, `Mass Raw Data`) and `srm::SrmFile` (LCMS-8050/8060 SRM, `TLM Raw Data`); `kind()`
+picks the reader by storage. Their record layouts, the files they were verified on, and the differences from pwiz
+are in `docs/differences/reader-shimadzu.md` of the rawbridge repository (sections "Single quadrupole" and
+"Triple-quadrupole SRM").
