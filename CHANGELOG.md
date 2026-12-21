@@ -17,6 +17,22 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Waters: two refusals lifted (branch `rb/waters-fixes`).**
+  - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
+    longer fails closed: it runs the open local maximum picker, as for every other vendor
+    (decision of 2026-12-20: one open picker, no vendor picking). Drift-bin m/z differ from
+    MassLynx by up to 2e-7 relative, so picked peaks differ from pwiz on some spectra
+    (HDDDA_Short_noLM 99 of 400, HDMSe 150 of 400). This reverses the readiness pass's
+    fail-closed refusal (READINESS F2).
+  - `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
+    and changes nothing else, chromatograms included, equal to pwiz 3.0.26121 on public
+    PXD026505 (Xevo G2-S MSe) and PXD084819 (Xevo G2-XS DDA, also with `--ddaProcessing`),
+    0 differences (READINESS F3).
+
+  Removed (internal, unpublished): the `SpectrumList::open_peak_picking_refusal` hook and
+  `ReaderConfig::allow_unverified_open_peak_picking` in rawbridge-msdata, which only the Waters
+  refusal used. The `rawbridge` library's read report still notes the Waters drift-bin
+  difference. See docs/differences/reader-waters.md.
 - **Thermo: wideband activation scans read (branch `rb/raw-fixes`).** Scans with wideband
   activation (preamble byte 32 = 1) no longer fail closed: the filter string carries `w` after
   `d`, as pwiz writes it on PXD022452 (LTQ Orbitrap Velos, 25754 `d w` CID MS2, parity tier A).

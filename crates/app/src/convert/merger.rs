@@ -257,20 +257,6 @@ impl SpectrumList for SpectrumListMerger {
             .unwrap_or(self.index.len())
     }
 
-    fn open_peak_picking_refusal(&self) -> Option<String> {
-        // each input list once (the index holds one entry per spectrum)
-        let mut seen: Vec<&SpectrumListPtr> = Vec::new();
-        for e in &self.index {
-            if !seen.iter().any(|l| Arc::ptr_eq(l, &e.list)) {
-                seen.push(&e.list);
-                if let Some(why) = e.list.open_peak_picking_refusal() {
-                    return Some(why);
-                }
-            }
-        }
-        None
-    }
-
     fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
         let e = self.index.get(index).ok_or_else(|| {
             rawbridge_msdata::model::Error::runtime(format!(

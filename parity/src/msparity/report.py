@@ -180,10 +180,11 @@ RULES: list[Rule] = [
     Rule(
         "waters-hdmse-picking",
         ("fail",),
-        "Waters HDMSe: peak picking on drift spectra fails closed",
+        "Waters HDMSe: peak picking on drift spectra differs from pwiz",
         "pwiz falls back to the local maximum picker for ion mobility spectra; drift-bin m/z differ from MassLynx "
-        "by up to 2e-7 relative, so picked peaks differed on 150 of 400 spectra. Since 679cea5 any `peakPicking` "
-        "on files with profile drift-bin functions fails closed (exit code 1, no output).",
+        "by up to 2e-7 relative, so picked peaks differ on 150 of 400 spectra. Since 2026-12-20 (one open picker "
+        "for every vendor) `peakPicking` runs the open local maximum picker on these spectra and the output "
+        "differs from pwiz; from 679cea5 until then it failed closed (exit code 1, no output).",
         "reader-waters.md",
         lambda c, t: c.get("fixture") == "pwiz-waters-hdmse-short" and "peakPicking" in c.get("cell", ""),
     ),

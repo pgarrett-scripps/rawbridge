@@ -175,8 +175,10 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Waters | MSe, DDA, MRM, files with lock mass scans, profile and centroid | reads and matches pwiz | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | public Xevo G2-S (PXD026505) and G2-XS (PXD084819) layouts | matched pwiz once by hand (docs/differences/reader-waters.md); no full-file test | `crates/rawbridge/src/adapters/waters/raw.rs` (unit tests on the layout constants) |
 | Waters | HDMSe, HDDDA, HDMRM, SONAR, `--combineIonMobilitySpectra` | reads and matches pwiz | `crates/rawbridge/tests/waters_reference.rs` |
+| Waters | `--ignoreCalibrationScans` with a lock mass function | reads and matches pwiz (public PXD026505 and PXD084819 matched once by hand; `ignore_calibration_scans_drops_the_lock_mass_function` checks only the lock mass function is dropped) | `crates/rawbridge/tests/waters_reference.rs` |
+| Waters | `peakPicking` on profile drift-bin (ion mobility) and SONAR spectra | runs the open local maximum picker; picked peaks differ from pwiz on some spectra (HDMSe: 150 of 400) | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | `--ddaProcessing` (no ion mobility) | reads and matches pwiz (Xevo G2-XS peptide DDA, PXD084819: 1899 of 1899 spectra matched once by hand, not in a test) | `crates/rawbridge/tests/waters_reference.rs` |
-| Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins`, `--ignoreCalibrationScans` with a lock mass function, `peakPicking` on profile drift-bin spectra | fails closed | `crates/rawbridge/tests/waters_reference.rs` |
+| Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins` | fails closed | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | SIR functions, `lockmassRefiner` with a reference m/z | fails closed | `crates/filters/src/spectrum/lockmass_refiner/tests.rs` (lockmass); SIR: none (check in `crates/rawbridge/src/adapters/waters/detail.rs`) |
 | SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/rawbridge/tests/sciex_reference.rs` |
 | SCIEX | scheduled MRM (sMRM, QTRAP 6500+, public MTBLS6084) | reads and matches pwiz (TIC, BPC, every SRM chromatogram) | `crates/rawbridge/tests/sciex_scheduled_mrm.rs` |
