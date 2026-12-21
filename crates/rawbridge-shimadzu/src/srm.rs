@@ -1,5 +1,11 @@
 // Reimplemented from black-box study of LabSolutions .lcd data files compared with the oracle's
-// output (pwiz msconvert 3.0.26121, ed8dc8a, vendor reader). No vendor code, SDK or DLL was used.
+// output (pwiz msconvert 3.0.26121, ed8dc8a, vendor reader). No Shimadzu SDK, DLL or vendor code
+// was used, and no code was copied. Taken from ProteoWizard
+// pwiz/data/vendor_readers/Shimadzu/ShimadzuRawData.cs (pwiz master as of 2026-12-20,
+// Apache-2.0, see NOTICE): two constants and how they are applied, MASS_MULTIPLIER
+// (1/10000, multiplied) and TIME_MULTIPLIER (0.001, multiplied), and three facts: collision
+// energy is reported as its absolute value, chromatogram intensities are unsmoothed stored
+// counts, and the TIC is a per-time sum. The byte layout was derived from the data alone.
 // Every rule below is recorded with the file it was observed on in docs/differences.md; anything
 // not observed there fails closed with Error::Unsupported.
 
