@@ -7,6 +7,20 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: round 2 (branch `rb/baf-round2-land`).** The BAF reader reads four more
+  acquisitions and matches pwiz on each: maXis negative LC-MS/MS (otofControl 4.0, MetaboLights
+  MTBLS7727), maXis 4G DDA (otofControl 3.2, PXD013039, first 500 spectra; spectra without a data
+  block are empty with TIC and base peak 0), micrOTOF-Q II LC-MS (micrOTOFcontrol 3.0, MTBLS2, with
+  the new 0xBCA2 exponential-Golomb profile decoder) and solariX 2xR negative direct infusion
+  (ftmsControl 2.3, MTBLS14041). Each new rule is limited to the writer its fixture verified:
+  negative polarity only on otofControl 4.0 maXis/impact/compact and the solariX (positive solariX
+  spectra fail closed), the 0xBCA2 profile only on the micrOTOF-Q and 0xEE77 only on
+  maXis/impact/compact, data-less spectra only on the otofControl 3.2 maXis. A BAF+U2 `.u2` is
+  now admitted when it starts with the HyStar header `#BFALCCHROM#` (pwiz writes nothing from
+  it), not only when it is the empty trace file; the `sha2` dependency is gone. A 0xBCA2 profile
+  whose sample count exceeds what its bit stream can hold is corrupt and is refused before any
+  allocation. See docs/differences/reader-bruker-baf.md.
+
 - **Shimadzu: single-quadrupole `.lcd` (LCMS-2020; branch `rb/shimadzu-round2`).**
   rawbridge-shimadzu reads `Mass Raw Data` centroid scans (new `QuadFile`, chosen by
   `rawbridge_shimadzu::kind`); every spectrum of MetaboLights MTBLS1960 `st.lcd` equals pwiz.
@@ -54,13 +68,19 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   - negative SIM chromatograms (`- SIM SIC`, MSV000100659); SIM chromatograms now follow
     RawFileReader's sorted filter list instead of first use.
 
-  Still refused: FAIMS with `t` or `sid=`; wideband with `t`, `cv=` or `sa`; source CID with
-  `r`, `w` or `sa`, and lock mass on any scan but full MS1 (both unobserved, refused since branch
+  Since branch `rb/thermo-srm-land2`: TSQ SRM, as `SRM SIC q1,q3` chromatograms and with
+  `--srmAsSpectra`, on the verified files only: TSQ Altis (RAW 66, Xcalibur 3.4.3268.22;
+  PXD072595, PXD064022) and TSQ Quantum (RAW 63, Xcalibur 1.4, flat peak records; PXD020246),
+  positive polarity; FAIMS with turbo ion trap (`cv= t d`, MSV000098360). Filters are listed
+  with numbers compared as numbers (330.681 before 1008.046).
+
+  Still refused: FAIMS with `sid=`; wideband with `t`, `cv=` or `sa`; source CID with `r`, `w`
+  or `sa`, and lock mass on any scan but full MS1 (both unobserved, refused since branch
   `rb/thermo-land`); SIM chromatograms of files with both polarities or whose filter string order
-  differs from their m/z order; UV-labelled analog channels; controller type 1. TSQ flat-peak
-  files now open (their scan event templates are decoded) but every scan in them is refused:
-  SRM/CRM/Q1/Q3 by the spectrum and chromatogram lists, any other scan type because flat-peak
-  data is not the packet layout read (branch `rb/thermo-land`).
+  differs from their m/z order; UV-labelled analog channels; controller type 1; SRM on any other
+  instrument, format, writer version or polarity, an SRM scan without Q3 ranges, analyzer code 6
+  on any scan type but SRM; CRM/Q1/Q3; any non-SRM scan of a flat-peak file (branch
+  `rb/thermo-land`); format 63 outside the verified TSQ Quantum layout.
 
   rawbridge-thermo public API: `ScanEvent` gains the public field `source_fragmentations:
   Vec<f64>` (breaks struct literals outside the crate; `ScanEvent` is not `#[non_exhaustive]`),

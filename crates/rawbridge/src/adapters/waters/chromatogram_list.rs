@@ -1,8 +1,8 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Waters/ChromatogramList_Waters.cpp and
 // ChromatogramList_Waters.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The MassLynx calls of the original are answered by `crate::adapters::waters::raw`. SIR (SIM) functions have
-// no verified function type code and fail when the reader opens the file
+// The MassLynx calls of the original are answered by `crate::adapters::waters::raw`. SIR (SIM) functions
+// give one chromatogram per channel (one channel per function is verified, public MTBLS209 QC10)
 // (docs/differences/reader-waters.md).
 
 //! Chromatogram list over a Waters `.raw` directory.
@@ -104,7 +104,29 @@ impl ChromatogramListWaters {
                 continue;
             }
             let function = f.number as i32 - 1;
-            // MRM: (Q1, Q3) per transition (SIR has no verified function type code)
+            if spectrum_type == MS_SIM_spectrum {
+                // SIR: one chromatogram per channel, `ReadMassChromatogram(function, Q1, 1.0)`:
+                // with one channel that is the stored value of every scan (public MTBLS209 QC10,
+                // functions 1-4). Several channels could fall in one another's +-0.5 window.
+                let channels = raw.mrm_transitions(function)?;
+                if channels.len() != 1 {
+                    return Err(crate::adapters::waters::raw::unsupported(format!(
+                        "[ChromatogramList_Waters] SIR function {}: {} channels are unverified (only one channel per function is verified)",
+                        f.number,
+                        channels.len()
+                    )));
+                }
+                for (i, (q1, _)) in channels.into_iter().enumerate() {
+                    let id = format!(
+                        "SIM SIC Q1={} function={} offset={i}",
+                        stream_float(q1),
+                        function + 1
+                    );
+                    self.push(id, function, i, q1, 0.0, MS_SIM_chromatogram);
+                }
+                continue;
+            }
+            // MRM: (Q1, Q3) per transition
             for (i, (q1, q3)) in raw.mrm_transitions(function)?.into_iter().enumerate() {
                 let polarity = if f.is_negative() { "- " } else { "" };
                 let id = format!(
@@ -256,6 +278,38 @@ impl ChromatogramList for ChromatogramListWaters {
                         .push(Arc::new(function_array));
                 }
                 result.default_array_length = tic.len();
+            }
+            t if t == MS_SIM_chromatogram => {
+                result.precursor.isolation_window.set(
+                    MS_isolation_window_target_m_z,
+                    ie.q1,
+                    MS_m_z,
+                );
+                result.precursor.activation.set_cv(MS_CID);
+                if detail_level < DetailLevel::FullMetadata {
+                    return Ok(Arc::new(result));
+                }
+                result.set_time_intensity_arrays(
+                    &[],
+                    &[],
+                    UO_minute,
+                    MS_number_of_detector_counts,
+                )?;
+                let (times, intensities) = self
+                    .raw
+                    .mrm_chromatogram(ie.function, ie.offset)
+                    .map_err(io_err)?;
+                if get_binary_data {
+                    let t: Vec<f64> = times.iter().map(|&x| f64::from(x)).collect();
+                    let v: Vec<f64> = intensities.iter().map(|&x| f64::from(x)).collect();
+                    result.set_time_intensity_arrays(
+                        &t,
+                        &v,
+                        UO_minute,
+                        MS_number_of_detector_counts,
+                    )?;
+                }
+                result.default_array_length = times.len();
             }
             t if t == MS_SRM_chromatogram => {
                 result.precursor.isolation_window.set(

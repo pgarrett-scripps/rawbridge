@@ -131,7 +131,8 @@ fn reaction_sizes(version: u32) -> &'static [usize] {
 /// run header's trailer count is 0): `u32` segment count, then per segment a `u32` event count
 /// and that many events in the layout above. Each scan's event is then the template its scan
 /// index entry names (segment, event). Seen right after the error log in TSQ Altis files
-/// (PXD072595: one segment of 8 events, PXD064022: one of 52), as the Finnigan format notes
+/// (PXD072595: one segment of 8 events, PXD064022: one of 52) and a format-63 TSQ Quantum
+/// file (PXD020246: one of 46), as the Finnigan format notes
 /// of the unfinnigan project describe. The table's end is not known, so every count must be
 /// plausible and every event must decode.
 pub(crate) fn decode_templates(bytes: &[u8], version: u32) -> Option<Vec<Vec<ScanEvent>>> {

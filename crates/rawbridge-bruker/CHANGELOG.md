@@ -43,6 +43,10 @@ histories follow, unchanged, below the merge.
   spectrum's own, then its segment list's), as stored. The apex-Qe file `CsI_Pos_0_G1_000003.d`
   now has 346.508-2000.0 (Bruker's BAF2SQL reports 347.0-2000.0); before, it had none.
   TOF files are unchanged.
+- Decode the 0xBCA2 packed profile (`decode_golomb`, `GOLOMB_MARKER`; micrOTOFcontrol 3.0):
+  exponential-Golomb deltas of order 5 after a first byte of 0. `decode_packed` hands that marker
+  to it. A sample count above what the bit stream can hold (1 + (8 · bytes − 8) / 6) is corrupt
+  and refused before the output is allocated.
 
 ## History of rawbridge-bruker-tdf (sage-plus-tdf), before the merge
 

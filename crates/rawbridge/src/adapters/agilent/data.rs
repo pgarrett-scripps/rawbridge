@@ -41,6 +41,51 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
     rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
+/// Mass spectrometer model (Devices.xml `ModelNumber`) and writer (Contents.xml
+/// `AcqSoftwareVersion`) of each oracle fixture that verifies a mode; any other instrument or
+/// writer fails closed for that mode.
+type Verified = &'static [(&'static str, &'static str)];
+/// 6560 ion mobility: MTBLS427 and the pwiz `ImsSynth*.d` fixtures, positive polarity.
+const IMS_VERIFIED: Verified = &[
+    ("G6560A", "6560 IM-QTOF B.06.00 (B6032)"),
+    (
+        "G6560sim",
+        "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
+    ),
+];
+/// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`, positive.
+const ALL_IONS_VERIFIED: Verified = &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
+/// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334, negative.
+const TARGETED_MSMS_VERIFIED: Verified = &[(
+    "G6545B",
+    "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+)];
+/// DAD next to pumps, and the DAD's kind-2 curves skipped: MTBLS8088.
+const DAD_SIGNALS_VERIFIED: Verified =
+    &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
+
+fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
+    list.iter().any(|&(m, w)| m == model && w == writer)
+}
+
+/// The round-2 modes this acquisition's instrument and writer are verified for.
+#[derive(Clone, Copy, Default)]
+struct ModeGates {
+    all_ions: bool,
+    targeted_msms: bool,
+    dad_signals: bool,
+}
+
+impl ModeGates {
+    fn of(model: &str, writer: &str) -> Self {
+        Self {
+            all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
+            targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
+            dad_signals: is_verified(DAD_SIGNALS_VERIFIED, model, writer),
+        }
+    }
+}
+
 /// A file or directory of `dir` by name, matched case-insensitively (Windows semantics).
 pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let direct = dir.join(name);
@@ -152,6 +197,54 @@ pub(crate) struct MassHunterData {
     pub transitions: Vec<Transition>,
     pub signals: Vec<Signal>,
     pub dad: Option<DadSpectra>,
+    /// Ion-mobility frames (Agilent 6560): pwiz then lists drift scans or frames, not `rows`.
+    pub ims: Option<ImsData>,
+    /// `MassHunterData::getVersion()`.
+    pub software_version: String,
+}
+
+/// An ion-mobility frame as MIDAC reports it to pwiz.
+#[derive(Clone, Debug)]
+pub(crate) struct ImsFrame {
+    /// Retention time, minutes (`FrameScanTime`).
+    pub rt_min: f64,
+    /// Frame TIC (`FrameTic`).
+    pub tic: f64,
+    pub ms_level: i32,
+    /// Collision energy, eV (0 for MS1 frames).
+    pub collision_energy: f64,
+    pub polarity: IonPolarity,
+    /// m/z of the frame method's first and last flight-time bins (`MinMsBin`, `MaxMsBin`).
+    pub mz_range: (f64, f64),
+    /// The frame's non-empty drift scans in drift order: (0-based drift bin, decoder record).
+    pub scans: Vec<(i64, usize)>,
+    /// Middle of MIDAC's drift-time range, ms: (MaxMsPerFrame - 2) * FrameDtPeriod / 2, from the
+    /// frame's own method (ImsSynthCCS.d: 355 to 348 spectra per frame, 29.915 to 29.322 ms).
+    pub drift_mid_ms: f64,
+}
+
+/// The ion-mobility frames of a 6560 acquisition.
+#[derive(Clone, Debug)]
+pub(crate) struct ImsData {
+    pub frames: Vec<ImsFrame>,
+    /// MIDAC `getDriftBinsPresent()` of the first frame.
+    pub drift_bins_per_frame: i64,
+}
+
+/// MIDAC's drift bins per frame from a frame method's MaxMsPerFrame: one less, for the
+/// frame-summed spectrum (all three pwiz fixtures: 355 - 1). MIDAC holds the count in an int,
+/// so a value past i32::MAX is not a 6560 acquisition and fails closed; the bound also keeps
+/// frame index * bins + bin (the scanId) inside i64.
+pub(crate) fn checked_drift_bins_per_frame(max_ms_per_frame: Option<i64>) -> Result<i64> {
+    let n = max_ms_per_frame
+        .filter(|&n| n > 1)
+        .ok_or_else(|| unsupported("frame method without MaxMsPerFrame"))?;
+    if n > i64::from(i32::MAX) {
+        return Err(unsupported(format!(
+            "MaxMsPerFrame {n} is past what MIDAC holds"
+        )));
+    }
+    Ok(n - 1)
 }
 
 impl MassHunterData {
@@ -160,11 +253,6 @@ impl MassHunterData {
         let acq = find_ci(dir, "AcqData")
             .filter(|p| p.is_dir())
             .ok_or_else(|| unsupported(format!("{} has no AcqData directory", dir.display())))?;
-        if find_ci(&acq, "IMSFrame.bin").is_some() {
-            return Err(unsupported(
-                "ion-mobility data (AcqData/IMSFrame.bin, Agilent 6560) is not supported",
-            ));
-        }
         let scan_path = find_ci(&acq, "MSScan.bin")
             .ok_or_else(|| unsupported("AcqData/MSScan.bin is missing"))?;
         let head = std::fs::read(&scan_path)?;
@@ -175,8 +263,11 @@ impl MassHunterData {
         let ds = AgilentDataset::open(dir)
             .map_err(|e| Error::Malformed(format!("[Reader_Agilent] {e}")))?;
         let (layout, _) = ds.layout();
-        if layout.ims {
-            return Err(unsupported("ion-mobility MSScan layout is not supported"));
+        let is_ims = layout.ims;
+        if !is_ims && find_ci(&acq, "IMSFrame.bin").is_some() {
+            return Err(unsupported(
+                "AcqData/IMSFrame.bin next to an MSScan.bin without drift bins is not verified",
+            ));
         }
         let scale_field = layout
             .fields
@@ -212,11 +303,19 @@ impl MassHunterData {
                 ));
             }
         };
+        let ms_model = ms_device.model.clone().unwrap_or_default();
+        let writer = read_text(&acq, "Contents.xml")
+            .and_then(|c| tag_text(&c, "AcqSoftwareVersion"))
+            .unwrap_or_default();
+        let gates = ModeGates::of(ms_model.trim(), writer.trim());
         let expected_layout = match device_type {
             DeviceType::TimeOfFlight => 4,
             DeviceType::TandemQuadrupole => 5,
             DeviceType::QuadrupoleTimeOfFlight => 6,
         };
+        if is_ims {
+            return Self::open_ims(dir, &acq, ds, device_type, &devs, ms_model.trim());
+        }
         if header.layout_version != expected_layout || header.block_count < 1 {
             return Err(unsupported(format!(
                 "MSScan.bin layout {} with {} spectrum blocks for device type {device_type:?} is not verified",
@@ -238,6 +337,7 @@ impl MassHunterData {
                 profile_path.is_some(),
                 peak_path.is_some(),
                 &mut ion_modes,
+                gates,
             )?;
             if let Some(v) = scale_field.and_then(|k| r.values.get(k).copied()) {
                 if !(v.is_finite() && v > 0.0) {
@@ -325,11 +425,318 @@ impl MassHunterData {
             transitions: Vec::new(),
             signals: Vec::new(),
             dad: None,
+            ims: None,
+            software_version: "8.0".into(),
         };
         data.transitions = data.mrm_transitions()?;
-        data.signals = signals(&acq, &devs)?;
+        data.signals = signals(&acq, &devs, gates)?;
         data.dad = dad_spectra(&acq)?;
         Ok(data)
+    }
+
+    /// The ion-mobility (6560) view: MIDAC's frames and drift scans, reconstructed from the
+    /// decoder's IMSFrame.bin frames and drift-bin records. Verified on the pwiz fixtures
+    /// ImsSynthCCS.d, ImsSynthAllIons.d and ImsSynth_Chrom.d (single-gate, unmultiplexed,
+    /// uncompressed frames; oracle msconvert 3.0.26121, default and --combineIonMobilitySpectra).
+    fn open_ims(
+        dir: &Path,
+        acq: &Path,
+        ds: AgilentDataset,
+        device_type: DeviceType,
+        devs: &[Device],
+        ms_model: &str,
+    ) -> Result<Self> {
+        if device_type != DeviceType::QuadrupoleTimeOfFlight {
+            return Err(unsupported(format!(
+                "ion-mobility data from device type {device_type:?} is not verified (verified: Q-TOF)"
+            )));
+        }
+        // MIDAC reports the instrument and software of Contents.xml, and no serial number
+        let contents = read_text(acq, "Contents.xml")
+            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
+        let software_version = tag_text(&contents, "AcqSoftwareVersion").unwrap_or_default();
+        if !is_verified(IMS_VERIFIED, ms_model, software_version.trim()) {
+            return Err(unsupported(format!(
+                "ion-mobility data from {ms_model:?} written by {software_version:?} is not verified (verified: {IMS_VERIFIED:?})"
+            )));
+        }
+        let (frames, methods) = ds
+            .ims_frames()
+            .ok_or_else(|| unsupported("ion-mobility index without frames"))?;
+        let template =
+            ds.records().first().cloned().ok_or_else(|| {
+                unsupported("ion-mobility data without drift scans is not verified")
+            })?;
+        let method_of = |id: i32| methods.iter().find(|m| m.id == id);
+        let mut by_frame: BTreeMap<i32, Vec<(i64, usize)>> = BTreeMap::new();
+        for (k, r) in ds.records().iter().enumerate() {
+            let (Some(f), Some(b)) = (r.frame_id, r.drift_bin) else {
+                return Err(unsupported(format!(
+                    "scan {}: ion-mobility record without a frame or drift bin",
+                    r.scan_id
+                )));
+            };
+            if b < 1 {
+                return Err(unsupported(format!(
+                    "scan {}: drift bin {b} is not verified",
+                    r.scan_id
+                )));
+            }
+            if r.mz_of_interest.is_some_and(|m| m > 0.0) {
+                return Err(unsupported(format!(
+                    "scan {}: ion-mobility record with an m/z of interest (targeted IM-MS/MS) is not verified",
+                    r.scan_id
+                )));
+            }
+            by_frame.entry(f).or_default().push((i64::from(b) - 1, k));
+        }
+        let first = frames
+            .first()
+            .ok_or_else(|| unsupported("IMSFrame.bin holds no frame"))?;
+        let first_method = method_of(first.method_id)
+            .ok_or_else(|| unsupported("the first frame's method is not in IMSFrameMeth.xml"))?;
+        // MIDAC's drift bins per frame: MaxMsPerFrame less the frame-summed spectrum (all three
+        // fixtures: 355 - 1; the oracle's scanId = frame index * 354 + drift bin)
+        let drift_bins_per_frame = checked_drift_bins_per_frame(first_method.max_ms_per_frame)?;
+        let drift_period_ms = first_method
+            .drift_period_ms
+            .ok_or_else(|| unsupported("frame method without FrameDtPeriod"))?;
+        let mut out = Vec::with_capacity(frames.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, f) in frames.iter().enumerate() {
+            // frames are listed in file order and named 1, 2, ...: the oracle's frame index
+            if f.frame_id != i as i32 + 1 || !seen.insert(f.frame_id) {
+                return Err(unsupported(format!(
+                    "IMSFrame.bin frame {} at position {i}: frames out of order are not verified",
+                    f.frame_id
+                )));
+            }
+            let m = method_of(f.method_id).ok_or_else(|| {
+                unsupported(format!(
+                    "frame {} uses frame method {}, which IMSFrameMeth.xml does not define",
+                    f.frame_id, f.method_id
+                ))
+            })?;
+            checked_drift_bins_per_frame(m.max_ms_per_frame)
+                .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
+            let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
+            if modes != (Some(1), Some(1), Some(1), Some(1)) {
+                return Err(unsupported(format!(
+                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, single gate, no demultiplexing, single trap)",
+                    m.id
+                )));
+            }
+            if m.drift_period_ms != Some(drift_period_ms) {
+                return Err(unsupported(format!(
+                    "frame method {}: a drift-bin width other than the first frame's is not verified",
+                    m.id
+                )));
+            }
+            // every IMS fixture is positive
+            let polarity = m
+                .ion_polarity
+                .and_then(IonPolarity::from_code)
+                .filter(|&p| p == IonPolarity::Positive)
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "frame method {}: IonPolarity {:?} is not verified (verified: positive)",
+                        m.id, m.ion_polarity
+                    ))
+                })?;
+            let frame_energy = f.frag_energy.unwrap_or(0.0);
+            let (ms_level, collision_energy) = match f.frag_class {
+                Some(0 | 1) => {
+                    if !m.frag_energy_ramp.is_empty()
+                        || m.frag_energy.is_some_and(|e| e != 0.0)
+                        || frame_energy != 0.0
+                    {
+                        return Err(unsupported(format!(
+                            "frame {}: a collision energy in a low-energy frame is not verified",
+                            f.frame_id
+                        )));
+                    }
+                    (1, 0.0)
+                }
+                // all-ions high-energy frames: MIDAC reports the ramp's last (and largest) energy
+                // (ImsSynthAllIons.d: ramp 20, 20, 30 eV over drift bins 0-280, every MS2 scan 30)
+                Some(2) => {
+                    let last = m.frag_energy_ramp.last().map(|&(_, e)| e);
+                    let max = m
+                        .frag_energy_ramp
+                        .iter()
+                        .map(|&(_, e)| e)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    match last {
+                        Some(e) if e == max && e > 0.0 && frame_energy == 0.0 => (2, e),
+                        _ => {
+                            return Err(unsupported(format!(
+                                "frame {}: high-energy frame energy (ramp {:?}, fixed {:?}, frame {frame_energy}) is not verified (verified: a ramp ending at its largest energy)",
+                                f.frame_id, m.frag_energy_ramp, m.frag_energy
+                            )));
+                        }
+                    }
+                }
+                other => {
+                    return Err(unsupported(format!(
+                        "frame {}: FragClass {other:?} is not verified",
+                        f.frame_id
+                    )));
+                }
+            };
+            let (Some(period), Some(lo), Some(hi)) = (m.ms_period_ns, m.min_ms_bin, m.max_ms_bin)
+            else {
+                return Err(unsupported(format!(
+                    "frame method {}: flight-time grid (FrameMsXPeriod, MinMsBin, MaxMsBin) missing",
+                    m.id
+                )));
+            };
+            let mut probe = template.clone();
+            probe.calibration_id = m.mass_cal_id;
+            probe.mass_cal_offset = f.mass_cal_offset;
+            let cal = ds
+                .calibration(&probe)
+                .ok_or_else(|| unsupported(format!("frame {}: no mass calibration", f.frame_id)))?;
+            let mut scans = by_frame.remove(&f.frame_id).unwrap_or_default();
+            scans.sort_unstable();
+            if scans.windows(2).any(|w| w[0].0 == w[1].0)
+                || scans
+                    .last()
+                    .is_some_and(|&(b, _)| b >= drift_bins_per_frame)
+            {
+                return Err(unsupported(format!(
+                    "frame {}: drift bins repeated or past {drift_bins_per_frame} are not verified",
+                    f.frame_id
+                )));
+            }
+            out.push(ImsFrame {
+                rt_min: f.scan_time_min,
+                tic: f.tic_stored,
+                drift_mid_ms: (m.max_ms_per_frame.unwrap_or(2) - 2) as f64 * drift_period_ms / 2.0,
+                ms_level,
+                collision_energy,
+                polarity,
+                mz_range: (cal.mz(lo as f64 * period), cal.mz(hi as f64 * period)),
+                scans,
+            });
+        }
+        if let Some((f, _)) = by_frame.into_iter().next() {
+            return Err(unsupported(format!(
+                "drift scans of frame {f}, which IMSFrame.bin does not hold"
+            )));
+        }
+
+        let acquired = tag_text(&contents, "AcquiredTime").unwrap_or_default();
+        let acquisition_time = start_time_stamp(&acquired)?;
+        let device_name = tag_text(&contents, "InstrumentName").unwrap_or_default();
+        let mut sample_name = None;
+        if let Some(info) = read_text(acq, "sample_info.xml") {
+            let fields = rawbridge_agilent::dataset::sample_fields(&info);
+            let field = |name: &str| {
+                fields
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            };
+            sample_name = field("Sample Name");
+            if sample_name.is_some() && field("Sample ID").is_some() {
+                return Err(unsupported(
+                    "sample_info.xml names a sample and a sample ID: the sampleList pwiz writes for it is unverified",
+                ));
+            }
+        }
+        if !signals(acq, devs, ModeGates::default())?.is_empty() || dad_spectra(acq)?.is_some() {
+            return Err(unsupported(
+                "device signals or DAD spectra next to ion-mobility data are not verified",
+            ));
+        }
+        let _ = dir;
+        let profile_path = find_ci(acq, "MSProfile.bin");
+        Ok(MassHunterData {
+            ds: Mutex::new(ds),
+            profile_path,
+            rows: Vec::new(),
+            device_type,
+            device_name,
+            serial_number: String::new(),
+            // MIDAC reports no ionization mode: the configuration has no componentList
+            ion_modes: Vec::new(),
+            scan_types: MSScanType::Scan.bit(),
+            spectra_format: MSStorageMode::ProfileSpectrum,
+            acquisition_time,
+            sample_name,
+            transitions: Vec::new(),
+            signals: Vec::new(),
+            dad: None,
+            ims: Some(ImsData {
+                frames: out,
+                drift_bins_per_frame,
+            }),
+            software_version,
+        })
+    }
+
+    /// A drift scan as MIDAC's `getXArray`/`getYArray` give it, reconstructed from the stored bins:
+    /// the grid's first bin at zero intensity (unless the first stored bin is bin 0 or 1), then every
+    /// stored bin (stored zeros included), a
+    /// zero bin before and after each run of non-zero bins where at least two bins are missing,
+    /// and nothing after the last stored bin. Also the m/z of the bin after the last stored one
+    /// (MIDAC's combined frame data closes each drift scan there) and the drift time.
+    /// MTBLS427 (G6560A): a one-bin gap between two non-zero bins gets no zero, a stored zero is
+    /// kept, a lone bin gets zeros on both sides; ImsSynth*.d agree.
+    #[allow(clippy::type_complexity)]
+    pub fn ims_scan(
+        &self,
+        record: usize,
+    ) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>, f64, f64)> {
+        let ds = self.ds.lock().expect("dataset lock");
+        let r = ds.records()[record].clone();
+        let err = |m: String| runtime(format!("[Reader_Agilent] scan {}: {m}", r.scan_id));
+        let (p, cal) = ds
+            .ims_profile(record)
+            .map_err(|e| err(e.to_string()))?
+            .ok_or_else(|| err("no profile block".into()))?;
+        let dt = r.drift_time_ms.ok_or_else(|| err("no drift time".into()))?;
+        let bins = &p.bins;
+        // a scan whose first stored bin is 0 or 1 has no grid-bin zero before it (MTBLS427 scans
+        // 716 and 497); from bin 2 on, the grid's first bin and a zero before the run lead
+        // (MTBLS427 scan 1579 from bin 2; both fixtures)
+        let first = bins.first().map(|&(b, v)| (b, v));
+        let lead = match first {
+            Some((0 | 1, v)) if v != 0 => false,
+            Some((b, v)) if b >= 2 && v != 0 => true,
+            _ => {
+                return Err(err(format!(
+                    "a drift scan whose first stored bin is {first:?} is not verified (verified: a non-zero bin)"
+                )));
+            }
+        };
+        if bins.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err(err("stored bins out of order".into()));
+        }
+        let mut pts: Vec<(u32, i64)> = if lead { vec![(0, 0)] } else { Vec::new() };
+        for (k, &(b, v)) in bins.iter().enumerate() {
+            if v == 0 {
+                pts.push((b, 0));
+                continue;
+            }
+            let prev = k.checked_sub(1).map(|j| bins[j].0);
+            if (k > 0 || lead) && prev.is_none_or(|pb| pb + 2 < b) {
+                pts.push((b - 1, 0));
+            }
+            pts.push((b, v));
+            if bins.get(k + 1).is_some_and(|&(nb, _)| b + 2 < nb) {
+                pts.push((b + 1, 0));
+            }
+        }
+        let mz = |bin: u32| cal.mz(p.step_x.mul_add(f64::from(bin), p.first_x));
+        let last = bins.last().expect("checked above").0;
+        Ok((
+            pts.iter().map(|&(b, _)| mz(b)).collect(),
+            pts.iter().map(|&(_, v)| v as f32).collect(),
+            mz(last + 1),
+            dt,
+        ))
     }
 
     /// The MRM transitions: the MRM rows grouped by time segment, scan method, Q1, collision
@@ -459,11 +866,11 @@ impl MassHunterData {
                     r.scan_id
                 ))
             })?;
-        // Q-TOF: always one zero bin past the last stored one (3T3-L1_LD.d). TOF: only when the
-        // last stored bin is non-zero, so the scan window ends at the last stored bin otherwise
-        // (PXD073416: 201 of 297 scans end non-zero and reach m/z(bin n), 96 end at m/z(bin n-1))
-        let extra = self.device_type == DeviceType::QuadrupoleTimeOfFlight
-            || prof.counts.last().is_some_and(|&c| c != 0);
+        // one zero bin past the last stored one only when the last stored bin is non-zero, so the
+        // scan window ends at the last stored bin otherwise (TOF PXD073416: 201 of 297 scans end
+        // non-zero and reach m/z(bin n), 96 end at m/z(bin n-1); Q-TOF 3T3-L1_LD.d, MTBLS1334,
+        // MTBLS8088)
+        let extra = prof.counts.last().is_some_and(|&c| c != 0);
         let x: Vec<f64> = (0..n + usize::from(extra))
             .map(|k| cal.mz(prof.first_x + prof.step_x * k as f64))
             .collect();
@@ -602,6 +1009,7 @@ fn classify(
     has_profile_file: bool,
     has_peak_file: bool,
     ion_modes: &mut Vec<IonizationMode>,
+    gates: ModeGates,
 ) -> Result<Row> {
     let id = r.scan_id;
     let scan_type = MSScanType::from_code(r.scan_type).ok_or_else(|| {
@@ -648,7 +1056,14 @@ fn classify(
         )));
     }
     let ce = r.collision_energy.unwrap_or(0.0);
-    if expected_level == 1 && ce != 0.0 {
+    // Q-TOF All Ions: MS1 scans at a positive collision energy (MTBLS8088 P_UV2_2_allions.d:
+    // G6546A, positive; see ALL_IONS_VERIFIED)
+    let all_ions = device_type == DeviceType::QuadrupoleTimeOfFlight
+        && scan_type == MSScanType::Scan
+        && ce > 0.0
+        && gates.all_ions
+        && polarity == IonPolarity::Positive;
+    if expected_level == 1 && ce != 0.0 && !all_ions {
         return Err(unsupported(format!(
             "scan {id}: MS1 scan with collision energy {ce} (all-ions MS2) is not verified"
         )));
@@ -673,15 +1088,22 @@ fn classify(
     }
     // data-dependent Q-TOF MS/MS scans name their survey scan and the precursor charge (pwiz writes
     // the precursor spectrumRef and charge state; 3T3-L1_LD.d); elsewhere these fields are unverified
-    // survey scans name themselves (3T3-L1_LD.d); an MS/MS scan doing so has no precursor scan
-    if scan_type == MSScanType::ProductIon && r.parent_scan_id == Some(id) {
+    // survey scans name themselves (3T3-L1_LD.d); so do Targeted MS/MS scans, which pwiz writes
+    // without a precursor spectrumRef (MTBLS1334, G6545B); elsewhere an MS/MS scan naming itself
+    // is unverified
+    if scan_type == MSScanType::ProductIon
+        && r.parent_scan_id == Some(id)
+        && !(device_type == DeviceType::QuadrupoleTimeOfFlight
+            && gates.targeted_msms
+            && polarity == IonPolarity::Negative)
+    {
         return Err(unsupported(format!(
             "scan {id}: its survey scan (DDScanID) is the scan itself"
         )));
     }
     let dd_ok = device_type == DeviceType::QuadrupoleTimeOfFlight
         && scan_type == MSScanType::ProductIon
-        && r.parent_scan_id.is_some_and(|p| p > 0 && p != id)
+        && r.parent_scan_id.is_some_and(|p| p > 0)
         && r.charge_state.is_some_and(|z| z >= 0);
     if !dd_ok
         && (r.parent_scan_id.is_some_and(|p| p > 0 && p != id)
@@ -965,7 +1387,7 @@ fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
 /// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
 /// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
 /// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
-fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
+fn signals(acq: &Path, devs: &[Device], gates: ModeGates) -> Result<Vec<Signal>> {
     let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
         .flatten()
         .map(|e| e.path())
@@ -1017,11 +1439,17 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
             }
         }
         let cg_bytes = std::fs::read(&cg)?;
-        let vwd = module == "VWD";
         for def in &dir.signals {
-            // a VWD also records lamp, reference and temperature curves (kind 2): pwiz writes only
-            // its detector signals (PXD073416: A and B of 11)
-            if vwd && def.kind != 1 {
+            // a VWD or DAD also records lamp, reference and temperature curves (kind 2): pwiz
+            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A;
+            // DAD_SIGNALS_VERIFIED). Any other kind but 1 is unverified and reaches dad_signal's
+            // Unsupported.
+            if def.kind == 2 {
+                if module == "DAD" && !gates.dad_signals {
+                    return Err(unsupported(format!(
+                        "{stem}.cd: DAD curves other than detector signals are not verified for this instrument and writer (verified: {DAD_SIGNALS_VERIFIED:?})"
+                    )));
+                }
                 continue;
             }
             out.push((
@@ -1031,15 +1459,15 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
         }
         detector_devices.push(module);
     }
-    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() {
-        return Err(unsupported(
-            "DAD and pump signals in one acquisition: their chromatogram order is unverified (verified: VWD before pumps)",
-        ));
-    }
     if detector_devices.len() > 1 || detector_devices.iter().any(|m| m == "DAD") && out.len() > 1 {
         return Err(unsupported(
             "several DAD signals or detectors: their chromatogram order is unverified (verified: one VWD with two signals)",
         ));
+    }
+    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() && !gates.dad_signals {
+        return Err(unsupported(format!(
+            "DAD and pump signals in one acquisition: their chromatogram order is verified only for {DAD_SIGNALS_VERIFIED:?}"
+        )));
     }
     if !out.is_empty() && !pump.is_empty() && out.iter().any(|(p, _)| *p == usize::MAX) {
         return Err(unsupported(
@@ -1055,7 +1483,7 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
 fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
     if def.kind != 1 {
         return Err(unsupported(format!(
-            "{stem} signal {}: kind {} (instrument curve) is not verified",
+            "{stem} signal {}: kind {} is not verified (verified: 1, detector signal; 2, instrument curve, not written)",
             def.id, def.kind
         )));
     }
@@ -1162,44 +1590,57 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
 
-    /// A Q-TOF product-ion scan naming itself as its survey scan has no precursor scan to
-    /// reference: refused whatever the charge (a charge of 0 used to let it through).
+    /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
+    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
+    /// verified instrument, writer and polarity (G6545B, B.08.00, negative) are read.
     #[test]
-    fn self_referencing_precursor_is_refused() {
-        for charge in [0, 2] {
-            let r = ScanRecord {
-                scan_id: 7,
-                ms_level: 2,
-                scan_type: 512,
-                ion_polarity: Some(0),
-                ion_mode: Some(64),
-                mz_of_interest: Some(500.0),
-                charge_state: Some(charge),
-                parent_scan_id: Some(7),
-                blocks: vec![
-                    SpectrumBlock {
-                        format_id: rawbridge_agilent::layout::FORMAT_PROFILE,
-                        point_count: 10,
-                        ..SpectrumBlock::default()
-                    },
-                    SpectrumBlock {
-                        format_id: rawbridge_agilent::layout::FORMAT_PEAK,
-                        point_count: 5,
-                        ..SpectrumBlock::default()
-                    },
-                ],
-                ..ScanRecord::default()
-            };
-            let err = super::classify(
-                &r,
-                crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
-                true,
-                true,
-                &mut Vec::new(),
-            )
-            .err()
-            .unwrap_or_else(|| panic!("charge {charge}: accepted"));
-            assert!(err.to_string().contains("itself"), "charge {charge}: {err}");
+    fn self_referencing_qtof_precursor_is_read() {
+        let verified = super::ModeGates::of(
+            "G6545B",
+            "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+        );
+        for (gates, polarity, ok) in [
+            (verified, 1, true),
+            (verified, 0, false),
+            (super::ModeGates::default(), 1, false),
+        ] {
+            for charge in [0, 2] {
+                let r = ScanRecord {
+                    scan_id: 7,
+                    ms_level: 2,
+                    scan_type: 512,
+                    ion_polarity: Some(polarity),
+                    ion_mode: Some(64),
+                    mz_of_interest: Some(500.0),
+                    charge_state: Some(charge),
+                    parent_scan_id: Some(7),
+                    blocks: vec![
+                        SpectrumBlock {
+                            format_id: rawbridge_agilent::layout::FORMAT_PROFILE,
+                            point_count: 10,
+                            ..SpectrumBlock::default()
+                        },
+                        SpectrumBlock {
+                            format_id: rawbridge_agilent::layout::FORMAT_PEAK,
+                            point_count: 5,
+                            ..SpectrumBlock::default()
+                        },
+                    ],
+                    ..ScanRecord::default()
+                };
+                let row = super::classify(
+                    &r,
+                    crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
+                    true,
+                    true,
+                    &mut Vec::new(),
+                    gates,
+                );
+                assert_eq!(row.is_ok(), ok, "polarity {polarity} charge {charge}");
+                if let Ok(row) = row {
+                    assert_eq!(row.rec.parent_scan_id, Some(7));
+                }
+            }
         }
     }
 
@@ -1219,6 +1660,76 @@ mod tests {
         }
         assert_eq!(super::read_block(&path, 8, 8).unwrap().len(), 8);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A synthetic `.cd` descriptor in the layout `rawbridge_agilent::layout::signal_directory`
+    /// reads: one signal per `(id, kind)`, each with `count` = 0 at offset 0.
+    fn cd_file(signals: &[(&str, i32)]) -> Vec<u8> {
+        let pstr = |b: &mut Vec<u8>, s: &str| {
+            b.push(s.len() as u8);
+            b.extend_from_slice(s.as_bytes());
+        };
+        let mut b = vec![0u8; rawbridge_agilent::layout::DATA_START];
+        b.extend_from_slice(&0i32.to_le_bytes());
+        b.extend_from_slice(&1i32.to_le_bytes());
+        b.extend_from_slice(&(signals.len() as i32).to_le_bytes());
+        for &(id, kind) in signals {
+            pstr(&mut b, id);
+            pstr(&mut b, "");
+            b.extend_from_slice(&kind.to_le_bytes());
+            b.extend_from_slice(&0i64.to_le_bytes());
+            b.extend_from_slice(&0i32.to_le_bytes());
+            b.extend_from_slice(&[0u8; 40]);
+            pstr(&mut b, "mAU");
+            b.extend_from_slice(&1f64.to_le_bytes());
+            b.extend_from_slice(&[0u8; 8]);
+        }
+        b
+    }
+
+    /// DAD and VWD signals: kind 2 (lamp, reference and temperature curves; MTBLS8088,
+    /// PXD073416) is not written, as pwiz does; any other kind but 1 is unverified and fails
+    /// closed instead of being dropped.
+    #[test]
+    fn unknown_detector_signal_kind_is_unsupported() {
+        let dir = std::env::temp_dir().join(format!("agilent-cd-kind-{}", std::process::id()));
+        for (kind, ok) in [(2, true), (0, false), (3, false)] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
+            std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
+            let got = super::signals(&dir, &[], super::ModeGates::default());
+            if ok {
+                assert!(got.unwrap().is_empty(), "kind {kind}");
+            } else {
+                assert!(
+                    matches!(got, Err(super::Error::Unsupported(_))),
+                    "kind {kind}: {:?}",
+                    got.map(|s| s.len())
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MaxMsPerFrame (IMSFrameMeth.xml) beyond what MIDAC's int holds is unsupported: a huge
+    /// value used to overflow the scanId arithmetic.
+    #[test]
+    fn huge_max_ms_per_frame_is_unsupported() {
+        assert_eq!(super::checked_drift_bins_per_frame(Some(355)).unwrap(), 354);
+        for bad in [None, Some(1), Some(i64::from(i32::MAX) + 1), Some(i64::MAX)] {
+            assert!(
+                matches!(
+                    super::checked_drift_bins_per_frame(bad),
+                    Err(super::Error::Unsupported(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            super::checked_drift_bins_per_frame(Some(i64::from(i32::MAX))).unwrap(),
+            i64::from(i32::MAX) - 1
+        );
     }
     use super::*;
 

@@ -336,6 +336,21 @@ impl RawData {
         // Base peak: the six bytes after the retention time hold a 6-byte value (23-bit mass
         // base, 5-bit mass power, 4-bit intensity power, 16-bit intensity base), calibrated
         // like the scan's points (MSe_Short.raw, DDA_IsolationWindow.raw).
+        if f.bytes_per_value == Some(2) {
+            // MRM: bytes 0-1 are the stored word of the base-peak transition (bits 16-19 its
+            // 1-based number), decoded like the MRM values, at m/z 0 (pwiz 3.0.26121
+            // --srmAsSpectra on 160109_Mix1_calcurve_070 and public MTBLS209 QC10: all 7240
+            // spectra equal).
+            let t = &self.idx_tail[p][scan];
+            let word = u16::from_le_bytes([t[0], t[1]]);
+            let dropped = usize::from(Self::sdk_first_point_dropped(f));
+            return Ok(IndexStats {
+                tic: scan_stat_value(s.stored_tic.round_ties_even()),
+                base_peak_mass: 0.0,
+                base_peak_intensity: scan_stat_value(decode_packed16(word) as f32),
+                peaks: (s.count as usize).saturating_sub(dropped),
+            });
+        }
         let (mass, intensity) = decode_value6(&self.idx_tail[p][scan]).unwrap_or((0.0, 0.0));
         if intensity < 0.0 {
             return Err(unsupported(format!(
@@ -344,15 +359,16 @@ impl RawData {
                 scan + 1
             )));
         }
-        let mass = Self::calibration(f).map_or(mass, |c| c.apply(mass));
         // Functions stored as 6-byte values keep 8 more fraction bits in the index's base peak
         // mass (160109_Mix1_calcurve_070.raw function 13: stored 0.9547160 -> 244.407257;
-        // QC_LCMS2-2_23_268-1-1.raw function 3: 1.5310664 -> 391.953003 nm).
+        // QC_LCMS2-2_23_268-1-1.raw function 3: 1.5310664 -> 391.953003 nm), scaled before the
+        // calibration (public MTBLS209 QC10 function 10, calibration constant 0.0627: 162.870789).
         let mass = if f.bytes_per_value == Some(6) {
             mass * 256.0
         } else {
             mass
         };
+        let mass = Self::calibration(f).map_or(mass, |c| c.apply(mass));
         let dropped = usize::from(Self::sdk_first_point_dropped(f));
         Ok(IndexStats {
             // The vendor library reports the TIC rounded to an integer, ties to even
@@ -833,6 +849,31 @@ impl RawData {
         Ok(n)
     }
 
+    /// `ReadScan(function, 1, precursorMZs, intensities, productMZs)` as pwiz uses it for every
+    /// spectrum of an MRM function under `--srmAsSpectra`: the product m/z (Q3) of each
+    /// transition and the values of scan 1 (the second scan, counting from 0), decoded as for the
+    /// MRM chromatograms. Verified on all 17 MRM functions of 160109_Mix1_calcurve_070 and public
+    /// MTBLS209 QC10 (pwiz 3.0.26121).
+    pub(crate) fn mrm_spectrum(&self, function: i32) -> Result<Points> {
+        let transitions = self.mrm_transitions(function)?;
+        let scan = 1;
+        let mut intensities = Vec::with_capacity(transitions.len());
+        for offset in 0..transitions.len() {
+            let (_, values) = self.mrm_chromatogram(function, offset)?;
+            let v = values.get(scan).copied().ok_or_else(|| {
+                unsupported(format!(
+                    "[Reader_Waters] MRM function {}: --srmAsSpectra needs a second scan",
+                    function + 1
+                ))
+            })?;
+            intensities.push(v);
+        }
+        Ok((
+            transitions.into_iter().map(|(_, q3)| q3).collect(),
+            intensities,
+        ))
+    }
+
     /// `ChromatogramReader.ReadMRMChromatogram(function, offset)`: the scan times and the
     /// transition's 2-byte value of every scan (13-bit base x 4^(3-bit power)).
     pub(crate) fn mrm_chromatogram(&self, function: i32, offset: usize) -> Result<Points> {
@@ -1077,6 +1118,7 @@ pub(crate) struct IndexStats {
 /// | 6 | 22 | 0x060 | profile | 160109_Mix1_calcurve_070 |
 /// | 8 | 30 | 0x170 | profile | public PXD084819 (Xevo G2-XS DDA), PXD026505 (Xevo G2-S MSe) |
 /// | 12 | 30 | 0x020 | centroid | lock-mass function of PXD084819, PXD026505 |
+/// | 2 | 22 | 0x020 | centroid | MRM under `--srmAsSpectra`: 160109, public MTBLS209 QC10 |
 fn continuum(f: &WatersFunction) -> Option<bool> {
     let flags = f.scans.first()?.flags;
     continuum_of(f.bytes_per_value?, f.idx_record_len, flags)
@@ -1084,7 +1126,9 @@ fn continuum(f: &WatersFunction) -> Option<bool> {
 
 fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Option<bool> {
     match (bytes_per_value, idx_record_len, flags) {
-        (12, 22, 0x130 | 0x020) | (12, 30, 0x120 | 0x020) | (8, 22, 0x020) => Some(false),
+        (12, 22, 0x130 | 0x020) | (12, 30, 0x120 | 0x020) | (8, 22, 0x020) | (2, 22, 0x020) => {
+            Some(false)
+        }
         (8, 30, 0x060 | 0x101 | 0x170) | (6, 22, 0x060) => Some(true),
         _ => None,
     }

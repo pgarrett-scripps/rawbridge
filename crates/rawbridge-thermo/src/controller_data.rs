@@ -27,6 +27,9 @@ use crate::reader::RawFileReader;
 use crate::run_header::RunHeader;
 use std::io::{Read, Seek};
 
+/// Upper bound on the samples of one PDA spectrum (a full UV-Vis range at 0.1 nm is ~10^4).
+const MAX_PDA_SAMPLES: u32 = 1 << 20;
+
 /// Size of a format 64+ run header on disk, the offset of the instrument block after it.
 const RUN_HEADER_SIZE_V64: u64 = 7576;
 /// Size of one analog scan index entry.
@@ -250,6 +253,15 @@ impl RawFileReader {
                 .checked_add(samples_at)
                 .ok_or(Error::CorruptData("PDA sample offset overflows"))?,
         )?;
+        // MSV000096510's spectra have 476 samples; a crafted count is bounded by the file and
+        // by this cap, since each sample becomes two f64 (wavelength and intensity)
+        if count > MAX_PDA_SAMPLES {
+            return Err(Error::AllocationTooLarge {
+                offset: rh.data_addr.saturating_add(samples_at),
+                requested: u64::from(count) * 4,
+                available: u64::from(MAX_PDA_SAMPLES) * 4,
+            });
+        }
         r.check_count(u64::from(count), 4)?;
         let mut raw = vec![0u8; count as usize * 4];
         r.read_bytes_into(&mut raw)?;

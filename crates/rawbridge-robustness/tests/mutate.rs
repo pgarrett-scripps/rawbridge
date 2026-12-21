@@ -247,7 +247,7 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io:
 }
 
 /// Open `path` and read everything; errors are fine, the caller watches for panics and hangs.
-fn read_all(path: &Path) -> (usize, usize) {
+fn read_all(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> (usize, usize) {
     let mut ok = 0;
     let mut err = 0;
     match rawbridge::open(path) {
@@ -273,13 +273,20 @@ fn read_all(path: &Path) -> (usize, usize) {
     let Ok(head) = rawbridge_msdata::io::read_head(text, 512) else {
         return (ok, err + 1);
     };
-    match reader.read(
-        text,
-        &head,
-        0,
-        &rawbridge_msdata::io::ReaderConfig::default(),
-    ) {
+    match reader.read(text, &head, 0, cfg) {
         Ok(msd) => {
+            // A non-default config (a Waters mode such as --srmAsSpectra) also reads the
+            // adapter's spectra, which `rawbridge::open` does not reach with that config.
+            if *cfg != rawbridge_msdata::io::ReaderConfig::default()
+                && let Some(list) = msd.run.spectrum_list_ptr.as_ref()
+            {
+                for i in 0..list.size().min(MAX_ITEMS) {
+                    match list.spectrum(i, true) {
+                        Ok(_) => ok += 1,
+                        Err(_) => err += 1,
+                    }
+                }
+            }
             if let Some(list) = msd.run.chromatogram_list_ptr.as_ref() {
                 for i in 0..list.size().min(MAX_ITEMS) {
                     match list.chromatogram(i, true) {
@@ -318,14 +325,15 @@ fn install_abort_model() {
     });
 }
 
-fn run_case(path: &Path) -> Outcome {
+fn run_case(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> Outcome {
     install_abort_model();
     let hook_panics = HOOK_PANICS.load(Ordering::SeqCst);
     LARGEST.store(0, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     let owned = path.to_path_buf();
+    let cfg = cfg.clone();
     std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(|| read_all(&owned));
+        let result = std::panic::catch_unwind(|| read_all(&owned, &cfg));
         let _ = tx.send(result.map_err(|p| {
             p.downcast_ref::<String>()
                 .cloned()
@@ -407,8 +415,39 @@ fn mutate(vendor: &str, name: &str, targets: &[&str], default_cases: usize) {
     mutate_source(vendor, name, &source, targets, default_cases);
 }
 
+/// [`mutate`] reading through the msconvert adapter with `cfg` as well.
+fn mutate_with(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    targets: &[&str],
+    default_cases: usize,
+    cfg: &rawbridge_msdata::io::ReaderConfig,
+) {
+    mutate_source_with(vendor, name, source, targets, default_cases, cfg);
+}
+
 /// [`mutate`] of the fixture at `source`.
 fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], default_cases: usize) {
+    mutate_source_with(
+        vendor,
+        name,
+        source,
+        targets,
+        default_cases,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    );
+}
+
+/// [`mutate_source`] with the msconvert adapter's config.
+fn mutate_source_with(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    targets: &[&str],
+    default_cases: usize,
+    cfg: &rawbridge_msdata::io::ReaderConfig,
+) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_usize("ROBUSTNESS_CASES", default_cases);
     let seed = env_usize("ROBUSTNESS_SEED", 0x5EED) as u64;
@@ -439,7 +478,7 @@ fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], defa
             .collect()
     };
     let started = std::time::Instant::now();
-    let baseline = read_all(&open_path);
+    let baseline = read_all(&open_path, cfg);
     let mut failures = Vec::new();
     let mut run = 0;
     let per_file = (cases / files.len().max(1)).max(8);
@@ -463,7 +502,7 @@ fn mutate_source(vendor: &str, name: &str, source: &Path, targets: &[&str], defa
                     format!("case {label}\n").as_bytes(),
                 );
             }
-            match run_case(&open_path) {
+            match run_case(&open_path, cfg) {
                 Outcome::Done => {}
                 Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
                 Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),
@@ -506,6 +545,49 @@ fn thermo_raw_isolation_offsets() {
     );
 }
 
+/// A public Thermo RAW file under ~/Data/public/rawbridge/thermo (fetched for Thermo round 2,
+/// SHA-256 in rawbridge's thermo_public_data.rs).
+fn public_thermo(dataset: &str, name: &str) -> Option<PathBuf> {
+    let path = home()?.join(format!("Data/public/rawbridge/thermo/{dataset}/{name}"));
+    if path.exists() {
+        Some(path)
+    } else {
+        require_fixtures::skip(format!(
+            "public Thermo file {dataset}/{name} is not on disk"
+        ));
+        None
+    }
+}
+
+/// TSQ Altis SRM (format 66): the scan event template table after the error log, SRM filters
+/// and chromatograms.
+#[test]
+fn thermo_raw_srm_tsq_altis() {
+    let name = "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw";
+    if let Some(source) = public_thermo("PXD072595", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
+/// TSQ Quantum SRM (format 63): flat peak records and the format-63 run header.
+#[test]
+fn thermo_raw_srm_tsq_quantum() {
+    let name = "joh_wt2_3-1.RAW";
+    if let Some(source) = public_thermo("PXD020246", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
+/// PDA and CAD controllers: the instrument block, the 72-byte controller scan index and the
+/// PDA spectrum packets.
+#[test]
+fn thermo_raw_pda_and_cad() {
+    let name = "20220301_OK_75_OK2_50_29_1_neg.raw";
+    if let Some(source) = public_thermo("MSV000096510", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
 /// Source CID scans (read since Thermo round 2): the scan events' source fragmentation values.
 #[test]
 fn thermo_raw_source_cid() {
@@ -537,9 +619,230 @@ fn bruker_baf() {
     mutate("Bruker", "CsI_Pos_0_G1_000003.d", &["analysis.baf"], 160);
 }
 
+/// The public BAF acquisitions of `crates/rawbridge/tests/bruker_baf_public/fixtures.json`
+/// small enough to copy per case (micrOTOF-Q II with the 0xBCA2 profile and a UV-trace `.u2`;
+/// solariX), under `$RAWBRIDGE_PUBLIC_DATA` or `~/Data/public/rawbridge`; skipped when absent
+/// (a failure under `RAWBRIDGE_REQUIRE_FIXTURES=1`).
+#[test]
+fn bruker_baf_public() {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("Data/public/rawbridge")
+        })
+        .join("baf");
+    for (dir, targets) in [
+        (
+            "MTBLS2/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d",
+            &["analysis.baf", "MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.u2"][..],
+        ),
+        ("MTBLS14041/1CB_000001.d", &["analysis.baf"][..]),
+    ] {
+        let source = root.join(dir);
+        if !source.exists() {
+            require_fixtures::skip(format!("{} is missing", source.display()));
+            continue;
+        }
+        let name = source.file_name().unwrap().to_string_lossy().into_owned();
+        mutate_source("Bruker", &name, &source, targets, 24);
+    }
+}
+
+/// The first `k` spectra of a BAF as a smaller valid BAF in `dir`: the records up to spectrum
+/// `k + 1`, then the summary table cut to ids <= `k`, then the trailer index cut to offsets in
+/// the copied prefix, with the pointer record moved to them. For mutating an acquisition too
+/// large to rewrite per case. `None` when the layout is not the expected one.
+fn baf_prefix(src: &Path, dir: &Path, k: u32) -> Option<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(src).ok()?;
+    let len = f.metadata().ok()?.len();
+    let head = |f: &mut std::fs::File, at: u64, n: usize| -> Option<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut b).ok()?;
+        Some(b)
+    };
+    let u32_at = |b: &[u8], i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let u64_at = |b: &[u8], i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?));
+    let ptr = head(&mut f, 0, 36)?;
+    let (summary_at, trailer_at) = (u64_at(&ptr, 20)?, u64_at(&ptr, 28)?);
+    // The prefix ends where spectrum record k + 1 starts.
+    let (mut at, mut seen, mut end) = (0u64, 0u32, None);
+    while at + 8 <= len {
+        let h = head(&mut f, at, 8)?;
+        let (rlen, tag) = (u64::from(u32_at(&h, 0)?), u32_at(&h, 4)?);
+        if rlen < 8 || tag >> 16 != 0xBFA0 {
+            return None;
+        }
+        if tag == 0xBFA0_2002 {
+            seen += 1;
+            if seen == k + 1 {
+                end = Some(at);
+                break;
+            }
+        }
+        at += rlen;
+    }
+    let end = end?;
+    if end > 64 << 20 {
+        return None;
+    }
+    let mut out = head(&mut f, 0, usize::try_from(end).ok()?)?;
+    // Summary table: header, then sized entries; keep ids <= k.
+    let slen = u32_at(&head(&mut f, summary_at, 4)?, 0)? as usize;
+    let sum = head(&mut f, summary_at, slen)?;
+    let hdr = usize::from(u16::from_le_bytes(sum.get(8..10)?.try_into().ok()?));
+    let n = u32_at(&sum, 16)? as usize;
+    let mut kept = sum.get(..hdr)?.to_vec();
+    let (mut p, mut count) = (hdr, 0u32);
+    for _ in 0..n {
+        let size = usize::from(u16::from_le_bytes(sum.get(p..p + 2)?.try_into().ok()?));
+        if u32_at(&sum, p + 20)? <= k {
+            kept.extend_from_slice(sum.get(p..p + size)?);
+            count += 1;
+        }
+        p += size;
+    }
+    let kept_len = u32::try_from(kept.len()).ok()?;
+    kept[0..4].copy_from_slice(&kept_len.to_le_bytes());
+    kept[16..20].copy_from_slice(&count.to_le_bytes());
+    // Trailer index: header, then (id, offset) entries of 12 bytes; keep those in the prefix.
+    let tlen = u32_at(&head(&mut f, trailer_at, 4)?, 0)? as usize;
+    let tr = head(&mut f, trailer_at, tlen)?;
+    let thdr = u32_at(&tr, 12)? as usize;
+    let mut trail = tr.get(..thdr)?.to_vec();
+    for e in tr.get(thdr..)?.as_chunks::<12>().0 {
+        if u64_at(e, 4)? < end {
+            trail.extend_from_slice(e);
+        }
+    }
+    let trail_len = u32::try_from(trail.len()).ok()?;
+    trail[0..4].copy_from_slice(&trail_len.to_le_bytes());
+    out[20..28].copy_from_slice(&end.to_le_bytes());
+    out[28..36].copy_from_slice(&(end + kept.len() as u64).to_le_bytes());
+    out.extend_from_slice(&kept);
+    out.extend_from_slice(&trail);
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(dir.join("analysis.baf"), out).ok()
+}
+
+/// solariX XR MS/MS (PRIDE PXD048811, 2.7 GB): its first three MS2 spectra cut into a smaller
+/// BAF, then mutated. Skipped (or failed under `RAWBRIDGE_REQUIRE_FIXTURES`) when absent.
+#[test]
+fn bruker_baf_solarix_msms() {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge")));
+    let Some(src) = root
+        .map(|r| r.join("baf/PXD048811/FTocSGamL.d/analysis.baf"))
+        .filter(|p| p.exists())
+    else {
+        require_fixtures::skip("public BAF PXD048811/FTocSGamL.d (fixtures.json)");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().join("FTocSGamL.d");
+    baf_prefix(&src, &dir, 3).expect("cut the first three spectra");
+    let opened = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::bruker_baf::ReaderBrukerBaf,
+        dir.to_str().unwrap(),
+        &[],
+        0,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    );
+    assert!(opened.is_ok(), "the cut BAF must read: {:?}", opened.err());
+    mutate_source("Bruker", "FTocSGamL.d", &dir, &["analysis.baf"], 48);
+}
+
 #[test]
 fn waters_raw() {
     mutate("Waters", "Minimal_DDA.raw", &[], 160);
+}
+
+#[test]
+fn waters_raw_srm_as_spectra() {
+    let Some(source) = fixture("Waters", "160109_Mix1_calcurve_070.raw") else {
+        return;
+    };
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC001.DAT",
+        "_FUNC013.IDX",
+    ];
+    mutate_with(
+        "Waters",
+        "160109 --srmAsSpectra",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
+}
+
+#[test]
+fn waters_raw_dda_ion_mobility() {
+    let Some(source) = fixture("Waters", "HDDDA_Short_noLM.raw") else {
+        return;
+    };
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC002.IDX",
+        "_FUNC002.STS",
+    ];
+    mutate_with(
+        "Waters",
+        "HDDDA --ddaProcessing",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
+}
+
+/// Public MetaboLights MTBLS209 QC10.raw (Xevo TQ: SIR, MRM, MS2, PDA), under
+/// `~/Data/public/rawbridge/waters/MTBLS209/raw/`: the small SIR, MRM and MS2 files only.
+#[test]
+fn waters_raw_sir_mrm_ms2() {
+    let Some(source) = home()
+        .map(|h| h.join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw"))
+        .filter(|p| p.exists())
+    else {
+        require_fixtures::skip("fixture Waters/MTBLS209 QC10.raw");
+        return;
+    };
+    let targets = [
+        "_FUNCTNS.INF",
+        "_FUNC001.IDX",
+        "_FUNC001.DAT",
+        "_FUNC005.IDX",
+        "_FUNC005.DAT",
+        "_FUNC010.IDX",
+        "_FUNC010.STS",
+    ];
+    let cfg = rawbridge_msdata::io::ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    mutate_source("Waters", "MTBLS209 QC10", &source, &targets, 160);
+    mutate_with(
+        "Waters",
+        "MTBLS209 QC10 --srmAsSpectra",
+        &source,
+        &targets,
+        160,
+        &cfg,
+    );
 }
 
 #[test]
@@ -572,6 +875,99 @@ fn agilent_d() {
             "AcqData/TCC1.cg",
         ],
         160,
+    );
+}
+
+/// Agilent 6560 ion mobility: frames, frame methods, drift-bin records and their profiles.
+#[test]
+fn agilent_ims_d() {
+    mutate(
+        "Agilent",
+        "ImsSynthAllIons.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/MSProfile.bin",
+            "AcqData/DefaultMassCal.xml",
+        ],
+        160,
+    );
+}
+
+/// A public Agilent run under $RAWBRIDGE_PUBLIC_DATA (default ~/Data/public/rawbridge/agilent),
+/// e.g. `MTBLS1334/STD_neg_MSMS_1min0069.d`; skipped when absent.
+fn public_agilent(rel: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge/agilent")))?;
+    let p = root.join(rel);
+    if !p.exists() {
+        require_fixtures::skip(format!("public Agilent run {} is missing", p.display()));
+        return None;
+    }
+    Some(p)
+}
+
+fn mutate_public_agilent(rel: &str, targets: &[&str], default_cases: usize) {
+    if let Some(p) = public_agilent(rel) {
+        mutate_source("Agilent", rel, &p, targets, default_cases);
+    }
+}
+
+/// Agilent Targeted MS/MS (G6545B, negative; product-ion scans naming themselves).
+#[test]
+fn agilent_targeted_msms_d() {
+    mutate_public_agilent(
+        "MTBLS1334/STD_neg_MSMS_1min0069.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSPeak.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/MSTS.xml",
+        ],
+        64,
+    );
+}
+
+/// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
+/// reads it in about 11 s in release and past CASE_TIMEOUT in a debug build, so it runs in release.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "293 MB run: each case passes CASE_TIMEOUT in a debug build; run with --release"
+)]
+fn agilent_all_ions_dad_pumps_d() {
+    mutate_public_agilent(
+        "MTBLS8088/P_UV2_2_allions.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/DAD1.cd",
+            "AcqData/DAD1.cg",
+            "AcqData/BinPump1.cd",
+            "AcqData/IsoPump1.cd",
+            "AcqData/MSMassCal.bin",
+        ],
+        48,
+    );
+}
+
+/// Agilent 6560 ion mobility from an instrument (G6560A, MTBLS427).
+#[test]
+fn agilent_ims_g6560a_d() {
+    mutate_public_agilent(
+        "MTBLS427/20150813_1_pos_GC.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+        ],
+        64,
     );
 }
 
@@ -665,7 +1061,7 @@ fn mutate_streams_source(
             write_stream(&path, stream, &bytes);
             run += 1;
             let label = format!("{stream} @{at} {pattern:?}");
-            match run_case(&path) {
+            match run_case(&path, &rawbridge_msdata::io::ReaderConfig::default()) {
                 Outcome::Done => {}
                 Outcome::Panic(message) => failures.push(format!("PANIC {label}: {message}")),
                 Outcome::HugeAlloc(n) => failures.push(format!("ALLOC {n} bytes {label}")),
