@@ -63,6 +63,17 @@ repository, commit and SPDX licence.
   (adapters/agilent/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
 - crates/rawbridge/src/adapters/{thermo,bruker,shimadzu} (rawbridge): adapters over rawbridge-thermo,
   rawbridge-bruker (module tdf) and rawbridge-shimadzu.
+- pwiz vendor_api ports (pwiz-authored files only, Apache-2.0, Copyright the ProteoWizard contributors; no vendor SDK code, headers or binaries are included):
+  - crates/rawbridge/src/adapters/thermo: instrument model tables from
+    pwiz_aux/msrc/utility/vendor_api/thermo/RawFileTypes.h (`nameToModelMapping`, `parseInstrumentModelType`)
+    and RawFile.cpp's "LTQ Velos"/"LTQ" disambiguation, at ed8dc8a (docs/differences/reader-thermo.md).
+  - crates/rawbridge/src/adapters/bruker (branch rb/tdf-round2): spectrum and chromatogram enumeration
+    (per-scan and whole-frame diaPASEF window groups, PASEF isolation table choice, TIC/BPC) from the
+    TimsDataImpl constructor in pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp (with TimsData.hpp),
+    and TSF handling from pwiz_aux/msrc/utility/vendor_api/Bruker/TsfData.cpp, at ed8dc8a (Copyright 2017
+    Matt Chambers, Apache-2.0).
+  - crates/rawbridge-bruker/src/tdf (TSF): the FrameMsMsInfo precursor mapping follows
+    pwiz_aux/msrc/utility/vendor_api/Bruker (see crates/rawbridge-bruker/NOTICE.md).
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
   ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
