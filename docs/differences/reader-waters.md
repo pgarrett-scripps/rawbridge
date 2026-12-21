@@ -41,7 +41,12 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - **Polarity**: bit 0x20 of the same word is negative (QC_LCMS2 function 1); all other fixtures positive.
 - **Lock-mass function** (`TryGetLockMassFunction`): the record whose first word has bit 0x8000
   (MSe_Short, HDMSe, ATEHLSTLSEK_*, 091204 function 10). Used by the MSe heuristic and
-  `--ignoreCalibrationScans`.
+  `--ignoreCalibrationScans`, which leaves out that function's spectra and changes nothing else
+  (chromatograms included): pwiz 3.0.26121 with the option on public PXD026505 (Xevo G2-S MSe, 2417
+  spectra, 1 chromatogram) and PXD084819 (Xevo G2-XS DDA, 1899 spectra, 6 chromatograms, also with
+  `--ddaProcessing`), all equal. HDDDA_Short_noLM has a lock mass function without spectra, so nothing is
+  left out, as in pwiz's HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans reference.
+  Without a lock mass function the option is a no-op.
 - **Profile or centroid** (`IsContinuum`): from (bytes per value, index record length, index flags):
   12/22/0x130 and 0x020, 12/30/0x120 and 0x020, 8/22/0x020 are centroid; 8/30/0x060, 8/30/0x101,
   8/30/0x170, 6/22/0x060 are profile (091204, ATEHLSTLSEK_LM, QC_LCMS2, MSe/HDMSe/profile,
@@ -156,10 +161,6 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
   (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
   `open_peak_picking_runs_on_drift_bins`.
-- `--ignoreCalibrationScans` on a file with a lock mass function (MSe_Short, HDMSe, HDDDA_Short_noLM,
-  ATEHLSTLSEK_*): pwiz's only reference (HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans)
-  is CWT-picked drift-bin data, which fails closed, so dropping the function is unverified. Without a lock
-  mass function the option is a no-op.
 - `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and

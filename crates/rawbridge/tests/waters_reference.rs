@@ -249,17 +249,20 @@ fn unsupported_modes_fail_closed() {
 }
 
 /// `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
-/// and nothing else (pwiz 3.0.26121 on public PXD026505 and PXD084819: every other spectrum and
-/// every chromatogram equal to the default conversion; docs/differences/reader-waters.md).
+/// and nothing else, chromatograms included (pwiz 3.0.26121 on public PXD026505 and PXD084819:
+/// docs/differences/reader-waters.md). HDDDA_Short_noLM has a lock mass function without
+/// spectra, so nothing is dropped, as in pwiz's
+/// HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans reference.
 #[test]
 fn ignore_calibration_scans_drops_the_lock_mass_function() {
-    let function_of = |id: &str| -> String {
+    let function_of = |id: &str| -> i32 {
         id.split(' ')
-            .find(|t| t.starts_with("function="))
+            .find_map(|t| t.strip_prefix("function="))
             .unwrap()
-            .to_string()
+            .parse()
+            .unwrap()
     };
-    for raw in ["MSe_Short.raw", "HDDDA_Short_noLM.raw"] {
+    for (raw, drops) in [("MSe_Short.raw", true), ("HDDDA_Short_noLM.raw", false)] {
         let d = data().join(raw);
         if !present(&[&d]) {
             continue;
@@ -269,30 +272,34 @@ fn ignore_calibration_scans_drops_the_lock_mass_function() {
                 ignore_calibration_scans: ignore,
                 ..Default::default()
             };
-            let msd = ReaderWaters
+            ReaderWaters
                 .read(d.to_str().unwrap(), &[], 0, &cfg)
-                .unwrap_or_else(|e| panic!("{raw} ignore={ignore}: {e}"));
-            let sl = msd.run.spectrum_list_ptr.clone().unwrap();
-            let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
-            let ids: Vec<String> = (0..sl.size())
-                .map(|i| sl.spectrum_identity(i).unwrap().id.clone())
-                .collect();
-            let chroms: Vec<String> = (0..cl.size())
-                .map(|i| cl.chromatogram_identity(i).unwrap().id.clone())
-                .collect();
-            (ids, chroms)
+                .unwrap_or_else(|e| panic!("{raw} ignore={ignore}: {e}"))
         };
-        let (all, all_chroms) = read(false);
-        let (kept, kept_chroms) = read(true);
-        let dropped: std::collections::BTreeSet<String> = all
+        let ids = |msd: &MSData| -> (Vec<String>, Vec<String>) {
+            let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+            let cl = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+            (
+                (0..sl.size())
+                    .map(|i| sl.spectrum_identity(i).unwrap().id.clone())
+                    .collect(),
+                (0..cl.size())
+                    .map(|i| cl.chromatogram_identity(i).unwrap().id.clone())
+                    .collect(),
+            )
+        };
+        let all_msd = read(false);
+        let w = all_msd.run.spectrum_list_ptr.as_ref().unwrap();
+        let w = w.as_any().downcast_ref::<SpectrumListWaters>().unwrap();
+        let (all, all_chroms) = ids(&all_msd);
+        let (kept, kept_chroms) = ids(&read(true));
+        let expected: Vec<String> = all
             .iter()
-            .filter(|id| !kept.contains(id))
-            .map(|id| function_of(id))
+            .filter(|id| !w.is_lock_mass_function(function_of(id) - 1))
+            .cloned()
             .collect();
-        assert_eq!(dropped.len(), 1, "{raw}: dropped functions {dropped:?}");
-        let lock = dropped.iter().next().unwrap();
-        let expected: Vec<&String> = all.iter().filter(|id| &function_of(id) != lock).collect();
-        assert_eq!(kept.iter().collect::<Vec<_>>(), expected, "{raw}");
+        assert_eq!(kept, expected, "{raw}");
+        assert_eq!(kept.len() < all.len(), drops, "{raw}");
         assert_eq!(kept_chroms, all_chroms, "{raw}");
     }
 }
