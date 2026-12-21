@@ -5,12 +5,12 @@
 //! Thermo scan filter strings.
 //!
 //! Grammar, in the order the oracle writes the tokens:
-//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t|r] [cv=<voltage>] [d] [sa]
+//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t|r] [cv=<voltage>] [d] [w] [sa]
 //! <scan type> [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
 //! [<low>-<high>[, ...]]`.
 //! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
 //! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
-//! wideband "w", ultra "u", lock mass "lock") are never written.
+//! ultra "u", lock mass "lock") are never written.
 
 use crate::adapters::thermo::detail::ScanType;
 use crate::adapters::thermo::raw::ScanInfo;
@@ -135,12 +135,15 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     };
     // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
     // "NSI d sa Full"; where "cv=" goes against "t", "r" and "sa" is not observed
-    if faims_cv.is_some()
-        && (info.turbo_scan()
-            || rapid
-            || info.supplemental_activation_type
-                != crate::adapters::thermo::detail::activation::UNKNOWN)
-    {
+    // "w" is observed only as "NSI d w Full" (PXD022452); its order against the other
+    // optional tokens is not
+    if info.wideband() && (info.turbo_scan() || rapid || faims_cv.is_some() || has_sa(info)) {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"r\", \"cv=\" or \"sa\" is not verified",
+            info.scan
+        )));
+    }
+    if faims_cv.is_some() && (info.turbo_scan() || rapid || has_sa(info)) {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of \"cv=\" against a scan-rate or \"sa\" token is not verified",
             info.scan
@@ -158,7 +161,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if info.is_dependent() {
         out.push_str(" d");
     }
-    if info.supplemental_activation_type != crate::adapters::thermo::detail::activation::UNKNOWN {
+    if info.wideband() {
+        out.push_str(" w");
+    }
+    if has_sa(info) {
         // observed for EThcD: "FTMS + c NSI d sa Full ms2 ..."
         out.push_str(" sa");
     }
@@ -207,6 +213,11 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         out.push(']');
     }
     Ok(out)
+}
+
+/// The scan has a supplemental activation, the filter token "sa".
+fn has_sa(info: &ScanInfo) -> bool {
+    info.supplemental_activation_type != crate::adapters::thermo::detail::activation::UNKNOWN
 }
 
 #[cfg(test)]
