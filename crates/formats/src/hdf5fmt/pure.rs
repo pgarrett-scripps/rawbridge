@@ -1,16 +1,16 @@
 //! The HDF5 layer on `hdf5-pure` (pure Rust): reading for mzMLb and mz5, writing for mzMLb.
 //!
 //! - Reading opens the file with `hdf5-pure`'s streaming backend and checks each dataset
-//!   against the file size before reading it ([`H5Dataset::open`]), so a damaged file cannot
+//!   against the file size before reading it (`H5Dataset::open`), so a damaged file cannot
 //!   make it allocate more than the file could hold.
 //! - Variable-length members (vlen strings and sequences, which every mz5 metadata dataset
 //!   has inside its compound types) are resolved here from the global heap
-//!   ([`H5File::heap_object`]): `hdf5-pure` returns their heap ids but not their contents.
+//!   (`H5File::heap_object`): `hdf5-pure` returns their heap ids but not their contents.
 //!   A heap id that names no object is an error, never an empty value.
 //! - Blosc-compressed datasets (filter 32001, which mzdata can write) are read chunk by chunk
 //!   through `hdf5-pure`'s chunk list and decoded with `blosc-decode`; `hdf5-pure` has no
 //!   filter plugin hook.
-//! - Writing ([`SpoolWriter`]) keeps each growing dataset in a temporary spool file, then
+//! - Writing (`SpoolWriter`) keeps each growing dataset in a temporary spool file, then
 //!   builds the HDF5 file: `FileBuilder` lays out every dataset empty (chunked, unlimited,
 //!   with its filters), and each one is filled from its spool by in-place appends, so memory
 //!   stays bounded by a few chunks whatever the file size.

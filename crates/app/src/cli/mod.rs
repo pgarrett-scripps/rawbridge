@@ -2,7 +2,7 @@
 //! with boost::program_options semantics, verbatim help text, output naming, exit codes, and the
 //! driver loop around a pluggable conversion [`Engine`].
 //!
-//! Entry points: [`parse_args`] (msconvert's `parseCommandLine`), [`run`] (`go`),
+//! Entry points: [`parse_args`] (msconvert's `parseCommandLine`), [`run()`] (`go`),
 //! [`output_filename`] (`Config::outputFilename`).
 
 pub mod config;

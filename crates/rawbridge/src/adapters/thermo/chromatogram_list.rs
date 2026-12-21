@@ -42,7 +42,7 @@ struct IndexEntry {
 type SrmSeries = HashMap<String, (Vec<f64>, Vec<f64>)>;
 
 /// The key of an SRM series: polarity, q1 and the Q3 range as the filter prints them, which is
-/// how RawFileReader's partial filter "<polarity>SRM ms2 <q1> [<q3 range>]" matches scans.
+/// how RawFileReader's partial filter `"<polarity>SRM ms2 <q1> [<q3 range>]"` matches scans.
 fn srm_key(polarity: CVID, q1: &str, low: &str, high: &str) -> String {
     format!("{polarity:?}|{q1}|{low}-{high}")
 }
