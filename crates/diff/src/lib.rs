@@ -12,7 +12,7 @@
 //! | `diff_impl::diff(SpectrumList, ...)` | [`diff_spectrum_list`] |
 //! | `diff_impl::diff(ChromatogramList, ...)` | [`diff_chromatogram_list`] |
 //! | `operator<<(ostream&, Diff<MSData, DiffConfig>)` | `Display` for [`DiffReport`] |
-//! | `TextWriter` | [`msc_text::TextWriter`] (shared with msconvert `--text`) |
+//! | `TextWriter` | [`rawbridge_formats::text::TextWriter`] (shared with msconvert `--text`) |
 //! | `pwiz_tools/commandline/msdiff.cpp` | [`msdiff`] and the `msc-msdiff` binary |
 //!
 //! A diff computes the set differences a\b and b\a. The results are objects of
@@ -26,9 +26,9 @@
 
 pub mod msdiff;
 
-use msc_cv::{CV, CVID, CVID_Unknown};
-use msc_model::lexical::{LexicalCast, LexicalString, strtod};
-use msc_model::*;
+use rawbridge_cv::{CV, CVID, CVID_Unknown};
+use rawbridge_msdata::model::lexical::{LexicalCast, LexicalString, strtod};
+use rawbridge_msdata::model::*;
 use std::fmt;
 use std::sync::Arc;
 
@@ -2199,12 +2199,12 @@ impl Diffable for MSData {
 /// pwiz `TextWriter(os, 1)` (default `arrayExampleCount` 3) appending to `out`.
 fn write_text(
     out: &mut String,
-    f: impl FnOnce(&mut msc_text::TextWriter<'_, '_>) -> Result<()>,
+    f: impl FnOnce(&mut rawbridge_formats::text::TextWriter<'_, '_>) -> Result<()>,
 ) -> Result<()> {
     let mut buf: Vec<u8> = Vec::new();
     {
-        let mut sink = msc_text::Sink::new(&mut buf);
-        let mut w = msc_text::TextWriter::new(&mut sink, 1, 3);
+        let mut sink = rawbridge_formats::text::Sink::new(&mut buf);
+        let mut w = rawbridge_formats::text::TextWriter::new(&mut sink, 1, 3);
         f(&mut w)?;
         w.finish()
             .map_err(|e| Error::Runtime(format!("[Diff] text writer: {e}")))?;

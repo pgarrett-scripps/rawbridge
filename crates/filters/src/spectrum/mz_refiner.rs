@@ -29,8 +29,9 @@ use crate::istream::is_space;
 use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::append_processing_method;
 use adjust::{Adjustment, ShiftData};
-use msc_model::lexical::{format_g_msvc, lexical_cast_string};
-use msc_model::{
+use peptide::Fragmentation;
+use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
+use rawbridge_msdata::model::{
     CVParam, InstrumentConfiguration, LexicalCast, MS_MS1_spectrum, MS_base_peak_m_z,
     MS_beam_type_collision_induced_dissociation, MS_collision_induced_dissociation,
     MS_dissociation_method, MS_electron_capture_dissociation, MS_electron_transfer_dissociation,
@@ -45,7 +46,6 @@ use msc_model::{
     SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
     id,
 };
-use peptide::Fragmentation;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ fn listener_cancelled(
 fn configuration_is_high_res(ic: &InstrumentConfiguration) -> Result<bool> {
     let mut la = ic.component_list.analyzer(0)?;
     for c in ic.component_list.iter() {
-        if c.type_ == msc_model::ComponentType::Analyzer {
+        if c.type_ == rawbridge_msdata::model::ComponentType::Analyzer {
             la = c;
         }
     }
@@ -960,7 +960,7 @@ impl SpectrumListMzRefiner {
             bad_by_mass_error: 0,
             all_high_res: config.assume_high_res,
             filter_config: FilterConfig {
-                software: msc_model::CVID_Unknown,
+                software: rawbridge_msdata::model::CVID_Unknown,
                 cv_term: config.cv_term,
                 range_set: config.range_set,
                 step: config.step,
@@ -992,7 +992,7 @@ impl SpectrumListMzRefiner {
         append_processing_method(base.dp_mut(), |m| {
             m.params.cv_params.push(CVParam::new(MS_m_z_calibration));
             let up = |name: &str, value: String| {
-                UserParam::new(name, value, "", msc_model::CVID_Unknown)
+                UserParam::new(name, value, "", rawbridge_msdata::model::CVID_Unknown)
             };
             m.params
                 .user_params
@@ -1121,14 +1121,21 @@ impl SpectrumList for SpectrumListMzRefiner {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let original = self.base.inner.spectrum(index, get_binary_data)?;
         self.refine(original)
-            .map_err(|e| msc_model::Error::runtime(e.what().to_string()))
+            .map_err(|e| rawbridge_msdata::model::Error::runtime(e.what().to_string()))
     }
 
     fn wrapper(&self) -> Option<&SpectrumListWrapper> {

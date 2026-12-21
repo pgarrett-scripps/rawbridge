@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::factory::wrap;
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 fn parse(text: &str) -> Vec<f64> {
     text.split_whitespace()

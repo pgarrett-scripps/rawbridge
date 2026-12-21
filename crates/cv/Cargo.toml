@@ -1,10 +1,10 @@
 [package]
-name = "rawbridge-msc-cv"
+name = "rawbridge-cv"
 version.workspace = true
 edition.workspace = true
 license = "Apache-2.0 AND CC-BY-4.0"
 rust-version.workspace = true
-description = "PSI-MS, UO, UNIMOD and related controlled-vocabulary terms as ProteoWizard 3.0.26121 knows them (rawbridge msconvert port)"
+description = "PSI-MS, UO, UNIMOD and related controlled-vocabulary terms as ProteoWizard 3.0.26121 knows them (rawbridge)"
 repository.workspace = true
 readme = "README.md"
 keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
@@ -12,6 +12,6 @@ categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [lib]
-name = "msc_cv"
+name = "rawbridge_cv"
 
 [dependencies]

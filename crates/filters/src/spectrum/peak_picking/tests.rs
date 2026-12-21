@@ -6,7 +6,7 @@
 use super::*;
 use crate::factory::wrap;
 use crate::tests::{edit_tiny_spectrum, tiny};
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 fn parse_double_array(s: &str) -> Vec<f64> {
     s.split_whitespace()

@@ -1,4 +1,4 @@
-# precursorRecalculation and precursorRefine (msc-filters `spectrum/precursor_recalculation`, `spectrum/precursor_refine`)
+# precursorRecalculation and precursorRefine (rawbridge-filters `spectrum/precursor_recalculation`, `spectrum/precursor_refine`)
 
 Append-only. One entry per difference: what differs, measured effect, cause.
 

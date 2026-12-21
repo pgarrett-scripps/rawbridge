@@ -1,0 +1,32 @@
+[package]
+name = "rawbridge-msdata"
+version.workspace = true
+edition.workspace = true
+# lexical.rs (model) follows boost::spirit::karma (BSL-1.0); io and numcodec are Apache-2.0.
+license = "Apache-2.0 AND BSL-1.0"
+rust-version.workspace = true
+description = "The ProteoWizard pwiz::msdata MSData model, reader/writer interfaces and binary array codecs (zlib, MS-Numpress, zstd) used by rawbridge"
+repository.workspace = true
+readme = "README.md"
+keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
+categories = ["science", "parser-implementations"]
+exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
+
+[lib]
+name = "rawbridge_msdata"
+
+[features]
+# Writing zstd arrays (MS:1003780-1003782 and numpress+zstd) through the C libzstd, which pwiz
+# also links: the compressed bytes match pwiz's. Reading never needs it (ruzstd, pure Rust).
+# Off by default so the read-only users (the rawbridge library, the format readers) build no C;
+# rawbridge-cli turns it on. (As rawbridge-msc-numcodec it was default-on, and every dependent
+# but the CLI turned it off.)
+default = []
+zstd-encode = ["dep:zstd"]
+
+[dependencies]
+rawbridge-cv = { version = "0.1.0", path = "../cv" }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# Decoding. Same version as rawbridge-bruker (tdf).
+ruzstd = "0.9.1"
+zstd = { version = "0.13", default-features = false, optional = true }

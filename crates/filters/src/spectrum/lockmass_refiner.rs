@@ -33,7 +33,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::spectrum::peak_picking::SpectrumListPeakPicker;
-use msc_model::{
+use rawbridge_msdata::model::{
     DetailLevel, MS_centroid_spectrum, MS_m_z_calibration, MS_profile_spectrum, ProcessingMethod,
     SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
@@ -56,7 +56,7 @@ pub trait WatersLockmassSpectrumList: Send + Sync {
         mz_negative_scans: f64,
         tolerance: f64,
         ms_levels_to_centroid: &IntegerSet,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let _ = (
             index,
             detail_level,
@@ -65,7 +65,7 @@ pub trait WatersLockmassSpectrumList: Send + Sync {
             tolerance,
             ms_levels_to_centroid,
         );
-        Err(msc_model::Error::runtime(
+        Err(rawbridge_msdata::model::Error::runtime(
             "[SpectrumList_LockmassRefiner] Waters lockmass correction is not implemented by this Waters reader"
                 .to_string(),
         ))
@@ -181,7 +181,7 @@ impl SpectrumListLockmassRefiner {
         index: usize,
         detail_level: DetailLevel,
         ms_levels_to_centroid: &IntegerSet,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let mut s = match as_waters(self.base.inner.as_ref()) {
             Some(waters) => {
                 let mut s = waters.lockmass_spectrum(
@@ -207,11 +207,18 @@ impl SpectrumList for SpectrumListLockmassRefiner {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum_with_detail(
             index,
             if get_binary_data {
@@ -226,7 +233,7 @@ impl SpectrumList for SpectrumListLockmassRefiner {
         &self,
         index: usize,
         detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let (peak_picker, waters) = waters_below(&self.base.inner);
         let mut s = match waters {
             Some(waters) => {

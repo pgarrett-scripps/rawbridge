@@ -1,0 +1,405 @@
+// Ported from ProteoWizard pwiz/data/vendor_readers/ABI/ChromatogramList_ABI.cpp at ed8dc8a
+// (Apache-2.0). See NOTICE. The vendor-API answers (getTIC, getBPC, getSRM, getSIC,
+// getADCTrace) come from crate::adapters::sciex::wiff.
+
+//! `ChromatogramList_ABI`.
+
+use crate::adapters::sciex::detail::{Polarity, translate_polarity};
+use crate::adapters::sciex::wiff::{Layout, Sample, WiffFile};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
+use rawbridge_msdata::model::*;
+use std::sync::Arc;
+
+struct IndexEntry {
+    identity: ChromatogramIdentity,
+    chromatogram_type: CVID,
+    /// SRM transition, or ADC channel.
+    transition: usize,
+}
+
+/// pwiz `ChromatogramList_ABI`.
+pub struct ChromatogramListABI {
+    wiff: Arc<WiffFile>,
+    sample: usize,
+    config: ReaderConfig,
+    index: Vec<IndexEntry>,
+    dp: Option<DataProcessingPtr>,
+}
+
+/// `ostream << double` (default precision 6).
+fn os(v: f64) -> String {
+    format_g_msvc(v, 6)
+}
+
+impl ChromatogramListABI {
+    /// `ChromatogramList_ABI` + `createIndex`. `sample` is the 0-based position in
+    /// `wiff.samples`.
+    pub(crate) fn new(wiff: Arc<WiffFile>, sample: usize, config: ReaderConfig) -> Self {
+        let mut index = Vec::new();
+        let mut push = |id: String, t: CVID, transition: usize| {
+            let n = index.len();
+            index.push(IndexEntry {
+                identity: ChromatogramIdentity {
+                    index: n,
+                    id,
+                    source_file_position: -1,
+                },
+                chromatogram_type: t,
+                transition,
+            });
+        };
+        push("TIC".into(), MS_TIC_chromatogram, 0);
+        // wiff2 (refused at read) has no BPC.
+        push("BPC".into(), MS_basepeak_chromatogram, 0);
+
+        let s = &wiff.samples[sample];
+        let exp = &wiff.experiment;
+        let polarity = translate_polarity(Polarity::Positive);
+        let prefix = if polarity == MS_negative_scan {
+            "- "
+        } else {
+            ""
+        };
+        for (i, target) in exp.targets.iter().enumerate() {
+            let mut id = format!(
+                "{prefix}SRM SIC Q1={} Q3={} sample={} period=1 experiment={} transition={i}",
+                os(target.q1),
+                os(target.q3),
+                s.number,
+                exp.number
+            );
+            if target.end_time > 0.0 {
+                id.push_str(&format!(
+                    " start={} end={}",
+                    os(target.start_time),
+                    os(target.end_time)
+                ));
+            }
+            if target.collision_energy > 0.0 {
+                id.push_str(&format!(" ce={}", os(target.collision_energy)));
+            }
+            if !target.compound_id.is_empty() {
+                id.push_str(&format!(" name={}", target.compound_id));
+            }
+            push(id, MS_SRM_chromatogram, i);
+        }
+        // No SIM experiments (refused at read).
+
+        for (i, trace) in s.adc.iter().enumerate() {
+            let lower = trace.name.to_lowercase();
+            if !lower.contains("pressure") && !lower.contains("flow") {
+                continue;
+            }
+            let mut name = trace.name.replace("AAO Companion App. -", "");
+            name = name.trim().to_string();
+            name.push_str(&format!(" (channel {})", i + 1));
+            let t = if name.to_lowercase().contains("pressure") {
+                MS_pressure_chromatogram
+            } else {
+                MS_flow_rate_chromatogram
+            };
+            push(name, t, i);
+        }
+        // No TWC: DAD data are refused at read.
+
+        ChromatogramListABI {
+            wiff,
+            sample,
+            config,
+            index,
+            dp: None,
+        }
+    }
+
+    pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
+        self.dp = Some(dp);
+    }
+
+    fn sample(&self) -> &Sample {
+        &self.wiff.samples[self.sample]
+    }
+
+    /// The full-file TIC (`bpc` false) or BPC: per experiment `getTIC` / `getBPC` merged by
+    /// time. MRM cycles store no base peak; the BPC is the largest transition value of the cycle
+    /// (observed on both fixtures). Experiments other than MS are left out with
+    /// globalChromatogramsAreMs1Only (pwiz reference PressureTrace1-...-globalChromatogramsAreMs1Only).
+    fn global(&self, bpc: bool) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>, Vec<i64>)> {
+        let s = self.sample();
+        if let Some(swath) = &self.wiff.swath {
+            if self.config.global_chromatograms_are_ms1_only {
+                return Err(rawbridge_msdata::io::Error::Unsupported(
+                    "[ChromatogramList_ABI] globalChromatogramsAreMs1Only on SWATH data is not verified".into(),
+                ));
+            }
+            // Every index record, with or without data (T24_WT_1_cj.wiff: 92598 points); the
+            // BPC is the record's stored base peak intensity.
+            let n_exp = swath.experiments.len();
+            let mut order: Vec<usize> = (0..s.index.len()).collect();
+            order.sort_by(|&a, &b| s.index[a].time_ms.total_cmp(&s.index[b].time_ms));
+            return Ok((
+                order
+                    .iter()
+                    .map(|&i| s.index[i].time_ms / 60000.0)
+                    .collect(),
+                order
+                    .iter()
+                    .map(|&i| {
+                        let r = &s.index[i];
+                        if !bpc {
+                            r.tic
+                        } else if r.byte_len == 0 && swath.empty_records_bpc_zero {
+                            0.0
+                        } else {
+                            r.base_peak_intensity
+                        }
+                    })
+                    .collect(),
+                order
+                    .iter()
+                    .map(|&i| i64::from(swath.experiments[i % n_exp].ms_level))
+                    .collect(),
+            ));
+        }
+        if self.config.global_chromatograms_are_ms1_only {
+            // The only experiment is MRM.
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
+        }
+        let times: Vec<f64> = s.index.iter().map(|r| r.time_ms / 60000.0).collect();
+        let values: Vec<f64> = if bpc {
+            self.wiff
+                .rows(s)?
+                .iter()
+                .map(|r| f64::from(r.iter().copied().fold(0.0f32, f32::max)))
+                .collect()
+        } else {
+            s.index.iter().map(|r| r.tic).collect()
+        };
+        // multimap by time: a stable sort; MRM experiments report MS level 1.
+        let mut order: Vec<usize> = (0..times.len()).collect();
+        order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
+        Ok((
+            order.iter().map(|&i| times[i]).collect(),
+            order.iter().map(|&i| values[i]).collect(),
+            vec![1; order.len()],
+        ))
+    }
+
+    /// `getSIC(transition, ignoreScheduledLimits=true)`.
+    fn sic(&self, transition: usize) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
+        let s = self.sample();
+        let rows = self.wiff.rows(s)?;
+        let all: Vec<(f64, f64)> = s
+            .index
+            .iter()
+            .zip(rows)
+            .map(|(r, row)| (r.time_ms / 60000.0, f64::from(row[transition])))
+            .collect();
+        if self.wiff.experiment.scheduled {
+            // Scheduled MRM: the records inside the transition's window (MTBLS6084
+            // SL_ST_Blank2.wiff, 165 transitions).
+            return Ok(all
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| s.scheduled_active(transition, i))
+                .map(|(_, &p)| p)
+                .unzip());
+        }
+        let kept: &[(f64, f64)] = match self.wiff.layout {
+            // Every cycle (pwiz-sciex-pressuretrace-srm, 33 transitions).
+            Layout::MassRangeEx => &all,
+            // The MassRange layout drops the zero cycles before the first non-zero value; a
+            // series that starts non-zero instead drops the zero cycles after its last non-zero
+            // value (pwiz-sciex-enolase-srm: 60 transitions, 2 of the second kind).
+            Layout::MassRange => {
+                let Some(first) = all.iter().position(|p| p.1 != 0.0) else {
+                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[ChromatogramList_ABI] sample {} transition {transition}: an all-zero SRM chromatogram in the MassRange layout is not verified",
+                        s.number
+                    )));
+                };
+                if first > 0 {
+                    &all[first..]
+                } else {
+                    let last = all.iter().rposition(|p| p.1 != 0.0).expect("first exists");
+                    &all[..=last]
+                }
+            }
+        };
+        Ok(kept.iter().copied().unzip())
+    }
+
+    fn build(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> rawbridge_msdata::io::Result<Chromatogram> {
+        let ie = self.index.get(index).ok_or_else(|| {
+            rawbridge_msdata::io::Error::Malformed(format!(
+                "[ChromatogramList_ABI::chromatogram()] Bad index: {index}"
+            ))
+        })?;
+        let mut result = Chromatogram {
+            identity: ie.identity.clone(),
+            ..Default::default()
+        };
+        result.set_cv(ie.chromatogram_type);
+        let get_binary_data = detail_level == DetailLevel::FullData;
+        let model = |e: rawbridge_msdata::model::Error| rawbridge_msdata::io::Error::Model(e);
+
+        match ie.chromatogram_type {
+            t if t == MS_TIC_chromatogram || t == MS_basepeak_chromatogram => {
+                if detail_level < DetailLevel::FullMetadata {
+                    return Ok(result);
+                }
+                let (times, values, levels) = self.global(t == MS_basepeak_chromatogram)?;
+                result
+                    .set_time_intensity_arrays(&[], &[], UO_minute, MS_number_of_detector_counts)
+                    .map_err(model)?;
+                if get_binary_data {
+                    result
+                        .set_time_intensity_arrays(
+                            &times,
+                            &values,
+                            UO_minute,
+                            MS_number_of_detector_counts,
+                        )
+                        .map_err(model)?;
+                    let mut ms_level = IntegerDataArray::default();
+                    ms_level.set(
+                        MS_non_standard_data_array,
+                        "ms level",
+                        UO_dimensionless_unit,
+                    );
+                    ms_level.data = levels;
+                    result.integer_data_array_ptrs.push(Arc::new(ms_level));
+                }
+                result.default_array_length = times.len();
+            }
+            t if t == MS_SRM_chromatogram => {
+                let target = &self.wiff.experiment.targets[ie.transition];
+                result.params.user_params.push(UserParam::new(
+                    "MS_dwell_time",
+                    lexical_cast_string(&(target.dwell_time / 1000.0)),
+                    "xs:float",
+                    CVID_Unknown,
+                ));
+                result.precursor.isolation_window.set(
+                    MS_isolation_window_target_m_z,
+                    target.q1,
+                    MS_m_z,
+                );
+                result.precursor.activation.set_cv(MS_CID);
+                result.precursor.activation.set(
+                    MS_collision_energy,
+                    target.collision_energy,
+                    UO_electronvolt,
+                );
+                result.product.isolation_window.set(
+                    MS_isolation_window_target_m_z,
+                    target.q3,
+                    MS_m_z,
+                );
+                let polarity = translate_polarity(Polarity::Positive);
+                if polarity != CVID_Unknown {
+                    result.set_cv(polarity);
+                }
+                if detail_level < DetailLevel::FullMetadata {
+                    return Ok(result);
+                }
+                result
+                    .set_time_intensity_arrays(&[], &[], UO_minute, MS_number_of_detector_counts)
+                    .map_err(model)?;
+                let (times, intensities) = self.sic(ie.transition)?;
+                if get_binary_data {
+                    result
+                        .set_time_intensity_arrays(
+                            &times,
+                            &intensities,
+                            UO_minute,
+                            MS_number_of_detector_counts,
+                        )
+                        .map_err(model)?;
+                }
+                result.default_array_length = times.len();
+            }
+            t if t == MS_pressure_chromatogram || t == MS_flow_rate_chromatogram => {
+                if detail_level < DetailLevel::FullMetadata {
+                    return Ok(result);
+                }
+                let trace = &self.sample().adc[ie.transition];
+                let units = if t == MS_pressure_chromatogram {
+                    UO_pascal
+                } else {
+                    UO_microliters_per_minute
+                };
+                let x: Vec<f64> = (0..trace.values.len())
+                    .map(|i| i as f64 / trace.rate_hz / 60.0)
+                    .collect();
+                if get_binary_data {
+                    result
+                        .set_time_intensity_arrays(&x, &trace.values, UO_minute, units)
+                        .map_err(model)?;
+                } else {
+                    result
+                        .set_time_intensity_arrays(&[], &[], UO_minute, units)
+                        .map_err(model)?;
+                    result.default_array_length = x.len();
+                }
+            }
+            other => {
+                return Err(rawbridge_msdata::io::Error::Malformed(format!(
+                    "[ChromatogramList_ABI] unexpected chromatogram type {other:?}"
+                )));
+            }
+        }
+        Ok(result)
+    }
+}
+
+impl ChromatogramList for ChromatogramListABI {
+    fn size(&self) -> usize {
+        self.index.len()
+    }
+
+    fn chromatogram_identity(&self, index: usize) -> Result<&ChromatogramIdentity> {
+        self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
+            Error::Runtime(format!(
+                "[ChromatogramList_ABI::chromatogramIdentity()] Bad index: {index}"
+            ))
+        })
+    }
+
+    fn find(&self, id: &str) -> usize {
+        // pwiz idToIndexMap_: a later duplicate id overwrites an earlier one.
+        self.index
+            .iter()
+            .rev()
+            .find(|e| e.identity.id == id)
+            .map(|e| e.identity.index)
+            .unwrap_or(self.index.len())
+    }
+
+    fn chromatogram(&self, index: usize, get_binary_data: bool) -> Result<ChromatogramPtr> {
+        let level = if get_binary_data {
+            DetailLevel::FullData
+        } else {
+            DetailLevel::FullMetadata
+        };
+        self.chromatogram_with_detail(index, level)
+    }
+
+    fn chromatogram_with_detail(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> Result<ChromatogramPtr> {
+        self.build(index, detail_level)
+            .map(Arc::new)
+            .map_err(|e| Error::Runtime(e.to_string()))
+    }
+
+    fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
+        self.dp.clone()
+    }
+}

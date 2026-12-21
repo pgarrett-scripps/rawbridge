@@ -55,16 +55,10 @@ fi
 
 # Dependency order (docs/rawbridge/PUBLISH.md). Each crate's normal dependencies come earlier.
 ORDER=(
-    rawbridge-msc-cv rawbridge-msc-numcodec rawbridge-core rawbridge-shimadzu
-    rawbridge-thermo
-    rawbridge-msc-model rawbridge-agilent rawbridge-bruker rawbridge-sciex rawbridge-waters
-    rawbridge-msc-io rawbridge-msc-filters
-    rawbridge-msc-cli rawbridge-msc-mzml rawbridge-msc-mgf rawbridge-msc-text rawbridge-msc-mzpeak
-    rawbridge-msc-reader-thermo rawbridge-msc-reader-bruker rawbridge-msc-reader-bruker-baf
-    rawbridge-msc-reader-waters rawbridge-msc-reader-sciex rawbridge-msc-reader-agilent
-    rawbridge-msc-reader-shimadzu
-    rawbridge-msc-convert rawbridge-msc-ms12 rawbridge-msc-mzxml rawbridge-msc-hdf5fmt
-    rawbridge-msc-report rawbridge
+    rawbridge-cv rawbridge-core rawbridge-thermo rawbridge-shimadzu
+    rawbridge-msdata rawbridge-bruker rawbridge-agilent rawbridge-sciex rawbridge-waters
+    rawbridge-filters rawbridge-formats
+    rawbridge
     rawbridge-cli
 )
 
@@ -138,6 +132,6 @@ for name in "${ORDER[@]}"; do
 done
 
 if [[ $FOR_REAL -eq 0 && $PLAN_ONLY -eq 0 ]]; then
-    echo "dry run: cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff"
-    "$CARGO" publish --dry-run --locked --workspace --exclude rawbridge-msc-diff
+    echo "dry run: cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract"
+    "$CARGO" publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract
 fi

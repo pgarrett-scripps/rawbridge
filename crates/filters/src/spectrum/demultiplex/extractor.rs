@@ -6,7 +6,7 @@
 
 use super::matrix::Mat;
 use crate::mz_tolerance::MzTolerance;
-use msc_model::{Error, Result, Spectrum};
+use rawbridge_msdata::model::{Error, Result, Spectrum};
 
 /// pwiz `SpectrumPeakExtractor`.
 #[derive(Clone, Debug)]

@@ -11,16 +11,11 @@ description = "Port of ProteoWizard msdata Diff and the msdiff tool"
 name = "msc_diff"
 
 [dependencies]
-msc-cv = { package = "rawbridge-msc-cv", path = "../cv" }
-msc-model = { package = "rawbridge-msc-model", path = "../model" }
-msc-io = { package = "rawbridge-msc-io", path = "../io" }
-msc-text = { package = "rawbridge-msc-text", path = "../text" }
-# Readers for msc-msdiff (pwiz DefaultReaderList). These crates dev-depend on
-# msc-diff for their tests; cargo allows that cycle.
-msc-mzml = { package = "rawbridge-msc-mzml", path = "../mzml" }
-msc-mzxml = { package = "rawbridge-msc-mzxml", path = "../mzxml" }
-msc-mgf = { package = "rawbridge-msc-mgf", path = "../mgf" }
-msc-ms12 = { package = "rawbridge-msc-ms12", path = "../ms12" }
+rawbridge-cv = { path = "../cv" }
+rawbridge-msdata = { path = "../msdata" }
+# text output, and the readers for msc-msdiff (pwiz DefaultReaderList). rawbridge-formats
+# dev-depends on msc-diff for its tests; cargo allows that cycle.
+rawbridge-formats = { path = "../formats", default-features = false, features = ["text", "mzml", "mzxml", "mgf", "ms12"] }
 
 [[bin]]
 name = "msc-msdiff"

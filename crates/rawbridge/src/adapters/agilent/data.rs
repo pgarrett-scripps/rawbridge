@@ -1,0 +1,1263 @@
+// The MassHunter Data Access (MHDAC) calls that pwiz's Agilent reader makes through
+// pwiz_aux/msrc/utility/vendor_api/Agilent (`MassHunterData`), answered from the open decoder
+// sage-plus-agilent, a fork of OpenReadout openreadout-agilent-ms (MIT OR Apache-2.0).
+// Neither MHDAC nor pwiz's vendor_api wrapper was consulted: what MHDAC reports beyond the decoder's
+// values was reconstructed from oracle output (ProteoWizard msconvert 3.0.26121 at ed8dc8a) of the
+// pwiz Agilent test data, and every rule is gated to the conditions verified there. The provenance of
+// each rule is in docs/differences/reader-agilent.md. The quadrupole profile m/z grid
+// (`quad_profile`) follows `AgilentDataset::quad_profile` of openreadout-agilent-ms 0.4.0
+// (src/dataset.rs, MIT OR Apache-2.0, Copyright the OpenReadout contributors); sage-plus-agilent
+// keeps that method private, so the grid stays here.
+
+//! `MassHunterData`: the vendor-API view of a MassHunter `.d` directory.
+
+use crate::adapters::agilent::detail::*;
+use rawbridge_agilent::AgilentDataset;
+use rawbridge_agilent::dataset::{Device, devices, tag_text};
+use rawbridge_agilent::layout::{
+    DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanRecord, SignalDef, dad_values,
+    decode_profile, decode_quad_profile, parse_dad_index, scan_file_header, signal_block,
+    signal_directory,
+};
+use rawbridge_core::reader::{Dataset, SpectrumView};
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::{
+    CVID, MS_absorption_chromatogram, MS_flow_rate_chromatogram, MS_pressure_chromatogram,
+    UO_absorbance_unit, UO_microliters_per_minute, UO_pascal,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Offset subtracted from a stored MRM product m/z to give the transition's Q3, as MHDAC reports
+/// it (observed on GFb_4Scan_TimeSegs_1530_100ng.d, MRM Neg C5.d and Thyrxox 5 TS Diff Scan B.d).
+const MRM_Q3_OFFSET: f64 = 0.004;
+
+fn unsupported(msg: impl Into<String>) -> Error {
+    Error::Unsupported(format!("[Reader_Agilent] {}", msg.into()))
+}
+
+fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::runtime(msg.into())
+}
+
+/// A file or directory of `dir` by name, matched case-insensitively (Windows semantics).
+pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+    let direct = dir.join(name);
+    if direct.exists() {
+        return Some(direct);
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+}
+
+fn read_text(acq: &Path, name: &str) -> Option<String> {
+    let p = find_ci(acq, name)?;
+    let b = std::fs::read(p).ok()?;
+    let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&b);
+    Some(String::from_utf8_lossy(b).into_owned())
+}
+
+/// How MHDAC returns a scan's spectrum (`getProfileSpectrumByRow` / `getPeakSpectrumByRow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockKind {
+    /// Triple-quadrupole profile in MSProfile.bin (spectrum format 2, f32 start, f32 step, i32
+    /// counts): MSStorageMode_ProfileSpectrum.
+    QuadProfile,
+    /// Triple-quadrupole point list in MSPeak.bin (format 3, or format 1 of 8 bytes per point):
+    /// MSStorageMode_PeakDetectedSpectrum.
+    QuadPoints,
+    /// Time-of-flight scan whose profile is declared in MSScan.bin but whose MSProfile.bin is not in
+    /// the directory: MHDAC returns the MSPeak.bin centroids for both calls.
+    TofPeaksNoProfile,
+    /// TOF or Q-TOF scan with its profile in MSProfile.bin and its centroids in MSPeak.bin
+    /// (MSStorageMode_Mixed); verified on 3T3-L1_LD.d (Q-TOF) and PXD073416 (G6230B TOF).
+    TofProfile,
+    /// Q-TOF scan whose record holds only a centroid block (no profile was acquired; an
+    /// MSProfile.bin may still exist, unreferenced): MHDAC returns the MSPeak.bin centroids and
+    /// the file is MSStorageMode_PeakDetectedSpectrum (PXD007772, PXD020215, PXD020434,
+    /// PXD032664).
+    TofCentroidOnly,
+}
+
+/// One MSScan.bin row with the vendor enumerations resolved.
+#[derive(Clone, Debug)]
+pub(crate) struct Row {
+    pub rec: ScanRecord,
+    pub scan_type: MSScanType,
+    pub polarity: IonPolarity,
+    pub block: BlockKind,
+    /// MSScan `ChromScaleFactor` (1 when the layout has none): MHDAC multiplies the scan's TIC and
+    /// base peak intensity by it, in spectra and in the TIC chromatogram, but not the precursor
+    /// intensity (3T3-L1_LD.d, factors 1.648, 5.363, 2.687).
+    pub chrom_scale: f64,
+    /// The precursor m/z MHDAC reports (MS/MS rows): MSScan `MzOfInterest`, or for Q-TOF data the
+    /// mean over the precursor's group (see [`group_precursors`]).
+    pub precursor_mz: f64,
+}
+
+/// An SRM transition as MHDAC's `getTransitions()` reports it (MRM only; SIM fails closed).
+#[derive(Clone, Debug)]
+pub(crate) struct Transition {
+    pub q1: f64,
+    pub q3: f64,
+    pub polarity: IonPolarity,
+    pub collision_energy: f64,
+    pub start: f64,
+    pub end: f64,
+    /// Chromatogram (time, intensity) of the transition.
+    pub times: Vec<f64>,
+    pub intensities: Vec<f32>,
+}
+
+/// A device signal (`*.cd`/`*.cg`) that pwiz writes as a chromatogram.
+#[derive(Clone, Debug)]
+pub(crate) struct Signal {
+    /// `deviceName + " " + signalName [+ ": " + signalDescription]`.
+    pub id: String,
+    /// Chromatogram type and intensity unit (absorption/absorbance for DAD signals).
+    pub kind: CVID,
+    pub unit: CVID,
+    pub times: Vec<f64>,
+    pub values: Vec<f32>,
+}
+
+/// The DAD spectra of `DADn.sd`/`DADn.sp`.
+#[derive(Debug)]
+pub(crate) struct DadSpectra {
+    pub sp: PathBuf,
+    pub records: Vec<DadRecord>,
+}
+
+/// pwiz `MassHunterData` for one `.d` directory.
+pub(crate) struct MassHunterData {
+    ds: Mutex<AgilentDataset>,
+    profile_path: Option<PathBuf>,
+    pub rows: Vec<Row>,
+    pub device_type: DeviceType,
+    pub device_name: String,
+    pub serial_number: String,
+    pub ion_modes: Vec<IonizationMode>,
+    pub scan_types: u32,
+    pub spectra_format: MSStorageMode,
+    pub acquisition_time: String,
+    /// sample_info.xml "Sample Name", when set.
+    pub sample_name: Option<String>,
+    pub transitions: Vec<Transition>,
+    pub signals: Vec<Signal>,
+    pub dad: Option<DadSpectra>,
+}
+
+impl MassHunterData {
+    /// `MassHunterData::create(path)`, with every gate checked up front.
+    pub fn open(dir: &Path) -> Result<Self> {
+        let acq = find_ci(dir, "AcqData")
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| unsupported(format!("{} has no AcqData directory", dir.display())))?;
+        if find_ci(&acq, "IMSFrame.bin").is_some() {
+            return Err(unsupported(
+                "ion-mobility data (AcqData/IMSFrame.bin, Agilent 6560) is not supported",
+            ));
+        }
+        let scan_path = find_ci(&acq, "MSScan.bin")
+            .ok_or_else(|| unsupported("AcqData/MSScan.bin is missing"))?;
+        let head = std::fs::read(&scan_path)?;
+        let header = scan_file_header(&head)
+            .map_err(|e| Error::Malformed(format!("[Reader_Agilent] MSScan.bin: {e}")))?;
+        drop(head);
+
+        let ds = AgilentDataset::open(dir)
+            .map_err(|e| Error::Malformed(format!("[Reader_Agilent] {e}")))?;
+        let (layout, _) = ds.layout();
+        if layout.ims {
+            return Err(unsupported("ion-mobility MSScan layout is not supported"));
+        }
+        let scale_field = layout
+            .fields
+            .iter()
+            .position(|f| f.name == "ChromScaleFactor");
+
+        // Devices.xml: the mass spectrometer and the other modules
+        let devices_xml = read_text(&acq, "Devices.xml")
+            .ok_or_else(|| unsupported("AcqData/Devices.xml is missing"))?;
+        let devs = devices(&devices_xml);
+        let mut ms_devices = Vec::new();
+        for d in &devs {
+            let code = d.device_type.unwrap_or(-1);
+            if let Some(t) = DeviceType::from_code(code) {
+                ms_devices.push((t, d));
+            } else if !matches!(code, 14 | 15 | 21 | 22 | 30 | 31 | 35 | 40) {
+                // 14 = diode array detector, 15 = variable wavelength detector (VWD), 21 and 22 =
+                // autosamplers (HiP-ALS, MicroHiP-ALS), 30, 31 and 35 = pumps (IsoPump, BinPump,
+                // LowflowPump), 40 = column compartment: the verified non-MS modules (pwiz
+                // fixtures, 3T3-L1_LD.d, PXD007772, PXD020215, PXD032664, PXD073416)
+                return Err(unsupported(format!(
+                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, 14 DAD, 15 VWD, 21/22 ALS, 30/31/35 pumps, 40 TCC)",
+                    d.name
+                )));
+            }
+        }
+        let (device_type, ms_device) = match ms_devices.as_slice() {
+            [one] => *one,
+            [] => return Err(unsupported("Devices.xml names no mass spectrometer")),
+            _ => {
+                return Err(unsupported(
+                    "[createInstrumentConfigurations] Mixed device types not supported.",
+                ));
+            }
+        };
+        let expected_layout = match device_type {
+            DeviceType::TimeOfFlight => 4,
+            DeviceType::TandemQuadrupole => 5,
+            DeviceType::QuadrupoleTimeOfFlight => 6,
+        };
+        if header.layout_version != expected_layout || header.block_count < 1 {
+            return Err(unsupported(format!(
+                "MSScan.bin layout {} with {} spectrum blocks for device type {device_type:?} is not verified",
+                header.layout_version, header.block_count
+            )));
+        }
+
+        let profile_path = find_ci(&acq, "MSProfile.bin")
+            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
+        let peak_path = find_ci(&acq, "MSPeak.bin");
+
+        // MSScan.bin rows
+        let mut rows = Vec::with_capacity(ds.records().len());
+        let mut ion_modes = Vec::new();
+        for r in ds.records() {
+            let mut row = classify(
+                r,
+                device_type,
+                profile_path.is_some(),
+                peak_path.is_some(),
+                &mut ion_modes,
+            )?;
+            if let Some(v) = scale_field.and_then(|k| r.values.get(k).copied()) {
+                if !(v.is_finite() && v > 0.0) {
+                    return Err(unsupported(format!(
+                        "scan {}: ChromScaleFactor {v} is not verified",
+                        r.scan_id
+                    )));
+                }
+                row.chrom_scale = v;
+            }
+            rows.push(row);
+        }
+        if ion_modes.len() > 1 {
+            return Err(unsupported(format!(
+                "several ionization modes in one acquisition ({ion_modes:?}) are not verified"
+            )));
+        }
+        if device_type == DeviceType::QuadrupoleTimeOfFlight {
+            group_precursors(&mut rows)?;
+        }
+        let mut scan_types = 0u32;
+        let (mut has_profile, mut has_peak) = (false, false);
+        for row in &rows {
+            scan_types |= row.scan_type.bit();
+            match row.block {
+                BlockKind::QuadProfile => has_profile = true,
+                BlockKind::QuadPoints | BlockKind::TofCentroidOnly => has_peak = true,
+                BlockKind::TofPeaksNoProfile | BlockKind::TofProfile => {
+                    has_profile = true;
+                    has_peak = true;
+                }
+            }
+        }
+        let spectra_format = match (has_profile, has_peak) {
+            (true, true) => MSStorageMode::Mixed,
+            (true, false) => MSStorageMode::ProfileSpectrum,
+            (false, true) => MSStorageMode::PeakDetectedSpectrum,
+            (false, false) => MSStorageMode::Unspecified,
+        };
+        if scan_types & MSScanType::SelectedIon.bit() != 0 {
+            return Err(unsupported(
+                "SIM scans: the Q1 of MassHunter's SIM transitions is not reproducible from the stored values (unverified)",
+            ));
+        }
+
+        // Contents.xml AcquiredTime, written as-is with "Z" (pwiz getAcquisitionTime(false))
+        let contents = read_text(&acq, "Contents.xml")
+            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
+        let acquired = tag_text(&contents, "AcquiredTime").unwrap_or_default();
+        let acquisition_time = start_time_stamp(&acquired)?;
+
+        // sample_info.xml "Sample Name": pwiz writes a Sample (id = the name, empty name attribute,
+        // `sample name` cvParam), observed on 3T3-L1_LD.d whose "Sample ID" is blank; a sample
+        // with a Sample ID too is unverified
+        let mut sample_name = None;
+        if let Some(info) = read_text(&acq, "sample_info.xml") {
+            let fields = rawbridge_agilent::dataset::sample_fields(&info);
+            let field = |name: &str| {
+                fields
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            };
+            sample_name = field("Sample Name");
+            if sample_name.is_some() && field("Sample ID").is_some() {
+                return Err(unsupported(
+                    "sample_info.xml names a sample and a sample ID: the sampleList pwiz writes for it is unverified",
+                ));
+            }
+        }
+
+        let mut data = MassHunterData {
+            ds: Mutex::new(ds),
+            profile_path,
+            rows,
+            device_type,
+            device_name: ms_device.name.clone(),
+            serial_number: ms_device.serial.clone().unwrap_or_default(),
+            ion_modes,
+            scan_types,
+            spectra_format,
+            acquisition_time,
+            sample_name,
+            transitions: Vec::new(),
+            signals: Vec::new(),
+            dad: None,
+        };
+        data.transitions = data.mrm_transitions()?;
+        data.signals = signals(&acq, &devs)?;
+        data.dad = dad_spectra(&acq)?;
+        Ok(data)
+    }
+
+    /// The MRM transitions: the MRM rows grouped by time segment, scan method, Q1, collision
+    /// energy and polarity; every product (point index) of a group gives one transition per
+    /// distinct stored m/z, all with the group's whole chromatogram.
+    fn mrm_transitions(&self) -> Result<Vec<Transition>> {
+        type Key = (i32, i32, u64, u64, bool);
+        let mut groups: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            if row.scan_type != MSScanType::MultipleReaction {
+                continue;
+            }
+            let r = &row.rec;
+            let key = (
+                r.time_segment_id.unwrap_or(0),
+                r.scan_method_id.unwrap_or(0),
+                r.mz_of_interest.unwrap_or(0.0).to_bits(),
+                r.collision_energy.unwrap_or(0.0).abs().to_bits(),
+                row.polarity == IonPolarity::Negative,
+            );
+            groups.entry(key).or_default().push(i);
+        }
+        let mut out: Vec<Transition> = Vec::new();
+        for rows in groups.values() {
+            let first = &self.rows[rows[0]];
+            let mut points = Vec::with_capacity(rows.len());
+            for &i in rows {
+                let (x, y) = self.peaks(i).map_err(|e| unsupported(e.to_string()))?;
+                points.push((self.rows[i].rec.scan_time_min, x, y));
+            }
+            let n = points[0].1.len();
+            if n == 0 || points.iter().any(|p| p.1.len() != n) {
+                return Err(unsupported(format!(
+                    "MRM scan method {:?} has scans with different (or no) product counts; unverified",
+                    first.rec.scan_method_id
+                )));
+            }
+            let start = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            let end = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            for k in 0..n {
+                let mut variants: Vec<f64> = points.iter().map(|p| p.1[k]).collect();
+                variants.sort_by(f64::total_cmp);
+                variants.dedup();
+                for mz in variants {
+                    out.push(Transition {
+                        q1: first.rec.mz_of_interest.unwrap_or(0.0),
+                        q3: mz - MRM_Q3_OFFSET,
+                        polarity: first.polarity,
+                        collision_energy: first.rec.collision_energy.unwrap_or(0.0).abs(),
+                        start,
+                        end,
+                        times: points.iter().map(|p| p.0).collect(),
+                        intensities: points.iter().map(|p| p.2[k]).collect(),
+                    });
+                }
+            }
+        }
+        // std::set<Transition> order: Q1, then Q3 (observed); ties and mixed polarities are unverified
+        out.sort_by(|a, b| a.q1.total_cmp(&b.q1).then(a.q3.total_cmp(&b.q3)));
+        for w in out.windows(2) {
+            if w[0].q1 == w[1].q1 && w[0].q3 == w[1].q3 {
+                return Err(unsupported(format!(
+                    "two MRM transitions Q1={} Q3={} in different scan methods or time segments: their order and merging are unverified",
+                    w[0].q1, w[0].q3
+                )));
+            }
+        }
+        if out.windows(2).any(|w| w[0].polarity != w[1].polarity) {
+            return Err(unsupported(
+                "MRM transitions of both polarities: their order is unverified",
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The stored point list (or time-of-flight centroids) of row `i`, in m/z order.
+    pub fn peaks(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+        let mut ds = self.ds.lock().expect("dataset lock");
+        let sp = ds
+            .read_spectrum_view(0, i as u64, SpectrumView::Centroid)
+            .map_err(|e| runtime(format!("[Reader_Agilent] {e}")))?;
+        if !sp.centroided {
+            return Err(runtime(format!(
+                "[Reader_Agilent] scan {}: the decoder returned a profile where centroids were expected",
+                self.rows[i].rec.scan_id
+            )));
+        }
+        Ok((sp.mz, sp.intensity))
+    }
+
+    /// The whole Q-TOF profile of row `i` as MHDAC's `getProfileSpectrumByRow` returns it: every
+    /// flight-time bin of the MSProfile.bin block calibrated to m/z, zeros included, plus one more
+    /// zero-intensity bin past the last stored one. On 3T3-L1_LD.d the oracle's scan window is
+    /// m/z(bin 0) to m/z(bin n) for n stored bins (equal to the block's MaxX), and a scan whose last
+    /// stored bin is non-zero ends with that extra zero point.
+    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+        let r = &self.rows[i].rec;
+        let blk = r
+            .blocks
+            .iter()
+            .find(|b| b.format_id == FORMAT_PROFILE)
+            .ok_or_else(|| runtime("[Reader_Agilent] TOF profile block missing"))?;
+        let path = self
+            .profile_path
+            .as_ref()
+            .ok_or_else(|| runtime("[Reader_Agilent] MSProfile.bin is missing"))?;
+        let n = usize::try_from(blk.point_count)
+            .ok()
+            .filter(|&n| n > 0 && n <= 1 << 26)
+            .ok_or_else(|| {
+                runtime(format!(
+                    "[Reader_Agilent] scan {}: bad profile size",
+                    r.scan_id
+                ))
+            })?;
+        let bytes = read_block(path, blk.offset, blk.byte_count)?;
+        let prof = decode_profile(&bytes, n, blk.uncompressed_byte_count)
+            .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
+        let cal = self
+            .ds
+            .lock()
+            .expect("dataset lock")
+            .calibration(r)
+            .ok_or_else(|| {
+                runtime(format!(
+                    "[Reader_Agilent] scan {}: no mass calibration for the profile",
+                    r.scan_id
+                ))
+            })?;
+        // Q-TOF: always one zero bin past the last stored one (3T3-L1_LD.d). TOF: only when the
+        // last stored bin is non-zero, so the scan window ends at the last stored bin otherwise
+        // (PXD073416: 201 of 297 scans end non-zero and reach m/z(bin n), 96 end at m/z(bin n-1))
+        let extra = self.device_type == DeviceType::QuadrupoleTimeOfFlight
+            || prof.counts.last().is_some_and(|&c| c != 0);
+        let x: Vec<f64> = (0..n + usize::from(extra))
+            .map(|k| cal.mz(prof.first_x + prof.step_x * k as f64))
+            .collect();
+        let mut y: Vec<f32> = prof.counts.iter().map(|&c| c as f32).collect();
+        if extra {
+            y.push(0.0);
+        }
+        Ok((x, y))
+    }
+
+    /// The MSPeak.bin centroids of a Q-TOF row (`getPeakSpectrumByRow`); empty when the record's
+    /// centroid block holds no points.
+    pub fn tof_centroids(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+        let empty = self.rows[i]
+            .rec
+            .blocks
+            .iter()
+            .find(|b| b.format_id == FORMAT_PEAK)
+            .is_some_and(|b| b.point_count == 0);
+        if empty {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        self.peaks(i)
+    }
+
+    /// The whole quadrupole profile of row `i` (every bin, zeros included).
+    pub fn quad_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+        let row = &self.rows[i];
+        let r = &row.rec;
+        let blk = r
+            .blocks
+            .iter()
+            .find(|b| b.format_id == FORMAT_PEAK)
+            .ok_or_else(|| runtime("[Reader_Agilent] quadrupole profile block missing"))?;
+        let path = self
+            .profile_path
+            .as_ref()
+            .ok_or_else(|| runtime("[Reader_Agilent] MSProfile.bin is missing"))?;
+        let n = usize::try_from(blk.point_count)
+            .map_err(|_| runtime("[Reader_Agilent] negative point count"))?;
+        let bytes = read_block(path, blk.offset, blk.byte_count)?;
+        let (first, block_step, counts) = decode_quad_profile(&bytes, n)
+            .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
+        // The block's own step is stored with a reduced mantissa; the record's SamplingPeriod holds
+        // the step as set (openreadout-agilent-ms quad_profile).
+        let step = r
+            .sampling_period
+            .filter(|p| p.is_finite() && *p > 0.0 && (p - block_step).abs() < 1e-3 * block_step)
+            .map_or(block_step, |p| {
+                format!("{}", p as f32).parse::<f64>().unwrap_or(p)
+            });
+        // MHDAC returns these m/z values as the f32 grid point converted through 7 significant
+        // decimal digits (150.1, not 150.10000610351562), observed on every quadrupole profile of the
+        // fixtures, all sampled at 0.1; other sampling steps are unverified
+        if step != 0.1 {
+            return Err(runtime(format!(
+                "[Reader_Agilent] scan {}: quadrupole profile sampled every {step} m/z is not verified (verified: 0.1)",
+                r.scan_id
+            )));
+        }
+        let x = (0..n)
+            .map(|k| decimal7(step.mul_add(k as f64, first) as f32))
+            .collect();
+        let y = counts.iter().map(|&c| c as f32).collect();
+        Ok((x, y))
+    }
+
+    /// `getNonMsSpectrum(row)`: (retention time in minutes, wavelengths, values).
+    pub fn non_ms_spectrum(
+        &self,
+        row: usize,
+    ) -> rawbridge_msdata::model::Result<(f64, Vec<f64>, Vec<f32>)> {
+        let d = self
+            .dad
+            .as_ref()
+            .ok_or_else(|| runtime("[Reader_Agilent] no DAD spectra"))?;
+        let r = d
+            .records
+            .get(row)
+            .ok_or_else(|| runtime(format!("[Reader_Agilent] DAD spectrum {row} out of range")))?;
+        let bytes = read_block(&d.sp, i64::from(r.offset), i64::from(r.byte_len))?;
+        let values = dad_values(&bytes, r.points)
+            .ok_or_else(|| runtime(format!("[Reader_Agilent] DAD spectrum {row} is cut off")))?;
+        let wavelengths = (0..r.points)
+            .map(|k| r.first_nm + r.step_nm * f64::from(k))
+            .collect();
+        Ok((
+            r.time_min,
+            wavelengths,
+            values.iter().map(|&v| v as f32).collect(),
+        ))
+    }
+
+    pub fn non_ms_scan_count(&self) -> usize {
+        self.dad.as_ref().map_or(0, |d| d.records.len())
+    }
+}
+
+/// An f32 converted to f64 through its 7-significant-digit decimal form (150.1f32 -> 150.1).
+fn decimal7(v: f32) -> f64 {
+    format!("{:.6e}", f64::from(v))
+        .parse()
+        .unwrap_or(f64::from(v))
+}
+
+fn read_block(path: &Path, offset: i64, len: i64) -> rawbridge_msdata::model::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (Ok(off), Ok(n)) = (u64::try_from(offset), usize::try_from(len)) else {
+        return Err(runtime("[Reader_Agilent] negative block offset or length"));
+    };
+    let mut f = std::fs::File::open(path)
+        .map_err(|e| runtime(format!("[Reader_Agilent] {}: {e}", path.display())))?;
+    // `ByteCount` comes from the file: check it against what the file holds before allocating
+    let size = f
+        .metadata()
+        .map_err(|e| runtime(format!("[Reader_Agilent] {}: {e}", path.display())))?
+        .len();
+    if off.checked_add(n as u64).is_none_or(|end| end > size) {
+        return Err(runtime(format!(
+            "[Reader_Agilent] {}: block of {n} bytes at offset {off} runs past the end of the file ({size} bytes)",
+            path.display()
+        )));
+    }
+    f.seek(SeekFrom::Start(off))
+        .map_err(|e| runtime(format!("[Reader_Agilent] {}: {e}", path.display())))?;
+    let mut buf = vec![0u8; n];
+    f.read_exact(&mut buf)
+        .map_err(|e| runtime(format!("[Reader_Agilent] {}: {e}", path.display())))?;
+    Ok(buf)
+}
+
+/// Resolve one MSScan.bin record, failing closed on anything outside the verified conditions.
+fn classify(
+    r: &ScanRecord,
+    device_type: DeviceType,
+    has_profile_file: bool,
+    has_peak_file: bool,
+    ion_modes: &mut Vec<IonizationMode>,
+) -> Result<Row> {
+    let id = r.scan_id;
+    let scan_type = MSScanType::from_code(r.scan_type).ok_or_else(|| {
+        unsupported(format!(
+            "scan {id}: MSScan ScanType {} is not verified (verified: 1 scan, 256 MRM, 512 product ion, 2048 neutral loss)",
+            r.scan_type
+        ))
+    })?;
+    let polarity = r
+        .ion_polarity
+        .and_then(IonPolarity::from_code)
+        .ok_or_else(|| {
+            unsupported(format!(
+                "[translateAsPolarityType] scan {id}: IonPolarity {:?} is not verified",
+                r.ion_polarity
+            ))
+        })?;
+    let mode = r
+        .ion_mode
+        .and_then(IonizationMode::from_code)
+        .ok_or_else(|| {
+            unsupported(format!(
+                "scan {id}: IonMode {:?} is not verified (verified: 1 multimode, 32 APCI, 64 ESI, 512 nanoESI)",
+                r.ion_mode
+            ))
+        })?;
+    if !ion_modes.contains(&mode) {
+        ion_modes.push(mode);
+    }
+    let expected_level = match scan_type {
+        MSScanType::Scan | MSScanType::SelectedIon => 1,
+        _ => 2,
+    };
+    if r.ms_level != expected_level {
+        return Err(unsupported(format!(
+            "scan {id}: MS level {} with ScanType {} is not verified",
+            r.ms_level, r.scan_type
+        )));
+    }
+    if device_type == DeviceType::TimeOfFlight && scan_type != MSScanType::Scan {
+        return Err(unsupported(format!(
+            "scan {id}: TOF ScanType {} is not verified",
+            r.scan_type
+        )));
+    }
+    let ce = r.collision_energy.unwrap_or(0.0);
+    if expected_level == 1 && ce != 0.0 {
+        return Err(unsupported(format!(
+            "scan {id}: MS1 scan with collision energy {ce} (all-ions MS2) is not verified"
+        )));
+    }
+    if ce < 0.0 && polarity == IonPolarity::Positive {
+        return Err(unsupported(format!(
+            "scan {id}: negative collision energy in a positive scan is not verified"
+        )));
+    }
+    if expected_level == 2 && r.mz_of_interest.is_none_or(|m| m <= 0.0) {
+        return Err(unsupported(format!(
+            "scan {id}: MS/MS scan without an m/z of interest is not verified"
+        )));
+    }
+    if device_type == DeviceType::QuadrupoleTimeOfFlight
+        && !matches!(scan_type, MSScanType::Scan | MSScanType::ProductIon)
+    {
+        return Err(unsupported(format!(
+            "scan {id}: Q-TOF ScanType {} is not verified",
+            r.scan_type
+        )));
+    }
+    // data-dependent Q-TOF MS/MS scans name their survey scan and the precursor charge (pwiz writes
+    // the precursor spectrumRef and charge state; 3T3-L1_LD.d); elsewhere these fields are unverified
+    // survey scans name themselves (3T3-L1_LD.d); an MS/MS scan doing so has no precursor scan
+    if scan_type == MSScanType::ProductIon && r.parent_scan_id == Some(id) {
+        return Err(unsupported(format!(
+            "scan {id}: its survey scan (DDScanID) is the scan itself"
+        )));
+    }
+    let dd_ok = device_type == DeviceType::QuadrupoleTimeOfFlight
+        && scan_type == MSScanType::ProductIon
+        && r.parent_scan_id.is_some_and(|p| p > 0 && p != id)
+        && r.charge_state.is_some_and(|z| z >= 0);
+    if !dd_ok
+        && (r.parent_scan_id.is_some_and(|p| p > 0 && p != id)
+            || r.charge_state.is_some_and(|z| z > 0))
+    {
+        return Err(unsupported(format!(
+            "scan {id}: parent scan or precursor charge fields are not verified"
+        )));
+    }
+    if r.frame_id.is_some() || r.drift_bin.is_some() {
+        return Err(unsupported("ion-mobility scans are not supported"));
+    }
+    let block = match device_type {
+        DeviceType::TandemQuadrupole => {
+            let [b] = r.blocks.as_slice() else {
+                return Err(unsupported(format!(
+                    "scan {id}: {} spectrum blocks in a triple-quadrupole record are not verified",
+                    r.blocks.len()
+                )));
+            };
+            let n = b.point_count;
+            if n <= 0 {
+                return Err(unsupported(format!(
+                    "scan {id}: empty spectrum is not verified"
+                )));
+            }
+            if b.format_id == FORMAT_PEAK
+                && has_profile_file
+                && n.checked_mul(4).and_then(|v| v.checked_add(8)) == Some(b.byte_count)
+            {
+                BlockKind::QuadProfile
+            } else if (b.format_id == FORMAT_QUAD_PEAK && b.byte_count == 8 * n
+                || b.format_id == FORMAT_PROFILE && b.byte_count == 8 * n)
+                && has_peak_file
+            {
+                BlockKind::QuadPoints
+            } else {
+                return Err(unsupported(format!(
+                    "scan {id}: spectrum format {} with {} bytes for {n} points is not verified",
+                    b.format_id, b.byte_count
+                )));
+            }
+        }
+        DeviceType::TimeOfFlight | DeviceType::QuadrupoleTimeOfFlight => {
+            let profile = r.blocks.iter().find(|b| b.format_id == FORMAT_PROFILE);
+            let peak = r.blocks.iter().find(|b| b.format_id == FORMAT_PEAK);
+            match (profile, peak) {
+                // a scan may hold no centroids next to its profile (MHDAC then returns an empty
+                // peak spectrum; 3T3-L1_LD.d, and 57 of 297 TOF scans of PXD073416)
+                (Some(p), Some(c)) if p.point_count > 0 && c.point_count >= 0 && has_peak_file => {
+                    if has_profile_file {
+                        BlockKind::TofProfile
+                    } else if c.point_count == 0 {
+                        return Err(unsupported(format!(
+                            "scan {id}: empty centroid block without an MSProfile.bin is not verified"
+                        )));
+                    } else if device_type == DeviceType::TimeOfFlight {
+                        BlockKind::TofPeaksNoProfile
+                    } else {
+                        return Err(unsupported(
+                            "Q-TOF data without its MSProfile.bin is not verified",
+                        ));
+                    }
+                }
+                // Q-TOF DDA acquired as centroids only: the record names no profile block
+                (None, Some(c))
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && r.blocks.len() == 1
+                        && c.point_count > 0
+                        && has_peak_file =>
+                {
+                    BlockKind::TofCentroidOnly
+                }
+                _ => {
+                    return Err(unsupported(format!(
+                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, and Q-TOF centroids only)"
+                    )));
+                }
+            }
+        }
+    };
+    Ok(Row {
+        rec: r.clone(),
+        scan_type,
+        polarity,
+        block,
+        chrom_scale: 1.0,
+        precursor_mz: r.mz_of_interest.unwrap_or(0.0),
+    })
+}
+
+/// Relative m/z gap up to which MHDAC chains two Q-TOF MS/MS precursors into one group.
+const PRECURSOR_GROUP_PPM: f64 = 10.0;
+/// The verified bounds around [`PRECURSOR_GROUP_PPM`]: neighbours 9.889 ppm apart were chained and
+/// neighbours 10.094 ppm apart were not (PXD020215, PXD032664; 3T3-L1_LD.d agrees: 9.787 chained,
+/// 11.215 split); a gap in between fails closed.
+const PRECURSOR_GROUP_VERIFIED: (f64, f64) = (9.89, 10.09);
+
+/// MHDAC's precursor m/z of Q-TOF MS/MS scans. All MS/MS `MzOfInterest` values of the file, in
+/// ascending order, are split wherever a value lies more than 10 ppm above the previous one; every
+/// scan reports the mean of its run, whatever its survey scan, time or charge state. Verified on
+/// every MS/MS scan of 3T3-L1_LD.d (354, oracle slices), PXD007772 (578), PXD020215 (699),
+/// PXD020434 (1296) and PXD032664 (105), runs of up to dozens of scans chained across 15 ppm.
+/// A neighbour gap between the verified bounds fails closed.
+fn group_precursors(rows: &mut [Row]) -> Result<()> {
+    let mut ms2: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].scan_type == MSScanType::ProductIon)
+        .collect();
+    let mz = |rows: &[Row], i: usize| rows[i].rec.mz_of_interest.unwrap_or(0.0);
+    ms2.sort_by(|&a, &b| mz(rows, a).total_cmp(&mz(rows, b)).then(a.cmp(&b)));
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    for (k, &i) in ms2.iter().enumerate() {
+        let m = mz(rows, i);
+        let gap = (k > 0).then(|| {
+            let prev = mz(rows, ms2[k - 1]);
+            (m - prev) / prev * 1e6
+        });
+        match gap {
+            Some(d) if d > PRECURSOR_GROUP_VERIFIED.0 && d < PRECURSOR_GROUP_VERIFIED.1 => {
+                return Err(unsupported(format!(
+                    "MS/MS precursors {} and {m} (scans {} and {}) are {d:.3} ppm apart: whether MHDAC chains them is unverified (verified: chained up to {} ppm, split from {} ppm)",
+                    mz(rows, ms2[k - 1]),
+                    rows[ms2[k - 1]].rec.scan_id,
+                    rows[i].rec.scan_id,
+                    PRECURSOR_GROUP_VERIFIED.0,
+                    PRECURSOR_GROUP_VERIFIED.1
+                )));
+            }
+            Some(d) if d <= PRECURSOR_GROUP_PPM => runs.last_mut().expect("k > 0").push(i),
+            _ => runs.push(vec![i]),
+        }
+    }
+    for mut run in runs {
+        // summed in row order
+        run.sort_unstable();
+        let mean = run.iter().map(|&j| mz(rows, j)).sum::<f64>() / run.len() as f64;
+        for j in run {
+            rows[j].precursor_mz = mean;
+        }
+    }
+    Ok(())
+}
+
+/// `encode_xml_datetime(getAcquisitionTime(false))`: Contents.xml `AcquiredTime` written with "Z".
+/// Only the zone-less `YYYY-MM-DDTHH:MM:SS` form is verified.
+fn start_time_stamp(acquired: &str) -> Result<String> {
+    let b = acquired.as_bytes();
+    let digits = |r: std::ops::Range<usize>| r.into_iter().all(|i| b[i].is_ascii_digit());
+    if b.len() == 19
+        && digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+        && b[10] == b'T'
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19)
+    {
+        return Ok(format!("{acquired}Z"));
+    }
+    // already UTC: written as is (PXD007772, PXD020215, PXD020434: "2015-09-16T21:06:54Z")
+    if b.len() == 20 && b[19] == b'Z' && start_time_stamp(&acquired[..19]).is_ok() {
+        return Ok(acquired.to_string());
+    }
+    if let Some(utc) = zoned_to_utc(acquired) {
+        return Ok(utc);
+    }
+    Err(unsupported(format!(
+        "Contents.xml AcquiredTime {acquired:?} is not in a verified form (YYYY-MM-DDTHH:MM:SS, that with a Z, or that with a fraction and a +HH:MM/-HH:MM offset)"
+    )))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.fraction]±HH:MM` converted to UTC with the fraction dropped:
+/// 3T3-L1_LD.d stores 2024-06-26T20:31:03.5335585+09:00 and pwiz writes 2024-06-26T11:31:03Z.
+fn zoned_to_utc(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let s = t.get(r)?;
+        s.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| s.parse().ok())?
+    };
+    if b.len() < 25
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let mut at = 19;
+    if b[at] == b'.' {
+        at += 1;
+        let start = at;
+        while at < b.len() && b[at].is_ascii_digit() {
+            at += 1;
+        }
+        if at == start {
+            return None;
+        }
+    }
+    if b.len() != at + 6 || !matches!(b[at], b'+' | b'-') || b[at + 3] != b':' {
+        return None;
+    }
+    let sign = if b[at] == b'+' { 1 } else { -1 };
+    let (oh, om) = (num(at + 1..at + 3)?, num(at + 4..at + 6)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+        || oh > 14
+        || om > 59
+    {
+        return None;
+    }
+    let local = days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+    let utc = local - sign * (oh * 3600 + om * 60);
+    let (days, secs) = (utc.div_euclid(86400), utc.rem_euclid(86400));
+    let (y, m, d) = civil_from_days(days);
+    Some(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    ))
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The inverse of [`days_from_civil`].
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        if m <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        },
+        m,
+        d,
+    )
+}
+
+/// The position in Devices.xml of the device a `<Name><n>.cd` file belongs to: the n-th device of
+/// that name (the `.cd` header's own device word is not the DeviceID; DAD1.cd holds 4 where the
+/// DAD is device 3 in the pwiz TOF fixture).
+fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
+    let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (name, ordinal) = stem.split_at(stem.len() - digits);
+    let n: usize = ordinal.parse().ok()?;
+    devs.iter()
+        .enumerate()
+        .filter(|(_, d)| d.name.eq_ignore_ascii_case(name))
+        .nth(n.checked_sub(1)?)
+        .map(|(i, _)| i)
+}
+
+/// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
+/// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
+/// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
+fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
+    let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cd")))
+        .collect();
+    cds.sort();
+    let mut out: Vec<(usize, Signal)> = Vec::new();
+    let mut pump: Vec<(usize, Signal)> = Vec::new();
+    let mut detector_devices = Vec::new();
+    for cd in cds {
+        let stem = cd
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let position = device_position(devs, &stem);
+        let module: String = stem
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let cg = find_ci(acq, &format!("{stem}.cg"))
+            .ok_or_else(|| unsupported(format!("{stem}.cd has no {stem}.cg")))?;
+        let dir = signal_directory(&std::fs::read(&cd)?)
+            .map_err(|e| unsupported(format!("{stem}.cd: {e}")))?;
+        match module.as_str() {
+            // ThermostattedColumnCompartment and the MicroHiP-ALS autosampler temperature:
+            // CVID_Unknown, not written (TOF fixture; 3T3-L1_LD.d)
+            // and the HiP-ALS autosampler temperature (PXD020215, PXD073416)
+            "TCC" | "MICROHIP" | "HIP" => continue,
+            "DAD" | "VWD" => {}
+            "LOWFLOWPUMP" | "BINPUMP" | "ISOPUMP" => {
+                let Some(position) = position else {
+                    return Err(unsupported(format!(
+                        "{stem}.cd names no device of Devices.xml: its chromatogram order is unverified"
+                    )));
+                };
+                let cg_bytes = std::fs::read(&cg)?;
+                for def in &dir.signals {
+                    if let Some(s) = pump_signal(&stem, def, &cg_bytes)? {
+                        pump.push((position, s));
+                    }
+                }
+                continue;
+            }
+            _ => {
+                return Err(unsupported(format!(
+                    "device signals of {stem}.cd are not verified (verified: DAD and VWD detector signals, LowflowPump, BinPump and IsoPump pressure and flow, TCC, HiP-ALS and MicroHiP-ALS readings)"
+                )));
+            }
+        }
+        let cg_bytes = std::fs::read(&cg)?;
+        let vwd = module == "VWD";
+        for def in &dir.signals {
+            // a VWD also records lamp, reference and temperature curves (kind 2): pwiz writes only
+            // its detector signals (PXD073416: A and B of 11)
+            if vwd && def.kind != 1 {
+                continue;
+            }
+            out.push((
+                position.unwrap_or(usize::MAX),
+                dad_signal(&stem, def, &cg_bytes)?,
+            ));
+        }
+        detector_devices.push(module);
+    }
+    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() {
+        return Err(unsupported(
+            "DAD and pump signals in one acquisition: their chromatogram order is unverified (verified: VWD before pumps)",
+        ));
+    }
+    if detector_devices.len() > 1 || detector_devices.iter().any(|m| m == "DAD") && out.len() > 1 {
+        return Err(unsupported(
+            "several DAD signals or detectors: their chromatogram order is unverified (verified: one VWD with two signals)",
+        ));
+    }
+    if !out.is_empty() && !pump.is_empty() && out.iter().any(|(p, _)| *p == usize::MAX) {
+        return Err(unsupported(
+            "a detector signal file names no device of Devices.xml: its chromatogram order is unverified",
+        ));
+    }
+    out.extend(pump);
+    // stable: file order within a device
+    out.sort_by_key(|(p, _)| *p);
+    Ok(out.into_iter().map(|(_, s)| s).collect())
+}
+
+fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
+    if def.kind != 1 {
+        return Err(unsupported(format!(
+            "{stem} signal {}: kind {} (instrument curve) is not verified",
+            def.id, def.kind
+        )));
+    }
+    if def.id.is_empty() {
+        return Err(unsupported(format!(
+            "{stem} signal without a name is not verified"
+        )));
+    }
+    let (t0, dt, v) = signal_block(cg, def)
+        .ok_or_else(|| unsupported(format!("{stem}.cg: signal {} is cut off", def.id)))?;
+    let mut id = format!("{stem} {}", def.id);
+    let desc = def.description.trim();
+    if !desc.is_empty() {
+        id.push_str(": ");
+        id.push_str(&def.description);
+    }
+    Ok(Signal {
+        id,
+        kind: MS_absorption_chromatogram,
+        unit: UO_absorbance_unit,
+        times: (0..v.len()).map(|i| t0 + dt * i as f64).collect(),
+        values: v.iter().map(|&x| x as f32).collect(),
+    })
+}
+
+/// A LowflowPump signal: pressure and flow are written (ids, types and units observed on
+/// 3T3-L1_LD.d), the solvent ratios, piston directions and tuning curves are not (CVID_Unknown); anything else
+/// fails closed.
+fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>> {
+    let desc = def.description.trim();
+    // MHDAC scales the stored values: bar to pascal (189.04 -> 18904000.0), and the stored flow
+    // by 1e-6 whatever its unit, which pwiz still labels µL/min: LowflowPump µL/min 200 -> 0.0002
+    // (3T3-L1_LD.d), BinPump and IsoPump mL/min 0.4 -> 4e-7 (PXD020215, PXD073416)
+    let (kind, unit, unit_texts, factor): (_, _, &[&str], _) = match desc {
+        "Pressure" => (MS_pressure_chromatogram, UO_pascal, &["bar"], 1e5),
+        "Flow" => (
+            MS_flow_rate_chromatogram,
+            UO_microliters_per_minute,
+            &["µL/min", "mL/min"],
+            1e-6,
+        ),
+        "Solvent Ratio A"
+        | "Solvent Ratio B"
+        | "Direction of Piston A"
+        | "Direction of Piston B"
+        | "Tuning A"
+        | "Tuning B" => return Ok(None),
+        _ => {
+            return Err(unsupported(format!(
+                "{stem} signal {} ({desc:?}) is not verified (verified: Pressure, Flow)",
+                def.id
+            )));
+        }
+    };
+    if def.id.is_empty() || !unit_texts.contains(&def.unit.as_str()) || def.scale != 1.0 {
+        return Err(unsupported(format!(
+            "{stem} signal {} ({desc}) in unit {:?} with scale {} is not verified (verified: {unit_texts:?}, scale 1)",
+            def.id, def.unit, def.scale
+        )));
+    }
+    let (t0, dt, v) = signal_block(cg, def)
+        .ok_or_else(|| unsupported(format!("{stem}.cg: signal {} is cut off", def.id)))?;
+    Ok(Some(Signal {
+        id: format!("{stem} {}: {}", def.id, def.description),
+        kind,
+        unit,
+        times: (0..v.len()).map(|i| t0 + dt * i as f64).collect(),
+        values: v.iter().map(|&x| (x * factor) as f32).collect(),
+    }))
+}
+
+fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
+    let mut sds: Vec<PathBuf> = std::fs::read_dir(acq)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sd")))
+        .collect();
+    sds.sort();
+    match sds.as_slice() {
+        [] => Ok(None),
+        [sd] => {
+            let stem = sd
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !stem.to_ascii_uppercase().starts_with("DAD") {
+                return Err(unsupported(format!(
+                    "{stem}.sd spectra are not verified (verified: DAD spectra)"
+                )));
+            }
+            let sp = find_ci(acq, &format!("{stem}.sp"))
+                .ok_or_else(|| unsupported(format!("{stem}.sd has no {stem}.sp")))?;
+            let records = parse_dad_index(&std::fs::read(sd)?)
+                .map_err(|e| unsupported(format!("{stem}.sd: {e}")))?;
+            Ok((!records.is_empty()).then_some(DadSpectra { sp, records }))
+        }
+        _ => Err(unsupported(
+            "several DAD spectrum files: their order is unverified",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
+
+    /// A Q-TOF product-ion scan naming itself as its survey scan has no precursor scan to
+    /// reference: refused whatever the charge (a charge of 0 used to let it through).
+    #[test]
+    fn self_referencing_precursor_is_refused() {
+        for charge in [0, 2] {
+            let r = ScanRecord {
+                scan_id: 7,
+                ms_level: 2,
+                scan_type: 512,
+                ion_polarity: Some(0),
+                ion_mode: Some(64),
+                mz_of_interest: Some(500.0),
+                charge_state: Some(charge),
+                parent_scan_id: Some(7),
+                blocks: vec![
+                    SpectrumBlock {
+                        format_id: rawbridge_agilent::layout::FORMAT_PROFILE,
+                        point_count: 10,
+                        ..SpectrumBlock::default()
+                    },
+                    SpectrumBlock {
+                        format_id: rawbridge_agilent::layout::FORMAT_PEAK,
+                        point_count: 5,
+                        ..SpectrumBlock::default()
+                    },
+                ],
+                ..ScanRecord::default()
+            };
+            let err = super::classify(
+                &r,
+                crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
+                true,
+                true,
+                &mut Vec::new(),
+            )
+            .err()
+            .unwrap_or_else(|| panic!("charge {charge}: accepted"));
+            assert!(err.to_string().contains("itself"), "charge {charge}: {err}");
+        }
+    }
+
+    /// A block length beyond the end of the file is an error before anything is allocated
+    /// (an untrusted `ByteCount` of i64::MAX used to abort the process).
+    #[test]
+    fn block_longer_than_the_file_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("agilent-block-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("MSProfile.bin");
+        std::fs::write(&path, [0u8; 16]).unwrap();
+        for (offset, len) in [(0, i64::MAX), (8, 9)] {
+            assert!(
+                super::read_block(&path, offset, len).is_err(),
+                "offset {offset} len {len}"
+            );
+        }
+        assert_eq!(super::read_block(&path, 8, 8).unwrap().len(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    use super::*;
+
+    #[test]
+    fn decimal7_gives_the_short_decimal() {
+        // GFb_4Scan_TimeSegs_1530_100ng.d scanId=1: 150.1, 150.2, 1599.8 in the oracle
+        assert_eq!(decimal7(0.1f64.mul_add(1.0, 150.0) as f32), 150.1);
+        assert_eq!(decimal7(0.1f64.mul_add(2.0, 150.0) as f32), 150.2);
+        assert_eq!(decimal7(0.1f64.mul_add(14498.0, 150.0) as f32), 1599.8);
+        assert_eq!(decimal7(1600.0), 1600.0);
+    }
+
+    #[test]
+    fn acquired_time_forms() {
+        assert_eq!(
+            start_time_stamp("2007-10-20T20:12:18").unwrap(),
+            "2007-10-20T20:12:18Z"
+        );
+        assert!(start_time_stamp("2005-11-20T5:53:39").is_err());
+        // 3T3-L1_LD.d: converted to UTC, fraction dropped
+        assert_eq!(
+            start_time_stamp("2024-06-26T20:31:03.5335585+09:00").unwrap(),
+            "2024-06-26T11:31:03Z"
+        );
+        assert_eq!(
+            start_time_stamp("2024-01-01T05:00:00-08:30").unwrap(),
+            "2024-01-01T13:30:00Z"
+        );
+        assert_eq!(
+            start_time_stamp("2024-03-01T01:00:00+02:00").unwrap(),
+            "2024-02-29T23:00:00Z"
+        );
+        assert!(start_time_stamp("2024-06-26T20:31:03.+09:00").is_err());
+        // PXD007772, PXD020215, PXD020434: already UTC, written as is
+        assert_eq!(
+            start_time_stamp("2015-09-16T21:06:54Z").unwrap(),
+            "2015-09-16T21:06:54Z"
+        );
+        assert!(start_time_stamp("2024-06-26T20:31:03.5Z").is_err());
+        assert!(start_time_stamp("2024-06-26T2:31:03ZZ").is_err());
+    }
+}

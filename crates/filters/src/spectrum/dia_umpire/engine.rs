@@ -21,7 +21,7 @@ use super::peak_curve::PeakCurve;
 use super::scan_data::{ScanCollection, XyzData};
 use crate::error::{FilterError, Result};
 use crate::msvc_sort::msvc_sort;
-use msc_model::{
+use rawbridge_msdata::model::{
     InstrumentConfigurationPtr, MS_MSn_spectrum, MS_centroid_spectrum,
     MS_isolation_window_lower_offset, MS_isolation_window_target_m_z,
     MS_isolation_window_upper_offset, MS_m_z, MS_ms_level, MS_number_of_detector_counts,
@@ -504,14 +504,14 @@ impl<'a> DiaUmpireRun<'a> {
         let target_mz = cluster.target_mz(curves);
 
         let mut s = Spectrum::default();
-        s.set(MS_ms_level, 2, msc_model::CVID_Unknown);
+        s.set(MS_ms_level, 2, rawbridge_msdata::model::CVID_Unknown);
         s.set_cv(MS_MSn_spectrum);
         s.set_cv(MS_centroid_spectrum);
         s.user_params.push(UserParam::new(
             "DIA-Umpire quality level",
             quality.to_string(),
             "xsd:positiveInteger",
-            msc_model::CVID_Unknown,
+            rawbridge_msdata::model::CVID_Unknown,
         ));
         let mut scan = Scan::default();
         scan.set(

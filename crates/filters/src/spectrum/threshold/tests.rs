@@ -8,7 +8,7 @@ use super::*;
 use crate::factory::wrap;
 use crate::integer_set::IntegerSet;
 use crate::tests::{edit_tiny_spectrum, tiny};
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 type Row = (
     &'static str,

@@ -301,10 +301,9 @@ dependencies = [
  "rawbridge",
  "rawbridge-agilent",
  "rawbridge-bruker",
- "rawbridge-msc-filters",
- "rawbridge-msc-mgf",
- "rawbridge-msc-model",
- "rawbridge-msc-mzml",
+ "rawbridge-filters",
+ "rawbridge-formats",
+ "rawbridge-msdata",
  "tempfile",
 ]
 
@@ -349,13 +348,16 @@ name = "rawbridge"
 version = "0.1.0"
 dependencies = [
  "cfb",
- "rawbridge-msc-filters",
- "rawbridge-msc-io",
- "rawbridge-msc-model",
- "rawbridge-msc-reader-sciex",
- "rawbridge-msc-reader-shimadzu",
+ "rawbridge-core",
+ "rawbridge-cv",
+ "rawbridge-filters",
+ "rawbridge-msdata",
+ "rawbridge-sciex",
+ "rawbridge-shimadzu",
  "rawbridge-thermo",
  "serde",
+ "serde_json",
+ "sha1",
  "thiserror",
 ]
 
@@ -395,86 +397,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "rawbridge-msc-cv"
+name = "rawbridge-cv"
 version = "0.1.0"
 
 [[package]]
-name = "rawbridge-msc-filters"
+name = "rawbridge-filters"
 version = "0.1.0"
 dependencies = [
- "rawbridge-msc-cv",
- "rawbridge-msc-model",
+ "rawbridge-cv",
+ "rawbridge-msdata",
 ]
 
 [[package]]
-name = "rawbridge-msc-io"
+name = "rawbridge-formats"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "rawbridge-msc-model",
- "rawbridge-msc-numcodec",
-]
-
-[[package]]
-name = "rawbridge-msc-mgf"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "rawbridge-msc-cv",
- "rawbridge-msc-io",
- "rawbridge-msc-model",
- "rawbridge-msc-numcodec",
-]
-
-[[package]]
-name = "rawbridge-msc-model"
-version = "0.1.0"
-dependencies = [
- "rawbridge-msc-cv",
-]
-
-[[package]]
-name = "rawbridge-msc-mzml"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "rawbridge-msc-cv",
- "rawbridge-msc-io",
- "rawbridge-msc-model",
- "rawbridge-msc-numcodec",
+ "rawbridge-cv",
+ "rawbridge-msdata",
  "sha1",
  "tempfile",
 ]
 
 [[package]]
-name = "rawbridge-msc-numcodec"
+name = "rawbridge-msdata"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rawbridge-cv",
  "ruzstd",
-]
-
-[[package]]
-name = "rawbridge-msc-reader-sciex"
-version = "0.1.0"
-dependencies = [
- "rawbridge-core",
- "rawbridge-msc-cv",
- "rawbridge-msc-io",
- "rawbridge-msc-model",
- "rawbridge-sciex",
- "serde_json",
- "sha1",
-]
-
-[[package]]
-name = "rawbridge-msc-reader-shimadzu"
-version = "0.1.0"
-dependencies = [
- "rawbridge-msc-cv",
- "rawbridge-msc-io",
- "rawbridge-msc-model",
- "rawbridge-shimadzu",
 ]
 
 [[package]]

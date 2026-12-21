@@ -13,7 +13,7 @@ use super::chemistry::{
 use super::ft_detector::{CalibrationParameters, PeakFamilyDetectorFt};
 use super::*;
 use crate::error::FilterError;
-use msc_model::{
+use rawbridge_msdata::model::{
     Component, ComponentType, InstrumentConfiguration, MS_FT_ICR, MS_MSn_spectrum, MS_m_z,
     MS_ms_level, MS_radial_ejection_linear_ion_trap, MS_time_of_flight, MSData, Precursor, Scan,
     SpectrumListSimple,
@@ -260,7 +260,7 @@ pub(crate) fn msdata_from_fixture(text: &str, ics: &[Arc<InstrumentConfiguration
             if f[3] == "1" {
                 s.params.set_cv(MS_MSn_spectrum);
             } else {
-                s.params.set_cv(msc_model::MS_MS1_spectrum);
+                s.params.set_cv(rawbridge_msdata::model::MS_MS1_spectrum);
             }
             let ic = ics.iter().find(|ic| ic.id == f[4]).unwrap().clone();
             s.scan_list.scans.push(Scan {
@@ -270,16 +270,16 @@ pub(crate) fn msdata_from_fixture(text: &str, ics: &[Arc<InstrumentConfiguration
             if f[5] != "-" {
                 let mut p = Precursor::default();
                 let mut ion = SelectedIon::default();
-                ion.params.cv_params.push(msc_model::CVParam {
+                ion.params.cv_params.push(rawbridge_msdata::model::CVParam {
                     cvid: MS_selected_ion_m_z,
                     value: f[5].to_string(),
                     units: MS_m_z,
                 });
                 if f[6] != "-" {
-                    ion.params.cv_params.push(msc_model::CVParam {
+                    ion.params.cv_params.push(rawbridge_msdata::model::CVParam {
                         cvid: MS_charge_state,
                         value: f[6].to_string(),
-                        units: msc_model::CVID_Unknown,
+                        units: rawbridge_msdata::model::CVID_Unknown,
                     });
                 }
                 p.selected_ions.push(ion);
@@ -294,7 +294,10 @@ pub(crate) fn msdata_from_fixture(text: &str, ics: &[Arc<InstrumentConfiguration
     let spectra = spectra
         .into_iter()
         .map(|(mut s, pairs)| {
-            s.set_mz_intensity_pairs(&pairs, msc_model::MS_number_of_detector_counts);
+            s.set_mz_intensity_pairs(
+                &pairs,
+                rawbridge_msdata::model::MS_number_of_detector_counts,
+            );
             Arc::new(s)
         })
         .collect();
@@ -361,7 +364,7 @@ fn test5peptide_ft() {
         ion.params
             .cv_params
             .iter()
-            .all(|p| p.units == msc_model::CVID_Unknown)
+            .all(|p| p.units == rawbridge_msdata::model::CVID_Unknown)
     );
     assert_eq!(
         ion.params

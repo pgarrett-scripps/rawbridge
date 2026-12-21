@@ -1,6 +1,6 @@
 # reader-bruker
 
-Bruker timsTOF TDF and TSF input (`crates/reader-bruker`, package `rawbridge-msc-reader-bruker`).
+Bruker timsTOF TDF and TSF input (`crates/rawbridge/src/adapters/bruker`, package `rawbridge::adapters::bruker`).
 
 pwiz reads these formats through Bruker's timsdata SDK. The clone reads them with sage-plus-tdf 0.3.0 and
 reconstructs what the SDK reports from the TDF/TSF tables and from msconvert 3.0.26121 output (no vendor
@@ -39,7 +39,7 @@ binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `Spe
   Pro 2 and HT acquisitions have them). These frames have no per-scan spectra, and the frames after them are
   listed normally. In combined mode they have no spectrum. Shown by an empty ddaPASEF frame as acquired (PRIDE
   PXD036134, frame 341), and by one MS1 frame and one diaPASEF frame blanked the same way in public slices.
-  The per-scan oracles match strictly. Test: `crates/reader-bruker/tests/public_slices.rs`.
+  The per-scan oracles match strictly. Test: `crates/rawbridge/tests/bruker_public_slices.rs`.
 - **Public timsTOF Ultra and SCP slices.** Committed CC0 slices of PRIDE PXD070049 (timsTOF Ultra
   ddaPASEF), PXD039066 (timsTOF SCP ddaPASEF) and PXD036134 (timsTOF Pro 2) match the oracle per-scan and
   combined (`tests/fixtures/README.md`). A 2 MB local slice of the timsTOF Ultra 2 diaPASEF run in PXD070049 also

@@ -1,4 +1,4 @@
-# mzML reader (msc-mzml `read`)
+# mzML reader (rawbridge_formats::mzml `read`)
 
 Append-only. One entry per difference: what differs, measured effect, cause.
 

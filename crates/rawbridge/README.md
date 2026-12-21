@@ -108,21 +108,26 @@ From content, not the extension:
 | Feature | Default | Reads | Pulls in |
 |---|---|---|---|
 | `thermo` | yes | Thermo `.raw`, directly | rawbridge-thermo |
-| `thermo-msconvert` | no | lets `thermo.precursors = "msconvert"` take precursors from msconvert-rs's Thermo adapter | msconvert-rs Thermo adapter |
-| `bruker` | yes | Bruker `.d` spectra (TDF, TSF, BAF) + timsTOF frames | `bruker-frames` + msconvert-rs Bruker adapters |
+| `thermo-msconvert` | no | lets `thermo.precursors = "msconvert"` take precursors from the msconvert Thermo adapter | Thermo adapter (module `adapters::thermo`) |
+| `bruker` | yes | Bruker `.d` spectra (TDF, TSF, BAF) + timsTOF frames | `bruker-frames` + the Bruker adapters (rawbridge-bruker `baf` too) |
 | `bruker-frames` | via `bruker` | timsTOF frames only (`Run::tdf`, `bruker::open_tdf`, `bruker::TsfReader`) | rawbridge-bruker (TDF) |
 | `bruker-minitdf` | no | ProteoScape miniTDF spectra (`bruker::MiniTdfReader`) | Parquet |
-| `mzml` | yes | mzML | msconvert-rs mzML reader |
-| `mgf` | yes | MGF | msconvert-rs MGF reader |
-| `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | msconvert-rs adapter + rawbridge-<vendor> |
-| `mzmlb` | no | mzMLb, mz5 | HDF5 C library, built from source |
+| `mzml` | yes | mzML | rawbridge-formats (feature `mzml`) |
+| `mgf` | yes | MGF | rawbridge-formats (feature `mgf`) |
+| `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | the vendor's adapter + rawbridge-<vendor> |
+| `mzmlb` | no | mzMLb, mz5 | rawbridge-formats (feature `hdf5fmt`, pure Rust) |
 | `rayon` | no | `Run::par_spectra` | rayon |
 | `all-formats` | no | everything above | |
 
 `default-features = false, features = ["thermo", "bruker-frames"]` is the leanest build: the two
-reader crates and nothing from msconvert-rs. Any adapter-backed feature brings msconvert-rs's
-in-memory model (`msc-model`, `msc-cv`, the PSI-MS term table); no writer, filter chain or CLI is
-linked except mzML/MGF reader crates that share a crate with their writer.
+reader crates and nothing of the msconvert layer. Any adapter-backed feature brings its in-memory
+model (rawbridge-msdata, rawbridge-cv with the PSI-MS term table) and rawbridge-filters (peak
+picking); no CLI is linked, and of rawbridge-formats only the formats named (mzML/MGF readers share
+a module with their writers).
+
+The vendor adapters (pwiz `Reader_*` semantics over the decoder crates; formerly the crates
+`rawbridge-msc-reader-*`) are the module `adapters`, behind the vendor features. It is public only
+for rawbridge-cli and the workspace tests, hidden from the docs and not covered by semver.
 
 ## Settings
 

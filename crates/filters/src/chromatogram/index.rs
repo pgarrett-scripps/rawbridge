@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::factory::{ChromatogramFilterEntry, FilterContext, FilterInfo};
 use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::Tribool;
-use msc_model::{ChromatogramIdentity, ChromatogramListPtr};
+use rawbridge_msdata::model::{ChromatogramIdentity, ChromatogramListPtr};
 use std::sync::Arc;
 
 /// pwiz `ChromatogramList_FilterPredicate_IndexSet`.

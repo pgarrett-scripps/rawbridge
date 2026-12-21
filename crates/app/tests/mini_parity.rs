@@ -17,7 +17,7 @@
 
 use msc_diff::msdiff::{default_readers, read_file};
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_model::MSData;
+use rawbridge_msdata::model::MSData;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;

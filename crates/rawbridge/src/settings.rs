@@ -217,9 +217,9 @@ pub struct ShimadzuSettings {
 impl Settings {
     /// The msconvert `ReaderConfig` these settings mean for `format`.
     #[doc(hidden)]
-    pub fn reader_config(&self, format: crate::Format) -> msc_io::ReaderConfig {
+    pub fn reader_config(&self, format: crate::Format) -> rawbridge_msdata::io::ReaderConfig {
         use crate::Format;
-        let mut c = msc_io::ReaderConfig::default();
+        let mut c = rawbridge_msdata::io::ReaderConfig::default();
         match format {
             Format::BrukerTdf | Format::BrukerTsf | Format::BrukerBaf => {
                 c.combine_ion_mobility_spectra = self.bruker.combine_ion_mobility_spectra;

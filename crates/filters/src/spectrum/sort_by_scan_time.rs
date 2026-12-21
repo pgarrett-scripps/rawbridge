@@ -8,7 +8,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::spectrum_list_filter::Tribool;
 use crate::spectrum_list_sorter::{SorterPredicate, SpectrumListSorter};
-use msc_model::{MS_scan_start_time, Spectrum, SpectrumListPtr};
+use rawbridge_msdata::model::{MS_scan_start_time, Spectrum, SpectrumListPtr};
 use std::sync::Arc;
 
 /// pwiz `SpectrumList_SorterPredicate_ScanStartTime`. The key is the first
@@ -66,7 +66,7 @@ mod tests {
     use crate::factory::wrap;
     use crate::spectrum_list_filter::test_support::ids;
     use crate::tests::{edit_tiny_spectrum, tiny};
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     #[test]
     fn wrap_sort_scan_time() {

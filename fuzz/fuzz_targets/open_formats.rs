@@ -1,8 +1,8 @@
 #![no_main]
-//! Fuzzes the open-format readers: msc-mzml (from a temp file) and msc-mgf (in memory).
+//! Fuzzes the open-format readers: rawbridge_formats::mzml (from a temp file) and rawbridge_formats::mgf (in memory).
 //! The first byte selects the format; the rest is the file content.
 use libfuzzer_sys::fuzz_target;
-use msc_model::MSData;
+use rawbridge_msdata::model::MSData;
 use std::io::{Cursor, Write};
 
 fn touch_spectra(msd: &MSData) {
@@ -24,11 +24,11 @@ fuzz_target!(|data: &[u8]| {
         };
         if file.write_all(body).is_ok()
             && file.flush().is_ok()
-            && let Ok(msd) = msc_mzml::read::read_mzml(file.path())
+            && let Ok(msd) = rawbridge_formats::mzml::read::read_mzml(file.path())
         {
             touch_spectra(&msd);
         }
-    } else if let Ok(msd) = msc_mgf::read_mgf("fuzz.mgf", Box::new(Cursor::new(body.to_vec()))) {
+    } else if let Ok(msd) = rawbridge_formats::mgf::read_mgf("fuzz.mgf", Box::new(Cursor::new(body.to_vec()))) {
         touch_spectra(&msd);
     }
 });

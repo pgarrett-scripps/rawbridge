@@ -9,7 +9,7 @@
 //! `binaryDataCacheSize` most recently used spectra. The same policy is kept
 //! here; it only affects how often the inner list is read, never the values.
 
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID, CVID_Unknown, ComponentType, MS_mass_analyzer_type, MSData, MZIntensityPair,
     SpectrumInfo, SpectrumListPtr,
 };
@@ -83,10 +83,10 @@ impl MsDataCache {
         &self,
         index: usize,
         get_binary_data: bool,
-    ) -> msc_model::Result<CachedInfo> {
+    ) -> rawbridge_msdata::model::Result<CachedInfo> {
         let mut state = self.state.lock().expect("MSDataCache lock");
         if state.slots.len() != self.inner.size() {
-            return Err(msc_model::Error::runtime(
+            return Err(rawbridge_msdata::model::Error::runtime(
                 "[MSDataCache::spectrumInfo()] Usage error.",
             ));
         }

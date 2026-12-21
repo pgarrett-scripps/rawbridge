@@ -9,7 +9,7 @@
 
 use crate::error::Result;
 use crate::spectrum_list_filter::Tribool;
-use msc_model::{
+use rawbridge_msdata::model::{
     Chromatogram, ChromatogramIdentity, ChromatogramList, ChromatogramListPtr,
     ChromatogramListWrapper, ChromatogramPtr,
 };
@@ -83,9 +83,12 @@ impl ChromatogramList for ChromatogramListFilter {
         self.index_map.len()
     }
 
-    fn chromatogram_identity(&self, index: usize) -> msc_model::Result<&ChromatogramIdentity> {
+    fn chromatogram_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&ChromatogramIdentity> {
         self.chromatogram_identities.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[ChromatogramList_Filter] index {index} out of range"
             ))
         })
@@ -95,9 +98,9 @@ impl ChromatogramList for ChromatogramListFilter {
         &self,
         index: usize,
         get_binary_data: bool,
-    ) -> msc_model::Result<ChromatogramPtr> {
+    ) -> rawbridge_msdata::model::Result<ChromatogramPtr> {
         let original_index = *self.index_map.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[ChromatogramList_Filter] index {index} out of range"
             ))
         })?;

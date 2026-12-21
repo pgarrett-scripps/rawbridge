@@ -1,13 +1,13 @@
 # reader-sciex
 
-SCIEX WIFF input (`crates/reader-sciex`, package `rawbridge-msc-reader-sciex`).
+SCIEX WIFF input (`crates/rawbridge/src/adapters/sciex`, module `rawbridge::adapters::sciex`, feature `sciex`).
 
 pwiz reads `.wiff` and `.wiff2` through the SCIEX WIFF SDK. The clone reads `.wiff` + `.wiff.scan` with the
 open OpenReadout decoder (`openreadout-sciex` and `openreadout-core` 0.4.0 from crates.io, MIT OR
 Apache-2.0: compound-file reader and stream layouts) and reconstructs what the SDK reports from the file's
 streams and from msconvert 3.0.26121 output. No vendor binary, SDK or vendor API source was consulted. The
 pwiz glue (`Reader_ABI`, `Reader_ABI_Detail`, `SpectrumList_ABI`, `ChromatogramList_ABI`) is ported line by
-line. `crates/reader-sciex/src/wiff.rs` holds every reconstructed rule, each gated to the conditions it was
+line. `crates/rawbridge/src/adapters/sciex/wiff.rs` holds every reconstructed rule, each gated to the conditions it was
 observed under.
 
 Decoder choice: OpenReadout is the only open decoder with validated MRM decoding (QTRAP 6500/6500+ and a
@@ -186,7 +186,7 @@ few spectra, and the m/z of the empty steps at the 1e-10 relative level (within 
 
 IDA and scheduled MRM, 2026-12-20: the oracle on slices of D5 (`index 0-299`, `30000-30299`), D7 (`0-299`,
 `20000-20299`), D6 (`0-299`, `3000-3299`, `8190-8499`, the tail: 8489 spectra in both) and the default
-conversion of S. `crates/reader-sciex/tests/dda.rs` and `tests/scheduled_mrm.rs` diff the reader's
+conversion of S. `crates/rawbridge/tests/sciex_dda.rs` and `sciex_scheduled_mrm.rs` diff the reader's
 `MSData` against each oracle file with `msc-diff` in strict mode (versions and data processing ignored):
 run id, start time, instrument configuration, every chromatogram (TIC, BPC, LC traces, 165 SRM) and every
 spectrum of each slice agree. The inputs and oracle files live under `~/Data/public/rawbridge/sciex/`
@@ -219,7 +219,7 @@ cells = [
 
 (and `"sciex-srm"` added to pwiz-sciex-enolase-srm's cellsets).
 
-Reference tests (`crates/reader-sciex/tests/reference.rs`, port of `Reader_ABI_Test.cpp`) reproduce the pwiz
+Reference tests (`crates/rawbridge/tests/sciex_reference.rs`, port of `Reader_ABI_Test.cpp`) reproduce the pwiz
 references for all ten Enolase samples, Enolase sample 4 `srmAsSpectra` (first 101 spectra), PressureTrace1
 default and `globalChromatogramsAreMs1Only`. The two `.wiff2` cases (`swath.api.wiff2` with peakPicking,
 `7600ZenoTOFMSMS_EAD_TestData.wiff2`) cannot be reproduced and are tested to fail closed.

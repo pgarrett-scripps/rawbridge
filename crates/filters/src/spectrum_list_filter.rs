@@ -14,7 +14,7 @@
 
 use crate::error::{FilterError, Result};
 use crate::factory::{IterationListener, IterationStatus};
-use msc_model::{
+use rawbridge_msdata::model::{
     DetailLevel, Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper,
     SpectrumPtr,
 };
@@ -149,9 +149,9 @@ impl SpectrumListFilter {
         )?))
     }
 
-    fn original_index(&self, index: usize) -> msc_model::Result<usize> {
+    fn original_index(&self, index: usize) -> rawbridge_msdata::model::Result<usize> {
         self.index_map.get(index).copied().ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[SpectrumList_Filter] index {index} out of range (size {})",
                 self.index_map.len()
             ))
@@ -173,16 +173,23 @@ impl SpectrumList for SpectrumListFilter {
         self.index_map.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.spectrum_identities.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[SpectrumList_Filter] index {index} out of range (size {})",
                 self.spectrum_identities.len()
             ))
         })
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum_with_detail(
             index,
             if get_binary_data {
@@ -197,7 +204,7 @@ impl SpectrumList for SpectrumListFilter {
         &self,
         index: usize,
         detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let original_index = self.original_index(index)?;
         let original = self
             .base
@@ -216,7 +223,7 @@ impl SpectrumList for SpectrumListFilter {
 /// Helper used by several predicates: `spectrum.cvParamChild(MS_spectrum_type)`
 /// is unknown (`None`), or whether it is_a `MS_mass_spectrum`.
 pub(crate) fn is_mass_spectrum(spectrum: &Spectrum) -> Option<bool> {
-    use msc_model::{CVID_Unknown, MS_mass_spectrum, MS_spectrum_type, cv_is_a};
+    use rawbridge_msdata::model::{CVID_Unknown, MS_mass_spectrum, MS_spectrum_type, cv_is_a};
     let param = spectrum.cv_param_child(MS_spectrum_type);
     if param.cvid == CVID_Unknown {
         None
@@ -227,7 +234,7 @@ pub(crate) fn is_mass_spectrum(spectrum: &Spectrum) -> Option<bool> {
 
 /// `spectrum.cvParam(MS_ms_level)` as an int, `None` if absent.
 pub(crate) fn ms_level(spectrum: &Spectrum) -> Result<Option<i32>> {
-    use msc_model::{CVID_Unknown, MS_ms_level};
+    use rawbridge_msdata::model::{CVID_Unknown, MS_ms_level};
     let param = spectrum.cv_param(MS_ms_level);
     if param.cvid == CVID_Unknown {
         return Ok(None);
@@ -238,7 +245,7 @@ pub(crate) fn ms_level(spectrum: &Spectrum) -> Result<Option<i32>> {
 #[cfg(test)]
 pub(crate) mod test_support {
     //! pwiz SpectrumList_FilterTest.cpp `createSpectrumList`.
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
     use std::sync::Arc;
 
     pub fn create_spectrum_list(id_prefix: &str) -> SpectrumListPtr {
@@ -371,7 +378,7 @@ mod tests {
     use super::test_support::*;
     use super::*;
     use crate::error::Result;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     struct EvenPredicate;
     impl Predicate for EvenPredicate {
@@ -461,10 +468,13 @@ mod tests {
         fn size(&self) -> usize {
             self.0.size()
         }
-        fn spectrum_identity(&self, i: usize) -> msc_model::Result<&SpectrumIdentity> {
+        fn spectrum_identity(
+            &self,
+            i: usize,
+        ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
             self.0.spectrum_identity(i)
         }
-        fn spectrum(&self, i: usize, bin: bool) -> msc_model::Result<SpectrumPtr> {
+        fn spectrum(&self, i: usize, bin: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
             let mut s = (*self.0.spectrum(i, bin)?).clone();
             if !bin {
                 for a in &mut s.binary_data_array_ptrs {

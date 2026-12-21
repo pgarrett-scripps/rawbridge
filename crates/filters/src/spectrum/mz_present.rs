@@ -18,7 +18,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::mz_tolerance::{MzTolerance, MzUnits};
 use crate::peak_filter::SpectrumDataFilter;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{DetailLevel, Spectrum, SpectrumIdentity, SpectrumListPtr};
+use rawbridge_msdata::model::{DetailLevel, Spectrum, SpectrumIdentity, SpectrumListPtr};
 
 /// pwiz `SpectrumList_FilterPredicate_MzPresent`.
 pub struct MzPresentPredicate {

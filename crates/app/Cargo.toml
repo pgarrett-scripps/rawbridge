@@ -40,41 +40,44 @@ msconvert-bin = []
 # (built from source: CMake and a C compiler; HDF5 also links C zlib). Without it, `--mz5`
 # stops with an error that names this feature, and `--mzMLb` is written by hdf5-pure in the
 # HDF5 1.10 format, which pwiz 3.0 (HDF5 1.8) cannot read (one note on stderr says so).
-hdf5-c-write = ["msc-hdf5fmt/hdf5-c-write"]
+hdf5-c-write = ["rawbridge-formats/hdf5-c-write"]
 # pwiz links C zlib. This switches flate2 to its C zlib backend for the whole binary (feature
 # unification), so zlib-compressed arrays are byte-identical to msconvert's. Without it flate2
 # uses zlib-rs: decoded values are identical, compressed bytes and encodedLength can differ
 # (docs/differences/numcodec.md).
-pwiz-zlib-bytes = ["dep:flate2"]
+pwiz-zlib-bytes = ["flate2/zlib"]
 
 [dependencies]
-# Feature `pwiz-zlib-bytes`: flate2's C backend, unified into every crate (see [features]).
-flate2 = { version = "1", default-features = false, features = ["zlib"], optional = true }
-msc-cli = { package = "rawbridge-msc-cli", version = "0.1.0", path = "../cli-msconvert" }
-msc-convert = { package = "rawbridge-msc-convert", version = "0.1.0", path = "../convert" }
-msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters" }
-msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
-msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+# zlib-rs as in every library crate; feature `pwiz-zlib-bytes` adds flate2's C backend, unified into
+# every crate (see [features]).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+rawbridge-cv = { version = "0.1.0", path = "../cv" }
 # `--zstd` / `--zstdShuffle` / `--zstdDict` output: libzstd, so the bytes match pwiz's. (mzPeak's
 # Parquet writer links libzstd anyway.)
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", features = ["zstd-encode"] }
-msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml" }
-msc-mgf = { package = "rawbridge-msc-mgf", version = "0.1.0", path = "../mgf" }
-msc-ms12 = { package = "rawbridge-msc-ms12", version = "0.1.0", path = "../ms12" }
-msc-text = { package = "rawbridge-msc-text", version = "0.1.0", path = "../text" }
-msc-mzxml = { package = "rawbridge-msc-mzxml", version = "0.1.0", path = "../mzxml" }
-msc-report = { package = "rawbridge-msc-report", version = "0.1.0", path = "../report" }
-msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt" }
-msc-mzpeak = { package = "rawbridge-msc-mzpeak", version = "0.1.0", path = "../mzpeak" }
-msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", version = "0.1.0", path = "../reader-thermo" }
-msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", version = "0.1.0", path = "../reader-bruker" }
-msc-reader-bruker-baf = { package = "rawbridge-msc-reader-bruker-baf", version = "0.1.0", path = "../reader-bruker-baf" }
-msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", version = "0.1.0", path = "../reader-sciex" }
-msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", version = "0.1.0", path = "../reader-shimadzu" }
-msc-reader-waters = { package = "rawbridge-msc-reader-waters", version = "0.1.0", path = "../reader-waters" }
-msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", version = "0.1.0", path = "../reader-agilent" }
-# `rawbridge info`: format detection and spectrum count (`all-formats`).
+rawbridge-msdata = { version = "0.1.0", path = "../msdata", features = ["zstd-encode"] }
+rawbridge-filters = { version = "0.1.0", path = "../filters" }
+# Every open format (default features: mzml, mgf, ms12, mzxml, text, hdf5fmt, mzpeak).
+rawbridge-formats = { version = "0.1.0", path = "../formats" }
+# The vendor adapters (rawbridge::adapters) and `rawbridge info`: format detection and spectrum
+# count (`all-formats`).
 rawbridge = { version = "0.1.0", path = "../rawbridge", features = ["all-formats"] }
+# cli (msconvert command line) and convert (conversion driver)
+quick-xml = "0.41"
+sha1 = "0.11"
+# report (--report)
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # Mini parity set (tests/mini_parity.rs): semantic compare with msc-diff strict.

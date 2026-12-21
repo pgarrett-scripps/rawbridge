@@ -1,6 +1,6 @@
-# rawbridge-msc-filters
+# rawbridge-filters
 
-Rust library name `msc_filters`.
+Rust library name `rawbridge_filters`.
 
 Msconvert spectrum and chromatogram filters (--filter), ported from ProteoWizard spectrum_processing (rawbridge).
 

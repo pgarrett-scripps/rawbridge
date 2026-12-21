@@ -12,7 +12,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
-use msc_model::{
+use rawbridge_msdata::model::{
     LexicalCast, MS_MSn_spectrum, MS_intensity_array, MS_m_z_array, MS_ms_level,
     MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr,
 };
@@ -266,7 +266,7 @@ fn get_kl_score(mass_list: &[f64], intensities: &[f64], chain: &IsoChain) -> Res
 }
 
 impl SpectrumDataFilter for MS2Deisotoper {
-    fn apply(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn apply(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let applies = spectrum.cv_param(MS_ms_level).value_as::<i32>()? > 1
             && !spectrum.cv_param(MS_MSn_spectrum).empty()
             && !spectrum.precursors.is_empty()
@@ -285,7 +285,10 @@ impl SpectrumDataFilter for MS2Deisotoper {
 
 /// pwiz `FilterSpectrum` constructor: binds the m/z and intensity arrays and
 /// runs the chosen algorithm.
-fn filter_spectrum(params: &Config, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+fn filter_spectrum(
+    params: &Config,
+    spectrum: &mut Spectrum,
+) -> rawbridge_msdata::model::Result<()> {
     let arrays = &spectrum.binary_data_array_ptrs;
     let mz_index = arrays
         .iter()
@@ -295,7 +298,7 @@ fn filter_spectrum(params: &Config, spectrum: &mut Spectrum) -> msc_model::Resul
         .position(|a| a.has_cv_param(MS_intensity_array));
     let (Some(mz_index), Some(intensity_index)) = (mz_index, intensity_index) else {
         // pwiz dereferences a null array pointer here; fail closed instead
-        return Err(msc_model::Error::runtime(
+        return Err(rawbridge_msdata::model::Error::runtime(
             "[MS2Deisotoper] MS2 spectrum has no m/z or intensity array",
         ));
     };
@@ -312,14 +315,14 @@ fn filter_spectrum(params: &Config, spectrum: &mut Spectrum) -> msc_model::Resul
         if params.poisson {
             if mass_list.len() >= 2 {
                 result = deisotope_poisson(params, &mut mass_list, &mut intensities)
-                    .map_err(|e| msc_model::Error::runtime(e.what()));
+                    .map_err(|e| rawbridge_msdata::model::Error::runtime(e.what()));
                 if result.is_ok() {
                     spectrum.default_array_length = mass_list.len();
                 }
             }
         } else if mass_list.len() != intensities.len() {
             // pwiz indexes past the shorter array here; fail closed instead
-            result = Err(msc_model::Error::runtime(
+            result = Err(rawbridge_msdata::model::Error::runtime(
                 "[MS2Deisotoper] m/z and intensity arrays differ in size",
             ));
         } else {

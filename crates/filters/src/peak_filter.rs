@@ -6,7 +6,7 @@
 //! (threshold, mzShift, MS2Denoise, MS2Deisotope, ETDFilter).
 //! pwiz: `SpectrumList_PeakFilter` + `SpectrumDataFilter`.
 
-use msc_model::{
+use rawbridge_msdata::model::{
     DataProcessing, DetailLevel, ProcessingMethod, Spectrum, SpectrumIdentity, SpectrumList,
     SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
 };
@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// Per-spectrum data operation. pwiz: `SpectrumDataFilter`.
 pub trait SpectrumDataFilter: Send + Sync {
     /// Applies the operation in place. pwiz: `operator()(const SpectrumPtr&)`.
-    fn apply(&self, spectrum: &mut Spectrum) -> msc_model::Result<()>;
+    fn apply(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()>;
 
     /// Records the operation's cvParams/userParams in the processing method.
     /// pwiz: `describe(ProcessingMethod&)`.
@@ -63,11 +63,18 @@ impl SpectrumList for SpectrumListPeakFilter {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum_with_detail(
             index,
             if get_binary_data {
@@ -82,7 +89,7 @@ impl SpectrumList for SpectrumListPeakFilter {
         &self,
         index: usize,
         detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         // the effect of the peak filter on defaultArrayLength is unknown; 0 tells
         // other filters so; for full metadata the length must be known, so get data
         if detail_level < DetailLevel::FullMetadata {
@@ -106,11 +113,11 @@ impl SpectrumList for SpectrumListPeakFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     struct Halve;
     impl SpectrumDataFilter for Halve {
-        fn apply(&self, s: &mut Spectrum) -> msc_model::Result<()> {
+        fn apply(&self, s: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
             for a in &mut s.binary_data_array_ptrs {
                 if a.has_cv_param(MS_intensity_array) {
                     Arc::make_mut(a).data.iter_mut().for_each(|v| *v /= 2.0);

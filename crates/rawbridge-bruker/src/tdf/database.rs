@@ -723,8 +723,9 @@ mod tests {
     #[test]
     fn bruker_properties_view_matches_sqlite() {
         // Expected rows from python3's sqlite3 (SQLite 3.45.1) on this fixture.
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../reader-bruker/tests/fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../rawbridge/tests/bruker_fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf",
+        );
         let database = MetadataDatabase::open(path).unwrap();
         let rows = database.table("Properties").unwrap();
         assert_eq!(rows.len(), 6154);
@@ -758,7 +759,7 @@ mod tests {
         );
         let limited = MetadataDatabase::with_limits(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../reader-bruker/tests/fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf",
+                "../rawbridge/tests/bruker_fixtures/PXD036134_EV1106_frames_327-343.d/analysis.tdf",
             ),
             MetadataLimits {
                 max_rows: 6153,

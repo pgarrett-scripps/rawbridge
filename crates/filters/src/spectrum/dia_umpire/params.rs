@@ -5,8 +5,8 @@
 //! DIA-Umpire parameters (`InstrumentParameter`) and the `.params` file parser (`Config`).
 
 use crate::error::{FilterError, Result};
-use msc_model::lexical::LexicalString;
-use msc_model::{LexicalCast, RealConvertPolicy, to_string_f32};
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{LexicalCast, RealConvertPolicy, to_string_f32};
 use std::collections::BTreeMap;
 
 /// pwiz `DiaUmpire::MzRange`.

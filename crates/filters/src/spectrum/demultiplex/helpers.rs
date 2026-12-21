@@ -3,7 +3,7 @@
 //! Helpers for demultiplexing: spectrum id tokens, MS level, start time, isolation window
 //! boundaries and the search for nearby MS2 spectra. pwiz: `DemuxHelpers`.
 
-use msc_model::{
+use rawbridge_msdata::model::{
     Error, MS_isolation_window_lower_offset, MS_isolation_window_target_m_z,
     MS_isolation_window_upper_offset, MS_mass_spectrum, MS_ms_level, MS_scan_start_time,
     MS_spectrum_type, Precursor, Result, Spectrum, SpectrumList, cv_is_a,
@@ -69,14 +69,14 @@ pub(super) fn try_get_original_index(id: &str) -> Result<Option<usize>> {
 /// returns `1` without assigning it).
 pub(super) fn try_get_ms_level(spectrum: &Spectrum, ms_level: &mut i32) -> Result<bool> {
     let param = spectrum.cv_param_child(MS_spectrum_type);
-    if param.cvid == msc_model::CVID_Unknown {
+    if param.cvid == rawbridge_msdata::model::CVID_Unknown {
         return Ok(false);
     }
     if !cv_is_a(param.cvid, MS_mass_spectrum) {
         return Ok(true);
     }
     let param = spectrum.cv_param(MS_ms_level);
-    if param.cvid == msc_model::CVID_Unknown {
+    if param.cvid == rawbridge_msdata::model::CVID_Unknown {
         return Ok(false);
     }
     *ms_level = param.value_as::<i32>()?;
@@ -106,7 +106,7 @@ pub(super) fn try_get_start_time(spectrum: &Spectrum) -> Result<Option<f64>> {
         return Ok(None);
     };
     let param = scan.cv_param(MS_scan_start_time);
-    if param.cvid == msc_model::CVID_Unknown {
+    if param.cvid == rawbridge_msdata::model::CVID_Unknown {
         return Ok(None);
     }
     Ok(Some(param.value_as::<f64>()?))

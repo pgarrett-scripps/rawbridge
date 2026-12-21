@@ -5,8 +5,8 @@
 
 use super::ident::{SpectrumIdentificationItem, pepxml_score_name_to_cvid};
 use crate::error::{FilterError, Result};
-use msc_model::lexical::{format_g_msvc, lexical_cast_string};
-use msc_model::{CVID, CVID_Unknown, CVTranslator, LexicalCast, cv_term_info};
+use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
+use rawbridge_msdata::model::{CVID, CVID_Unknown, CVTranslator, LexicalCast, cv_term_info};
 
 /// pwiz `CVConditionalFilter::CVConditionalFilterConfigData`.
 #[derive(Clone, Debug)]

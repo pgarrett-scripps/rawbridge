@@ -10,7 +10,7 @@ For every list that is not a Waters raw reader list, pwiz (and the clone) prints
 
 No Waters raw reader exists in this build. The Waters reader unit (S4-waters) connects through a hook in the filter module:
 
-1. Implement `msc_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList` for the Waters spectrum list type. This is pwiz's `SpectrumList_Waters::spectrum(index, detailLevel, mzPos, mzNeg, tolerance, msLevelsToCentroid)`.
+1. Implement `rawbridge-filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList` for the Waters spectrum list type. This is pwiz's `SpectrumList_Waters::spectrum(index, detailLevel, mzPos, mzNeg, tolerance, msLevelsToCentroid)`.
 2. Register the downcast once at start-up with `register_waters_lockmass_downcast` (pwiz's `dynamic_cast`), for example `|l| l.downcast_ref::<SpectrumListWaters>().map(|w| w as _)`.
 
 Once a list is registered as Waters, the filter records `MS:1001485 m/z calibration` plus the userParam `Waters lockmass correction`. It also routes spectra through the hook, including the case where `peakPicking vendor` sits directly below it (the MS levels are passed for vendor centroiding).

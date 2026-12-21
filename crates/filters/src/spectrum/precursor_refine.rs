@@ -19,7 +19,7 @@ use crate::spectrum::precursor_recalculation::cache::{
     CachedInfo, MsDataCache, target_mass_analyzer_type,
 };
 use crate::spectrum::precursor_recalculation::math::lower_bound;
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID, CVID_Unknown, MS_FT_ICR, MS_MSn_spectrum, MS_ms_level, MS_orbitrap, MS_selected_ion_m_z,
     MS_spectrum_type, MS_time_of_flight, SpectrumIdentity, SpectrumList, SpectrumListPtr,
     SpectrumListWrapper, SpectrumPtr, UserParam, cv_term_info,
@@ -38,7 +38,7 @@ pub struct SpectrumListPrecursorRefine {
 impl SpectrumListPrecursorRefine {
     /// pwiz `SpectrumList_PrecursorRefine(msd)`: wraps `inner` (pwiz
     /// `msd.run.spectrumListPtr`) using `msd`'s instrument configurations.
-    pub fn new(msd: &msc_model::MSData, inner: SpectrumListPtr) -> Result<Self> {
+    pub fn new(msd: &rawbridge_msdata::model::MSData, inner: SpectrumListPtr) -> Result<Self> {
         let cache = MsDataCache::new(inner.clone(), 20);
         let target = target_mass_analyzer_type(msd, &TARGETS);
         if !TARGETS.contains(&target) {
@@ -64,14 +64,18 @@ impl SpectrumListPrecursorRefine {
     }
 
     /// pwiz `SpectrumList_PrecursorRefine::RefineMassVal(initialEstimate, index)`.
-    fn refine_mass_val(&self, initial_estimate: f64, index: usize) -> msc_model::Result<f64> {
+    fn refine_mass_val(
+        &self,
+        initial_estimate: f64,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<f64> {
         let mut parent_index = [index; 3];
         let mut found_parent = [false; 3];
         if initial_estimate == 0.0 {
             return Ok(initial_estimate);
         }
         let empty = || CachedInfo {
-            info: Arc::new(msc_model::SpectrumInfo::default()),
+            info: Arc::new(rawbridge_msdata::model::SpectrumInfo::default()),
             data: Arc::new(Vec::new()),
         };
         let (mut info1, mut info2, mut info3) = (empty(), empty(), empty());
@@ -166,7 +170,7 @@ impl SpectrumListPrecursorRefine {
             let span = high as isize - low as isize;
             let contributes = max_index >= width && max_index as isize <= span - width as isize;
             if high == output.len() && contributes {
-                return Err(msc_model::Error::runtime(format!(
+                return Err(rawbridge_msdata::model::Error::runtime(format!(
                     "[SpectrumList_PrecursorRefine] unsupported input in spectrum index {index}: the \
                      refinement window of m/z {initial_estimate} reaches the end of MS1 spectrum \
                      index {} (pwiz reads past the m/z array)",
@@ -196,11 +200,18 @@ impl SpectrumList for SpectrumListPrecursorRefine {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         if !TARGETS.contains(&self.target_mass_analyzer_type) {
             return self.base.inner.spectrum(index, get_binary_data);
         }

@@ -8,7 +8,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID, CVID_Unknown, MS_negative_scan, MS_positive_scan, MS_scan_polarity, Spectrum,
     SpectrumIdentity, SpectrumListPtr,
 };

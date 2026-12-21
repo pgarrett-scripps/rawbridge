@@ -9,17 +9,17 @@ Ported files carry a header naming their pwiz source path.
 Third-party code ported or adapted from other projects is listed below with
 repository, commit and SPDX licence.
 
-- crates/numcodec: MS-Numpress (Johan Teleman, Copyright 2013, Apache-2.0) as carried in
+- crates/msdata/src/numcodec (rawbridge-msdata): MS-Numpress (Johan Teleman, Copyright 2013, Apache-2.0) as carried in
   ProteoWizard pwiz/data/msdata/MSNumpress.cpp at ed8dc8a; the Zstandard codecs follow
   pwiz/utility/misc/mzd.hpp at ed8dc8a (no per-file licence header; pwiz repository, Apache-2.0)
-- crates/cv/src/generated.rs: CV term data from pwiz cv.hpp/cv.cpp at ed8dc8a (pwiz cvgen output);
+- crates/cv/src/generated.rs (rawbridge-cv): CV term data from pwiz cv.hpp/cv.cpp at ed8dc8a (pwiz cvgen output);
   see crates/cv/tools/PROVENANCE.txt. UNIMOD rows carry accession, name and is_a only (no definitions or
   property values).
 - PSI-MS CV 4.1.232 (HUPO-PSI), CC BY 4.0, https://github.com/HUPO-PSI/psi-ms-CV
 - Units of Measurement Ontology releases/2026-01-16, CC BY 4.0, https://github.com/bio-ontology-research-group/unit-ontology
-- crates/model/src/lexical.rs: real-number formatting reimplemented from boost::spirit::karma real_inserter
+- crates/msdata/src/model/lexical.rs (rawbridge-msdata): real-number formatting reimplemented from boost::spirit::karma real_inserter
   (boost 1.86, BSL-1.0)
-- crates/filters/src/msvc_sort.rs and crates/filters/tools/msvc_sort_reference.cpp: std::sort from
+- crates/filters/src/msvc_sort.rs (rawbridge-filters) and crates/filters/tools/msvc_sort_reference.cpp: std::sort from
   microsoft/STL (https://github.com/microsoft/STL) commit 7581ffdf333eb8d85f5daf254687a0cc332f9336,
   stl/inc/algorithm and stl/inc/__msvc_heap_algorithms.hpp, Copyright (c) Microsoft Corporation,
   Apache-2.0 WITH LLVM-exception
@@ -35,7 +35,7 @@ repository, commit and SPDX licence.
   ed8dc8a, Copyright (c) 2000-2010 Chih-Chung Chang and Chih-Jen Lin, BSD-3-Clause (full text in that file);
   charge_state_predictor/models/*.b64 are the ETD SVM models embedded in pwiz
   SpectrumList_ChargeStateCalculator.cpp at ed8dc8a (Apache-2.0)
-- crates/hdf5fmt: reads and writes HDF5 with hdf5-pure 0.48.0 and its sub-crates hdf5-pure-core, -filter,
+- crates/formats/src/hdf5fmt (rawbridge-formats, feature `hdf5fmt`): reads and writes HDF5 with hdf5-pure 0.48.0 and its sub-crates hdf5-pure-core, -filter,
   -format and -space (pure Rust, Copyright the hdf5-pure authors, MIT OR Apache-2.0,
   https://github.com/CramBL/hdf5-pure), and decodes Blosc chunks with blosc-decode 0.3.0 (Copyright (c) 2026
   Nathan Zimmerman, MIT; it follows the format of c-blosc, BSD-3-Clause, which it does not include). With its
@@ -58,15 +58,16 @@ repository, commit and SPDX licence.
   MIT OR Apache-2.0, Copyright (c) 2026 The OpenReadout Authors; NOTICE), rawbridge-shimadzu (from
   sage-plus-shimadzu; Apache-2.0; NOTICE) and rawbridge-core (the one shared copy of openreadout-core 0.5.0 used
   by the four OpenReadout forks; MIT OR Apache-2.0; NOTICE). rawbridge-core depends on xxhash-rust (BSL-1.0).
-- crates/reader-waters, reader-sciex, reader-agilent, reader-bruker-baf: adapters over rawbridge-waters,
-  -sciex, -agilent and rawbridge-bruker (module baf). reader-waters' SDK first-point handling and reader-agilent's quadrupole
-  profile m/z grid (src/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
-- crates/reader-thermo, reader-bruker, reader-shimadzu: adapters over rawbridge-thermo, rawbridge-bruker (module tdf) and
-  rawbridge-shimadzu.
+- crates/rawbridge/src/adapters/{waters,sciex,agilent,bruker_baf} (rawbridge, formerly the crates
+  rawbridge-msc-reader-*): adapters over rawbridge-waters, -sciex, -agilent and rawbridge-bruker (module baf).
+  The Waters adapter's SDK first-point handling and the Agilent adapter's quadrupole profile m/z grid
+  (adapters/agilent/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
+- crates/rawbridge/src/adapters/{thermo,bruker,shimadzu} (rawbridge): adapters over rawbridge-thermo,
+  rawbridge-bruker (module tdf) and rawbridge-shimadzu.
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
   ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
-- crates/mzpeak (experimental mzPeak writer and reader, a rawbridge extra): written from the HUPO-PSI mzPeak
+- crates/formats/src/mzpeak (rawbridge-formats, feature `mzpeak`; experimental mzPeak writer and reader, a rawbridge extra): written from the HUPO-PSI mzPeak
   specification 0.9 Draft 6 (https://github.com/HUPO-PSI/mzPeak-specification, commit
   c376de7209f83b134eddcf8bd3ec6c3f94fa8a5d; specification text CC BY-NC 4.0, not copied here). No code is taken
   from the reference implementation (https://github.com/HUPO-PSI/mzPeak, no licence). The mzPeak name is held in

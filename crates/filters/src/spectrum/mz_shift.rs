@@ -18,8 +18,8 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::mz_tolerance::MzTolerance;
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
-use msc_model::lexical::LexicalString;
-use msc_model::{
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{
     CVID_Unknown, MS_data_filtering, MS_m_z, MS_m_z_array, MS_ms_level, MS_wavelength_array,
     ParamContainer, ProcessingMethod, Spectrum, SpectrumListPtr, UserParam,
 };
@@ -43,7 +43,7 @@ impl MzShiftFilter {
 
     /// The lambda `doMzShift`: every cvParam with m/z units gets
     /// `lexical_cast<string>(valueAs<double>() + mzShift)`.
-    fn do_mz_shift(&self, p: &mut ParamContainer) -> msc_model::Result<()> {
+    fn do_mz_shift(&self, p: &mut ParamContainer) -> rawbridge_msdata::model::Result<()> {
         for cv_param in &mut p.cv_params {
             if cv_param.units == MS_m_z {
                 let value: f64 = cv_param.value_as()?;
@@ -55,7 +55,7 @@ impl MzShiftFilter {
 }
 
 impl SpectrumDataFilter for MzShiftFilter {
-    fn apply(&self, s: &mut Spectrum) -> msc_model::Result<()> {
+    fn apply(&self, s: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let ms_level: i32 = s.cv_param_value_or_default(MS_ms_level, 0)?;
         let shift_current = self.ms_level_set.contains(ms_level);
         let shift_precursors = self.ms_level_set.contains(ms_level - 1);
@@ -71,7 +71,9 @@ impl SpectrumDataFilter for MzShiftFilter {
                 .iter()
                 .position(|a| a.has_cv_param(MS_m_z_array) || a.has_cv_param(MS_wavelength_array))
                 .ok_or_else(|| {
-                    msc_model::Error::runtime("[MzShiftFilter] spectrum has no m/z array")
+                    rawbridge_msdata::model::Error::runtime(
+                        "[MzShiftFilter] spectrum has no m/z array",
+                    )
                 })?;
             let mz_array = Arc::make_mut(&mut s.binary_data_array_ptrs[index]);
             for mz in &mut mz_array.data {
@@ -153,7 +155,7 @@ mod tests {
     use crate::factory::wrap;
     use crate::mz_tolerance::MzUnits;
     use crate::tests::tiny;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     #[test]
     fn mz_shift_filter() {

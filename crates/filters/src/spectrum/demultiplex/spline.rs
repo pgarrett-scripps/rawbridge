@@ -25,7 +25,7 @@
 //! Natural cubic spline interpolation. pwiz: `CubicHermiteSpline` (despite its name, a natural cubic
 //! spline, computed by CSpline's `cSpline` in pwiz).
 
-use msc_model::{Error, Result};
+use rawbridge_msdata::model::{Error, Result};
 
 /// One cubic segment: `a + b dx + c dx² + d dx³` from `x`.
 #[derive(Clone, Copy, Debug)]

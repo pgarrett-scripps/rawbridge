@@ -1,5 +1,5 @@
 [package]
-name = "rawbridge-msc-filters"
+name = "rawbridge-filters"
 version.workspace = true
 edition.workspace = true
 license = "Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception"
@@ -12,11 +12,11 @@ categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [lib]
-name = "msc_filters"
+name = "rawbridge_filters"
 
 [dependencies]
-msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
-msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
+rawbridge-cv = { version = "0.1.0", path = "../cv" }
+rawbridge-msdata = { version = "0.1.0", path = "../msdata" }
 
 [dev-dependencies]
 serde_json = { workspace = true }

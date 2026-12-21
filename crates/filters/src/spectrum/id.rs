@@ -7,7 +7,7 @@ use crate::args::trim;
 use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{SpectrumIdentity, SpectrumListPtr};
+use rawbridge_msdata::model::{SpectrumIdentity, SpectrumListPtr};
 use std::collections::BTreeSet;
 
 /// pwiz `SpectrumList_FilterPredicate_IdSet`.

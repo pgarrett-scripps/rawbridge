@@ -1,4 +1,4 @@
-# peakPicking filter (msc-filters `spectrum/peak_picking`)
+# peakPicking filter (rawbridge-filters `spectrum/peak_picking`)
 
 Append-only. One entry per difference: what differs, measured effect, cause.
 

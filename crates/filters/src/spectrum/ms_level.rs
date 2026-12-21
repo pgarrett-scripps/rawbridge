@@ -10,7 +10,7 @@ use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::{
     Predicate, SpectrumListFilter, Tribool, is_mass_spectrum, ms_level,
 };
-use msc_model::{Spectrum, SpectrumIdentity, SpectrumListPtr};
+use rawbridge_msdata::model::{Spectrum, SpectrumIdentity, SpectrumListPtr};
 
 /// pwiz `SpectrumList_FilterPredicate_MSLevelSet`.
 pub struct MsLevelSetPredicate {

@@ -11,7 +11,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::mz_tolerance::{MzTolerance, MzUnits};
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool, ms_level};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID_Unknown, LexicalCast, MS_isolation_window_target_m_z, MS_selected_ion_m_z, Spectrum,
     SpectrumIdentity, SpectrumListPtr,
 };

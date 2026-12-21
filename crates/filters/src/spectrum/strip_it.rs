@@ -6,7 +6,7 @@
 use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID_Unknown, MS_ion_trap, MS_mass_analyzer_type, MS_ms_level, Spectrum, SpectrumIdentity,
     SpectrumListPtr, cv_is_a,
 };
@@ -66,7 +66,7 @@ pub const ENTRY: Option<SpectrumFilterEntry> = Some(SpectrumFilterEntry { info: 
 mod tests {
     use super::*;
     use crate::spectrum_list_filter::test_support::*;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
     use std::sync::Arc;
 
     #[test]

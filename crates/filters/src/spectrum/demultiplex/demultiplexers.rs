@@ -11,7 +11,7 @@ use super::matrix::Mat;
 use super::spline::CubicHermiteSpline;
 use crate::msvc_sort::msvc_sort;
 use crate::mz_tolerance::MzTolerance;
-use msc_model::{Error, Result, SpectrumList};
+use rawbridge_msdata::model::{Error, Result, SpectrumList};
 
 /// One block to solve: pwiz `BuildDeconvBlock` outputs plus the cached `SpectrumIndices()`.
 pub(super) struct DeconvBlock {

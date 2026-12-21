@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::factory::wrap;
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 mod test_cases;
 

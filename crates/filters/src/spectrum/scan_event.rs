@@ -9,7 +9,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID_Unknown, LexicalCast, MS_preset_scan_configuration, Scan, Spectrum, SpectrumIdentity,
     SpectrumListPtr,
 };

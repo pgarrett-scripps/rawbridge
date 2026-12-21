@@ -1,6 +1,6 @@
 # reader-bruker-baf
 
-Bruker BAF input (`crates/reader-bruker-baf`, package `rawbridge-msc-reader-bruker-baf`), plus identification of the
+Bruker BAF input (`crates/rawbridge/src/adapters/bruker_baf`, package `rawbridge::adapters::bruker_baf`), plus identification of the
 other non-timsTOF Bruker sources (YEP, FID, U2).
 
 pwiz reads BAF through Bruker's BAF2SQL library. The clone decodes `analysis.baf` with the open decoder in
@@ -18,7 +18,7 @@ fixtures, and output is limited to what they verify.
   (`default`, `32-zlib-noindex`) are tier A, and the pwiz reference `CsI_Pos_0_G1_000003.mzML` matches (test
   `tests/reference.rs`).
 - Three public Q-TOF acquisitions, all otofControl 4.0 (writer id `AIDA5.2.0.3`), PRIDE, CC0. Source, file,
-  SHA-256 and the way each directory is built: `crates/reader-bruker-baf/tests/public/fixtures.json`
+  SHA-256 and the way each directory is built: `crates/rawbridge/tests/bruker_baf_public/fixtures.json`
   (`fetch.py` there downloads them; not committed). Test `tests/public_data.rs` diffs the reader's whole
   document (file description, instrument configuration, software, run, every spectrum with its arrays,
   TIC/BPC) against msconvert 3.0.26121 output with `DiffConfig::strict()`:
@@ -114,9 +114,9 @@ for example the maXis impact files of PRIDE PXD070785 (writer `AIDA4.7.374.0`).
 ## Identification
 
 `format` is pwiz `detail::Bruker::format`, except that subdirectories are visited sorted by name (pwiz uses
-file-system order). This reader claims BAF, BAF+U2, YEP, FID and U2; `msc-reader-bruker` claims only TDF and
+file-system order). This reader claims BAF, BAF+U2, YEP, FID and U2; `rawbridge::adapters::bruker` claims only TDF and
 TSF, so no input is claimed by both. pwiz registers `Reader_Bruker_BAF` (whose `identify` covers every Bruker
-format) before the TDF/TSF entries; the registry line goes before `msc_reader_bruker::ReaderBruker`.
+format) before the TDF/TSF entries; the registry line goes before `rawbridge::adapters::bruker::ReaderBruker`.
 
 ## Upstream decoder defects (openreadout-bruker-tims 0.4.0)
 

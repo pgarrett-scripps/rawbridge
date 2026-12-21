@@ -1,0 +1,1158 @@
+//! Acquisition access for timsTOF TDF and TSF data: the role pwiz's vendor-API `CompassData`
+//! (`TimsData` / `TsfData`) plays for `SpectrumList_Bruker` and `ChromatogramList_Bruker`.
+//!
+//! pwiz gets this layer from Bruker's timsdata SDK. It is reimplemented here on the open
+//! sage-plus-tdf reader. Everything the SDK decides (which spectra exist, their native IDs,
+//! precursor and isolation metadata, TIC/BPC points, the combined ion-mobility arrays) was
+//! reconstructed from the TDF/TSF tables and from black-box study of msconvert 3.0.26121 output;
+//! no vendor binary or vendor API source was consulted. Each rule names the oracle evidence in
+//! `docs/differences/reader-bruker.md`.
+
+use rawbridge_bruker::tdf::{
+    DecodeBuffers, Frame, FrameInfo, MetadataDatabase, MetadataRow, MobilityModel, MzModel,
+    SqlValue, TdfReader, TsfFrameInfo, TsfReader,
+};
+use rawbridge_msdata::io::{Error, Result};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub(crate) fn tdf_err(e: rawbridge_bruker::tdf::Error) -> Error {
+    match e.kind() {
+        rawbridge_bruker::tdf::ErrorKind::Unsupported => {
+            Error::Unsupported(format!("[Reader_Bruker] unsupported TDF/TSF content: {e}"))
+        }
+        _ => Error::Malformed(format!("[Reader_Bruker] {e}")),
+    }
+}
+
+/// `(SchemaVersionMajor, SchemaVersionMinor)` of GlobalMetadata. Versions seen with oracle
+/// output: TDF 1.0 (ThyroglobMRM), 2.0 (Hela_QC_PASEF), 3.1 (diaPASEF), 3.7 (timsTOF SCP),
+/// 3.8 (timsTOF HT, Ultra 2); TSF 3.3. A major version above 3, or none, fails closed.
+pub(crate) fn schema_version(
+    global: &rawbridge_bruker::tdf::GlobalMetadata,
+    kind: &str,
+) -> Result<(u64, u64)> {
+    let major = global.integer("SchemaVersionMajor").map_err(|_| {
+        Error::Unsupported(format!(
+            "[Reader_Bruker] {kind} GlobalMetadata has no readable SchemaVersionMajor"
+        ))
+    })?;
+    let minor = global.integer("SchemaVersionMinor").unwrap_or(0);
+    if major > 3 {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Bruker] {kind} schema version {major}.{minor} is newer than any verified (1.0 to 3.8)"
+        )));
+    }
+    Ok((major, minor))
+}
+
+/// How the SDK scales stored intensities, for the combinations verified against oracle output:
+/// - Zstandard (TimsCompressionType 2), schema 3.x, every frame with the same finite positive
+///   AccumulationTime: `round(count * 100 / AccumulationTime)`, counts normalized to 100 ms
+///   (diaPASEF.d 100.008 ms, timsTOF HT 100.008 ms, SCP 179.96 ms: every point matches; it is
+///   also the scale of the file's own Frames.MaxIntensity). RampTime does not enter the rule:
+///   on the timsTOF fleX file MassIVE iprm 250321_JB182_Pen12.d (schema 3.8, every frame
+///   AccumulationTime 201.872 ms, RampTime 200.024 ms) the first 5000 spectra match the oracle
+///   at tier A (27,836 points of intensity >= 200, where dividing by RampTime instead would move
+///   them by 0.9%). Returns `Some(AccumulationTime)`.
+/// - LZF (TimsCompressionType 1), schema 1.x or 2.x: stored counts (ThyroglobMRM,
+///   Hela_QC_PASEF). Returns `None`.
+///
+/// Anything else fails closed with the reason.
+pub(crate) fn intensity_rule(
+    compression: u32,
+    schema_major: u64,
+    frames: &[(u64, Option<f64>, Option<f64>)],
+) -> Result<Option<f64>> {
+    let refuse = |why: String| {
+        Err(Error::Unsupported(format!(
+            "[Reader_Bruker] intensity scaling unverified: {why}"
+        )))
+    };
+    match (compression, schema_major) {
+        (1, 0..=2) => Ok(None),
+        (2, 3) => {
+            let Some(&(_, first, _)) = frames.first() else {
+                return refuse("Zstandard TDF without frames".into());
+            };
+            let Some(acc) = first.filter(|t| t.is_finite() && *t > 0.0) else {
+                return refuse(format!(
+                    "Zstandard TDF frame {} has AccumulationTime {first:?}, not a positive number",
+                    frames[0].0
+                ));
+            };
+            for &(id, a, _ramp) in frames {
+                if a != Some(acc) {
+                    return refuse(format!(
+                        "AccumulationTime varies across frames ({acc} ms, frame {id} {a:?})"
+                    ));
+                }
+            }
+            Ok(Some(acc))
+        }
+        (c, m) => refuse(format!(
+            "TimsCompressionType {c} with schema major version {m} (verified: 1 with 1.x/2.x, 2 with 3.x)"
+        )),
+    }
+}
+
+/// `round(count * 100 / accumulation_ms)` (see [`intensity_rule`]).
+pub(crate) fn normalized_intensity(count: u32, accumulation_ms: f64) -> f64 {
+    (f64::from(count) * 100.0 / accumulation_ms).round()
+}
+
+/// MsMsType values of the `Frames` table that the SDK reports.
+const MSMS_MS1: u32 = 0;
+const MSMS_MRM: u32 = 2;
+const MSMS_PASEF: u32 = 8;
+const MSMS_DIA_PASEF: u32 = 9;
+
+/// MS level of a TDF frame (`getMSMSStage`). Unknown MsMsType values fail closed.
+fn tdf_ms_level(frame: &FrameInfo) -> Result<i32> {
+    match frame.msms_type {
+        MSMS_MS1 => Ok(1),
+        MSMS_MRM | MSMS_PASEF | MSMS_DIA_PASEF => Ok(2),
+        t => Err(Error::Unsupported(format!(
+            "[Reader_Bruker] TDF frame {} has MsMsType {t}; only 0 (MS1), 2 (MS/MS), 8 (ddaPASEF) and 9 (diaPASEF) are supported",
+            frame.id
+        ))),
+    }
+}
+
+/// Isolation of one MS/MS spectrum (`getFragmentationData` + `getIsolationData`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Isolation {
+    /// Selected ion m/z (`fragMZs[i]`).
+    pub selected_mz: f64,
+    /// Isolation target m/z.
+    pub isolation_mz: f64,
+    /// Full isolation width.
+    pub isolation_width: f64,
+    /// Collision energy as reported (0 when the SDK reports none).
+    pub collision_energy: f64,
+    /// Precursor intensity (0 when none).
+    pub intensity: f64,
+    /// Charge (0 when unknown).
+    pub charge: i32,
+    /// ddaPASEF precursor apex as a fractional 0-based scan number.
+    pub precursor_scan: Option<f64>,
+}
+
+/// One isolation window of a TDF frame over 0-based scans `[begin, end)`.
+#[derive(Clone, Debug)]
+pub(crate) struct Window {
+    pub begin: u32,
+    pub end: u32,
+    pub isolation: Isolation,
+}
+
+/// Per-frame state of a TDF acquisition.
+pub(crate) struct TdfFrame {
+    pub info: FrameInfo,
+    pub ms_level: i32,
+    /// Isolation windows sorted by first scan (ddaPASEF precursors or diaPASEF windows).
+    pub windows: Vec<Window>,
+    /// MS/MS (MsMsType 2) isolation covering the whole frame.
+    pub whole_frame_isolation: Option<Isolation>,
+    /// diaPASEF window group (0 for other frames).
+    pub window_group: u32,
+}
+
+/// One spectrum in combined-ion-mobility order (and one TIC/BPC point): a frame or the
+/// part of a frame one isolation window covers, as 0-based scans `[begin, end)`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Combined {
+    pub frame: u32,
+    pub begin: u32,
+    pub end: u32,
+    /// Index into the frame's `windows`, if the entry is one window.
+    pub window: Option<u32>,
+}
+
+/// One contiguous run of per-scan spectra: `count` scans of frame `frame` from 0-based `first`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScanRun {
+    pub frame: u32,
+    pub first: u32,
+    pub count: u32,
+    /// Index of the run's first spectrum.
+    pub start: usize,
+}
+
+/// A decoded TDF frame: m/z (calibrated), intensity and scan offsets.
+pub(crate) struct DecodedFrame {
+    pub scan_offsets: Vec<usize>,
+    pub mz: Vec<f64>,
+    /// Intensities as the SDK reports them (see [`intensity_rule`]).
+    pub intensity: Vec<f64>,
+}
+
+pub(crate) struct Tdf {
+    pub reader: TdfReader,
+    pub frames: Vec<TdfFrame>,
+    pub frame_pos: HashMap<u64, u32>,
+    /// Per-scan spectra (default mode).
+    pub runs: Vec<ScanRun>,
+    pub run_total: usize,
+    /// Combined spectra / chromatogram points, filtered by preferOnlyMsLevel.
+    pub combined: Vec<Combined>,
+    mz_models: Mutex<HashMap<u32, MzModel>>,
+    mobility_models: Mutex<HashMap<u32, MobilityModel>>,
+    cache: Mutex<Vec<(u32, Arc<DecodedFrame>)>>,
+    /// One lock per frame being decoded, so concurrent readers of one frame decode it once.
+    decoding: Mutex<HashMap<u32, Arc<Mutex<()>>>>,
+    /// `DiaFrameMsMsWindows` rows by group, for the instrument configuration user params.
+    pub dia_windows: Vec<(u32, Window)>,
+    /// AccumulationTime to normalize intensities by (see [`intensity_rule`]).
+    accumulation_ms: Option<f64>,
+}
+
+pub(crate) struct Tsf {
+    pub reader: TsfReader,
+    pub frames: Vec<TsfFrameInfo>,
+    pub frame_pos: HashMap<u64, u32>,
+    /// FrameMsMsInfo by frame id.
+    pub msms: HashMap<u64, Isolation>,
+    /// MaldiFrameInfo (chip, spot) by frame id.
+    pub maldi: HashMap<u64, (i64, String)>,
+    /// Frames passing preferOnlyMsLevel, as positions in `frames`.
+    pub spectra: Vec<u32>,
+    pub has_profile: bool,
+    pub has_line: bool,
+    mz_models: Mutex<HashMap<u32, MzModel>>,
+}
+
+pub(crate) enum Backend {
+    Tdf(Tdf),
+    Tsf(Tsf),
+}
+
+/// pwiz `CompassData` for TDF/TSF.
+pub(crate) struct CompassData {
+    pub backend: Backend,
+    pub combine: bool,
+    pub global: rawbridge_bruker::tdf::GlobalMetadata,
+}
+
+fn row_f64(row: &MetadataRow, name: &str) -> Option<f64> {
+    row.get(name).and_then(SqlValue::as_f64)
+}
+fn row_i64(row: &MetadataRow, name: &str) -> Option<i64> {
+    row.get(name).and_then(SqlValue::as_i64)
+}
+fn row_str(row: &MetadataRow, name: &str) -> Option<String> {
+    row.get(name).and_then(SqlValue::as_str).map(str::to_owned)
+}
+
+fn optional_table(db: &MetadataDatabase, name: &str) -> Result<Vec<MetadataRow>> {
+    if !db.has_table(name).map_err(tdf_err)? {
+        return Ok(Vec::new());
+    }
+    db.table(name).map_err(tdf_err)
+}
+
+/// `FrameMsMsInfo` rows (MS/MS frames of TDF and TSF): selected ion = isolation target =
+/// TriggerMass, charge from PrecursorCharge, no collision energy (the oracle reports none
+/// even where the column holds a value).
+fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
+    let mut map = HashMap::new();
+    for row in optional_table(db, "FrameMsMsInfo")? {
+        let frame = row_i64(&row, "Frame")
+            .and_then(|f| u64::try_from(f).ok())
+            .ok_or_else(|| {
+                Error::Malformed("[Reader_Bruker] FrameMsMsInfo.Frame is not a frame id".into())
+            })?;
+        let trigger = row_f64(&row, "TriggerMass").ok_or_else(|| {
+            Error::Malformed(format!(
+                "[Reader_Bruker] FrameMsMsInfo frame {frame} has no TriggerMass"
+            ))
+        })?;
+        let width = row_f64(&row, "IsolationWidth").unwrap_or(0.0);
+        let charge = row_i64(&row, "PrecursorCharge").unwrap_or(0) as i32;
+        map.insert(
+            frame,
+            Isolation {
+                selected_mz: trigger,
+                isolation_mz: trigger,
+                isolation_width: width,
+                collision_energy: 0.0,
+                intensity: 0.0,
+                charge,
+                precursor_scan: None,
+            },
+        );
+    }
+    Ok(map)
+}
+
+impl Tdf {
+    fn open(
+        path: &Path,
+        prefer_only_ms_level: i32,
+        allow_msms_without_precursor: bool,
+    ) -> Result<Tdf> {
+        let reader = TdfReader::open(path).map_err(tdf_err)?;
+        let (schema_major, _) = schema_version(reader.global_metadata(), "TDF")?;
+        let times: Vec<(u64, Option<f64>, Option<f64>)> = reader
+            .frames()
+            .map(|f| (f.id, f.accumulation_time_ms, f.ramp_time_ms))
+            .collect();
+        let accumulation_ms = intensity_rule(reader.compression_type(), schema_major, &times)?;
+        let db = reader.metadata();
+        let mut frames: Vec<TdfFrame> = Vec::new();
+        let mut frame_pos = HashMap::new();
+        for info in reader.frames() {
+            let ms_level = tdf_ms_level(info)?;
+            frame_pos.insert(info.id, frames.len() as u32);
+            frames.push(TdfFrame {
+                info: info.clone(),
+                ms_level,
+                windows: Vec::new(),
+                whole_frame_isolation: None,
+                window_group: 0,
+            });
+        }
+
+        // ddaPASEF
+        let precursors: HashMap<u64, rawbridge_bruker::tdf::Precursor> = reader
+            .precursors()
+            .map_err(tdf_err)?
+            .into_iter()
+            .map(|p| (p.id, p))
+            .collect();
+        let pasef = reader.pasef_frame_msms_info().map_err(tdf_err)?;
+        for row in pasef {
+            let Some(&pos) = frame_pos.get(&row.frame) else {
+                return Err(Error::Malformed(format!(
+                    "[Reader_Bruker] PasefFrameMsMsInfo refers to missing frame {}",
+                    row.frame
+                )));
+            };
+            let p = row.precursor.and_then(|id| precursors.get(&id));
+            let isolation = Isolation {
+                selected_mz: p
+                    .map(|p| p.monoisotopic_mz.unwrap_or(p.largest_peak_mz))
+                    .unwrap_or(row.isolation_mz),
+                isolation_mz: row.isolation_mz,
+                isolation_width: row.isolation_width,
+                collision_energy: row.collision_energy,
+                intensity: p.map(|p| p.intensity).unwrap_or(0.0),
+                charge: p.and_then(|p| p.charge).unwrap_or(0) as i32,
+                precursor_scan: p.and_then(|p| p.scan_number),
+            };
+            frames[pos as usize].windows.push(Window {
+                begin: row.scan_num_begin,
+                end: row.scan_num_end,
+                isolation,
+            });
+        }
+
+        // diaPASEF
+        let mut dia_windows: Vec<(u32, Window)> = Vec::new();
+        let mut groups: HashMap<u32, Vec<Window>> = HashMap::new();
+        for w in reader.dia_frame_msms_windows().map_err(tdf_err)? {
+            let window = Window {
+                begin: w.scan_num_begin,
+                end: w.scan_num_end,
+                isolation: Isolation {
+                    selected_mz: w.isolation_mz,
+                    isolation_mz: w.isolation_mz,
+                    isolation_width: w.isolation_width,
+                    collision_energy: w.collision_energy,
+                    intensity: 0.0,
+                    charge: 0,
+                    precursor_scan: None,
+                },
+            };
+            dia_windows.push((w.window_group, window.clone()));
+            groups.entry(w.window_group).or_default().push(window);
+        }
+        for info in reader.dia_frame_msms_info().map_err(tdf_err)? {
+            let Some(&pos) = frame_pos.get(&info.frame) else {
+                return Err(Error::Malformed(format!(
+                    "[Reader_Bruker] DiaFrameMsMsInfo refers to missing frame {}",
+                    info.frame
+                )));
+            };
+            let windows = groups.get(&info.window_group).ok_or_else(|| {
+                Error::Malformed(format!(
+                    "[Reader_Bruker] frame {} uses diaPASEF window group {} which has no windows",
+                    info.frame, info.window_group
+                ))
+            })?;
+            let f = &mut frames[pos as usize];
+            f.window_group = info.window_group;
+            f.windows.extend(windows.iter().cloned());
+        }
+
+        // MS/MS frames (MsMsType 2)
+        for (frame, iso) in frame_msms_info(db)? {
+            if let Some(&pos) = frame_pos.get(&frame) {
+                frames[pos as usize].whole_frame_isolation = Some(iso);
+            }
+        }
+
+        // Every MS/MS frame must carry the isolation its type implies: no oracle shows what the
+        // SDK reports otherwise, so such frames are refused rather than dropped or written
+        // without a precursor.
+        for f in &frames {
+            let missing = match f.info.msms_type {
+                MSMS_PASEF if f.windows.is_empty() => {
+                    Some("ddaPASEF (MsMsType 8) frame without PasefFrameMsMsInfo rows")
+                }
+                MSMS_DIA_PASEF if f.window_group == 0 => {
+                    Some("diaPASEF (MsMsType 9) frame without DiaFrameMsMsInfo windows")
+                }
+                MSMS_MRM if f.whole_frame_isolation.is_none() => {
+                    Some("MS/MS (MsMsType 2) frame without a FrameMsMsInfo row")
+                }
+                _ => None,
+            };
+            if let Some(what) = missing {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Bruker] frame {} is a {what}; how the vendor reader reports it is unverified",
+                    f.info.id
+                )));
+            }
+        }
+
+        for f in &mut frames {
+            f.windows.sort_by_key(|w| w.begin);
+            for w in &f.windows {
+                if w.begin >= w.end || w.end as usize > f.info.scan_count {
+                    return Err(Error::Malformed(format!(
+                        "[Reader_Bruker] frame {} has isolation window over scans {}..{} outside its {} scans",
+                        f.info.id, w.begin, w.end, f.info.scan_count
+                    )));
+                }
+            }
+            if f.windows.windows(2).any(|p| p[1].begin < p[0].end) {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Bruker] frame {} has overlapping isolation windows; per-scan spectra of overlapping windows are unverified",
+                    f.info.id
+                )));
+            }
+        }
+
+        let level_ok = |level: i32| prefer_only_ms_level <= 0 || level == prefer_only_ms_level;
+
+        // Per-scan spectra: every scan of every frame (empty scans included), except
+        // scans outside every isolation window of diaPASEF frames (always, as the oracle
+        // omits them) and of other MS/MS frames when allowMsMsWithoutPrecursor is false.
+        // Frames without peaks (NumPeaks = 0) list no scans at all, and the frames after
+        // them list normally (oracle: an empty ddaPASEF frame of PRIDE PXD036134, and one
+        // MS1 and one diaPASEF frame blanked the same way; tests/public_slices.rs).
+        let mut runs = Vec::new();
+        let mut total = 0usize;
+        for (pos, f) in frames.iter().enumerate() {
+            if !level_ok(f.ms_level) || f.info.peak_count == 0 {
+                continue;
+            }
+            let n = f.info.scan_count as u32;
+            if f.ms_level > 1
+                && f.whole_frame_isolation.is_none()
+                && (!allow_msms_without_precursor || f.info.msms_type == MSMS_DIA_PASEF)
+            {
+                for w in &f.windows {
+                    runs.push(ScanRun {
+                        frame: pos as u32,
+                        first: w.begin,
+                        count: w.end - w.begin,
+                        start: total,
+                    });
+                    total += (w.end - w.begin) as usize;
+                }
+            } else if n > 0 {
+                runs.push(ScanRun {
+                    frame: pos as u32,
+                    first: 0,
+                    count: n,
+                    start: total,
+                });
+                total += n as usize;
+            }
+        }
+
+        // Combined spectra: one per window of a PASEF/diaPASEF frame, otherwise one per frame.
+        // Frames without peaks (NumPeaks = 0) have no combined spectrum (oracle: 386
+        // ddaPASEF windows of 28 empty frames are absent from the Ultra 2 corpus file).
+        let mut combined = Vec::new();
+        for (pos, f) in frames.iter().enumerate() {
+            if !level_ok(f.ms_level) || f.info.peak_count == 0 {
+                continue;
+            }
+            if f.ms_level > 1 && !f.windows.is_empty() {
+                for (k, w) in f.windows.iter().enumerate() {
+                    combined.push(Combined {
+                        frame: pos as u32,
+                        begin: w.begin,
+                        end: w.end,
+                        window: Some(k as u32),
+                    });
+                }
+            } else {
+                combined.push(Combined {
+                    frame: pos as u32,
+                    begin: 0,
+                    end: f.info.scan_count as u32,
+                    window: None,
+                });
+            }
+        }
+
+        Ok(Tdf {
+            reader,
+            frames,
+            frame_pos,
+            runs,
+            run_total: total,
+            combined,
+            mz_models: Mutex::new(HashMap::new()),
+            mobility_models: Mutex::new(HashMap::new()),
+            cache: Mutex::new(Vec::new()),
+            decoding: Mutex::new(HashMap::new()),
+            dia_windows,
+            accumulation_ms,
+        })
+    }
+
+    /// (frame position, 0-based scan) of per-scan spectrum `index`.
+    pub fn scan_at(&self, index: usize) -> Option<(u32, u32)> {
+        let k = self.runs.partition_point(|r| r.start <= index);
+        let r = self.runs.get(k.checked_sub(1)?)?;
+        let off = index - r.start;
+        (off < r.count as usize).then_some((r.frame, r.first + off as u32))
+    }
+
+    /// Index of the per-scan spectrum for (frame id, 1-based scan).
+    pub fn index_of(&self, frame: u64, scan: u32) -> Option<usize> {
+        let pos = *self.frame_pos.get(&frame)?;
+        let scan0 = scan.checked_sub(1)?;
+        let k = self
+            .runs
+            .partition_point(|r| (r.frame, r.first) <= (pos, scan0));
+        let r = self.runs.get(k.checked_sub(1)?)?;
+        (r.frame == pos && scan0 < r.first + r.count).then(|| r.start + (scan0 - r.first) as usize)
+    }
+
+    pub fn mz_model(&self, pos: u32) -> Result<MzModel> {
+        let mut m = self.mz_models.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = m.get(&pos) {
+            return Ok(*x);
+        }
+        let model = self
+            .reader
+            .mz_model(self.frames[pos as usize].info.id)
+            .map_err(tdf_err)?;
+        m.insert(pos, model);
+        Ok(model)
+    }
+
+    pub fn mobility_model(&self, pos: u32) -> Result<MobilityModel> {
+        let mut m = self
+            .mobility_models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = m.get(&pos) {
+            return Ok(*x);
+        }
+        let model = self
+            .reader
+            .mobility_model(self.frames[pos as usize].info.id)
+            .map_err(tdf_err)?;
+        m.insert(pos, model);
+        Ok(model)
+    }
+
+    /// 1/K0 of a (fractional) 0-based scan number of frame `pos`.
+    pub fn one_over_k0(&self, pos: u32, scan: f64) -> Result<f64> {
+        self.mobility_model(pos)?.one_over_k0(scan).map_err(tdf_err)
+    }
+
+    /// 1/K0 as written in the DiaFrameMsMsWindowsTable text, where the SDK's last bit shows.
+    /// Within the calibrated voltage range, `v = C2 + (C2 - C3) / C1 * (C4 + C0 - scan)` and
+    /// `1 / (C6 + C7 / v)` reproduce 63 of the 64 diaPASEF corpus values bit for bit (the
+    /// other is 1 ulp off); sage-plus-tdf's `v / (C6 * v + C7)` matches 48. Outside that range
+    /// sage-plus-tdf's continuation is used.
+    pub fn table_one_over_k0(&self, pos: u32, scan: f64) -> Result<f64> {
+        let id = self.frames[pos as usize].info.mobility_calibration_id;
+        let calibration = self
+            .reader
+            .tims_calibrations()
+            .map_err(tdf_err)?
+            .into_iter()
+            .find(|c| Some(c.id) == id);
+        if let Some(c) = calibration {
+            let [c0, c1, c2, c3, c4, _, c6, c7, c8, c9] = c.coefficients;
+            let v = c2 + (c2 - c3) / c1 * (c4 + c0 - scan);
+            if c.model_type == 2 && (c8..=c9).contains(&v) {
+                return Ok(1.0 / (c6 + c7 / v));
+            }
+        }
+        self.one_over_k0(pos, scan)
+    }
+
+    /// Decoded frame, cached (spectra are read scan by scan from the same frame).
+    pub fn decoded(&self, pos: u32) -> Result<Arc<DecodedFrame>> {
+        let cached = || {
+            let c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            c.iter().find(|(p, _)| *p == pos).map(|(_, f)| f.clone())
+        };
+        if let Some(f) = cached() {
+            return Ok(f);
+        }
+        // Worker threads read neighbouring scans of one frame at once: let one decode it.
+        let lock = self
+            .decoding
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(pos)
+            .or_default()
+            .clone();
+        let result = {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            match cached() {
+                Some(f) => Ok(f),
+                None => self.decode(pos),
+            }
+        };
+        let mut d = self.decoding.lock().unwrap_or_else(|e| e.into_inner());
+        if Arc::strong_count(&lock) == 2 {
+            d.remove(&pos);
+        }
+        result
+    }
+
+    fn decode(&self, pos: u32) -> Result<Arc<DecodedFrame>> {
+        let info = &self.frames[pos as usize].info;
+        let mut frame = Frame::default();
+        let mut buffers = DecodeBuffers::default();
+        if info.peak_count > 0 || info.scan_count > 0 {
+            // A frame cut off by the end of analysis.tdf_bin: the SDK reports its first
+            // Frames.NumScans scans when those are whole. Hela_QC_PASEF's pwiz copy cuts frame 6
+            // (NumScans 100) after 312 whole LZF scans; the reference lists 100 scans with 1391
+            // peaks, exactly the first 100 read here. A cut inside the first NumScans scans has
+            // no reference and fails closed; a truncated Zstandard frame is an error upstream.
+            let truncation = self
+                .reader
+                .read_frame_allow_truncation(info.id, &mut buffers, &mut frame)
+                .map_err(tdf_err)?;
+            if let Some(t) = truncation
+                && t.scans_read < info.scan_count
+            {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Bruker] frame {} is truncated by the end of analysis.tdf_bin ({} of {} bytes present): only {} of its Frames.NumScans {} scans are whole, and what the vendor reader reports for the rest is unverified",
+                    info.id, t.bytes_available, t.bytes_declared, t.scans_read, info.scan_count
+                )));
+            }
+        }
+        // The SDK reads Frames.NumScans scans; an LZF frame may store more (never fewer).
+        let n = info.scan_count;
+        let mut offsets = frame.scan_offsets;
+        if offsets.is_empty() {
+            offsets.push(0);
+        }
+        if offsets.len() < n + 1 {
+            if frame.tof_indices.is_empty() {
+                offsets.resize(n + 1, 0);
+            } else {
+                return Err(Error::Malformed(format!(
+                    "[Reader_Bruker] frame {} decodes {} scans but Frames.NumScans is {n}",
+                    info.id,
+                    offsets.len() - 1
+                )));
+            }
+        }
+        let end = offsets[n];
+        offsets.truncate(n + 1);
+        let mut tof = frame.tof_indices;
+        let mut raw = frame.intensities;
+        tof.truncate(end);
+        raw.truncate(end);
+        let intensity = match self.accumulation_ms {
+            Some(t) => raw.iter().map(|&i| normalized_intensity(i, t)).collect(),
+            None => raw.iter().map(|&i| f64::from(i)).collect(),
+        };
+        let model = self.mz_model(pos)?;
+        let mz = tof
+            .iter()
+            .map(|&t| model.mz(f64::from(t)).map_err(tdf_err))
+            .collect::<Result<Vec<f64>>>()?;
+        let decoded = Arc::new(DecodedFrame {
+            scan_offsets: offsets,
+            mz,
+            intensity,
+        });
+        let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|(p, _)| *p != pos);
+        c.push((pos, decoded.clone()));
+        if c.len() > 8 {
+            c.remove(0);
+        }
+        Ok(decoded)
+    }
+
+    /// Isolation of 0-based scan `scan` of frame `pos`, if any.
+    pub fn isolation_at(&self, pos: u32, scan: u32) -> Option<&Isolation> {
+        let f = &self.frames[pos as usize];
+        if let Some(iso) = &f.whole_frame_isolation {
+            return Some(iso);
+        }
+        f.windows
+            .iter()
+            .find(|w| w.begin <= scan && scan < w.end)
+            .map(|w| &w.isolation)
+    }
+}
+
+/// The (TOF index, intensity) points of a profile spectrum given its nonzero samples (ascending)
+/// and the last digitizer sample: index 0, every nonzero sample, each zero next to one, and
+/// `last`, in TOF order. `None` when the samples are out of order or past `last`.
+fn profile_points(indices: &[u32], intensities: &[u32], last: u32) -> Option<Vec<(u32, u32)>> {
+    let mut points: Vec<(u32, u32)> = Vec::with_capacity(indices.len() * 2 + 2);
+    // A zero never replaces a nonzero sample, and an index already passed is skipped.
+    let mut emit = |i: u32, v: u32| match points.last_mut() {
+        Some(p) if p.0 > i => {}
+        Some(p) if p.0 == i => {
+            if v != 0 {
+                p.1 = v;
+            }
+        }
+        _ => points.push((i, v)),
+    };
+    emit(0, 0);
+    let mut previous = None;
+    for (&i, &v) in indices.iter().zip(intensities) {
+        if i > last || previous.is_some_and(|p| p >= i) {
+            return None;
+        }
+        previous = Some(i);
+        if i > 0 {
+            emit(i - 1, 0);
+        }
+        emit(i, v);
+        if i < last {
+            emit(i + 1, 0);
+        }
+    }
+    emit(last, 0);
+    Some(points)
+}
+
+impl Tsf {
+    fn open(path: &Path, prefer_only_ms_level: i32) -> Result<Tsf> {
+        let reader = TsfReader::open(path).map_err(tdf_err)?;
+        schema_version(reader.global_metadata(), "TSF")?;
+        let frames: Vec<TsfFrameInfo> = reader.frames().cloned().collect();
+        if let Some(f) = frames.iter().find(|f| f.msms_type != 0 && f.msms_type != 2) {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Bruker] TSF frame {} has MsMsType {}; only 0 (MS1) and 2 (MS/MS) are supported",
+                f.id, f.msms_type
+            )));
+        }
+        let frame_pos = frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id, i as u32))
+            .collect();
+        let db = reader.metadata();
+        let msms = frame_msms_info(db)?;
+        let mut maldi = HashMap::new();
+        for row in optional_table(db, "MaldiFrameInfo")? {
+            if let (Some(frame), Some(chip), Some(spot)) = (
+                row_i64(&row, "Frame"),
+                row_i64(&row, "Chip"),
+                row_str(&row, "SpotName"),
+            ) {
+                maldi.insert(frame as u64, (chip, spot));
+            }
+        }
+        let spectra = frames
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                prefer_only_ms_level <= 0 || i32::from(f.ms_level()) == prefer_only_ms_level
+            })
+            .map(|(i, _)| i as u32)
+            .collect();
+        let flag = |key: &str| {
+            reader
+                .global_metadata()
+                .integer(key)
+                .map(|v| v == 1)
+                .unwrap_or(false)
+        };
+        let has_profile = flag("HasProfileSpectra");
+        let has_line = flag("HasLineSpectra");
+        if !has_profile && !has_line {
+            return Err(Error::Unsupported(
+                "[Reader_Bruker] TSF GlobalMetadata declares neither line (HasLineSpectra) nor profile (HasProfileSpectra) spectra".into(),
+            ));
+        }
+        if let Some(f) = frames
+            .iter()
+            .find(|f| f.msms_type == 2 && !msms.contains_key(&f.id))
+        {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Bruker] TSF MS/MS frame {} has no FrameMsMsInfo row; how the vendor reader reports it is unverified",
+                f.id
+            )));
+        }
+        Ok(Tsf {
+            frames,
+            frame_pos,
+            msms,
+            maldi,
+            spectra,
+            has_profile,
+            has_line,
+            mz_models: Mutex::new(HashMap::new()),
+            reader,
+        })
+    }
+
+    pub fn mz_model(&self, pos: u32) -> Result<MzModel> {
+        let mut m = self.mz_models.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = m.get(&pos) {
+            return Ok(*x);
+        }
+        let model = self
+            .reader
+            .mz_model(self.frames[pos as usize].id)
+            .map_err(tdf_err)?;
+        m.insert(pos, model);
+        Ok(model)
+    }
+
+    /// Profile spectrum of frame `pos` as (m/z, intensity): what the SDK's `getProfileData`
+    /// returns, reconstructed from msconvert output. The nonzero samples, each zero sample next
+    /// to one, and the first and last samples of the digitizer range (`DigitizerNumSamples`),
+    /// in TOF order. Every point of the 51 profile spectra of the pwiz urine and MALDI TSF
+    /// references matches (intensity exact, m/z within 2e-15 relative). A profile with no
+    /// nonzero sample fails closed: no reference shows whether the SDK then returns the two
+    /// edge samples or nothing (which would make pwiz fall back to the line spectrum).
+    pub fn profile_spectrum(&self, pos: u32) -> Result<(Vec<f64>, Vec<f64>)> {
+        let id = self.frames[pos as usize].id;
+        let s = self.reader.read_profile_spectrum(id).map_err(tdf_err)?;
+        if s.indices.is_empty() {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Bruker] TSF frame {id} has an all-zero profile spectrum; what the vendor reader reports for it is unverified"
+            )));
+        }
+        let samples = self
+            .reader
+            .global_metadata()
+            .digitizer_num_samples()
+            .map_err(tdf_err)?;
+        let last = samples.saturating_sub(1);
+        let points = profile_points(&s.indices, &s.intensities, last).ok_or_else(|| {
+            Error::Malformed(format!(
+                "[Reader_Bruker] TSF frame {id} profile samples are out of order or past DigitizerNumSamples {samples}"
+            ))
+        })?;
+        let model = self.mz_model(pos)?;
+        let mz = points
+            .iter()
+            .map(|&(i, _)| model.mz(f64::from(i)).map_err(tdf_err))
+            .collect::<Result<Vec<f64>>>()?;
+        let intensity = points.iter().map(|&(_, v)| f64::from(v)).collect();
+        Ok((mz, intensity))
+    }
+
+    /// Line (centroid) spectrum of frame `pos` as (m/z, intensity).
+    pub fn line_spectrum(&self, pos: u32) -> Result<(Vec<f64>, Vec<f64>)> {
+        let id = self.frames[pos as usize].id;
+        let s = self.reader.read_line_spectrum(id).map_err(tdf_err)?;
+        let model = self.mz_model(pos)?;
+        let mz = s
+            .indices
+            .iter()
+            .map(|&i| model.mz(i).map_err(tdf_err))
+            .collect::<Result<Vec<f64>>>()?;
+        Ok((mz, s.intensities.iter().map(|&i| f64::from(i)).collect()))
+    }
+}
+
+impl CompassData {
+    pub fn open(
+        path: &Path,
+        tdf: bool,
+        combine: bool,
+        prefer_only_ms_level: i32,
+        allow_msms_without_precursor: bool,
+    ) -> Result<CompassData> {
+        if tdf {
+            let t = Tdf::open(path, prefer_only_ms_level, allow_msms_without_precursor)?;
+            let global = t.reader.global_metadata().clone();
+            Ok(CompassData {
+                backend: Backend::Tdf(t),
+                combine,
+                global,
+            })
+        } else {
+            let t = Tsf::open(path, prefer_only_ms_level)?;
+            let global = t.reader.global_metadata().clone();
+            Ok(CompassData {
+                backend: Backend::Tsf(t),
+                combine,
+                global,
+            })
+        }
+    }
+
+    /// `getMSSpectrumCount()`.
+    pub fn spectrum_count(&self) -> usize {
+        match &self.backend {
+            Backend::Tdf(t) if self.combine => t.combined.len(),
+            Backend::Tdf(t) => t.run_total,
+            Backend::Tsf(t) => t.spectra.len(),
+        }
+    }
+
+    /// MS level of spectrum `index` (`getMSSpectrum(i, InstantMetadata)->getMSMSStage()`).
+    pub fn ms_level(&self, index: usize) -> Result<i32> {
+        match &self.backend {
+            Backend::Tdf(t) => {
+                let pos = if self.combine {
+                    t.combined
+                        .get(index)
+                        .map(|c| c.frame)
+                        .ok_or_else(|| bad_index(index))?
+                } else {
+                    t.scan_at(index).ok_or_else(|| bad_index(index))?.0
+                };
+                Ok(t.frames[pos as usize].ms_level)
+            }
+            Backend::Tsf(t) => {
+                let pos = *t.spectra.get(index).ok_or_else(|| bad_index(index))?;
+                Ok(i32::from(t.frames[pos as usize].ms_level()))
+            }
+        }
+    }
+
+    pub fn global_text(&self, key: &str) -> String {
+        self.global.text(key).unwrap_or("").to_string()
+    }
+
+    /// `(MzAcqRangeLower, MzAcqRangeUpper)`, the scan window of every spectrum.
+    pub fn scan_range(&self) -> (f64, f64) {
+        self.global.mz_acq_range().unwrap_or((0.0, 0.0))
+    }
+}
+
+pub(crate) fn bad_index(index: usize) -> Error {
+    Error::Malformed(format!(
+        "[SpectrumList_Bruker::spectrum()] Bad index: {index}"
+    ))
+}
+
+/// CCS from 1/K0 (`oneOverK0ToCCS`): the Mason-Schamp relation in the form whose constants
+/// reproduce the SDK values in the oracle to 3e-15 relative (250 ddaPASEF precursors of
+/// charge 1 and 2): N2 drift gas of mass 28.0134, 305 K, and an ion mass of
+/// `z * (m/z + m_e)` with the electron mass 0.000548579909:
+/// `CCS = 18509.8632163405 * z / sqrt(mu * 305) * (1/K0)`, `mu = m * 28.0134 / (m + 28.0134)`.
+pub(crate) fn one_over_k0_to_ccs(one_over_k0: f64, mz: f64, charge: i32) -> f64 {
+    let z = f64::from(charge);
+    CCS_CONSTANT * z / reduced_mass_times_t(mz, z).sqrt() * one_over_k0
+}
+
+/// Inverse of [`one_over_k0_to_ccs`].
+pub(crate) fn ccs_to_one_over_k0(ccs: f64, mz: f64, charge: i32) -> f64 {
+    let z = f64::from(charge);
+    ccs * reduced_mass_times_t(mz, z).sqrt() / (CCS_CONSTANT * z)
+}
+
+const CCS_CONSTANT: f64 = 18509.8632163405;
+
+fn reduced_mass_times_t(mz: f64, z: f64) -> f64 {
+    const GAS: f64 = 28.0134;
+    const T: f64 = 305.0;
+    const ELECTRON: f64 = 0.000548579909;
+    let m = (mz + ELECTRON) * z;
+    m * GAS / (m + GAS) * T
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frames(times: &[(Option<f64>, Option<f64>)]) -> Vec<(u64, Option<f64>, Option<f64>)> {
+        times
+            .iter()
+            .enumerate()
+            .map(|(i, &(a, r))| (i as u64 + 1, a, r))
+            .collect()
+    }
+
+    fn refused(r: Result<Option<f64>>, needle: &str) {
+        match r {
+            Err(Error::Unsupported(m)) => assert!(m.contains(needle), "{m}"),
+            other => panic!("expected refusal containing {needle:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scp_intensity_pin() {
+        // timsTOF SCP HeLa_Con7 (zstd, schema 3.7, 179.96 ms): stored 1054 -> oracle 586.
+        let acc = intensity_rule(2, 3, &frames(&[(Some(179.96), Some(179.96)); 3]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(normalized_intensity(1054, acc), 586.0);
+        assert_eq!(normalized_intensity(28, acc), 16.0);
+        // timsTOF HT (100.008 ms): 6890 -> 6889.
+        assert_eq!(normalized_intensity(6890, 100.008), 6889.0);
+    }
+
+    #[test]
+    fn lzf_old_schema_is_raw() {
+        assert_eq!(
+            intensity_rule(1, 2, &frames(&[(Some(107.256), Some(107.256))])).unwrap(),
+            None
+        );
+        assert_eq!(
+            intensity_rule(1, 1, &frames(&[(None, None)])).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn intensity_refusals() {
+        let ok = (Some(100.0), Some(100.0));
+        refused(
+            intensity_rule(1, 3, &frames(&[ok])),
+            "TimsCompressionType 1",
+        );
+        refused(
+            intensity_rule(2, 2, &frames(&[ok])),
+            "TimsCompressionType 2",
+        );
+        refused(
+            intensity_rule(3, 3, &frames(&[ok])),
+            "TimsCompressionType 3",
+        );
+        refused(intensity_rule(2, 3, &[]), "without frames");
+        refused(
+            intensity_rule(2, 3, &frames(&[(None, None)])),
+            "not a positive number",
+        );
+        refused(
+            intensity_rule(2, 3, &frames(&[(Some(0.0), Some(0.0))])),
+            "not a positive number",
+        );
+        refused(
+            intensity_rule(2, 3, &frames(&[(Some(f64::NAN), Some(f64::NAN))])),
+            "not a positive number",
+        );
+        refused(
+            intensity_rule(2, 3, &frames(&[ok, (Some(50.0), Some(50.0))])),
+            "varies",
+        );
+    }
+
+    #[test]
+    fn ramp_time_does_not_enter_the_rule() {
+        // timsTOF fleX iprm 250321_JB182_Pen12.d: AccumulationTime 201.872, RampTime 200.024 ms
+        // in every frame; the oracle divides by AccumulationTime.
+        let fx = (Some(201.872), Some(200.024));
+        assert_eq!(
+            intensity_rule(2, 3, &frames(&[fx; 3])).unwrap(),
+            Some(201.872)
+        );
+        assert_eq!(
+            intensity_rule(2, 3, &frames(&[(Some(100.0), None)])).unwrap(),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn schema_versions() {
+        let meta = |major: &str| {
+            rawbridge_bruker::tdf::GlobalMetadata::new(vec![
+                ("SchemaVersionMajor".into(), SqlValue::Text(major.into())),
+                ("SchemaVersionMinor".into(), SqlValue::Text("8".into())),
+            ])
+            .unwrap()
+        };
+        assert_eq!(schema_version(&meta("3"), "TDF").unwrap(), (3, 8));
+        assert!(matches!(
+            schema_version(&meta("4"), "TDF"),
+            Err(Error::Unsupported(_))
+        ));
+        let empty = rawbridge_bruker::tdf::GlobalMetadata::new(vec![]).unwrap();
+        assert!(matches!(
+            schema_version(&empty, "TSF"),
+            Err(Error::Unsupported(_))
+        ));
+    }
+
+    fn fixture(rel: &str) -> Option<std::path::PathBuf> {
+        let p = std::path::PathBuf::from(std::env::var("HOME").ok()?)
+            .join(".cache/msconvert-rs")
+            .join(rel);
+        p.exists().then_some(p).or_else(|| {
+            eprintln!("skipping: missing {rel}");
+            None
+        })
+    }
+
+    /// The SDK reads Frames.NumScans scans; an LZF frame header may describe more. Hela_QC_PASEF
+    /// frame 1 holds 6858 peaks over its stored scans but 283 within NumScans (the oracle's
+    /// count). Per-scan and combined spectra both read through `decoded`, so both are cut.
+    #[test]
+    fn frames_are_cut_at_num_scans() {
+        let cases = [
+            (
+                "fixtures/Reader_Bruker_Test.data/Hela_QC_PASEF_Slot1-first-6-frames.d",
+                Some(283usize),
+            ),
+            (
+                "pwiz/pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data/diaPASEF.d",
+                None,
+            ),
+        ];
+        for (rel, frame1_peaks) in cases {
+            let Some(path) = fixture(rel) else { continue };
+            {
+                let t = Tdf::open(&path, 0, true).unwrap();
+                let d = t.decoded(0).unwrap();
+                let n = t.frames[0].info.scan_count;
+                assert_eq!(d.scan_offsets.len(), n + 1, "{rel}");
+                assert_eq!(d.mz.len(), d.scan_offsets[n], "{rel}");
+                assert_eq!(d.intensity.len(), d.mz.len(), "{rel}");
+                if let Some(peaks) = frame1_peaks {
+                    assert_eq!(d.mz.len(), peaks, "{rel}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn profile_points_flank_nonzero_runs_with_zeros() {
+        // Runs at 3-4 and 6 share the zero at 5; the edges 0 and 9 are always present.
+        assert_eq!(
+            super::profile_points(&[3, 4, 6], &[7, 8, 9], 9).unwrap(),
+            vec![
+                (0, 0),
+                (2, 0),
+                (3, 7),
+                (4, 8),
+                (5, 0),
+                (6, 9),
+                (7, 0),
+                (9, 0)
+            ]
+        );
+        // Nonzero edge samples are kept, not replaced by the edge zeros.
+        assert_eq!(
+            super::profile_points(&[0, 9], &[1, 2], 9).unwrap(),
+            vec![(0, 1), (1, 0), (8, 0), (9, 2)]
+        );
+        assert_eq!(
+            super::profile_points(&[1], &[5], 2).unwrap(),
+            vec![(0, 0), (1, 5), (2, 0)]
+        );
+        assert!(super::profile_points(&[4, 3], &[1, 1], 9).is_none());
+        assert!(super::profile_points(&[10], &[1], 9).is_none());
+    }
+}

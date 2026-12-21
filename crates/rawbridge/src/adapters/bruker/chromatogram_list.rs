@@ -1,0 +1,563 @@
+// Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/ChromatogramList_Bruker.cpp and the
+// trace mapping of Reader_Bruker_Detail.cpp (traceTypeToCVID, traceUnitToCVID) at ed8dc8a
+// (Apache-2.0). See NOTICE. The chromatography-data.sqlite reader and the TIC/BPC point lists
+// (vendor API in pwiz) are reconstructed from the files and oracle output.
+
+//! `ChromatogramList_Bruker` for TDF and TSF.
+
+use crate::adapters::bruker::tims::{Backend, CompassData, tdf_err};
+use rawbridge_bruker::tdf::{MetadataDatabase, SqlValue};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
+use std::path::Path;
+use std::sync::Arc;
+
+/// One trace of chromatography-data.sqlite.
+#[derive(Clone, Debug)]
+pub(crate) struct LcTrace {
+    pub description: String,
+    pub instrument: String,
+    pub trace_type: i64,
+    /// TraceUnit after [`resolve_trace_unit`].
+    pub unit: i64,
+    pub times: Vec<f64>,
+    pub intensities: Vec<f64>,
+}
+
+/// hystar TraceType -> CVID (pwiz `traceTypeToCVID`).
+fn trace_type_to_cvid(trace_type: i64, unit: i64, description: &str) -> CVID {
+    match trace_type {
+        0 => CVID_Unknown,
+        1 => {
+            if description.starts_with("BPC") {
+                MS_basepeak_chromatogram
+            } else {
+                MS_TIC_chromatogram
+            }
+        }
+        3 => MS_absorption_chromatogram,
+        4 => MS_pressure_chromatogram,
+        5 => MS_chromatogram,
+        6 => MS_flow_rate_chromatogram,
+        7 => MS_temperature_chromatogram,
+        9999 => {
+            if unit == 5 || unit == 30 {
+                MS_temperature_chromatogram
+            } else {
+                MS_chromatogram
+            }
+        }
+        _ => CVID_Unknown,
+    }
+}
+
+/// hystar TraceUnit -> (CVID, scale applied by pwiz's `traceUnitToCVID`). pwiz passes a dummy
+/// value, so its scale is never applied to the data.
+fn trace_unit_to_cvid(unit: i64) -> (CVID, bool) {
+    match unit {
+        0 => (CVID_Unknown, false),
+        1 => (UO_nanometer, false),
+        2 => (UO_microliters_per_minute, false),
+        3 => (UO_bar, false),
+        4 => (UO_percent, false),
+        5 => (UO_degree_Celsius, false),
+        6 => (MS_number_of_detector_counts, false),
+        7 => (CVID_Unknown, false),
+        8 => (UO_absorbance_unit, false),
+        9 => (UO_absorbance_unit, true),
+        10 => (MS_number_of_detector_counts, false),
+        11 => (UO_ampere, false),
+        12 => (UO_milliampere, false),
+        13 => (UO_microampere, false),
+        14 => (UO_microliters_per_minute, true),
+        15 => (UO_microliters_per_minute, true),
+        16 => (UO_centimeter, false),
+        17 => (UO_millimeter, false),
+        18 => (UO_micrometer, false),
+        20 => (CVID_Unknown, false),
+        21 => (UO_millimolar, false),
+        22 => (UO_watt, false),
+        23 => (UO_watt, true),
+        24 => (UO_bar, true),
+        25 => (UO_pascal, true),
+        26 => (UO_pascal, true),
+        27 => (UO_pounds_per_square_inch, false),
+        28 => (CVID_Unknown, false),
+        30 => (UO_degree_Fahrenheit, false),
+        31 => (UO_hour, false),
+        32 => (UO_minute, false),
+        33 => (UO_second, false),
+        34 => (UO_millisecond, false),
+        35 => (UO_microsecond, false),
+        36 => (UO_poise, true),
+        37 => (UO_kilovolt, false),
+        38 => (UO_volt, false),
+        39 => (UO_millivolt, false),
+        40 => (UO_liter, false),
+        41 => (UO_milliliter, false),
+        42 => (UO_microliter, false),
+        43 => (UO_joule, false),
+        44 => (UO_joule, true),
+        45 => (UO_joule, true),
+        46 => (UO_angstrom, false),
+        _ => (CVID_Unknown, false),
+    }
+}
+
+/// The TraceUnit (pwiz enum order, see [`trace_unit_to_cvid`]) of a chromatography-data.sqlite
+/// trace, for the cases verified against oracle output; anything else fails closed.
+///
+/// - Unit 2 (uL/min), 3 (bar), 4 (%), 5 (degC), 6 (counts) and 7 (unknown: no unit written) match
+///   the oracle as the TraceUnit of the same number (timsTOF urine TSF, Ultra 2, SCP files).
+/// - Unit 0 (none): the vendor reader takes the unit from the description's `[unit]` suffix
+///   (urine `Pressure - [psi]` gets UO pounds per square inch). Only `psi` is verified.
+pub(crate) fn resolve_trace_unit(
+    code: i64,
+    description: &str,
+) -> rawbridge_msdata::io::Result<i64> {
+    const VERIFIED: [i64; 6] = [2, 3, 4, 5, 6, 7];
+    if VERIFIED.contains(&code) {
+        return Ok(code);
+    }
+    let unverified = |why: String| {
+        Err(rawbridge_msdata::io::Error::Unsupported(format!(
+            "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{description}\": {why}"
+        )))
+    };
+    if code != 0 {
+        return unverified(format!(
+            "trace unit {code} has no verified mapping (verified: 0 with a [psi] suffix, 2, 3, 4, 5, 6, 7)"
+        ));
+    }
+    let suffix = description
+        .trim_end()
+        .strip_suffix(']')
+        .and_then(|d| d.rsplit_once('['))
+        .map(|(_, u)| u.trim());
+    match suffix {
+        Some("psi") => Ok(27),
+        Some(u) => unverified(format!(
+            "trace unit 0 with description unit [{u}] has no verified mapping (verified: psi)"
+        )),
+        None => unverified(
+            "trace unit 0 without a [unit] suffix in the description has no verified mapping"
+                .into(),
+        ),
+    }
+}
+
+/// `readChromatographyDataSqlite`: TraceSources in Id order, each with its TraceChunks in row
+/// order (times: little-endian f64 seconds plus TimeOffset; intensities: little-endian f32).
+pub(crate) fn read_chromatography_data_sqlite(
+    root: &Path,
+) -> rawbridge_msdata::io::Result<Vec<LcTrace>> {
+    let path = root.join("chromatography-data.sqlite");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let db = MetadataDatabase::open(&path).map_err(tdf_err)?;
+    if !db.has_table("TraceSources").map_err(tdf_err)? {
+        return Ok(Vec::new());
+    }
+    let mut sources = db.table("TraceSources").map_err(tdf_err)?;
+    sources.sort_by_key(|r| r.get("Id").and_then(SqlValue::as_i64).unwrap_or(i64::MAX));
+    let chunks = if db.has_table("TraceChunks").map_err(tdf_err)? {
+        db.table("TraceChunks").map_err(tdf_err)?
+    } else {
+        Vec::new()
+    };
+    let mut traces = Vec::new();
+    for s in sources {
+        let id = s.get("Id").and_then(SqlValue::as_i64).unwrap_or(-1);
+        let text = |k: &str| {
+            s.get(k)
+                .and_then(SqlValue::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let offset = s
+            .get("TimeOffset")
+            .and_then(SqlValue::as_f64)
+            .unwrap_or(0.0);
+        let mut times = Vec::new();
+        let mut intensities = Vec::new();
+        for c in chunks
+            .iter()
+            .filter(|c| c.get("Trace").and_then(SqlValue::as_i64) == Some(id))
+        {
+            let t = c.get("Times").and_then(SqlValue::as_blob).unwrap_or(&[]);
+            let i = c
+                .get("Intensities")
+                .and_then(SqlValue::as_blob)
+                .unwrap_or(&[]);
+            if t.len() % 8 != 0 || i.len() % 4 != 0 || t.len() / 8 != i.len() / 4 {
+                return Err(rawbridge_msdata::io::Error::Malformed(format!(
+                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace {id} has a chunk with {} time bytes and {} intensity bytes",
+                    t.len(),
+                    i.len()
+                )));
+            }
+            times.extend(
+                t.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|&b| f64::from_le_bytes(b) + offset),
+            );
+            intensities.extend(
+                i.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&b| f64::from(f32::from_le_bytes(b))),
+            );
+        }
+        let description = text("Description");
+        let unit = resolve_trace_unit(
+            s.get("Unit").and_then(SqlValue::as_i64).unwrap_or(0),
+            &description,
+        )?;
+        traces.push(LcTrace {
+            description,
+            instrument: text("Instrument"),
+            trace_type: s.get("Type").and_then(SqlValue::as_i64).unwrap_or(0),
+            unit,
+            times,
+            intensities,
+        });
+    }
+    Ok(traces)
+}
+
+struct IndexEntry {
+    identity: ChromatogramIdentity,
+    chromatogram_type: CVID,
+    trace: Option<usize>,
+}
+
+/// pwiz `ChromatogramList_Bruker`.
+pub struct ChromatogramListBruker {
+    data: Arc<CompassData>,
+    config: ReaderConfig,
+    index: Vec<IndexEntry>,
+    lc_traces: Vec<LcTrace>,
+    dp: Option<DataProcessingPtr>,
+}
+
+impl ChromatogramListBruker {
+    pub(crate) fn new(
+        data: Arc<CompassData>,
+        config: ReaderConfig,
+        root: &Path,
+    ) -> rawbridge_msdata::io::Result<Self> {
+        let mut index = Vec::new();
+        let mut push = |id: String, t: CVID, trace: Option<usize>| {
+            let n = index.len();
+            index.push(IndexEntry {
+                identity: ChromatogramIdentity {
+                    index: n,
+                    id,
+                    source_file_position: -1,
+                },
+                chromatogram_type: t,
+                trace,
+            });
+        };
+        push("TIC".into(), MS_TIC_chromatogram, None);
+        push("BPC".into(), MS_basepeak_chromatogram, None);
+        let lc_traces = read_chromatography_data_sqlite(root)?;
+        for (i, t) in lc_traces.iter().enumerate() {
+            let cvid = trace_type_to_cvid(t.trace_type, t.unit, &t.description);
+            let (_, scaled) = trace_unit_to_cvid(t.unit);
+            if cvid == CVID_Unknown {
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" has trace type {}, which has no chromatogram type",
+                    t.description, t.trace_type
+                )));
+            }
+            if scaled && cvid != MS_TIC_chromatogram && cvid != MS_basepeak_chromatogram {
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" uses trace unit {}, whose value scaling in the vendor reader is unverified",
+                    t.description, t.unit
+                )));
+            }
+            push(t.description.clone(), cvid, Some(i));
+        }
+        Ok(ChromatogramListBruker {
+            data,
+            config,
+            index,
+            lc_traces,
+            dp: None,
+        })
+    }
+
+    pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
+        self.dp = Some(dp);
+    }
+
+    /// `getTIC(ms1Only)` / `getBPC(ms1Only)`: (times, intensities).
+    fn global(&self, bpc: bool) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
+        let ms1_only = self.config.global_chromatograms_are_ms1_only;
+        let mut times = Vec::new();
+        let mut values = Vec::new();
+        match &self.data.backend {
+            Backend::Tdf(t) => {
+                if ms1_only {
+                    for c in &t.combined {
+                        let f = &t.frames[c.frame as usize];
+                        if f.ms_level != 1 {
+                            continue;
+                        }
+                        times.push(f64::from(f.info.retention_time_seconds as f32));
+                        values.push(if bpc {
+                            f.info.max_intensity.unwrap_or(0) as f64
+                        } else {
+                            f.info.summed_intensities.unwrap_or(0) as f64
+                        });
+                    }
+                    return Ok((times, values));
+                }
+                // One group of points per frame. Windowed (ddaPASEF, diaPASEF) frames spread
+                // their n points over the time to the next non-empty frame of the same MsMsType
+                // (`t + j * step`, j = 1..n); the last such frame divides the previous step
+                // by n. Groups are then ordered by their last point's time (stable), which
+                // puts an MS1 frame before the PASEF frame preceding it whenever that frame's
+                // points reach past it, as the oracle does.
+                let mut groups: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
+                let mut step = 0.0f64;
+                let mut k = 0;
+                while k < t.combined.len() {
+                    let pos = t.combined[k].frame;
+                    let n = t.combined[k..]
+                        .iter()
+                        .take_while(|c| c.frame == pos)
+                        .count();
+                    let f = &t.frames[pos as usize];
+                    let rt = f.info.retention_time_seconds;
+                    let summed = f.info.summed_intensities.unwrap_or(0) as f64;
+                    let max = f.info.max_intensity.unwrap_or(0) as f64;
+                    let windowed =
+                        t.combined[k].window.is_some() && matches!(f.info.msms_type, 8 | 9);
+                    let mut points = Vec::with_capacity(n);
+                    if windowed {
+                        let next = t.frames[pos as usize + 1..].iter().find(|g| {
+                            g.info.msms_type == f.info.msms_type && g.info.peak_count > 0
+                        });
+                        match next {
+                            Some(g) => step = (g.info.retention_time_seconds - rt) / n as f64,
+                            None => step /= n as f64,
+                        }
+                        for (j, c) in t.combined[k..k + n].iter().enumerate() {
+                            let w = &f.windows[c.window.expect("windowed") as usize];
+                            let value = if f.info.msms_type == 8 {
+                                w.isolation.intensity
+                            } else {
+                                summed
+                            };
+                            points.push((rt + (j + 1) as f64 * step, value));
+                        }
+                    } else {
+                        for _ in 0..n {
+                            points.push((rt, if bpc { max } else { summed }));
+                        }
+                    }
+                    let key = points.last().map(|p| p.0).unwrap_or(rt);
+                    groups.push((key, points));
+                    k += n;
+                }
+                groups.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (_, points) in groups {
+                    for (time, value) in points {
+                        times.push(time);
+                        values.push(value);
+                    }
+                }
+            }
+            Backend::Tsf(t) => {
+                for &pos in &t.spectra {
+                    let f = &t.frames[pos as usize];
+                    if ms1_only && f.ms_level() != 1 {
+                        continue;
+                    }
+                    times.push(if ms1_only {
+                        f64::from(f.retention_time_seconds as f32)
+                    } else {
+                        f.retention_time_seconds
+                    });
+                    values.push(if bpc {
+                        f.max_intensity.unwrap_or(0.0)
+                    } else {
+                        f.summed_intensities.unwrap_or(0.0)
+                    });
+                }
+            }
+        }
+        Ok((times, values))
+    }
+
+    fn build(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> rawbridge_msdata::io::Result<Chromatogram> {
+        let ci = self.index.get(index).ok_or_else(|| {
+            rawbridge_msdata::io::Error::Malformed(format!(
+                "[ChromatogramList_Bruker::chromatogram()] Bad index: {index}"
+            ))
+        })?;
+        let mut result = Chromatogram {
+            identity: ci.identity.clone(),
+            ..Default::default()
+        };
+        result.set_cv(ci.chromatogram_type);
+        if detail_level < DetailLevel::FullMetadata {
+            return Ok(result);
+        }
+        let (times, intensities) = match ci.chromatogram_type {
+            t if t == MS_TIC_chromatogram => self.global(false)?,
+            t if t == MS_basepeak_chromatogram => self.global(true)?,
+            _ => {
+                let trace = &self.lc_traces[ci.trace.expect("LC trace entry")];
+                let (unit, _) = trace_unit_to_cvid(trace.unit);
+                result
+                    .set_time_intensity_arrays(&trace.times, &trace.intensities, UO_second, unit)
+                    .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
+                if !trace.description.is_empty() {
+                    result.params.cv_params.push(CVParam::with_value(
+                        MS_chromatogram_title,
+                        trace.description.as_str(),
+                    ));
+                }
+                if !trace.instrument.is_empty() {
+                    result.params.user_params.push(UserParam::new(
+                        "Instrument",
+                        trace.instrument.clone(),
+                        "",
+                        CVID_Unknown,
+                    ));
+                }
+                return Ok(result);
+            }
+        };
+        result
+            .set_time_intensity_arrays(
+                &times,
+                &intensities,
+                UO_second,
+                MS_number_of_detector_counts,
+            )
+            .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
+
+        let count = self.data.spectrum_count();
+        let tdf = matches!(self.data.backend, Backend::Tdf(_));
+        if (!tdf || self.data.combine)
+            && !self.config.global_chromatograms_are_ms1_only
+            && times.len() != count
+        {
+            return Err(rawbridge_msdata::io::Error::Malformed(format!(
+                "[ChromatogramList_Bruker] number of chromatogram times ({}) does not match spectrum count ({count})",
+                times.len()
+            )));
+        }
+        // pwiz fills the ms level array from spectra 1..N of the spectrum list, not from the
+        // chromatogram points (so per-scan TDF lists report the levels of the first scans).
+        let mut levels = IntegerDataArray::default();
+        levels.set(
+            MS_non_standard_data_array,
+            "ms level",
+            UO_dimensionless_unit,
+        );
+        levels.data = (0..times.len())
+            .map(|i| self.data.ms_level(i).map(i64::from))
+            .collect::<rawbridge_msdata::io::Result<Vec<i64>>>()?;
+        result.integer_data_array_ptrs.push(Arc::new(levels));
+        Ok(result)
+    }
+}
+
+impl ChromatogramList for ChromatogramListBruker {
+    fn size(&self) -> usize {
+        self.index.len()
+    }
+
+    fn chromatogram_identity(&self, index: usize) -> Result<&ChromatogramIdentity> {
+        self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
+            Error::Runtime(format!(
+                "[ChromatogramList_Bruker::chromatogramIdentity()] Bad index: {index}"
+            ))
+        })
+    }
+
+    fn find(&self, id: &str) -> usize {
+        // pwiz idToIndexMap_: a later duplicate id overwrites an earlier one.
+        self.index
+            .iter()
+            .rev()
+            .find(|e| e.identity.id == id)
+            .map(|e| e.identity.index)
+            .unwrap_or(self.index.len())
+    }
+
+    fn chromatogram(&self, index: usize, get_binary_data: bool) -> Result<ChromatogramPtr> {
+        let level = if get_binary_data {
+            DetailLevel::FullData
+        } else {
+            DetailLevel::FullMetadata
+        };
+        self.build(index, level)
+            .map(Arc::new)
+            .map_err(|e| Error::Runtime(e.to_string()))
+    }
+
+    fn chromatogram_with_detail(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> Result<ChromatogramPtr> {
+        self.build(index, detail_level)
+            .map(Arc::new)
+            .map_err(|e| Error::Runtime(e.to_string()))
+    }
+
+    fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
+        self.dp.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_units() {
+        // urine TSF oracle: Pressure - [psi] (Unit 0) is written in psi.
+        let psi = resolve_trace_unit(0, "Pressure - [psi]").unwrap();
+        assert_eq!(trace_unit_to_cvid(psi).0, UO_pounds_per_square_inch);
+        for (code, cvid) in [
+            (2, UO_microliters_per_minute),
+            (3, UO_bar),
+            (4, UO_percent),
+            (5, UO_degree_Celsius),
+            (6, MS_number_of_detector_counts),
+            (7, CVID_Unknown),
+        ] {
+            let u = resolve_trace_unit(code, "x").unwrap();
+            assert_eq!(trace_unit_to_cvid(u).0, cvid, "{code}");
+        }
+        for (code, d) in [
+            (0, "Pressure"),
+            (0, "Pressure - [bar]"),
+            (1, "Wavelength"),
+            (9, "UV - [mAU]"),
+            (27, "Pressure"),
+            (99, "x"),
+        ] {
+            assert!(
+                matches!(
+                    resolve_trace_unit(code, d),
+                    Err(rawbridge_msdata::io::Error::Unsupported(_))
+                ),
+                "{code} {d}"
+            );
+        }
+    }
+}

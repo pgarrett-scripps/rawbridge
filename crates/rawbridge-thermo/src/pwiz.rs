@@ -1,4 +1,4 @@
-// Moved from msc-reader-thermo's detail.rs (ported from ProteoWizard
+// Moved from rawbridge::adapters::thermo's detail.rs (ported from ProteoWizard
 // pwiz/data/vendor_readers/Thermo/Reader_Thermo_Detail.cpp/.hpp at ed8dc8a, Apache-2.0; see the
 // msconvert-rs NOTICE). The instrument model name parsing (`parse_instrument_model_type`,
 // `NAME_TO_MODEL`) is ported from pwiz's vendor_api thermo/RawFileTypes.h at ed8dc8a
@@ -7,7 +7,7 @@
 
 //! ProteoWizard's view of a Thermo instrument: the model type it parses from the InstID block,
 //! the analyzer it reports for a scan, and the analyzers of the instrument configurations it
-//! writes. Shared by msc-reader-thermo (msconvert-rs's Thermo adapter) and the rawbridge spectra
+//! writes. Shared by rawbridge::adapters::thermo (msconvert-rs's Thermo adapter) and the rawbridge spectra
 //! API, so both name a scan's mass analyzer the same way msconvert does.
 
 use crate::Analyzer;
@@ -472,7 +472,7 @@ pub fn mass_analyzer_type(
 /// (`createInstrumentConfigurations`). A model without a template gets one configuration built
 /// from the analyzer of the run's first scan, `first_scan` (none when that analyzer has no
 /// template either). A scan's configuration is the first whose last analyzer is the scan's
-/// analyzer; a scan with no such configuration has none. msc-reader-thermo builds the full
+/// analyzer; a scan with no such configuration has none. rawbridge::adapters::thermo builds the full
 /// configurations; its tests check they end in these analyzers for every model.
 pub fn configured_analyzers(
     model: InstrumentModelType,

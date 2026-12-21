@@ -10,7 +10,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::istream::IStream;
 use crate::peak_filter::append_processing_method;
-use msc_model::{
+use rawbridge_msdata::model::{
     MS_centroid_spectrum, MS_intensity_array, MS_m_z_array, MS_ms_level, MS_wavelength_array,
     Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
     UserParam,
@@ -256,11 +256,18 @@ impl SpectrumList for SpectrumListZeroSamplesFilter {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let mut s = self.base.inner.spectrum(index, true)?;
         if !self
             .ms_levels_to_filter
@@ -270,7 +277,7 @@ impl SpectrumList for SpectrumListZeroSamplesFilter {
         }
         let spectrum = Arc::make_mut(&mut s);
         self.filter(spectrum).map_err(|e| {
-            msc_model::Error::runtime(format!(
+            rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumList_ZeroSamplesFilter] Error filtering intensity data: {e}"
             ))
         })?;

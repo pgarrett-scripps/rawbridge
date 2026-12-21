@@ -12,7 +12,7 @@
 use crate::error::{FilterError, Result};
 use crate::istream::is_space;
 use crate::mz_tolerance::MzTolerance;
-use msc_model::LexicalCast;
+use rawbridge_msdata::model::LexicalCast;
 use std::fmt;
 
 /// Include or exclude matching spectra. pwiz: `SpectrumList_Filter::Predicate::FilterMode`.

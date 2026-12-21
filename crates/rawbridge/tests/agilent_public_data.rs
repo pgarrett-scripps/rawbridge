@@ -1,0 +1,145 @@
+// Public Agilent acquisitions (PRIDE, CC0) diffed in full against the pwiz oracle (msconvert
+// 3.0.26121 at ed8dc8a, default arguments). The inputs and the oracle output are not in the repo:
+// each case skips when its files are missing. Layout, under $RAWBRIDGE_PUBLIC_DATA (default
+// ~/Data/public/rawbridge/agilent):
+//
+//   <accession>/<path>.d                  the acquisition, unzipped from PRIDE
+//   oracle/<accession>/<name>.mzML        `msconvert <name>.d` in the oracle image
+//
+// See docs/differences/reader-agilent.md ("Public data") for sources and SHA-256 sums.
+
+#![allow(missing_docs)]
+
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
+use rawbridge::adapters::agilent::ReaderAgilent;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
+use std::path::PathBuf;
+
+fn root() -> Option<PathBuf> {
+    if let Some(r) = std::env::var_os("RAWBRIDGE_PUBLIC_DATA") {
+        return Some(PathBuf::from(r));
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join("Data/public/rawbridge/agilent"))
+}
+
+fn diff_config() -> DiffConfig {
+    DiffConfig {
+        ignore_versions: true,
+        ignore_data_processing: true,
+        ..DiffConfig::strict()
+    }
+}
+
+/// Read `<accession>/<path>` and diff spectra and chromatograms against the oracle's `<name>.mzML`.
+fn assert_matches_oracle(accession: &str, path: &str) {
+    let Some(root) = root() else {
+        eprintln!("skipped: no HOME");
+        return;
+    };
+    let d = root.join(accession).join(path);
+    let name = d.file_stem().unwrap().to_string_lossy().into_owned();
+    let oracle = root
+        .join("oracle")
+        .join(accession)
+        .join(format!("{name}.mzML"));
+    if !d.is_dir() || !oracle.is_file() {
+        eprintln!(
+            "skipped: {} or {} is missing",
+            d.display(),
+            oracle.display()
+        );
+        return;
+    }
+    let ours = ReaderAgilent
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap_or_else(|e| panic!("{accession} {name}: {e}"));
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
+
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(
+        ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &diff_config(),
+    )
+    .unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{accession} {name}: {} spectra differ, first ours={:?} oracle={:?}",
+        ab.spectra.len(),
+        ab.spectra.first().map(|s| format!("{s:?}")),
+        ba.spectra.first().map(|s| format!("{s:?}")),
+    );
+
+    let (mut ab, mut ba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(
+        ours.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &diff_config(),
+    )
+    .unwrap();
+    assert!(
+        ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+        "{accession} {name}: chromatograms differ, first ours={:?} oracle={:?}",
+        ab.chromatograms.first().map(|c| format!("{c:?}")),
+        ba.chromatograms.first().map(|c| format!("{c:?}")),
+    );
+}
+
+/// G6550A Q-TOF peptide DDA, centroid-only (no MSProfile.bin), MSMassCal.bin, BinPump.
+#[test]
+fn pxd007772_qtof_dda_centroid_only() {
+    assert_matches_oracle("PXD007772", "160915KatESPsample11.d");
+}
+
+/// G6550A Q-TOF peptide DDA, centroid records next to an unreferenced MSProfile.bin, IsoPump and
+/// BinPump.
+#[test]
+fn pxd020215_qtof_dda_centroids_with_profile_file() {
+    assert_matches_oracle("PXD020215", "MC2.d");
+}
+
+#[test]
+fn pxd020434_qtof_dda_centroids_with_profile_file() {
+    assert_matches_oracle("PXD020434", "FliMn-100-MS2.d");
+}
+
+/// Q-TOF peptide DDA (AspN digest), BinPump and LowflowPump.
+#[test]
+fn pxd032664_qtof_dda_binpump_lowflowpump() {
+    assert_matches_oracle("PXD032664", "210217_SEC4_AspN/210217_SEC4_AspN.d");
+}
+
+/// G6230B TOF, profile spectra (MSProfile.bin) with MSMassCal.bin, VWD and two BinPumps.
+#[test]
+fn pxd073416_tof_profile() {
+    assert_matches_oracle("PXD073416", "240725 BP42568-1.d");
+}
+
+/// Chip-cube acquisition (IonMode 512) without an MSPeak.bin: pwiz fails on it
+/// ("Could not find file ...MSPeak.bin"), so the reader must fail too, with a message.
+#[test]
+fn pxd031927_without_mspeak_fails_closed() {
+    let Some(root) = root() else {
+        return;
+    };
+    let d = root.join("PXD031927/SNT_Rat_1_2.d");
+    if !d.is_dir() {
+        eprintln!("skipped: {} is missing", d.display());
+        return;
+    }
+    let err = ReaderAgilent
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .map(|_| ())
+        .expect_err("pwiz cannot convert this file");
+    assert!(err.to_string().contains("[Reader_Agilent]"), "{err}");
+}

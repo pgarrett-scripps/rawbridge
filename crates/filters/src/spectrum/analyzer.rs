@@ -12,7 +12,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::istream::IStream;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::*;
+use rawbridge_msdata::model::*;
 use std::collections::BTreeSet;
 
 /// pwiz `SpectrumList_FilterPredicate_AnalyzerType`.

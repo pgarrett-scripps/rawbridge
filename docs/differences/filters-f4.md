@@ -21,7 +21,7 @@ were still being seeded).
 - 1 cell, `bruker-pasef-6frames::scanSumming`: both sides fail the run with the same pwiz error
   (`ms2 index points to null precursorGroupPtr`, exit 1), but the oracle leaves a partial mzML (header
   up to `<spectrumList>`) and the candidate leaves no file. That is the converter's error handling
-  (msc-convert), not the filter.
+  (rawbridge_cli::convert), not the filter.
 
 Argument-form cells (not in the shared manifest; proposed to the coordinator):
 

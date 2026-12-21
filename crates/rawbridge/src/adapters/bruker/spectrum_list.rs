@@ -1,0 +1,202 @@
+// Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp at ed8dc8a (Apache-2.0).
+// See NOTICE. Only the TDF and TSF code paths are ported; the vendor-API calls are answered by
+// crate::adapters::bruker::tims (reconstructed on sage-plus-tdf).
+
+//! `SpectrumList_Bruker` for TDF and TSF.
+
+use crate::adapters::bruker::tims::{Backend, CompassData, ccs_to_one_over_k0, one_over_k0_to_ccs};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
+use std::sync::{Arc, OnceLock};
+
+const CHUNK: usize = 1 << 14;
+
+/// pwiz `SpectrumList_Bruker` (TDF/TSF).
+pub struct SpectrumListBruker {
+    pub(crate) data: Arc<CompassData>,
+    config: ReaderConfig,
+    default_ic: Option<InstrumentConfigurationPtr>,
+    base: SpectrumListBase,
+    size: usize,
+    /// Lazily materialized identities in chunks (pwiz keeps `index_` for every spectrum).
+    identities: Vec<OnceLock<Box<[SpectrumIdentity]>>>,
+}
+
+impl SpectrumListBruker {
+    pub(crate) fn new(data: Arc<CompassData>, config: ReaderConfig) -> Self {
+        let size = data.spectrum_count();
+        let chunks = size.div_ceil(CHUNK);
+        SpectrumListBruker {
+            data,
+            config,
+            default_ic: None,
+            base: SpectrumListBase::default(),
+            size,
+            identities: (0..chunks).map(|_| OnceLock::new()).collect(),
+        }
+    }
+
+    pub(crate) fn set_default_instrument_configuration(
+        &mut self,
+        ic: Option<InstrumentConfigurationPtr>,
+    ) {
+        self.default_ic = ic;
+    }
+
+    pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
+        self.base.set_data_processing_ptr(Some(dp));
+    }
+
+    /// Native ID of spectrum `index` (pwiz `createIndex`).
+    fn native_id(&self, index: usize) -> String {
+        match &self.data.backend {
+            Backend::Tdf(t) if self.data.combine => {
+                let c = &t.combined[index];
+                format!(
+                    "merged={index} frame={} scanStart={} scanEnd={}",
+                    t.frames[c.frame as usize].info.id,
+                    c.begin + 1,
+                    c.end
+                )
+            }
+            Backend::Tdf(t) => {
+                let (pos, scan) = t.scan_at(index).expect("index < size");
+                format!("frame={} scan={}", t.frames[pos as usize].info.id, scan + 1)
+            }
+            Backend::Tsf(t) => format!("frame={}", t.frames[t.spectra[index] as usize].id),
+        }
+    }
+
+    fn spot_id(&self, index: usize) -> String {
+        match &self.data.backend {
+            Backend::Tsf(t) => {
+                let id = t.frames[t.spectra[index] as usize].id;
+                t.maldi
+                    .get(&id)
+                    .map(|(chip, spot)| format!("chip={chip} spot={spot}"))
+                    .unwrap_or_default()
+            }
+            Backend::Tdf(_) => String::new(),
+        }
+    }
+
+    fn chunk(&self, c: usize) -> &[SpectrumIdentity] {
+        self.identities[c].get_or_init(|| {
+            let start = c * CHUNK;
+            let end = (start + CHUNK).min(self.size);
+            (start..end)
+                .map(|i| SpectrumIdentity {
+                    index: i,
+                    id: self.native_id(i),
+                    spot_id: self.spot_id(i),
+                    source_file_position: -1,
+                })
+                .collect()
+        })
+    }
+
+    /// pwiz `spectrum(index, DetailLevel, msLevelsToCentroid)`: the vendor-centroiding entry
+    /// point. For TSF a level in `ms_levels_to_centroid` reads line spectra; TDF data is
+    /// always centroided.
+    pub fn spectrum_centroided(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+    ) -> Result<SpectrumPtr> {
+        crate::adapters::bruker::spectrum::build(self, index, detail_level, ms_levels_to_centroid)
+            .map(Arc::new)
+            .map_err(|e| Error::Runtime(e.to_string()))
+    }
+
+    pub(crate) fn config(&self) -> &ReaderConfig {
+        &self.config
+    }
+    pub(crate) fn default_ic(&self) -> Option<InstrumentConfigurationPtr> {
+        self.default_ic.clone()
+    }
+}
+
+impl SpectrumList for SpectrumListBruker {
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
+        if index >= self.size {
+            return Err(Error::Runtime(format!(
+                "[SpectrumList_Bruker::spectrumIdentity()] Bad index: {index}"
+            )));
+        }
+        Ok(&self.chunk(index / CHUNK)[index % CHUNK])
+    }
+
+    fn find(&self, id: &str) -> usize {
+        let found = match &self.data.backend {
+            Backend::Tdf(_) if self.data.combine => {
+                // merged ids are in the id map; parse the index out and confirm.
+                id::value(id, "merged")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&i| i < self.size && self.native_id(i) == id)
+            }
+            Backend::Tdf(t) => (|| {
+                let frame = id::value(id, "frame").ok()?.parse::<u64>().ok()?;
+                let scan = id::value(id, "scan").ok()?.parse::<u32>().ok()?;
+                t.index_of(frame, scan)
+            })(),
+            Backend::Tsf(t) => (|| {
+                let frame = id::value(id, "frame").ok()?.parse::<u64>().ok()?;
+                let pos = *t.frame_pos.get(&frame)?;
+                t.spectra.binary_search(&pos).ok()
+            })(),
+        };
+        match found {
+            Some(i) => i,
+            None => self.base.check_native_id_find_result(self, self.size, id),
+        }
+    }
+
+    fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
+        let level = if get_binary_data {
+            DetailLevel::FullData
+        } else {
+            DetailLevel::FullMetadata
+        };
+        self.spectrum_centroided(index, level, &|_| false)
+    }
+
+    fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {
+        self.spectrum_centroided(index, detail_level, &|_| false)
+    }
+
+    fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
+        self.base.data_processing_ptr()
+    }
+
+    fn warn_once(&self, msg: &str) {
+        self.base.warn_once(msg);
+    }
+
+    fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
+        Some(self)
+    }
+}
+
+impl SpectrumListIonMobility for SpectrumListBruker {
+    fn has_ion_mobility(&self) -> bool {
+        matches!(self.data.backend, Backend::Tdf(_))
+    }
+    fn has_combined_ion_mobility(&self) -> bool {
+        matches!(self.data.backend, Backend::Tdf(_)) && self.data.combine
+    }
+    fn can_convert_ion_mobility_and_ccs(&self) -> bool {
+        matches!(self.data.backend, Backend::Tdf(_))
+    }
+    fn ion_mobility_to_ccs(&self, ion_mobility: f64, mz: f64, charge: i32) -> f64 {
+        one_over_k0_to_ccs(ion_mobility, mz, charge)
+    }
+    fn ccs_to_ion_mobility(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        ccs_to_one_over_k0(ccs, mz, charge)
+    }
+}

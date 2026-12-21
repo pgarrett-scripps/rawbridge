@@ -1,6 +1,6 @@
 # reader-shimadzu
 
-Shimadzu LabSolutions `.lcd` input (`crates/reader-shimadzu`, package `rawbridge-msc-reader-shimadzu`).
+Shimadzu LabSolutions `.lcd` input (`crates/rawbridge/src/adapters/shimadzu`, package `rawbridge::adapters::shimadzu`).
 
 pwiz reads `.lcd` files through Shimadzu's Windows SDK. The pwiz glue (`Reader_Shimadzu`,
 `SpectrumList_Shimadzu`, `ChromatogramList_Shimadzu`, `Reader_Shimadzu_Detail`) is ported line by line.
@@ -26,11 +26,11 @@ another reader. The OLE2 container is read with the `cfb` crate (MIT, crates.io)
 Tier B differs only in `encodedLength`: the writer's zlib output, not this reader. The decoded m/z and
 intensity arrays are bit-identical to the oracle (127,530 points). Measured 2026-12-16.
 
-Extra checks in `crates/reader-shimadzu/tests/reference.rs`:
+Extra checks in `crates/rawbridge/tests/shimadzu_reference.rs`:
 
 - pwiz `Reader_Shimadzu_Test.data` references: `10nmol_Negative_MS_ID_ON_055.mzML` (profile spectra and TIC)
   and `-centroid.mzML` (vendor centroiding). Both match.
-- Data-dependent MS/MS and multiple scan events (`crates/reader-shimadzu/tests/dda.rs`): MetaboLights
+- Data-dependent MS/MS and multiple scan events (`crates/rawbridge/tests/shimadzu_dda.rs`): MetaboLights
   MTBLS13204 (CC0) `QC_2_1_DDA_pos_P2_pos_047.lcd` (13,073 scans, 330 MS2) and `QC_2_1_DDA_P2_neg_095.lcd`
   (13,104 scans, 484 MS2), LCMS-9030, one MS1 and one MS2 event, up to three dependent scans per survey. Every
   spectrum is diffed against pwiz 3.0.26121 output, default and `peakPicking vendor msLevel=1-`, with the

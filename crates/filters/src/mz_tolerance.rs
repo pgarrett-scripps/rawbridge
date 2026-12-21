@@ -120,7 +120,7 @@ impl fmt::Display for MzTolerance {
         write!(
             f,
             "{}{}",
-            msc_model::lexical::format_g_msvc(self.value, 6),
+            rawbridge_msdata::model::lexical::format_g_msvc(self.value, 6),
             units
         )
     }

@@ -1,6 +1,6 @@
 # reader-agilent
 
-Agilent MassHunter `.d` input (`crates/reader-agilent`, package `rawbridge-msc-reader-agilent`).
+Agilent MassHunter `.d` input (`crates/rawbridge/src/adapters/agilent`, package `rawbridge::adapters::agilent`).
 
 pwiz reads MassHunter data through Agilent's MassHunter Data Access library (MHDAC). The clone decodes
 `AcqData` with the open decoder OpenReadout `openreadout-agilent-ms` 0.4.0 (crates.io, MIT OR Apache-2.0,
@@ -49,7 +49,7 @@ observed m/z and TOF calibration), so `tests/reference.rs` diffs against the cac
 instead; the pwiz reference `GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML`
 still matches and is tested.
 
-(1) Measured with the vendor centroiding wiring since removed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). At measurement time: `msc_reader_agilent::register_vendor_centroiding()` (src/vendor_centroiding.rs, mode 4,
+(1) Measured with the vendor centroiding wiring since removed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). At measurement time: `rawbridge::adapters::agilent::register_vendor_centroiding()` (src/vendor_centroiding.rs, mode 4,
 "Agilent/MassHunter peak picking"). Centroid-only TOF data returns the stored MSPeak.bin centroids;
 triple-quadrupole data comes back profile (MHDAC cannot centroid it), so the peak picker falls back to the
 local maximum picker with pwiz's warning, as the oracle does. The MRM Neg C5 cell is tier A because the
@@ -57,7 +57,7 @@ picker reads no zero-intensity one-point spectra there (MRM scans stay chromatog
 `--srmAsSpectra`).
 (2) and (3): see "Modes that fail closed".
 (4) A 904 MB proteomics run (1934 scans: 958 MS1, 976 MS/MS), not a pwiz fixture, kept at
-`~/.cache/msconvert-rs/large/inputs/agilent/3T3-L1_LD.d` (`crates/reader-agilent/tests/qtof.rs` skips without it).
+`~/.cache/msconvert-rs/large/inputs/agilent/3T3-L1_LD.d` (`crates/rawbridge/tests/agilent_qtof.rs` skips without it).
 (5) Oracle slices only (a whole default conversion is several GB): `--filter "index 0-299"` and
 `--filter "index 900-1199"`, each also with `--filter "peakPicking vendor"` first; all four tier A, and
 `msc-msdiff` finds no difference beyond the sourceFile location of the compared files. Slices: 171 MS1 +
@@ -145,7 +145,7 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 
 Six public PRIDE acquisitions (downloaded 2026-12-19, all CC0 except PXD007772, "EBI terms of use"),
 unzipped under `~/Data/public/rawbridge/agilent/<accession>/` with their oracle default output under
-`oracle/<accession>/`; `crates/reader-agilent/tests/public_data.rs` diffs spectra and chromatograms in full and
+`oracle/<accession>/`; `crates/rawbridge/tests/agilent_public_data.rs` diffs spectra and chromatograms in full and
 skips a case whose files are missing (`RAWBRIDGE_PUBLIC_DATA` overrides the root). None is committed: the
 smallest `.d` is 7 MB unzipped.
 

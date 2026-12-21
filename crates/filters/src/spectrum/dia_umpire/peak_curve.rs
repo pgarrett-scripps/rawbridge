@@ -11,7 +11,7 @@ use super::params::InstrumentParameter;
 use super::scan_data::{XyData, XyPointCollection, XyzData};
 use crate::error::{FilterError, Result};
 use crate::msvc_sort::msvc_sort;
-use msc_model::{RealConvertPolicy, to_string_f32};
+use rawbridge_msdata::model::{RealConvertPolicy, to_string_f32};
 use std::collections::BTreeSet;
 
 /// pwiz `PeakCurve::PeakRidge`.

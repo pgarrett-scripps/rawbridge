@@ -225,18 +225,18 @@ fn mutations(len: usize, cases: usize, rng: &mut Rng) -> Vec<Mutation> {
 }
 
 /// The msconvert adapter for the detected format, to read chromatograms too.
-fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn msc_io::Reader>> {
+fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io::Reader>> {
     use rawbridge::Format as F;
     Some(match format {
-        F::Thermo => Box::new(msc_reader_thermo::ReaderThermo),
-        F::BrukerTdf | F::BrukerTsf => Box::new(msc_reader_bruker::ReaderBruker),
-        F::BrukerBaf => Box::new(msc_reader_bruker_baf::ReaderBrukerBaf),
-        F::Waters => Box::new(msc_reader_waters::ReaderWaters),
-        F::SciexWiff => Box::new(msc_reader_sciex::ReaderABI),
-        F::Agilent => Box::new(msc_reader_agilent::ReaderAgilent),
-        F::Shimadzu => Box::new(msc_reader_shimadzu::ReaderShimadzu),
-        F::MzMLb => Box::new(msc_hdf5fmt::ReaderMzMLb),
-        F::Mz5 => Box::new(msc_hdf5fmt::ReaderMz5),
+        F::Thermo => Box::new(rawbridge::adapters::thermo::ReaderThermo),
+        F::BrukerTdf | F::BrukerTsf => Box::new(rawbridge::adapters::bruker::ReaderBruker),
+        F::BrukerBaf => Box::new(rawbridge::adapters::bruker_baf::ReaderBrukerBaf),
+        F::Waters => Box::new(rawbridge::adapters::waters::ReaderWaters),
+        F::SciexWiff => Box::new(rawbridge::adapters::sciex::ReaderABI),
+        F::Agilent => Box::new(rawbridge::adapters::agilent::ReaderAgilent),
+        F::Shimadzu => Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu),
+        F::MzMLb => Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb),
+        F::Mz5 => Box::new(rawbridge_formats::hdf5fmt::ReaderMz5),
         _ => return None,
     })
 }
@@ -265,10 +265,15 @@ fn read_all(path: &Path) -> (usize, usize) {
     let Some(text) = path.to_str() else {
         return (ok, err);
     };
-    let Ok(head) = msc_io::read_head(text, 512) else {
+    let Ok(head) = rawbridge_msdata::io::read_head(text, 512) else {
         return (ok, err + 1);
     };
-    match reader.read(text, &head, 0, &msc_io::ReaderConfig::default()) {
+    match reader.read(
+        text,
+        &head,
+        0,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    ) {
         Ok(msd) => {
             if let Some(list) = msd.run.chromatogram_list_ptr.as_ref() {
                 for i in 0..list.size().min(MAX_ITEMS) {

@@ -9,7 +9,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{SpectrumIdentity, SpectrumListPtr, id};
+use rawbridge_msdata::model::{SpectrumIdentity, SpectrumListPtr, id};
 
 /// pwiz `SpectrumList_FilterPredicate_ScanNumberSet`.
 pub struct ScanNumberSetPredicate {

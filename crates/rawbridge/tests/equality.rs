@@ -53,15 +53,19 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// msconvert-rs's conversion of `path` to mzML, with the reader config `settings` mean.
-fn msconvert_mzml(reader: &dyn msc_io::Reader, path: &Path, settings: &Settings) -> PathBuf {
+fn msconvert_mzml(
+    reader: &dyn rawbridge_msdata::io::Reader,
+    path: &Path,
+    settings: &Settings,
+) -> PathBuf {
     let format = rawbridge::detect(path).unwrap();
     let text = path.to_str().unwrap();
-    let head = msc_io::read_head(text, 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
     let mut msd = reader
         .read(text, &head, 0, &settings.reader_config(format))
         .unwrap_or_else(|e| panic!("msconvert-rs read {}: {e}", path.display()));
     if let Some(filter) = settings.peak_picking.msconvert_filter() {
-        msc_filters::wrap(&mut msd, &filter)
+        rawbridge_filters::wrap(&mut msd, &filter)
             .unwrap_or_else(|e| panic!("--filter \"{filter}\" on {}: {e}", path.display()));
     }
     let out = scratch(&format!(
@@ -69,12 +73,12 @@ fn msconvert_mzml(reader: &dyn msc_io::Reader, path: &Path, settings: &Settings)
         path.file_name().unwrap().to_string_lossy()
     ));
     let mut file = std::io::BufWriter::new(std::fs::File::create(&out).unwrap());
-    msc_io::Writer::write(
-        &msc_mzml::write::MzMLWriter,
+    rawbridge_msdata::io::Writer::write(
+        &rawbridge_formats::mzml::write::MzMLWriter,
         &msd,
         &mut file,
-        &msc_io::WriteConfig::default(),
-        &mut msc_io::NoProgress,
+        &rawbridge_msdata::io::WriteConfig::default(),
+        &mut rawbridge_msdata::io::NoProgress,
     )
     .unwrap();
     std::io::Write::flush(&mut file).unwrap();
@@ -213,7 +217,11 @@ fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
 }
 
 /// Open `path` and the msconvert-rs mzML of it through rawbridge and compare every spectrum.
-fn assert_equal(reader: &dyn msc_io::Reader, path: &Path, settings: &Settings) -> usize {
+fn assert_equal(
+    reader: &dyn rawbridge_msdata::io::Reader,
+    path: &Path,
+    settings: &Settings,
+) -> usize {
     let direct = rawbridge::open_with(path, settings).unwrap();
     let mzml = msconvert_mzml(reader, path, settings);
     let converted = rawbridge::open(&mzml).unwrap();
@@ -252,7 +260,7 @@ fn thermo_equals_msconvert() {
         "090701-LTQVelos-unittest-01.raw",
     ] {
         if let Some(path) = fixture("Thermo", name) {
-            assert_equal(&msc_reader_thermo::ReaderThermo, &path, &settings);
+            assert_equal(&rawbridge::adapters::thermo::ReaderThermo, &path, &settings);
             // The default (reader) precursors against msconvert's, counted for the record.
             let reader = rawbridge::open_with(
                 &path,
@@ -319,24 +327,27 @@ fn thermo_centroid_equals_msconvert_vendor_peak_picking() {
         )
         .unwrap();
         let text = path.to_str().unwrap();
-        let head = msc_io::read_head(text, 512).unwrap();
-        let msd = msc_io::Reader::read(
-            &msc_reader_thermo::ReaderThermo,
+        let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
+        let msd = rawbridge_msdata::io::Reader::read(
+            &rawbridge::adapters::thermo::ReaderThermo,
             text,
             &head,
             0,
-            &msc_io::ReaderConfig::default(),
+            &rawbridge_msdata::io::ReaderConfig::default(),
         )
         .unwrap();
         let list = msd.run.spectrum_list_ptr.clone().unwrap();
         let thermo = list
-            .downcast_ref::<msc_reader_thermo::SpectrumListThermo>()
+            .downcast_ref::<rawbridge::adapters::thermo::SpectrumListThermo>()
             .unwrap();
         assert_eq!(run.len(), list.size(), "{name}");
         let (mut compared, mut refused) = (0, 0);
         for i in 0..run.len() {
-            let Ok(s) = thermo.spectrum_centroided(i, msc_model::DetailLevel::FullData, &|_| true)
-            else {
+            let Ok(s) = thermo.spectrum_centroided(
+                i,
+                rawbridge_msdata::model::DetailLevel::FullData,
+                &|_| true,
+            ) else {
                 refused += 1;
                 continue;
             };
@@ -359,7 +370,7 @@ fn thermo_centroid_equals_msconvert_vendor_peak_picking() {
 /// reader's single precursor. Everything else must match, and the one precursor must be one of
 /// msconvert's windows. (`precursors = "msconvert"` matches exactly: see the tests above, and
 /// FT-HCD-MSX.raw in them.)
-#[cfg(all(feature = "thermo", feature = "msc"))]
+#[cfg(feature = "thermo-msconvert")]
 #[test]
 fn thermo_msx_precursor_is_one_of_msconverts() {
     let Some(path) = fixture("Thermo", "FT-HCD-MSX.raw") else {
@@ -374,13 +385,13 @@ fn thermo_msx_precursor_is_one_of_msconverts() {
     };
     let run = rawbridge::open_with(&path, &settings).unwrap();
     let text = path.to_str().unwrap();
-    let head = msc_io::read_head(text, 512).unwrap();
-    let msd = msc_io::Reader::read(
-        &msc_reader_thermo::ReaderThermo,
+    let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
+    let msd = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::thermo::ReaderThermo,
         text,
         &head,
         0,
-        &msc_io::ReaderConfig::default(),
+        &rawbridge_msdata::io::ReaderConfig::default(),
     )
     .unwrap();
     let list = msd.run.spectrum_list_ptr.clone().unwrap();
@@ -416,7 +427,7 @@ fn bruker_tdf_equals_msconvert() {
     if let Some(path) = fixture("Bruker", "Hela_QC_PASEF_Slot1-first-6-frames.d") {
         assert!(
             assert_equal(
-                &msc_reader_bruker::ReaderBruker,
+                &rawbridge::adapters::bruker::ReaderBruker,
                 &path,
                 &Settings::default()
             ) > 0
@@ -445,7 +456,7 @@ fn bruker_tdf_equals_msconvert() {
             },
             ..Settings::default()
         };
-        assert_equal(&msc_reader_bruker::ReaderBruker, &path, &per_scan);
+        assert_equal(&rawbridge::adapters::bruker::ReaderBruker, &path, &per_scan);
     }
 }
 
@@ -454,7 +465,7 @@ fn bruker_tdf_equals_msconvert() {
 fn bruker_baf_equals_msconvert() {
     if let Some(path) = fixture("Bruker", "CsI_Pos_0_G1_000003.d") {
         assert_equal(
-            &msc_reader_bruker_baf::ReaderBrukerBaf,
+            &rawbridge::adapters::bruker_baf::ReaderBrukerBaf,
             &path,
             &Settings::default(),
         );
@@ -471,7 +482,7 @@ fn waters_equals_msconvert() {
     ] {
         if let Some(path) = fixture("Waters", name) {
             assert_equal(
-                &msc_reader_waters::ReaderWaters,
+                &rawbridge::adapters::waters::ReaderWaters,
                 &path,
                 &Settings::default(),
             );
@@ -486,7 +497,7 @@ fn waters_equals_msconvert() {
             },
             ..Settings::default()
         };
-        assert_equal(&msc_reader_waters::ReaderWaters, &path, &combined);
+        assert_equal(&rawbridge::adapters::waters::ReaderWaters, &path, &combined);
         let run = rawbridge::open_with(&path, &combined).unwrap();
         let s = (0..run.len())
             .map(|i| run.get(i).unwrap())
@@ -514,7 +525,7 @@ fn sciex_equals_msconvert() {
             },
             ..Settings::default()
         };
-        assert!(assert_equal(&msc_reader_sciex::ReaderABI, &path, &srm) > 0);
+        assert!(assert_equal(&rawbridge::adapters::sciex::ReaderABI, &path, &srm) > 0);
     }
 }
 
@@ -523,7 +534,7 @@ fn sciex_equals_msconvert() {
 fn agilent_equals_msconvert() {
     if let Some(path) = fixture("Agilent", "RS080806_APCI_PIscan_CE35.d") {
         assert_equal(
-            &msc_reader_agilent::ReaderAgilent,
+            &rawbridge::adapters::agilent::ReaderAgilent,
             &path,
             &Settings::default(),
         );
@@ -535,7 +546,7 @@ fn agilent_equals_msconvert() {
 fn shimadzu_equals_msconvert() {
     if let Some(path) = fixture("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd") {
         assert_equal(
-            &msc_reader_shimadzu::ReaderShimadzu,
+            &rawbridge::adapters::shimadzu::ReaderShimadzu,
             &path,
             &Settings::default(),
         );
@@ -543,34 +554,34 @@ fn shimadzu_equals_msconvert() {
 }
 
 /// MGF written by msconvert-rs reads back with the same MS2 peaks and precursors.
-#[cfg(all(feature = "thermo", feature = "mgf"))]
+#[cfg(all(feature = "thermo-msconvert", feature = "mgf"))]
 #[test]
 fn mgf_round_trip() {
     let Some(path) = fixture("Thermo", "BSA-FT-HCD.raw") else {
         return;
     };
     let text = path.to_str().unwrap();
-    let head = msc_io::read_head(text, 512).unwrap();
-    let msd = msc_io::Reader::read(
-        &msc_reader_thermo::ReaderThermo,
+    let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
+    let msd = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::thermo::ReaderThermo,
         text,
         &head,
         0,
-        &msc_io::ReaderConfig::default(),
+        &rawbridge_msdata::io::ReaderConfig::default(),
     )
     .unwrap();
     let out = scratch("BSA-FT-HCD.mgf");
     let mut file = std::fs::File::create(&out).unwrap();
-    let config = msc_io::WriteConfig {
-        format: msc_io::Format::Mgf,
-        ..msc_io::WriteConfig::default()
+    let config = rawbridge_msdata::io::WriteConfig {
+        format: rawbridge_msdata::io::Format::Mgf,
+        ..rawbridge_msdata::io::WriteConfig::default()
     };
-    msc_io::Writer::write(
-        &msc_mgf::MgfWriter,
+    rawbridge_msdata::io::Writer::write(
+        &rawbridge_formats::mgf::MgfWriter,
         &msd,
         &mut file,
         &config,
-        &mut msc_io::NoProgress,
+        &mut rawbridge_msdata::io::NoProgress,
     )
     .unwrap();
     let mgf = rawbridge::open(&out).unwrap();
@@ -604,34 +615,34 @@ fn mgf_round_trip() {
 }
 
 /// mzMLb written by msconvert-rs reads back equal to the vendor file (feature `mzmlb`).
-#[cfg(all(feature = "thermo", feature = "mzmlb"))]
+#[cfg(all(feature = "thermo-msconvert", feature = "mzmlb"))]
 #[test]
 fn mzmlb_round_trip() {
     let Some(path) = fixture("Thermo", "090701-LTQVelos-unittest-01.raw") else {
         return;
     };
     let text = path.to_str().unwrap();
-    let head = msc_io::read_head(text, 512).unwrap();
-    let msd = msc_io::Reader::read(
-        &msc_reader_thermo::ReaderThermo,
+    let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
+    let msd = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::thermo::ReaderThermo,
         text,
         &head,
         0,
-        &msc_io::ReaderConfig::default(),
+        &rawbridge_msdata::io::ReaderConfig::default(),
     )
     .unwrap();
     let out = scratch("LTQVelos.mzMLb");
     let mut file = std::fs::File::create(&out).unwrap();
-    let config = msc_io::WriteConfig {
-        format: msc_io::Format::MzMLb,
-        ..msc_io::WriteConfig::default()
+    let config = rawbridge_msdata::io::WriteConfig {
+        format: rawbridge_msdata::io::Format::MzMLb,
+        ..rawbridge_msdata::io::WriteConfig::default()
     };
-    msc_io::Writer::write(
-        &msc_hdf5fmt::MzMLbWriter,
+    rawbridge_msdata::io::Writer::write(
+        &rawbridge_formats::hdf5fmt::MzMLbWriter,
         &msd,
         &mut file,
         &config,
-        &mut msc_io::NoProgress,
+        &mut rawbridge_msdata::io::NoProgress,
     )
     .unwrap();
     drop(file);
@@ -887,19 +898,23 @@ fn peak_picking_equals_msconvert() {
     ] {
         if let Some(path) = fixture("Waters", name) {
             assert_equal(
-                &msc_reader_waters::ReaderWaters,
+                &rawbridge::adapters::waters::ReaderWaters,
                 &path,
                 &peak_picking(LocalMaximum),
             );
         }
     }
     if let Some(path) = fixture("Waters", "HDDDA_Short_noLM.raw") {
-        assert_equal(&msc_reader_waters::ReaderWaters, &path, &peak_picking(Cwt));
+        assert_equal(
+            &rawbridge::adapters::waters::ReaderWaters,
+            &path,
+            &peak_picking(Cwt),
+        );
     }
     if let Some(path) = fixture("Agilent", "RS080806_APCI_PIscan_CE35.d") {
         for algorithm in [LocalMaximum, Cwt] {
             assert_equal(
-                &msc_reader_agilent::ReaderAgilent,
+                &rawbridge::adapters::agilent::ReaderAgilent,
                 &path,
                 &peak_picking(algorithm),
             );
@@ -1219,10 +1234,13 @@ fn mass_analyzer_terms_are_psi_ms() {
         M::IonTrap,
         M::MagneticSector,
     ] {
-        let info = msc_model::cv_term_info_by_id(m.accession()).unwrap();
+        let info = rawbridge_msdata::model::cv_term_info_by_id(m.accession()).unwrap();
         assert_eq!((info.id, info.name), (m.accession(), m.name()), "{m:?}");
         assert!(
-            msc_model::cv_is_a(info.cvid, msc_model::MS_mass_analyzer_type),
+            rawbridge_msdata::model::cv_is_a(
+                info.cvid,
+                rawbridge_msdata::model::MS_mass_analyzer_type
+            ),
             "{m:?}"
         );
         assert_eq!(M::from_accession(m.accession(), "x"), m);

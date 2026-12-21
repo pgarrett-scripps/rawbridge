@@ -9,7 +9,7 @@ use crate::spectrum::{
     Precursor, Spectrum,
 };
 use crate::{Backend, Error, Format, Result};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID, CVParam, MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_base_peak_intensity,
     MS_base_peak_m_z, MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum,
     MS_charge_state, MS_collision_energy, MS_collision_induced_dissociation,
@@ -39,31 +39,33 @@ pub(crate) struct MscBackend {
 }
 
 /// The msconvert reader for `format`, when its feature is compiled in.
-fn reader(format: Format) -> Option<Box<dyn msc_io::Reader>> {
+fn reader(format: Format) -> Option<Box<dyn rawbridge_msdata::io::Reader>> {
     #[allow(unreachable_patterns)]
     match format {
         #[cfg(feature = "bruker")]
-        Format::BrukerTdf | Format::BrukerTsf => Some(Box::new(msc_reader_bruker::ReaderBruker)),
+        Format::BrukerTdf | Format::BrukerTsf => {
+            Some(Box::new(crate::adapters::bruker::ReaderBruker))
+        }
         #[cfg(feature = "bruker")]
-        Format::BrukerBaf => Some(Box::new(msc_reader_bruker_baf::ReaderBrukerBaf)),
+        Format::BrukerBaf => Some(Box::new(crate::adapters::bruker_baf::ReaderBrukerBaf)),
         #[cfg(feature = "waters")]
-        Format::Waters => Some(Box::new(msc_reader_waters::ReaderWaters)),
+        Format::Waters => Some(Box::new(crate::adapters::waters::ReaderWaters)),
         #[cfg(feature = "sciex")]
-        Format::SciexWiff => Some(Box::new(msc_reader_sciex::ReaderABI)),
+        Format::SciexWiff => Some(Box::new(crate::adapters::sciex::ReaderABI)),
         #[cfg(feature = "sciex")]
-        Format::SciexWiff2 => Some(Box::new(msc_reader_sciex::ReaderABIWiff2)),
+        Format::SciexWiff2 => Some(Box::new(crate::adapters::sciex::ReaderABIWiff2)),
         #[cfg(feature = "agilent")]
-        Format::Agilent => Some(Box::new(msc_reader_agilent::ReaderAgilent)),
+        Format::Agilent => Some(Box::new(crate::adapters::agilent::ReaderAgilent)),
         #[cfg(feature = "shimadzu")]
-        Format::Shimadzu => Some(Box::new(msc_reader_shimadzu::ReaderShimadzu)),
+        Format::Shimadzu => Some(Box::new(crate::adapters::shimadzu::ReaderShimadzu)),
         #[cfg(feature = "mzml")]
-        Format::MzML => Some(Box::new(msc_mzml::read::ReaderMzML)),
+        Format::MzML => Some(Box::new(rawbridge_formats::mzml::read::ReaderMzML)),
         #[cfg(feature = "mgf")]
-        Format::Mgf => Some(Box::new(msc_mgf::MgfReader)),
+        Format::Mgf => Some(Box::new(rawbridge_formats::mgf::MgfReader)),
         #[cfg(feature = "mzmlb")]
-        Format::MzMLb => Some(Box::new(msc_hdf5fmt::ReaderMzMLb)),
+        Format::MzMLb => Some(Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb)),
         #[cfg(feature = "mzmlb")]
-        Format::Mz5 => Some(Box::new(msc_hdf5fmt::ReaderMz5)),
+        Format::Mz5 => Some(Box::new(rawbridge_formats::hdf5fmt::ReaderMz5)),
         _ => None,
     }
 }
@@ -95,18 +97,18 @@ impl MscBackend {
     pub(crate) fn open_with_reader(
         path: &Path,
         format: Format,
-        reader: &dyn msc_io::Reader,
-        config: &msc_io::ReaderConfig,
+        reader: &dyn rawbridge_msdata::io::Reader,
+        config: &rawbridge_msdata::io::ReaderConfig,
         run: usize,
         filter: Option<&str>,
     ) -> Result<Self> {
-        let reader_error = |e: msc_io::Error| match e {
-            msc_io::Error::Unsupported(reason) => Error::Unsupported {
+        let reader_error = |e: rawbridge_msdata::io::Error| match e {
+            rawbridge_msdata::io::Error::Unsupported(reason) => Error::Unsupported {
                 path: path.to_path_buf(),
                 format: Some(format),
                 reason,
             },
-            msc_io::Error::Io(source) => Error::Io {
+            rawbridge_msdata::io::Error::Io(source) => Error::Io {
                 path: path.to_path_buf(),
                 source,
             },
@@ -121,7 +123,7 @@ impl MscBackend {
             format: Some(format),
             reason: "the path is not valid UTF-8".into(),
         })?;
-        let head = msc_io::read_head(text, 512).map_err(reader_error)?;
+        let head = rawbridge_msdata::io::read_head(text, 512).map_err(reader_error)?;
         let mut msd = reader
             .read(text, &head, run, config)
             .map_err(reader_error)?;
@@ -187,7 +189,7 @@ fn peak_picking_filter(
             "must be one int_set without spaces, e.g. \"1-\" or \"2-\"".into(),
         ));
     }
-    msc_filters::IntegerSet::parsed(levels).map_err(|e| invalid(e.to_string()))?;
+    rawbridge_filters::IntegerSet::parsed(levels).map_err(|e| invalid(e.to_string()))?;
     Ok(settings.msconvert_filter())
 }
 
@@ -195,10 +197,10 @@ fn peak_picking_filter(
 fn apply_filter(
     path: &Path,
     format: Format,
-    msd: &mut msc_model::MSData,
+    msd: &mut rawbridge_msdata::model::MSData,
     filter: &str,
 ) -> Result<()> {
-    msc_filters::wrap(msd, filter).map_err(|e| Error::Unsupported {
+    rawbridge_filters::wrap(msd, filter).map_err(|e| Error::Unsupported {
         path: path.to_path_buf(),
         format: Some(format),
         reason: format!("--filter \"{filter}\": {e}"),
@@ -249,8 +251,8 @@ fn other_samples(
 /// (`SRM SIC ...`, `SIM SIC ...`): one per transition or SIM ion.
 fn transitions_as_chromatograms(
     vendor: &str,
-    config: &msc_io::ReaderConfig,
-    chromatograms: &dyn msc_model::ChromatogramList,
+    config: &rawbridge_msdata::io::ReaderConfig,
+    chromatograms: &dyn rawbridge_msdata::model::ChromatogramList,
     excluded: &mut Vec<(String, usize)>,
 ) {
     let (mut srm, mut sim) = (0, 0);
@@ -310,7 +312,7 @@ impl Backend for MscBackend {
     }
 }
 
-fn value<T: msc_model::LexicalCast>(p: Option<&CVParam>) -> Option<T> {
+fn value<T: rawbridge_msdata::model::LexicalCast>(p: Option<&CVParam>) -> Option<T> {
     p.and_then(|p| p.value_as::<T>().ok())
 }
 
@@ -332,7 +334,7 @@ fn mobility(c: &ParamContainer) -> Option<IonMobility> {
 }
 
 /// A msconvert spectrum as a rawbridge [`Spectrum`].
-pub(crate) fn convert(s: &msc_model::Spectrum) -> Spectrum {
+pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     let p = &s.params;
     let scan = s.scan_list.scans.first();
     let scan_params = scan.map(|sc| &sc.params);
@@ -448,12 +450,12 @@ pub(crate) fn convert(s: &msc_model::Spectrum) -> Spectrum {
 
 /// The last analyzer of the scan's instrument configuration (the analyzer that recorded the
 /// spectrum: TOF on a Q-TOF), as a PSI-MS mass analyzer type.
-fn mass_analyzer(scan: &msc_model::Scan) -> Option<MassAnalyzer> {
+fn mass_analyzer(scan: &rawbridge_msdata::model::Scan) -> Option<MassAnalyzer> {
     let ic = scan.instrument_configuration_ptr.as_ref()?;
     let analyzer = ic
         .component_list
         .iter()
-        .filter(|c| c.type_ == msc_model::ComponentType::Analyzer)
+        .filter(|c| c.type_ == rawbridge_msdata::model::ComponentType::Analyzer)
         .max_by_key(|c| c.order)?;
     let term = analyzer.params.cv_param_child_ref(MS_mass_analyzer_type)?;
     let info = cv_term_info(term.cvid);

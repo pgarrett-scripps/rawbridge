@@ -20,8 +20,8 @@ use crate::integer_set::IntegerSet;
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
-use msc_model::lexical::LexicalString;
-use msc_model::{
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{
     BinaryDataArrayPtr, CVID, CVID_Unknown, MS_binary_data_array, MS_intensity_array, MS_m_z_array,
     MS_ms_level, MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr, UserParam,
 };
@@ -149,8 +149,8 @@ impl ThresholdFilter {
     }
 }
 
-fn runtime(msg: &str) -> msc_model::Error {
-    msc_model::Error::runtime(msg)
+fn runtime(msg: &str) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::runtime(msg)
 }
 
 /// Index of the first m/z (or wavelength) array: pwiz `getMZArray()`.
@@ -198,7 +198,7 @@ fn lower_bound(perm: &[usize], comp: impl Fn(usize) -> bool) -> usize {
 
 impl ThresholdFilter {
     /// pwiz `ThresholdFilter::operator()`.
-    fn threshold_spectrum(&self, s: &mut Spectrum) -> msc_model::Result<()> {
+    fn threshold_spectrum(&self, s: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let ms_level: i32 = s.cv_param(MS_ms_level).value_as()?;
         if !self.ms_levels_to_threshold.contains(ms_level) {
             return Ok(());
@@ -371,7 +371,7 @@ fn set_xy_plus_pairs(
     extra_values: &[Vec<f64>],
     y_units: CVID,
     extra_types: &[CVID],
-) -> msc_model::Result<()> {
+) -> rawbridge_msdata::model::Result<()> {
     s.set_mz_intensity_arrays(&[], &[], y_units)?;
 
     let size = kept.len();
@@ -422,7 +422,7 @@ fn set_xy_plus_pairs(
 }
 
 impl SpectrumDataFilter for ThresholdFilter {
-    fn apply(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn apply(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         self.threshold_spectrum(spectrum)
     }
 
