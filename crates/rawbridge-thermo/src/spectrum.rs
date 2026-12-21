@@ -778,6 +778,7 @@ mod tests {
                 .collect(),
             fraction_collectors: vec![],
             coefficients: vec![],
+            source_fragmentations: Vec::new(),
         }
     }
 

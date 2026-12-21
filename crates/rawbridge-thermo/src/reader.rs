@@ -190,6 +190,9 @@ pub struct RawFileReader {
     pub run_header: RunHeader,
     pub scan_index: Vec<ScanIndexEntry>,
     pub scan_events: Vec<ScanEvent>,
+    /// Scan event templates by segment, for files without per-scan events (TSQ SRM, format
+    /// 64+); empty otherwise. See [`RawFileReader::scan_event_at`].
+    pub scan_event_templates: Vec<Vec<ScanEvent>>,
     pub scan_parameters_header: GenericDataHeader,
     /// Every per-scan trailer record, when the reader was asked to keep them
     /// ([`OpenOptions::keep_scan_parameters`], off by default). Empty when it
@@ -746,6 +749,26 @@ impl RawFileReader {
         // through megabytes of binary scan data.
         let after_error_log = r.position();
 
+        // Files without per-scan events (TSQ SRM) keep one event per (segment, event) pair
+        // in a template table right after the error log (see `event_stream::decode_templates`).
+        let scan_event_templates =
+            if scan_events.is_empty() && version >= 64 && run_header.ntrailer == 0 {
+                let len = run_header
+                    .scan_trailer_addr
+                    .saturating_sub(after_error_log)
+                    .min(16 << 20);
+                let templates = if len > 0 && r.check_count(len, 1).is_ok() {
+                    let bytes = r.read_bytes(len as usize)?;
+                    crate::event_stream::decode_templates(&bytes, version).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                r.seek_to(after_error_log)?;
+                templates
+            } else {
+                Vec::new()
+            };
+
         // 10. Scan parameters (trailer extra) - GenericData format in v64+.
         //     The schema (GDH) is written just after the error-log entries;
         //     the records are written at `scan_params_addr` (tail of file)
@@ -1009,6 +1032,7 @@ impl RawFileReader {
             run_header,
             scan_index,
             scan_events,
+            scan_event_templates,
             scan_parameters_header,
             scan_parameters,
             scan_trailers,
@@ -1060,6 +1084,18 @@ impl RawFileReader {
             context.path = Some(path.to_path_buf());
             error.with_context(context)
         })
+    }
+
+    /// The scan event of the scan at zero-based scan index position `idx`: the per-scan event,
+    /// or for a file without them the template its scan index entry names.
+    pub fn scan_event_at(&self, idx: usize) -> Option<&ScanEvent> {
+        if !self.scan_events.is_empty() {
+            return self.scan_events.get(idx);
+        }
+        let entry = self.scan_index.get(idx)?;
+        self.scan_event_templates
+            .get(entry.scan_segment as usize)?
+            .get(entry.scan_event as usize)
     }
 
     /// Enumerate all controllers in this RAW file.

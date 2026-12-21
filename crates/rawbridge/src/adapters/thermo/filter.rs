@@ -5,12 +5,12 @@
 //! Thermo scan filter strings.
 //!
 //! Grammar, in the order the oracle writes the tokens:
-//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [t|r] [cv=<voltage>] [d] [w] [sa]
-//! <scan type> [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+//! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa]
+//! <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
 //! [<low>-<high>[, ...]]`.
 //! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
 //! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
-//! ultra "u", lock mass "lock") are never written.
+//! ultra "u") are never written.
 
 use crate::adapters::thermo::detail::ScanType;
 use crate::adapters::thermo::raw::ScanInfo;
@@ -134,29 +134,35 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         None
     };
     // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
-    // "NSI d sa Full"; where "cv=" goes against "t", "r" and "sa" is not observed
-    // "w" is observed only as "NSI d w Full" (PXD022452); its order against the other
-    // optional tokens is not
-    if info.wideband() && (info.turbo_scan() || rapid || faims_cv.is_some() || has_sa(info)) {
+    // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
+    // (PXD081612: "cv=" before the scan rate), "NSI d w Full" (PXD022452), "NSI r d w Full"
+    // (PXD029089). Unobserved, refused: "cv=" with "t", and "w" with "t", "cv=" or "sa".
+    if info.wideband() && (info.turbo_scan() || faims_cv.is_some() || has_sa(info)) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"r\", \"cv=\" or \"sa\" is not verified",
+            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"cv=\" or \"sa\" is not verified",
             info.scan
         )));
     }
-    if faims_cv.is_some() && (info.turbo_scan() || rapid || has_sa(info)) {
+    if faims_cv.is_some() && info.source_cid_on() {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against a scan-rate or \"sa\" token is not verified",
+            "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"cv=\" is not verified",
             info.scan
         )));
+    }
+    if faims_cv.is_some() && info.turbo_scan() {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {}: the filter order of \"cv=\" against the turbo scan-rate token \"t\" is not verified",
+            info.scan
+        )));
+    }
+    if let Some(cv) = faims_cv {
+        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     if info.turbo_scan() {
         out.push_str(" t");
     }
     if rapid {
         out.push_str(" r");
-    }
-    if let Some(cv) = faims_cv {
-        let _ = write!(out, " cv={}", fixed(cv, 2));
     }
     if info.is_dependent() {
         out.push_str(" d");
@@ -179,6 +185,17 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         ScanType::Q3 => "Q3MS",
         ScanType::Unknown => "Full",
     });
+    // lock mass: preamble byte 42 = 0 ("Full lock ms" on 1073 MS1 scans of MSV000096510;
+    // 1 on its 122 other MS1 scans, 2 in files without lock mass)
+    if info.lock_mass() {
+        if info.is_msx || info.ms_order > 1 {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {}: the lock mass token \"lock\" is verified on plain MS1 scans only",
+                info.scan
+            )));
+        }
+        out.push_str(" lock");
+    }
     if info.is_msx {
         out.push_str(" msx");
     }
