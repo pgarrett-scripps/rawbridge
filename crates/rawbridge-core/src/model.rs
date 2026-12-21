@@ -34,6 +34,7 @@ pub struct FormatDescriptor {
 
 /// Physical pixel size in micrometres (the OME default unit). Every present value is > 0.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PhysicalSize {
     /// Pixel width in µm (the distance between neighbouring columns).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +70,7 @@ impl PhysicalSize {
 
 /// One acquisition channel.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ChannelInfo {
     /// Zero-based channel index (the `c` of a plane).
     pub index: u32,
@@ -115,6 +117,7 @@ pub struct ChannelInfo {
 
 /// The objective lens.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ObjectiveInfo {
     /// Objective model name as the vendor records it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,6 +155,7 @@ pub struct InstrumentInfo {
 
 /// Mosaic (tiled/stitched) acquisition summary.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct MosaicInfo {
     /// Number of tiles (fields of view) in the mosaic.
     pub tile_count: u32,
@@ -401,6 +405,7 @@ pub struct FileInfo {
 
 /// Output of `info --view full`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Dump {
     /// What `info` reports, including the derived `experiment`.
     pub file: crate::experiment::InfoOutput,
@@ -413,6 +418,7 @@ pub struct Dump {
 
 /// A file embedded in the container (thumbnail, label image, time stamps, ...).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct AttachmentInfo {
     /// Zero-based index, usable with `extract FILE #<index>`.
     pub index: u32,
@@ -434,6 +440,7 @@ pub struct AttachmentInfo {
 
 /// Output of `extract`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ExtractOutput {
     /// The input file.
     pub path: String,
@@ -474,6 +481,7 @@ pub struct LsEntry {
 
 /// Output of `info --view structure`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Listing {
     /// The input file.
     pub path: String,
@@ -661,6 +669,7 @@ impl CheckReport {
 
 /// Output of `self formats`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct FormatsOutput {
     /// Every registered format, in detection order.
     pub formats: Vec<FormatDescriptor>,
@@ -668,6 +677,7 @@ pub struct FormatsOutput {
 
 /// Output of `info --view format`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct DetectOutput {
     /// The input file.
     pub path: String,
@@ -697,6 +707,7 @@ pub enum DetectConfidence {
 
 /// One row of `planes`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PlaneHash {
     /// Image index.
     pub image: u32,
@@ -732,6 +743,7 @@ fn is_zero(v: &u32) -> bool {
 
 /// Output of `planes`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PlanesOutput {
     /// The input file.
     pub path: String,
@@ -800,6 +812,7 @@ pub struct Table {
 
 /// A slice of a table as rows, for JSON consumers (`openreadout_table`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TableSlice {
     /// The input file.
     pub path: String,
@@ -865,6 +878,7 @@ impl TableSlice {
 
 /// Rows of a whole table that meet every condition (`table --where`, `--count`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TableFilterSummary {
     /// The conditions as parsed (`FITC-A > 1000`), all of which a row must meet. Empty with
     /// `--count` alone (every row counts).
@@ -882,6 +896,7 @@ pub struct TableFilterSummary {
 
 /// Output of `export --format csv`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TableExportReport {
     /// The input file.
     pub input: String,
@@ -907,6 +922,7 @@ pub struct TableExportReport {
 
 /// Output of `export --format csv` for a trace (one sweep: a time column plus one column per channel).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TraceExportReport {
     /// The input file.
     pub input: String,
@@ -1020,6 +1036,7 @@ pub struct Spectrum {
 
 /// Output of `spectrum`: one spectrum with its arrays.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SpectrumOutput {
     /// The input file.
     pub path: String,

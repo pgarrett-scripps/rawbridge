@@ -1310,13 +1310,12 @@ mod tests {
     use rawbridge_thermo::scan_event::Reaction;
 
     fn reaction(mz: f64, energy: f64, word: u32) -> Reaction {
-        Reaction {
-            precursor_mz: mz,
-            unknown_double: 3.0,
-            energy,
-            unknown_long1: word,
-            unknown_long2: 0,
-        }
+        let mut r = Reaction::default();
+        r.precursor_mz = mz;
+        r.unknown_double = 3.0;
+        r.energy = energy;
+        r.unknown_long1 = word;
+        r
     }
 
     #[test]
@@ -1402,16 +1401,11 @@ mod tests {
     /// Review finding 1: byte 40 = 6 is verified on SRM scans only.
     #[test]
     fn analyzer_byte_6_only_on_srm_scans() {
-        use rawbridge_thermo::scan_event::{ScanEvent, ScanEventPreamble};
+        use rawbridge_thermo::scan_event::ScanEvent;
         let mut bytes = vec![0u8; 41];
         bytes[40] = 6;
-        let event = ScanEvent {
-            preamble: ScanEventPreamble { bytes },
-            reactions: Vec::new(),
-            fraction_collectors: Vec::new(),
-            coefficients: Vec::new(),
-            source_fragmentations: Vec::new(),
-        };
+        let mut event = ScanEvent::default();
+        event.preamble.bytes = bytes;
         for t in [ScanType::Full, ScanType::Sim, ScanType::Zoom, ScanType::Crm] {
             assert!(check_analyzer_byte(&event, t, 3).is_err(), "{t:?}");
         }
@@ -1440,17 +1434,13 @@ mod tests {
     /// filter.rs as in the PXD022452 oracle): 0 (off), 1 (on) and 2 (undefined) all read.
     #[test]
     fn wideband_scans_read() {
-        use rawbridge_thermo::scan_event::{ScanEvent, ScanEventPreamble};
+        use rawbridge_thermo::scan_event::ScanEvent;
         let event = |b32: u8| {
             let mut bytes = vec![0u8; 41];
             bytes[32] = b32;
-            ScanEvent {
-                preamble: ScanEventPreamble { bytes },
-                reactions: Vec::new(),
-                fraction_collectors: Vec::new(),
-                coefficients: Vec::new(),
-                source_fragmentations: Vec::new(),
-            }
+            let mut event = ScanEvent::default();
+            event.preamble.bytes = bytes;
+            event
         };
         for b32 in [0, 1, 2] {
             assert!(check_named_codes(&event(b32), 7).is_ok());

@@ -4,7 +4,7 @@
 
 //! `ChromatogramList_ABI`.
 
-use crate::adapters::sciex::detail::{Polarity, translate_polarity};
+use crate::adapters::sciex::detail::translate_polarity;
 use crate::adapters::sciex::wiff::{Layout, Sample, WiffFile};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
@@ -14,7 +14,9 @@ use std::sync::Arc;
 struct IndexEntry {
     identity: ChromatogramIdentity,
     chromatogram_type: CVID,
-    /// SRM transition, or ADC channel.
+    /// SRM experiment (0-based; 0 otherwise).
+    experiment: usize,
+    /// SRM transition within its experiment, or ADC channel.
     transition: usize,
 }
 
@@ -37,7 +39,7 @@ impl ChromatogramListABI {
     /// `wiff.samples`.
     pub(crate) fn new(wiff: Arc<WiffFile>, sample: usize, config: ReaderConfig) -> Self {
         let mut index = Vec::new();
-        let mut push = |id: String, t: CVID, transition: usize| {
+        let mut push = |id: String, t: CVID, experiment: usize, transition: usize| {
             let n = index.len();
             index.push(IndexEntry {
                 identity: ChromatogramIdentity {
@@ -46,43 +48,47 @@ impl ChromatogramListABI {
                     source_file_position: -1,
                 },
                 chromatogram_type: t,
+                experiment,
                 transition,
             });
         };
-        push("TIC".into(), MS_TIC_chromatogram, 0);
+        push("TIC".into(), MS_TIC_chromatogram, 0, 0);
         // wiff2 (refused at read) has no BPC.
-        push("BPC".into(), MS_basepeak_chromatogram, 0);
+        push("BPC".into(), MS_basepeak_chromatogram, 0, 0);
 
         let s = &wiff.samples[sample];
-        let exp = &wiff.experiment;
-        let polarity = translate_polarity(Polarity::Positive);
-        let prefix = if polarity == MS_negative_scan {
-            "- "
-        } else {
-            ""
-        };
-        for (i, target) in exp.targets.iter().enumerate() {
-            let mut id = format!(
-                "{prefix}SRM SIC Q1={} Q3={} sample={} period=1 experiment={} transition={i}",
-                os(target.q1),
-                os(target.q3),
-                s.number,
-                exp.number
-            );
-            if target.end_time > 0.0 {
-                id.push_str(&format!(
-                    " start={} end={}",
-                    os(target.start_time),
-                    os(target.end_time)
-                ));
+        // Experiment by experiment, transitions numbered within each (MTBLS14720 e11.wiff:
+        // "experiment=2 transition=1" after experiment 1's 78).
+        for (e, exp) in wiff.experiments.iter().enumerate() {
+            let polarity = translate_polarity(exp.polarity);
+            let prefix = if polarity == MS_negative_scan {
+                "- "
+            } else {
+                ""
+            };
+            for (i, target) in exp.targets.iter().enumerate() {
+                let mut id = format!(
+                    "{prefix}SRM SIC Q1={} Q3={} sample={} period=1 experiment={} transition={i}",
+                    os(target.q1),
+                    os(target.q3),
+                    s.number,
+                    exp.number
+                );
+                if target.end_time > 0.0 {
+                    id.push_str(&format!(
+                        " start={} end={}",
+                        os(target.start_time),
+                        os(target.end_time)
+                    ));
+                }
+                if target.collision_energy > 0.0 {
+                    id.push_str(&format!(" ce={}", os(target.collision_energy)));
+                }
+                if !target.compound_id.is_empty() {
+                    id.push_str(&format!(" name={}", target.compound_id));
+                }
+                push(id, MS_SRM_chromatogram, e, i);
             }
-            if target.collision_energy > 0.0 {
-                id.push_str(&format!(" ce={}", os(target.collision_energy)));
-            }
-            if !target.compound_id.is_empty() {
-                id.push_str(&format!(" name={}", target.compound_id));
-            }
-            push(id, MS_SRM_chromatogram, i);
         }
         // No SIM experiments (refused at read).
 
@@ -99,7 +105,7 @@ impl ChromatogramListABI {
             } else {
                 MS_flow_rate_chromatogram
             };
-            push(name, t, i);
+            push(name, t, 0, i);
         }
         // No TWC: DAD data are refused at read.
 
@@ -166,45 +172,76 @@ impl ChromatogramListABI {
             return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let times: Vec<f64> = s.index.iter().map(|r| r.time_ms / 60000.0).collect();
-        let values: Vec<f64> = if bpc {
+        let n_exp = self.wiff.experiments.len().max(1);
+        let is_epi = |i: usize| {
             self.wiff
-                .rows(s)?
-                .iter()
-                .map(|r| f64::from(r.iter().copied().fold(0.0f32, f32::max)))
-                .collect()
+                .experiments
+                .get(i % n_exp)
+                .is_some_and(|e| e.product_ion.is_some())
+        };
+        let values: Vec<f64> = if bpc {
+            // MRM records: the largest transition value; EPI records: the scan's largest
+            // intensity (PXD009850: 608 of 608), 0 without data.
+            let rows = self.wiff.rows(s)?;
+            let mut v = Vec::with_capacity(rows.len());
+            for (i, row) in rows.iter().enumerate() {
+                v.push(if is_epi(i) {
+                    if s.index[i].byte_len == 0 {
+                        0.0
+                    } else {
+                        self.wiff.grid(s, i)?.base_peak.map_or(0.0, |b| b.0)
+                    }
+                } else {
+                    f64::from(row.iter().copied().fold(0.0f32, f32::max))
+                });
+            }
+            v
         } else {
             s.index.iter().map(|r| r.tic).collect()
         };
-        // multimap by time: a stable sort; MRM experiments report MS level 1.
+        // multimap by time: a stable sort; MRM experiments report MS level 1, grid scans
+        // theirs (Q1 1, product ion and EPI 2).
         let mut order: Vec<usize> = (0..times.len()).collect();
         order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
         Ok((
             order.iter().map(|&i| times[i]).collect(),
             order.iter().map(|&i| values[i]).collect(),
-            vec![1; order.len()],
+            order
+                .iter()
+                .map(|&i| {
+                    self.wiff
+                        .experiments
+                        .get(i % n_exp)
+                        .and_then(|e| e.product_ion.as_ref())
+                        .map_or(1, |p| i64::from(p.ms_level))
+                })
+                .collect(),
         ))
     }
 
-    /// `getSIC(transition, ignoreScheduledLimits=true)`.
-    fn sic(&self, transition: usize) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
+    /// `getSIC(transition, ignoreScheduledLimits=true)` of experiment `e`: its records (every
+    /// `experiments`-th from record `e`).
+    fn sic(
+        &self,
+        e: usize,
+        transition: usize,
+    ) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
         let s = self.sample();
         let rows = self.wiff.rows(s)?;
-        let all: Vec<(f64, f64)> = s
-            .index
-            .iter()
-            .zip(rows)
-            .map(|(r, row)| (r.time_ms / 60000.0, f64::from(row[transition])))
-            .collect();
-        if self.wiff.experiment.scheduled {
-            // Scheduled MRM: the records inside the transition's window (MTBLS6084
-            // SL_ST_Blank2.wiff, 165 transitions).
-            return Ok(all
-                .iter()
-                .enumerate()
-                .filter(|&(i, _)| s.scheduled_active(transition, i))
-                .map(|(_, &p)| p)
+        let n_exp = self.wiff.experiments.len();
+        let exp = &self.wiff.experiments[e];
+        let mine = s.index.iter().zip(rows).enumerate().skip(e).step_by(n_exp);
+        if exp.scheduled {
+            // Scheduled MRM: the records whose span meets the transition's stored window
+            // (MTBLS6084, MTBLS14720; see `Sample::scheduled_active`).
+            return Ok(mine
+                .filter(|&(i, _)| s.scheduled_active(e, transition, i, n_exp))
+                .map(|(_, (r, row))| (r.time_ms / 60000.0, f64::from(row[transition])))
                 .unzip());
         }
+        let all: Vec<(f64, f64)> = mine
+            .map(|(_, (r, row))| (r.time_ms / 60000.0, f64::from(row[transition])))
+            .collect();
         let kept: &[(f64, f64)] = match self.wiff.layout {
             // Every cycle (pwiz-sciex-pressuretrace-srm, 33 transitions).
             Layout::MassRangeEx => &all,
@@ -277,7 +314,8 @@ impl ChromatogramListABI {
                 result.default_array_length = times.len();
             }
             t if t == MS_SRM_chromatogram => {
-                let target = &self.wiff.experiment.targets[ie.transition];
+                let exp = &self.wiff.experiments[ie.experiment];
+                let target = &exp.targets[ie.transition];
                 result.params.user_params.push(UserParam::new(
                     "MS_dwell_time",
                     lexical_cast_string(&(target.dwell_time / 1000.0)),
@@ -300,7 +338,7 @@ impl ChromatogramListABI {
                     target.q3,
                     MS_m_z,
                 );
-                let polarity = translate_polarity(Polarity::Positive);
+                let polarity = translate_polarity(exp.polarity);
                 if polarity != CVID_Unknown {
                     result.set_cv(polarity);
                 }
@@ -310,7 +348,7 @@ impl ChromatogramListABI {
                 result
                     .set_time_intensity_arrays(&[], &[], UO_minute, MS_number_of_detector_counts)
                     .map_err(model)?;
-                let (times, intensities) = self.sic(ie.transition)?;
+                let (times, intensities) = self.sic(ie.experiment, ie.transition)?;
                 if get_binary_data {
                     result
                         .set_time_intensity_arrays(

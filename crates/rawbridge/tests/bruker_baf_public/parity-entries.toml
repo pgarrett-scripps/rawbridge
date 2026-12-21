@@ -87,9 +87,28 @@ licence = "CC0 (PRIDE PXD013039)"
 cellsets = ["vendor-first500"]
 tags = ["public"]
 
+[[fixture]]
+id = "public-baf-solarixxr-msms-pxd048811"
+path = "~/Data/public/rawbridge/baf/PXD048811/FTocSGamL.d"
+sha256 = "b1f616fff97a12cf1c167af5bdbd56b1727d2a66e9be8bd3f7593882013c2f4f"
+size = 2730944453
+vendor = "bruker"
+input_format = "bruker-baf"
+mode = "BAF solariX XR LC MS/MS (ECD in the method), 4 members of the deposit"
+licence = "CC0 (PRIDE PXD048811)"
+cellsets = ["vendor-solarix-msms"]
+tags = ["public"]
+
 # Profile conversions of the impact II and maXis 4G files are several GB per cell; this cell
 # keeps them to the first 500 spectra.
 [cellset.vendor-first500]
 cells = [
   { id = "32-zlib-first500", args = ["--32", "--zlib", "--filter", "index 0-499"] },
+]
+
+# The solariX XR MS/MS file: 1335 profiles of 506754 samples; the first 20 and the last (MS1).
+[cellset.vendor-solarix-msms]
+cells = [
+  { id = "32-zlib-first20", args = ["--32", "--zlib", "--filter", "index 0-19"] },
+  { id = "32-zlib-last", args = ["--32", "--zlib", "--filter", "index 1334"] },
 ]

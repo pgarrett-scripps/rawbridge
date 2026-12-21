@@ -39,6 +39,7 @@ pub mod lcd {
                 rawbridge_msdata::io::Error::Unsupported(m)
             }
             rawbridge_shimadzu::Error::Malformed(m) => rawbridge_msdata::io::Error::Malformed(m),
+            other => rawbridge_msdata::io::Error::Malformed(other.to_string()),
         }
     }
 }

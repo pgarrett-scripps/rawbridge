@@ -24,6 +24,7 @@ pub const GOLOMB_MARKER: u32 = 0xBCA2;
 
 /// A spectrum record.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SpectrumRecord {
     /// Segment number.
     pub segment: u32,
@@ -92,6 +93,7 @@ pub fn parse_spectrum(rec: &[u8]) -> Result<SpectrumRecord> {
 
 /// A centroid block: positions (fractional sample indices) and intensities.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LineBlock {
     /// Spectrum id.
     pub id: u32,

@@ -69,6 +69,7 @@ fn finite(v: f64) -> Value {
 
 /// What was measured: the sample's identity as the file records it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Sample {
     /// The sample's identifier, from the field named in `source_field`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +94,7 @@ pub struct Sample {
 
 /// The instrument that made the measurement.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ExperimentInstrument {
     /// Manufacturer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +118,7 @@ pub struct ExperimentInstrument {
 
 /// How the measurement was made.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Method {
     /// Name of the acquisition method, protocol or experiment as the software saved it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,6 +136,7 @@ pub struct Method {
 
 /// When and by whom.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Acquisition {
     /// ISO-8601 start (same zone rules as the rest of the model).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,6 +222,7 @@ pub struct Origin {
 
 /// The experiment a file records: sample, instrument, method, acquisition and measurements.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Experiment {
     /// What was measured on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,6 +475,7 @@ impl Experiment {
 /// What `info` prints: the normalized [`FileInfo`] plus the derived [`Experiment`] under the
 /// additive `experiment` key. Dereferences to the `FileInfo`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct InfoOutput {
     /// The reader's normalized summary.
     #[serde(flatten)]

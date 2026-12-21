@@ -327,6 +327,17 @@ impl SciexDataset {
     /// Open an [`Input`]: a local `.wiff` (or `.wiff.scan`), or one held in memory or by the
     /// host, with its companion in the same namespace.
     pub fn open_input(input: &Input) -> Result<Self> {
+        Self::open_input_method(input, 1)
+    }
+
+    /// sage-plus: [`SciexDataset::open`] describing acquisition method `method` (1-based,
+    /// `MethodSubtree/Method<method>`) instead of the first. A `.wiff` may hold several methods,
+    /// each sample naming its own in `SampleSubtree/SampleTable`.
+    pub fn open_method(path: &Path, method: u32) -> Result<Self> {
+        Self::open_input_method(&Input::local(path), method)
+    }
+
+    fn open_input_method(input: &Input, method: u32) -> Result<Self> {
         let fs = input.fs().clone();
         let opened = input.path().to_path_buf();
         let path = wiff_path(&fs, &opened);
@@ -339,7 +350,8 @@ impl SciexDataset {
             .map(|p| format!("compound file: {p}"))
             .collect();
         // Method: experiments of period 0.
-        let base = "MethodSubtree/Method1/DeviceMethod0";
+        let base = format!("MethodSubtree/Method{method}/DeviceMethod0");
+        let base = base.as_str();
         let periods = cfb
             .entries
             .iter()
@@ -427,7 +439,7 @@ impl SciexDataset {
             &cfb,
             &mut f,
             &path,
-            "MethodSubtree/Method1/AcqMethodFileInfoStm",
+            &format!("MethodSubtree/Method{method}/AcqMethodFileInfoStm"),
         )
         .and_then(|b| {
             utf16_runs(&b, 4).into_iter().next().map(|s| {

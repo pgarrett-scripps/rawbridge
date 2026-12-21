@@ -29,7 +29,7 @@ use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wiff::WiffFile;
+use wiff::{GridScan, WiffFile};
 
 fn iends_with(path: &str, ext: &str) -> bool {
     path.len() >= ext.len()
@@ -93,7 +93,7 @@ impl Reader for ReaderABI {
         config: &ReaderConfig,
     ) -> Result<MSData> {
         check_config(config)?;
-        let wiff = Arc::new(WiffFile::open(Path::new(path))?);
+        let wiff = Arc::new(WiffFile::open_run(Path::new(path), run_index)?);
         if wiff.swath.is_some() {
             check_swath_config(config)?;
         }
@@ -102,6 +102,12 @@ impl Reader for ReaderABI {
                 "[Reader_ABI::read()] sample index {} out of range ({} samples)",
                 run_index + 1,
                 wiff.samples.len()
+            )));
+        }
+        if let Some(why) = &wiff.samples[run_index].unreadable {
+            return Err(Error::Malformed(format!(
+                "[Reader_ABI::read] Error opening run {}: {why}",
+                run_index + 1
             )));
         }
         let mut msd = MSData::new();
@@ -189,9 +195,42 @@ fn fill_in_metadata(
         msd.file_description.file_content.set_cv(MS_MS1_spectrum);
         msd.file_description.file_content.set_cv(MS_MSn_spectrum);
     } else {
-        msd.file_description
-            .file_content
-            .set_cv(MS_SRM_chromatogram);
+        // MRM experiments give SRM chromatograms; grid scans (Q1, product ion, EPI) MS1 or MSn
+        // spectra (PXD009850: SRM then MSn; MTBLS15115: MS1 alone for a Q1 run).
+        if wiff.experiments.iter().any(|e| e.product_ion.is_none()) {
+            msd.file_description
+                .file_content
+                .set_cv(MS_SRM_chromatogram);
+        }
+        // Precursor ion and neutral loss scans give their own spectrum types (MTBLS143 SGN).
+        let grid_level = |l: i32| {
+            wiff.experiments.iter().any(|e| {
+                e.product_ion
+                    .as_ref()
+                    .is_some_and(|p| p.ms_level == l && p.scan == GridScan::Other)
+            })
+        };
+        let grid_scan = |k: GridScan| {
+            wiff.experiments
+                .iter()
+                .any(|e| e.product_ion.as_ref().is_some_and(|p| p.scan == k))
+        };
+        if grid_scan(GridScan::PrecursorIon) {
+            msd.file_description
+                .file_content
+                .set_cv(MS_precursor_ion_spectrum);
+        }
+        if grid_scan(GridScan::NeutralLoss) {
+            msd.file_description
+                .file_content
+                .set_cv(MS_constant_neutral_loss_spectrum);
+        }
+        if grid_level(1) {
+            msd.file_description.file_content.set_cv(MS_MS1_spectrum);
+        }
+        if grid_level(2) {
+            msd.file_description.file_content.set_cv(MS_MSn_spectrum);
+        }
     }
 
     let p = PathBuf::from(wiffpath);

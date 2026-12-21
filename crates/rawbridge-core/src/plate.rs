@@ -99,6 +99,7 @@ pub struct PlateWell {
 
 /// Layout of a multi-well plate (high-content screening): `info` → `plate`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PlateSummary {
     /// Plate identifier or barcode as the acquisition software recorded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,6 +273,7 @@ pub struct WellStatsRequest {
 /// One tidy row of [`WellStatsOutput`]: the statistics of one channel over the selected planes
 /// of one well (or one field of it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct WellStatsRow {
     /// Plate id or barcode, when recorded (the same on every row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +334,7 @@ pub struct WellStatsRow {
 
 /// Output of `stats --per well` and MCP `openreadout_stats` with `per: "well"`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct WellStatsOutput {
     /// The input file.
     pub path: String,

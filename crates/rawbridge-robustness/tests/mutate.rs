@@ -649,6 +649,112 @@ fn bruker_baf_public() {
     }
 }
 
+/// The first `k` spectra of a BAF as a smaller valid BAF in `dir`: the records up to spectrum
+/// `k + 1`, then the summary table cut to ids <= `k`, then the trailer index cut to offsets in
+/// the copied prefix, with the pointer record moved to them. For mutating an acquisition too
+/// large to rewrite per case. `None` when the layout is not the expected one.
+fn baf_prefix(src: &Path, dir: &Path, k: u32) -> Option<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(src).ok()?;
+    let len = f.metadata().ok()?.len();
+    let head = |f: &mut std::fs::File, at: u64, n: usize| -> Option<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut b).ok()?;
+        Some(b)
+    };
+    let u32_at = |b: &[u8], i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let u64_at = |b: &[u8], i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?));
+    let ptr = head(&mut f, 0, 36)?;
+    let (summary_at, trailer_at) = (u64_at(&ptr, 20)?, u64_at(&ptr, 28)?);
+    // The prefix ends where spectrum record k + 1 starts.
+    let (mut at, mut seen, mut end) = (0u64, 0u32, None);
+    while at + 8 <= len {
+        let h = head(&mut f, at, 8)?;
+        let (rlen, tag) = (u64::from(u32_at(&h, 0)?), u32_at(&h, 4)?);
+        if rlen < 8 || tag >> 16 != 0xBFA0 {
+            return None;
+        }
+        if tag == 0xBFA0_2002 {
+            seen += 1;
+            if seen == k + 1 {
+                end = Some(at);
+                break;
+            }
+        }
+        at += rlen;
+    }
+    let end = end?;
+    if end > 64 << 20 {
+        return None;
+    }
+    let mut out = head(&mut f, 0, usize::try_from(end).ok()?)?;
+    // Summary table: header, then sized entries; keep ids <= k.
+    let slen = u32_at(&head(&mut f, summary_at, 4)?, 0)? as usize;
+    let sum = head(&mut f, summary_at, slen)?;
+    let hdr = usize::from(u16::from_le_bytes(sum.get(8..10)?.try_into().ok()?));
+    let n = u32_at(&sum, 16)? as usize;
+    let mut kept = sum.get(..hdr)?.to_vec();
+    let (mut p, mut count) = (hdr, 0u32);
+    for _ in 0..n {
+        let size = usize::from(u16::from_le_bytes(sum.get(p..p + 2)?.try_into().ok()?));
+        if u32_at(&sum, p + 20)? <= k {
+            kept.extend_from_slice(sum.get(p..p + size)?);
+            count += 1;
+        }
+        p += size;
+    }
+    let kept_len = u32::try_from(kept.len()).ok()?;
+    kept[0..4].copy_from_slice(&kept_len.to_le_bytes());
+    kept[16..20].copy_from_slice(&count.to_le_bytes());
+    // Trailer index: header, then (id, offset) entries of 12 bytes; keep those in the prefix.
+    let tlen = u32_at(&head(&mut f, trailer_at, 4)?, 0)? as usize;
+    let tr = head(&mut f, trailer_at, tlen)?;
+    let thdr = u32_at(&tr, 12)? as usize;
+    let mut trail = tr.get(..thdr)?.to_vec();
+    for e in tr.get(thdr..)?.as_chunks::<12>().0 {
+        if u64_at(e, 4)? < end {
+            trail.extend_from_slice(e);
+        }
+    }
+    let trail_len = u32::try_from(trail.len()).ok()?;
+    trail[0..4].copy_from_slice(&trail_len.to_le_bytes());
+    out[20..28].copy_from_slice(&end.to_le_bytes());
+    out[28..36].copy_from_slice(&(end + kept.len() as u64).to_le_bytes());
+    out.extend_from_slice(&kept);
+    out.extend_from_slice(&trail);
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(dir.join("analysis.baf"), out).ok()
+}
+
+/// solariX XR MS/MS (PRIDE PXD048811, 2.7 GB): its first three MS2 spectra cut into a smaller
+/// BAF, then mutated. Skipped (or failed under `RAWBRIDGE_REQUIRE_FIXTURES`) when absent.
+#[test]
+fn bruker_baf_solarix_msms() {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge")));
+    let Some(src) = root
+        .map(|r| r.join("baf/PXD048811/FTocSGamL.d/analysis.baf"))
+        .filter(|p| p.exists())
+    else {
+        require_fixtures::skip("public BAF PXD048811/FTocSGamL.d (fixtures.json)");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().join("FTocSGamL.d");
+    baf_prefix(&src, &dir, 3).expect("cut the first three spectra");
+    let opened = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::bruker_baf::ReaderBrukerBaf,
+        dir.to_str().unwrap(),
+        &[],
+        0,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    );
+    assert!(opened.is_ok(), "the cut BAF must read: {:?}", opened.err());
+    mutate_source("Bruker", "FTocSGamL.d", &dir, &["analysis.baf"], 48);
+}
+
 #[test]
 fn waters_raw() {
     mutate("Waters", "Minimal_DDA.raw", &[], 160);
@@ -789,6 +895,82 @@ fn agilent_ims_d() {
     );
 }
 
+/// A public Agilent run under $RAWBRIDGE_PUBLIC_DATA (default ~/Data/public/rawbridge/agilent),
+/// e.g. `MTBLS1334/STD_neg_MSMS_1min0069.d`; skipped when absent.
+fn public_agilent(rel: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge/agilent")))?;
+    let p = root.join(rel);
+    if !p.exists() {
+        require_fixtures::skip(format!("public Agilent run {} is missing", p.display()));
+        return None;
+    }
+    Some(p)
+}
+
+fn mutate_public_agilent(rel: &str, targets: &[&str], default_cases: usize) {
+    if let Some(p) = public_agilent(rel) {
+        mutate_source("Agilent", rel, &p, targets, default_cases);
+    }
+}
+
+/// Agilent Targeted MS/MS (G6545B, negative; product-ion scans naming themselves).
+#[test]
+fn agilent_targeted_msms_d() {
+    mutate_public_agilent(
+        "MTBLS1334/STD_neg_MSMS_1min0069.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSPeak.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/MSTS.xml",
+        ],
+        64,
+    );
+}
+
+/// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
+/// reads it in about 11 s in release and past CASE_TIMEOUT in a debug build, so it runs in release.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "293 MB run: each case passes CASE_TIMEOUT in a debug build; run with --release"
+)]
+fn agilent_all_ions_dad_pumps_d() {
+    mutate_public_agilent(
+        "MTBLS8088/P_UV2_2_allions.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/DAD1.cd",
+            "AcqData/DAD1.cg",
+            "AcqData/BinPump1.cd",
+            "AcqData/IsoPump1.cd",
+            "AcqData/MSMassCal.bin",
+        ],
+        48,
+    );
+}
+
+/// Agilent 6560 ion mobility from an instrument (G6560A, MTBLS427).
+#[test]
+fn agilent_ims_g6560a_d() {
+    mutate_public_agilent(
+        "MTBLS427/20150813_1_pos_GC.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+        ],
+        64,
+    );
+}
+
 /// mzMLb written by pwiz (libhdf5: version 2 superblock, B-tree chunk indexes).
 #[test]
 fn hdf5_mzmlb_pwiz() {
@@ -831,11 +1013,22 @@ fn mutate_streams(vendor: &str, name: &str, prefixes: &[&str], default_cases: us
     let Some(source) = fixture(vendor, name) else {
         return;
     };
+    mutate_streams_source(vendor, name, &source, prefixes, default_cases);
+}
+
+/// [`mutate_streams`] of the compound file at `source`.
+fn mutate_streams_source(
+    vendor: &str,
+    name: &str,
+    source: &Path,
+    prefixes: &[&str],
+    default_cases: usize,
+) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_usize("ROBUSTNESS_CASES", default_cases);
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join(source.file_name().unwrap());
-    copy_with_siblings(&source, scratch.path());
+    copy_with_siblings(source, scratch.path());
     let streams: Vec<String> = {
         let file = cfb::open(&path).unwrap();
         file.walk()
@@ -931,4 +1124,97 @@ fn shimadzu_single_quad_lcd() {
 #[test]
 fn sciex_wiff_stream_headers() {
     mutate_streams("ABI", "PressureTrace1.wiff", &["/"], 48);
+}
+
+/// A public SCIEX file under `~/Data/public/rawbridge/sciex/<accession>/` (the round-2 modes'
+/// oracle inputs), skipped when absent.
+fn public_sciex(accession: &str, wiff: &str) -> Option<PathBuf> {
+    let Some(p) = home().map(|h| h.join(format!("Data/public/rawbridge/sciex/{accession}/{wiff}")))
+    else {
+        require_fixtures::skip(format!("SCIEX {accession}/{wiff}: no HOME or USERPROFILE"));
+        return None;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return None;
+    }
+    Some(p)
+}
+
+/// Bytes of the `.wiff` and its `.wiff.scan`, then the `.wiff`'s stream headers.
+fn sciex_public(accession: &str, wiff: &str, cases: usize, stream_cases: usize) {
+    let Some(p) = public_sciex(accession, wiff) else {
+        return;
+    };
+    let scan = format!("{wiff}.scan");
+    let name = format!("{wiff} ({accession})");
+    mutate_source("ABI", &name, &p, &["", &scan], cases);
+    if stream_cases > 0 {
+        mutate_streams_source("ABI", &name, &p, &["/"], stream_cases);
+    }
+}
+
+/// Scheduled MRM switching polarity between experiments (QTRAP 6500).
+#[test]
+fn sciex_wiff_polarity_switching_mrm() {
+    sciex_public("MTBLS14720", "e11.wiff", 64, 48);
+}
+
+/// Negative-polarity MRM (QTRAP 5500).
+#[test]
+fn sciex_wiff_negative_mrm() {
+    sciex_public("ZEN22807392", "Data_1_4-HNE_SWY_CRFD_20.wiff", 64, 48);
+}
+
+/// Per-sample acquisition methods: Q1, product ion and MRM samples in one file (QTRAP 5500).
+#[test]
+fn sciex_wiff_q1_and_product_ion_scans() {
+    sciex_public("MTBLS15115", "C13-AKG-NEG.wiff", 64, 64);
+}
+
+/// MRM-triggered EPI (QTRAP 5500).
+#[test]
+fn sciex_wiff_mrm_triggered_epi_5500() {
+    sciex_public("PXD009850", "B5801_rep2.wiff", 48, 48);
+}
+
+/// MRM-triggered EPI (QTRAP 6500+).
+#[test]
+fn sciex_wiff_mrm_triggered_epi_6500_plus() {
+    sciex_public("PXD022088", "Rcor2KOESC1.wiff", 48, 48);
+}
+
+/// SWATH with rolling collision energy (TripleTOF 5600, 87,000 spectra: few cases).
+#[test]
+fn sciex_wiff_swath_rolling_ce() {
+    sciex_public("PXD066161", "SWATH_mFPE_no_15.wiff", 16, 0);
+}
+
+/// Negative-polarity SWATH (TripleTOF 5600).
+#[test]
+fn sciex_wiff_negative_swath() {
+    sciex_public("MTBLS851", "fresh_Mar1_neg.wiff", 16, 0);
+}
+
+/// Precursor ion and neutral loss scans (QTRAP 5500, 51 experiments a method): bytes of both
+/// files, then the stream headers of the first precursor ion and the neutral loss experiment.
+#[test]
+fn sciex_wiff_precursor_ion_and_neutral_loss() {
+    let wiff = "51803_R014_SGN_PL_20121126.wiff";
+    let Some(p) = public_sciex("MTBLS143", wiff) else {
+        return;
+    };
+    let name = format!("{wiff} (MTBLS143)");
+    mutate_source("ABI", &name, &p, &["", &format!("{wiff}.scan")], 32);
+    mutate_streams_source(
+        "ABI",
+        &name,
+        &p,
+        &[
+            "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/",
+            "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment50/",
+            "/SampleTable",
+        ],
+        48,
+    );
 }

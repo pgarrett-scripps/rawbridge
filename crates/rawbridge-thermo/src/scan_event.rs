@@ -3,7 +3,8 @@ use crate::error::Result;
 use std::io::{Read, Seek};
 
 /// Precursor reaction info for MS2+ scans (32 bytes).
-#[derive(Debug)]
+#[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Reaction {
     pub precursor_mz: f64,
     pub unknown_double: f64,
@@ -14,19 +15,22 @@ pub struct Reaction {
 
 /// M/z acquisition range.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct FractionCollector {
     pub low_mz: f64,
     pub high_mz: f64,
 }
 
 /// Scan event preamble - byte array encoding scan parameters.
-#[derive(Debug)]
+#[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct ScanEventPreamble {
     pub bytes: Vec<u8>,
 }
 
 /// Complete scan event.
-#[derive(Debug)]
+#[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct ScanEvent {
     pub preamble: ScanEventPreamble,
     pub reactions: Vec<Reaction>,

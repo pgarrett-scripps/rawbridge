@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum Error {
     #[error("invalid zero-based scan index: {0}")]
     InvalidScanIndex(u32),
@@ -97,6 +98,7 @@ pub enum Operation {
 
 /// Machine-readable location of a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ErrorContext {
     pub operation: Operation,
     /// Input path for errors from `RawFileReader::open_path`.

@@ -18,26 +18,39 @@ ZenoTOF token codec only, so it is not used. SWATH TOF scans are read through th
 
 ## Supported (verified against oracle fixtures)
 
-Unscheduled, single-period, single-experiment, positive MRM acquisitions from Analyst on QTRAP
-instruments, with the `.wiff.scan` beside the `.wiff` (name matched case-insensitively), any number of
+Unscheduled, single-period MRM acquisitions from Analyst on QTRAP instruments, positive or negative,
+one experiment or several (one record each per cycle, each experiment with its own polarity, so a
+method may switch polarity between experiments), with the `.wiff.scan` beside the `.wiff` (name matched case-insensitively), any number of
 samples. Output: TIC, BPC, one SRM chromatogram per transition, LC pressure and flow-rate traces; with
 `--srmAsSpectra` one SRM spectrum per non-empty cycle; `--simAsSpectra` and `--acceptZeroLengthSpectra`
 (both without effect on these files); `globalChromatogramsAreMs1Only` (pwiz reference only, the 3.0.26121
 command line rejects the option).
 
-Positive SWATH (data-independent TOF) acquisitions: one period, experiment 1 TOF MS, experiments 2..n TOF
-product ion with a `SWATHMethod` window table, fixed collision energy per window, ZenoTOF 7600 under SCIEX
-OS. Output: one profile spectrum per index record holding data (MS1 survey, MS2 windows), ordered by time,
+SWATH (data-independent TOF) acquisitions, positive or negative: one period, experiment 1 TOF MS,
+experiments 2..n TOF product ion with a `SWATHMethod` window table, a stored collision energy per window
+(fixed, or the per-window value a rolling collision energy method stores; any spread is not reported, as
+pwiz), one to three mass ranges per experiment, ZenoTOF 7600 under SCIEX OS or TripleTOF 5600/6600 under
+Analyst TF. A trailing partial cycle is dropped, as pwiz does. Fixtures (public, not in the repository):
+**W6** = PXD066161 `SWATH_mFPE_no_15.wiff` (+ scan, 36 MB; Analyst TF 1.8.1, TripleTOF 6600, positive, 100
+variable windows, CE 22.08-68.33 by window with spread 5; PRIDE, CC0); **W5** = MTBLS851
+`fresh_Mar1_neg.wiff` (+ scan, 34 MB; Analyst TF 1.6, TripleTOF 5600, negative, 48 windows, CE -45 with
+spread 35, two or three mass ranges per experiment; MetaboLights). Output: one profile spectrum per index record holding data (MS1 survey, MS2 windows), ordered by time,
 with scan window, isolation window, selected ion (window centre), beam-type CID and collision energy; TIC
 and BPC over every index record. TOF scans are decoded by the open decoder (`rawbridge-sciex`
 `SciexDataset`, TDC bins and per-scan calibration). Fixture **T** = `T24_WT_1_cj.wiff` (+ `.wiff.scan`,
 495 MB; SCIEX OS 3.0.0, ZenoTOF 7600, 66 experiments per cycle, 92598 index records, 1403 cycles), not
 in the repository or the parity manifest (too large); checked on oracle slices only, see Parity.
 
-Scheduled MRM (sMRM) acquisitions: one MRM experiment with the `sMRM` flag set and a detection window,
-`MassRangeEx` layout, every transition named and scheduled, each sample's windows in
-`SampleDAM/sMRMPro_adw1/sMRMPro_adw_Times`. Output: TIC, BPC, one SRM chromatogram per transition holding
-the cycles inside its window. Fixture **S** = MTBLS6084 `SL_ST_Blank2.wiff` (+ `.wiff.scan`, 1.5 MB;
+Scheduled MRM (sMRM) acquisitions: MRM experiments with the `sMRM` flag set and a detection window,
+`MassRangeEx` layout, every transition named and scheduled, each sample's windows for experiment E in
+`SampleDAM/sMRMPro_adwE/sMRMPro_adw_Times`. Output: TIC, BPC, one SRM chromatogram per transition holding
+the records whose span meets its window (see the evidence below); with `--srmAsSpectra` (one experiment)
+one SRM spectrum per cycle with every transition, as unscheduled. **P** = MTBLS14720 `e11.wiff` (+ scan,
+0.6 MB; Analyst 1.7.0, QTRAP 6500+, experiment 1 negative with 78 transitions, experiment 2 positive with
+2, both scheduled with stored windows; MetaboLights, CC0). Negative unscheduled MRM: **N5** = Zenodo
+22807392 `Data_1_4-HNE_SWY_CRFD_20.wiff` (+ scan, 3 MB; Analyst 1.6.2, QTRAP 5500, 20 samples, 51
+transitions; CC BY 4.0); **N6** = MTBLS143 `51803_R016_GL_LU_20121121.wiff` (+ scan, 4 MB; Analyst 1.6,
+QTRAP 6500, 60 samples, 104 transitions). Fixture **S** = MTBLS6084 `SL_ST_Blank2.wiff` (+ `.wiff.scan`, 1.5 MB;
 Analyst 1.7.2, QTRAP 6500+, 165 transitions, 120 s window, 21524 cycles; MetaboLights, CC0).
 
 Data-dependent (IDA) TOF acquisitions, positive or negative: one period, experiment 1 TOF MS, experiments
@@ -50,6 +63,44 @@ TripleTOF 5600+, 1 + 30 experiments); **D7** = PXD070374
 `20260311_RD_CID_C1RB57_ClassI_CID_acc30ms_rep2.wiff` (+ scan, 256 MB; SCIEX OS 3.4.5, ZenoTOF 7600,
 1 + 45 experiments, rolling collision energy); **D6** = MTBLS11360 `Col-0-1_N.wiff` (+ scan, 53 MB;
 Analyst TF 1.8.1, TripleTOF 6600, negative, 1 + 12 experiments).
+
+MRM-triggered EPI (QTRAP IDA) on the QTRAP 5500 and 6500/6500+: experiment 1 MRM (the survey),
+experiments 2..n enhanced product ion (EPI) ion-trap scans, each sample's precursors in
+`DDERealTimeData`. Output: the MRM chromatograms as above, TIC and BPC over every record (EPI records:
+the stored TIC, the scan's largest intensity as BPC, MS level 2), and one profile MS2 spectrum per EPI
+record with data and a non-zero TIC, ordered by time: scan window = smallest mass-range start to largest
+end, precursor = DDERealTimeData slot (cycle - 1) x EPI experiments + position, isolation +-0.5, no
+charge state (refused if `DDERealTimeDataEx` yields one), beam-type CID at the method CE. Points: the
+grid scan's counts x segment scale, each segment ending where the next starts, m/z = grid value
+rounded to 0.01, one zero point either side of every run. **m/z bound:** pwiz's QTRAP grid m/z is
+not reproduced exactly; on unit-resolution ion-trap scans the reader is held to |m/z - pwiz| <= 0.002
+(lead's call, 2026-12-21), everything else exact. Measured: **E5** = PXD009850 `B5801_rep2.wiff`
+(+ scan, 4.3 MB; Analyst 1.6.2, QTRAP 5500, 3 samples; PRIDE, CC0): max 1.1e-13; **E6** = PXD022088
+`Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3, QTRAP 6500+; PRIDE, CC0): max 0.0010 (every EPI m/z
+0.001 below the grid, and two SRM transitions whose Q1/Q3 pwiz reports in a form other than the f32's
+shortest decimal, e.g. stored 751.30145263671875, pwiz 751.3015).
+
+Files of several acquisition methods (each sample names its own in `SampleSubtree/SampleTable`:
+u16 method and sample counts at 0x28, 30-byte records from 0x30, method number at +0x16): each run
+is read with its own sample's method; a sample with no scan index (`Idx`) is listed but fails to
+open, as in pwiz. Single-experiment Q1 scans (MS1 profile spectra) and product ion scans (MSn,
+precursor = `ExperimentHeader` fixed m/z at 0x2A, isolation +-0.5, beam-type CID at the method CE)
+on the QTRAP 5500, from the same grid-scan decode as EPI; one spectrum per record with data and a
+non-zero TIC; BPC = the scan's largest intensity. Unnamed transitions in the `MassRangeEx` layout
+are named "Q1 / Q3" to one decimal, and MRM records of one value per transition are read in either
+method shape. **E7** = MTBLS15115 `C13-AKG-NEG.wiff` (+ scan; Analyst, QTRAP 5500, 7 samples on 7
+methods: 3 Q1, 2 product ion, 2 MRM; MetaboLights, CC0): every run strict, m/z exact.
+
+**Precursor ion and neutral loss scans** (scan type codes 5 and 7), read as methods of those scans
+alone, negative, on the QTRAP 5500, from the same grid-scan decode. A precursor ion scan is pwiz's
+"precursor ion spectrum", MS level 2, with no precursor: the `ExperimentHeader` fixed m/z (the
+product ion) is the isolation window target, +-0.5, of a product. A neutral loss scan is a
+"constant neutral loss spectrum", MS level 2, whose precursor has the fixed m/z (the loss) as its
+selected ion m/z and beam-type CID, with no isolation window or collision energy. fileContent lists
+the two spectrum types. **E8** = MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (+ scan; Analyst,
+QTRAP 5500, negative; 66 samples on 3 methods of 50 precursor ion experiments then one neutral loss;
+MetaboLights, CC0): every run strict, m/z exact; samples 2 and 34 have no scan index and fail, as in
+pwiz. The positive SGP file of the same study (several periods) stays refused.
 
 `.wiff2` (SCIEX OS 2 and later, e.g. the `.wiff2` beside D7 on PRIDE) is encrypted and stays unsupported:
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
@@ -124,12 +175,42 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **TOF BPC of empty records.** Index records without data store base peak intensity 1 (all 75341 of D5,
   5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). pwiz's BPC is 0 at every such record
   of the Analyst TF files (D5, D6) and the stored value under SCIEX OS (D7: 1; T). The rule follows the
-  writing software. IDA from other software fails closed; SWATH is verified under SCIEX OS only, so
-  Analyst TF SWATH (TripleTOF) fails closed too.
+  writing software, IDA or SWATH (Analyst TF SWATH: W5, W6). TOF data from other software fail closed.
 - **Negative polarity (D6).** `negative scan` on every spectrum; the TIC and BPC carry no polarity, as for
   positive files.
-- **Instruments.** Component ID `TripleTOF 5600+` -> TripleTOF 5600 (D5), `TripleTOF 6600` -> TripleTOF 6600
-  (D6), `ZenoTOF 7600+ system` -> ZenoTOF 7600 (D7), `QTRAP 6500+` -> QTRAP 6500 (S), as pwiz names them.
+- **Negative MRM (N5, N6, P).** Ids start `- SRM SIC`, chromatograms carry `negative scan`, and the
+  collision energy is the magnitude of the stored negative value (`ce=50` for -50).
+- **Several MRM experiments (P).** Index record i belongs to experiment i mod n. pwiz keeps the records
+  of an experiment with nothing scheduled in a cycle (no data, the previous record's time; P: 2078 of
+  4195; TIC 0) and drops a trailing partial cycle (P: TIC 4194 points). Chromatograms go experiment by
+  experiment, transitions numbered within each (`experiment=2 transition=1`). A record may hold n values
+  rather than 2n (P, experiment 2). `--srmAsSpectra` on several experiments fails closed (unverified).
+- **Scheduled SIC membership (S, P).** A record of experiment e stands for the time from the midpoint with
+  e's previous record to the midpoint with its next (open at the run's ends); it is in a transition's SIC
+  when that span meets the stored window, both ends included. This gives every SIC of S (where the record's
+  own time inside the window gives the same points) and of P (where the record's own time misses one
+  point on 27 of 80). Without stored windows (only `SampleDAMEx` dwell tables) no rule from the file
+  reproduces pwiz (ZEN7845394 `QC-1.wiff`: method windows 76/434, half-span on method windows 359/431;
+  MTBLS14273), so such files fail closed.
+- **SWATH base peak m/z: the one known difference (W5, W6).** Records that store base-peak position 0
+  have their largest count at the first point. pwiz mostly reports that point's m/z, as the decoder does
+  (W6 slices: 125 of 189 such spectra; W5: 317 of 341), but on the rest it reports (a * t0)^2, the m/z of
+  TDC bin 0 under the scan's calibration (W6: 1.03101711142e-04; W5: 6.26146300253e-08). No field of the
+  index record or the scan separates the two (same counts, same layout, tied or unique maxima alike), so
+  the reader keeps the decoder's value; `sciex_round2.rs` leaves the base peak m/z out of the diff on the
+  spectra where pwiz wrote a value below 1 (at most a fifth of a slice; every other field and the arrays
+  are compared). IDA files (D5, D6) show only the first-point behaviour.
+- **Scheduled MRM Pro windows (P).** Each transition's own detection window (s) is an f64 at offset 2 of
+  its 30-byte `MassRangeExEx` record (P: 60 to 1200 s; pwiz "start=0.6 end=1.6" for RT 1.1 and 60 s,
+  "start=-0.05 end=1.95" for 0.95 and 120 s). 0 there (S) means the experiment's `sMRM` window.
+- **SWATH collision energy (W5, W6).** The window's CE parameter as stored, magnitude for negative mode
+  (W5: -45 -> 45; W6: rolling CE stores 22.079311 for window 1, which pwiz writes as the f32 widened, 22.07931137085). The `SWATHMethod`
+  and mass-range spreads are not reported.
+- **Instruments.** Component ID `TripleTOF 5600+` (D5) and `Triple TOF 5600` (W5) -> TripleTOF 5600,
+  `TripleTOF 6600` -> TripleTOF 6600 (D6, W6), `ZenoTOF 7600+ system` -> ZenoTOF 7600 (D7), `QTRAP 6500+`
+  -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), as pwiz names them. `QTRAP 4500` (PXD005017) and
+  `SCIEX Triple Quad 7500` (MTBLS14273) are not mapped: no oracle diff reads a file of either, so they
+  fail closed at the Component ID.
 - **Scheduled MRM targets (S).** `sMRM` u32 at 0x24 = 1, detection window (s) u32 at 0x28 (120). The
   `MassRangeEx` fourth value is the expected retention time; pwiz reports start/end = expected time -+ half
   the window ("start=6.7 end=8.7" for 7.7) and dwell time -1 (`MS_dwell_time` -0.001).
@@ -148,19 +229,26 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | `.wiff2` (identified as "Sciex WIFF2") | encrypted, not read |
 | `.wiff` without `.wiff.scan` (single-file Analyst QS layout) | missing companion |
 | more than one period | period count |
-| more than one experiment without a `SWATHMethod` table (mixed methods) | SWATH table missing |
-| a single experiment other than MRM, or a multi-experiment method other than TOF MS + TOF product ion (Q1/Q3, EMS/EPI, precursor, neutral loss, SIM) | scan type code |
-| SWATH: window count not one per product-ion experiment, collision energy spread, no fixed CE (rolling CE), more than one mass range, index records not whole cycles | the experiment / window |
+| a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
+| more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
+| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, MRM then EPI, or precursor ion and neutral loss scans alone (Q3, EMS, ER, SIM; ER's segment layout is unknown) | scan type code |
+| Q1 / product ion / precursor ion / neutral loss scans on instruments other than the QTRAP 5500, or in positive polarity (only negative is verified, E7, E8); precursor ion or neutral loss scans mixed with other scan types | instrument / polarity / method shape |
+| EPI in negative polarity (only positive is verified, E5 and E6) | polarity |
+| EPI after a scheduled MRM survey; more than one EPI experiment; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |
+| negative MRM on instruments other than the QTRAP 5500 / 6500 / 6500+; MRM polarity switching on instruments other than the QTRAP 6500 / 6500+ (MTBLS14720) | instrument |
+| EPI on instruments other than QTRAP 5500 / 6500 / 6500+ (4000 QTRAP: other isolation offsets); EPI precursor charge states; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
+| SWATH: window count not one per product-ion experiment, a stored CE of 0, no mass range | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only`; `peakPicking vendor` on TOF spectra | the setting |
-| IDA: experiments of different polarities (polarity switching), product-ion mass ranges with different CE, no `DDERealTimeData`, no whole cycle | the experiment / sample |
-| IDA written by software other than Analyst TF or SCIEX OS; SWATH written by software other than SCIEX OS (Analyst TF SWATH, e.g. TripleTOF, is unverified) | the software |
-| negative or unknown polarity on MRM or SWATH; unknown polarity on IDA | polarity code |
+| TOF: experiments of different polarities (polarity switching), mass ranges with different CE; IDA: no `DDERealTimeData`, no whole cycle | the experiment / sample |
+| TOF data written by software other than Analyst TF or SCIEX OS | the software |
+| unknown polarity code | polarity code |
 | `DynaMRM` flag; `sMRM` flag other than 1 or without a window; scheduled MRM in the `MassRange` layout, with unscheduled or unnamed transitions, or without stored windows for every transition | scheduled MRM |
-| `srmAsSpectra` on scheduled MRM | srmAsSpectra on scheduled MRM |
+| `srmAsSpectra` on several MRM experiments | srmAsSpectra on several MRM experiments |
+| several MRM experiments in the `MassRange` layout; an empty record of an unscheduled experiment | the layout / record |
 | sample storages outside the verified set (e.g. DAD data -> pwiz TWC chromatogram) | the storage path |
-| unknown instrument Component ID (only 4000 QTRAP, QTRAP 6500, QTRAP 6500+, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 and 7600+ are mapped), or samples naming different instruments | the ID |
+| unknown instrument Component ID (mapped: 4000 Q TRAP, QTRAP 5500, QTRAP 6500, QTRAP 6500+, Triple TOF 5600, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 System and 7600+ system), or samples naming different instruments | the ID |
 | LC channels in other units or rates than psi / nL/min at 2 Hz | channel, unit, rate |
-| cycles with no data, truncated index, sample block not where expected in `.wiff.scan` | sample / cycle |
+| single-experiment MRM cycles with no data, truncated index, sample block not where expected in `.wiff.scan` | sample / cycle |
 | unnamed `MassRangeEx` transitions, transitions without CE | the transition |
 | `srmAsSpectra` with `acceptZeroLengthSpectra` or `ignoreZeroIntensityPoints`; `adjustUnknownTimeZonesToHostTimeZone=false` | the setting |
 | `peakPicking vendor` (`SpectrumListABI::spectrum_centroided` with the level selected; no longer reached: **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).) | vendor centroiding of SRM spectra |
@@ -168,6 +256,20 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 pwiz's `read(results)` logs a failing sample and continues; here a failing sample fails the input.
 
 ## Parity
+
+Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tests that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) fails closed.
+
+Precursor ion / neutral loss, 2026-12-21: `sciex_round2.rs` diffs every run of E8 (64 runs) strictly, checks samples 2 and 34 fail, and that the SGP file is refused; `rawbridge-robustness` mutates E8.
+
+Round 2 batch 2, 2026-12-21: `sciex_round2.rs` diffs every chromatogram and spectrum of E5 (3 samples)
+and E6 against the default conversion with the m/z bound above (largest |m/z diff| printed: E5
+1.1e-13, E6 0.0010); PXD001824 (4000 QTRAP, EMS/ER/EPI) is tested to fail closed.
+
+Round 2, 2026-12-21: `crates/rawbridge/tests/sciex_round2.rs` diffs, strict as below, oracle slices of W6
+(`index 0-299`, `40000-40299`, `87570-87869`, the tail: 87870 spectra) and W5 (`0-299`, `30000-30299`,
+`59164-59463`, the tail), and the whole default conversion of every sample of N5 (20), N6 (60) and P;
+`sciex_scheduled_mrm.rs` adds S with `--srmAsSpectra` (2800 spectra). QC-1 and MTBLS14273 are tested to
+fail closed. Oracle output under `<accession>/oracle/default-<stem>/` and `index-A-B/`.
 
 All cells tier A (msconvert-rs candidate vs oracle, 2026-12-16); the image's `msdiff` agrees on all 75 output
 files, and `msc-msdiff --strict` reports no spectrum or chromatogram differences:

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// Output of `analyze gate`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GateOutput {
     /// The FCS file gated; absent when only the gating file was described.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,6 +46,7 @@ pub struct GateOutput {
 
 /// Facts about a FlowJo workspace.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct WorkspaceSummary {
     /// Workspace format version (`20.0`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +65,7 @@ pub struct WorkspaceSummary {
 
 /// A workspace group.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GroupSummary {
     /// Group name.
     pub name: String,
@@ -72,6 +75,7 @@ pub struct GroupSummary {
 
 /// A workspace sample.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SampleSummary {
     /// FlowJo sample id.
     pub id: String,
@@ -97,6 +101,7 @@ pub struct SampleSummary {
 
 /// A compensation or unmixing matrix.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct CompensationSummary {
     /// Matrix name or id; `$SPILLOVER`/`$SPILL`/`SPILL` for the FCS file's own.
     pub name: String,
@@ -116,6 +121,7 @@ pub struct CompensationSummary {
 
 /// A parameter transform defined in the gating file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TransformSummary {
     /// Id (FlowJo: the parameter it applies to).
     pub id: String,
@@ -130,6 +136,7 @@ pub struct TransformSummary {
 
 /// One gate axis.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GateDimension {
     /// Parameter (`$PnN`, fluorochrome) or ratio id.
     pub parameter: String,
@@ -148,6 +155,7 @@ pub struct GateDimension {
 
 /// One population.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PopulationRow {
     /// `/`-separated path from the root (`/Lymphocytes/Single Cells/CD3+`).
     pub path: String,
@@ -189,6 +197,7 @@ pub struct PopulationRow {
 
 /// A node of the population tree.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct PopulationNode {
     /// Population name.
     pub name: String,
@@ -206,6 +215,7 @@ pub struct PopulationNode {
 
 /// What `table` did to the raw values before returning them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct TableProcessing {
     /// Channel-to-scale conversions applied (`$PnE`, `$PnG`, `$TIMESTEP`); every processed table
     /// starts from scale values.
@@ -221,6 +231,7 @@ pub struct TableProcessing {
 
 /// A transform applied to one table column.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct AppliedTransform {
     /// Column (`$PnN`).
     pub parameter: String,
@@ -232,6 +243,7 @@ pub struct AppliedTransform {
 
 /// A population membership column.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GateColumn {
     /// Column name in the table (`gate:<path>`).
     pub column: String,

@@ -8,6 +8,7 @@ use std::sync::Mutex;
 /// What a run has read so far. Counts cover the spectra requested through
 /// [`crate::Run::get`], [`crate::Run::spectra`] and [`crate::Run::par_spectra`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReadReport {
     /// The detected format.
     pub format: Option<Format>,

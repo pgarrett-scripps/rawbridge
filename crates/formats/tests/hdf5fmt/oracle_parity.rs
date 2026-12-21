@@ -5,8 +5,10 @@
 //! output back to mzML). For each cell:
 //!
 //! 1. the same conversion is run through the msconvert driver (`rawbridge_cli::cli` + `rawbridge_cli::convert`)
-//!    with this crate's writers; the output is kept under `.../oracle-hdf5/candidate/` for
-//!    the oracle cross-check;
+//!    with this crate's writers. The output goes to a per-run folder
+//!    (`.../oracle-hdf5/candidate-runs/<pid>/`, deleted afterwards), so concurrent gates on a
+//!    shared machine cannot delete each other's files. Set `MSC_HDF5_KEEP_CANDIDATES=1` to write
+//!    to `.../oracle-hdf5/candidate/` instead and keep it for `scripts/candidate_back.sh`;
 //! 2. oracle and candidate files are read with this crate's reader and compared with the
 //!    strict msc-diff (tier A);
 //! 3. this crate's reading of the oracle file is compared with the oracle's own reading of
@@ -197,6 +199,15 @@ fn oracle_cells_are_tier_a() {
         require_fixtures::skip(format!("no hdf5 oracle cache at {}", out.display()));
         return;
     }
+    // Per-run candidate folder unless kept for the oracle cross-check (see the module docs).
+    let keep =
+        std::env::var_os("MSC_HDF5_KEEP_CANDIDATES").is_some_and(|v| !v.is_empty() && v != "0");
+    let cand_root = if keep {
+        base.join("candidate")
+    } else {
+        base.join("candidate-runs")
+            .join(std::process::id().to_string())
+    };
     let mut failures = Vec::new();
     let mut checked = 0;
     let (mut back_checked, mut cand_back_checked, mut guarded) = (0, 0, 0);
@@ -239,7 +250,7 @@ fn oracle_cells_are_tier_a() {
                 checked += 1;
                 continue;
             }
-            let cand_dir = base.join("candidate").join(&name).join(cell);
+            let cand_dir = cand_root.join(&name).join(cell);
             let code = convert(&input, flags, &cand_dir);
             if code != 0 {
                 failures.push(format!("{what}: candidate conversion failed ({code})"));
@@ -322,6 +333,9 @@ fn oracle_cells_are_tier_a() {
             cand_back_unreadable.len(),
             cand_back_unreadable.join(", ")
         );
+    }
+    if !keep {
+        let _ = std::fs::remove_dir_all(&cand_root);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

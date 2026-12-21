@@ -61,6 +61,9 @@ def main():
     spec = json.loads((HERE / "fixtures.json").read_text())
     for fx in spec["fixtures"]:
         target = root / fx["dir"]
+        if fx.get("archive_sha256") is None:
+            print(f"{fx['id']}: not fetched automatically ({fx['note']})")
+            continue
         if target.exists():
             print(f"{fx['id']}: {target} exists")
             continue

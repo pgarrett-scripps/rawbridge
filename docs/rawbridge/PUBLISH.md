@@ -57,6 +57,38 @@ with `--dry-run` on Linux, macOS and Windows) works the order out itself; done b
 13 new crates at crates.io's default new-crate rate (burst 5, then one per 10 minutes) take about
 (13 - 5) x 10 min = 80 minutes.
 
+## API stability in 0.1.x
+
+0.1.x releases add, they do not break. Types that are likely to gain fields or variants are
+`#[non_exhaustive]` (branch `rb/non-exhaustive`, list in CHANGELOG.md), so a new field on a
+returned record (as rawbridge-thermo's `ScanEvent` gained `source_fragmentations`) or a new
+`Format`, `MassAnalyzer` or error variant is a patch or minor release, not 0.2.
+
+- Marked: records and reports the library returns and callers only read (`Spectrum`,
+  `Precursor`, `ReadReport`, the vendor readers' scan, frame and file records, core's computed
+  outputs and stats), error enums, and enums that will grow (`Format`, `MassAnalyzer`,
+  `Dissociation`, `IonMobilityUnit`, peak pickers). Callers read their fields and match them with
+  a `_` arm. Outside the crate they cannot be built with a struct literal, not even with
+  `..Default::default()`; the ones with `Default` are built with `T::default()` and field
+  assignment.
+- Not marked: settings that callers build (`rawbridge::Settings` and its per-vendor sections),
+  because `#[non_exhaustive]` would also forbid `Settings { thermo: .., ..Default::default() }`.
+  They keep every field public with `#[serde(default)]`; a new field is added with a default and
+  callers that use `..Default::default()` keep compiling. Also not marked: what reader
+  implementations build for rawbridge-core's `Dataset` and `FormatReader` traits (`FileInfo`,
+  `ImageInfo`, `Spectrum`, `Trace`, `Table`, `Plane`, `Detection`, ...), enums that other
+  workspace crates match exhaustively by design (rawbridge-thermo `InstrumentModelType` and
+  `MassAnalyzerType`, rawbridge-msdata `io::Format`), enums with an `Other`/`Unknown` variant that
+  sage-plus matches (rawbridge-bruker `AcquisitionType`, rawbridge-shimadzu `LcdKind`), closed sets
+  (`Polarity`, `SqlValue`), and small value pairs (`IonMobility`, `IonMobilityArray`, `Frame`,
+  `DiaFrameMsMsInfo`, `MzCalibration`).
+- rawbridge-cv, rawbridge-msdata, rawbridge-filters and rawbridge-formats are internal (their
+  READMEs say so) and follow pwiz's object model, which their users build; only their error enums,
+  `numcodec::Compression` and `CVTermInfo` are marked. CV terms are `CVID` constants, not an enum:
+  a new CV release adds constants, which is never breaking, and matching a `CVID` already needs a
+  `_` arm.
+- A field or variant is removed or renamed only in 0.2.
+
 ## Checks run on `rb/rename` (13 crates, 2026-12-20)
 
 - `cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --no-verify`:

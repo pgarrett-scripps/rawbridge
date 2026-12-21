@@ -303,6 +303,7 @@ impl ControllerType {
 
 /// Minimal metadata about one controller in a multi-controller RAW file.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ControllerInfo {
     /// Zero-based controller index (position in `run_header_addrs`).
     pub index: usize,

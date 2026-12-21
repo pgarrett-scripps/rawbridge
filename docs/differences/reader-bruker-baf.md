@@ -51,9 +51,9 @@ the rules below were found; the reader never reads it.
 | m/z array | decoder (FT-ICR calibration over the float32 profile) | every one of 433465 values within 1e-15 relative of the oracle |
 | intensity array | decoder | exact (float32 samples) |
 | TIC, base peak intensity | summary table line sum and maximum (f32) | 5.704013312e9, 7.81485056e8 |
-| scan window | spectrum variables `MW_low`/`MW_high` | 346.5081143496826 -> 347.0, 2000.0 -> 2000.0. Round-to-nearest and round-up agree here; bounds with a fraction at or below 1/2 fail closed |
+| scan window | spectrum variables `MW_low`/`MW_high` | rounded to the nearest whole m/z: 346.5081143496826 -> 347.0, 2000.0 -> 2000.0, and on the solariX XR (PXD048811) 100.35360432809158 -> 100.0. A fraction of exactly 1/2 fails closed. Q-TOF scan ranges (`Mode_ScanBegin`/`Mode_ScanEnd`) must be whole |
 | scan start time | spectrum record, ms | 0 in the fixture, so absent (pwiz writes it only when > 0). Spectra with a nonzero time fail closed |
-| polarity | scan-type byte 0 | 0 -> positive scan, 1 -> negative scan, each only for the writers a fixture of that polarity verified (`polarity_verified`): positive on apex `BCC4_3_72_0` (CsI_Pos_0_G1_000003.d), maXis/impact/compact `AIDA5.2.0.3` (PXD078006, PXD073886, PXD071586) and `AIDA4.7.374.0` (PXD013039), micrOTOF-Q `BCC4_4_4_8` (MTBLS2); negative on maXis/impact/compact `AIDA5.2.0.3` (MTBLS7727) and solariX `AIDA4.7.436.6` (MTBLS14041). Positive solariX spectra, negative apex, micrOTOF-Q and otofControl 3.2 spectra, and other codes fail closed |
+| polarity | scan-type byte 0 | 0 -> positive scan, 1 -> negative scan, each only for the writers a fixture of that polarity verified (`polarity_verified`): positive on apex `BCC4_3_72_0` (CsI_Pos_0_G1_000003.d), maXis/impact/compact `AIDA5.2.0.3` (PXD078006, PXD073886, PXD071586) and `AIDA4.7.374.0` (PXD013039), micrOTOF-Q `BCC4_4_4_8` (MTBLS2), solariX XR `AIDA4.7.436.6` (PXD048811); negative on maXis/impact/compact `AIDA5.2.0.3` (MTBLS7727) and solariX 2xR `AIDA4.7.436.6` (MTBLS14041). solariX polarity is gated on the exact instrument string. Other solariX models, negative apex, micrOTOF-Q and otofControl 3.2 spectra, and other codes fail closed |
 | startTimeStamp | header date block (UTC + offset) | UTC 16:55:29.157, offset -360 min -> `2008-11-04T10:55:29Z`: the local time, truncated to seconds, marked Z |
 | acquisition software | header string table, strings 4 and 5 | "Apex Control" -> apexControl (pwiz `translateAsAcquisitionSoftware`), version "ApexControl 3.0.0.alpha.35 (development version, April 18, 2008)". Parsed here, not with the decoder's `parse_strings` (upstream defect below) |
 | instrument series | instrument string "apex-Qe" | BAF2SQL InstrumentFamily FTMS -> `Bruker Daltonics apex series`; FT-ICR + inductive detector |
@@ -105,6 +105,22 @@ the rules below were found; the reader never reads it.
 | scan start time (solariX) | spectrum record, ms / 1000 | 353185 -> 353.185 (the apex rule of time 0 stays) |
 | acquisition software | header strings 4 and 5 | "micrOTOFcontrol" -> micrOTOFcontrol; "ftmsControl" -> Compass (pwiz `translateAsAcquisitionSoftware` fallback) |
 
+## solariX XR MS/MS (PXD048811)
+
+PRIDE PXD048811 `FTocSGamL.d` (solariX XR, ftmsControl 2.3, writer `AIDA4.7.436.6`, LC with data-dependent
+MS/MS, ECD switched on in the method; analysis.baf, `_idx`, `_xtr` and calib.bin of the deposit): 1335
+float32 profiles, 1334 MS2 of m/z 946.0 and a last MS1. msconvert 3.0.26121 cells `--32 --zlib --filter
+"index 0-19"` and `"index 1334"` match (first 20 and the last spectrum, metadata, TIC/BPC).
+
+| What pwiz writes | Source here | Rule |
+| --- | --- | --- |
+| MS level, precursor | one record precursor (float32) | MS2; the m/z (946.0) as selected ion and isolation target |
+| activation | none in the file | CID, although the method has ECD on: BAF2SQL reports no ECD for these spectra |
+| isolation width, collision energy, charge | none | not written |
+| serial number | record `0xBFA00024`: "271500", "FTMS", "271500.00015" | the solariX rule (third string) |
+
+Admitted only for instrument "solariX XR", writer `AIDA4.7.436.6`, positive polarity and one precursor.
+
 ## Metadata gate
 
 The instrument description, serial number and family come from BAF2SQL properties the open decoder does not
@@ -120,8 +136,8 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
   with a small `extension.baf`), micrOTOF without -Q, other otofControl, micrOTOFcontrol and ftmsControl
   versions.
 - FT-ICR: time-of-flight calibrations, `Calibrator.ami` (recalibration), apex spectra with nonzero retention
-  time, MS/MS (no public FT-ICR MS/MS BAF with its `analysis.baf_xtr`: the ETD and ECD files of PXD031926 are
-  bare `.baf` files, which pwiz refuses without the `_xtr`), line-only spectra.
+  time, MS/MS other than positive MS2 of the solariX XR written by `AIDA4.7.436.6` (the ETD and ECD files of
+  PXD031926 are bare `.baf` files, which pwiz refuses without the `_xtr`), line-only spectra.
 - Q-TOF: calibration kinds other than 3 and 10, MS3 and above, fragmentation modes other than CID
   (`MSMS_FragmentationMode_Act` 0; ETD unverified: the one public maXis II ETD file, PXD024662, is a bare
   `.baf` without `analysis.baf_xtr`, and PXD038066's maXis II ETD run used CID only), MS2 without
@@ -132,8 +148,8 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
 - Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF); packed marker
   0xEE77 outside maXis/impact/compact (`AIDA5.2.0.3`, `AIDA4.7.374.0`), 0xBCA2 outside the micrOTOF-Q
   (`BCC4_4_4_8`), other markers; zlib float32 is decoded upstream but unverified here. Empty profiles.
-- Polarities without a fixture for the writer (negative apex, micrOTOF-Q and otofControl 3.2 maXis; positive
-  solariX), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
+- Polarities without a fixture for the writer (negative apex, micrOTOF-Q and otofControl 3.2 maXis; solariX
+  other than positive solariX XR and negative solariX 2xR), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
   block), ids not 1..N.
 - No trailer index (unfinished acquisition), chromatography-data.sqlite present.
 - BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.
