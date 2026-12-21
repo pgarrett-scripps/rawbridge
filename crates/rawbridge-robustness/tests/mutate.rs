@@ -789,6 +789,82 @@ fn agilent_ims_d() {
     );
 }
 
+/// A public Agilent run under $RAWBRIDGE_PUBLIC_DATA (default ~/Data/public/rawbridge/agilent),
+/// e.g. `MTBLS1334/STD_neg_MSMS_1min0069.d`; skipped when absent.
+fn public_agilent(rel: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge/agilent")))?;
+    let p = root.join(rel);
+    if !p.exists() {
+        require_fixtures::skip(format!("public Agilent run {} is missing", p.display()));
+        return None;
+    }
+    Some(p)
+}
+
+fn mutate_public_agilent(rel: &str, targets: &[&str], default_cases: usize) {
+    if let Some(p) = public_agilent(rel) {
+        mutate_source("Agilent", rel, &p, targets, default_cases);
+    }
+}
+
+/// Agilent Targeted MS/MS (G6545B, negative; product-ion scans naming themselves).
+#[test]
+fn agilent_targeted_msms_d() {
+    mutate_public_agilent(
+        "MTBLS1334/STD_neg_MSMS_1min0069.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSPeak.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/MSTS.xml",
+        ],
+        64,
+    );
+}
+
+/// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
+/// reads it in about 11 s in release and past CASE_TIMEOUT in a debug build, so it runs in release.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "293 MB run: each case passes CASE_TIMEOUT in a debug build; run with --release"
+)]
+fn agilent_all_ions_dad_pumps_d() {
+    mutate_public_agilent(
+        "MTBLS8088/P_UV2_2_allions.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+            "AcqData/DAD1.cd",
+            "AcqData/DAD1.cg",
+            "AcqData/BinPump1.cd",
+            "AcqData/IsoPump1.cd",
+            "AcqData/MSMassCal.bin",
+        ],
+        48,
+    );
+}
+
+/// Agilent 6560 ion mobility from an instrument (G6560A, MTBLS427).
+#[test]
+fn agilent_ims_g6560a_d() {
+    mutate_public_agilent(
+        "MTBLS427/20150813_1_pos_GC.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/Contents.xml",
+            "AcqData/Devices.xml",
+        ],
+        64,
+    );
+}
+
 /// mzMLb written by pwiz (libhdf5: version 2 superblock, B-tree chunk indexes).
 #[test]
 fn hdf5_mzmlb_pwiz() {
