@@ -124,7 +124,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **TOF BPC of empty records.** Index records without data store base peak intensity 1 (all 75341 of D5,
   5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). pwiz's BPC is 0 at every such record
   of the Analyst TF files (D5, D6) and the stored value under SCIEX OS (D7: 1; T). The rule follows the
-  writing software; TOF data from other software fail closed.
+  writing software. IDA from other software fails closed; SWATH is verified under SCIEX OS only, so
+  Analyst TF SWATH (TripleTOF) fails closed too.
 - **Negative polarity (D6).** `negative scan` on every spectrum; the TIC and BPC carry no polarity, as for
   positive files.
 - **Instruments.** Component ID `TripleTOF 5600+` -> TripleTOF 5600 (D5), `TripleTOF 6600` -> TripleTOF 6600
@@ -152,7 +153,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | SWATH: window count not one per product-ion experiment, collision energy spread, no fixed CE (rolling CE), more than one mass range, index records not whole cycles | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only`; `peakPicking vendor` on TOF spectra | the setting |
 | IDA: experiments of different polarities (polarity switching), product-ion mass ranges with different CE, no `DDERealTimeData`, no whole cycle | the experiment / sample |
-| TOF (SWATH or IDA) written by software other than Analyst TF or SCIEX OS | the software |
+| IDA written by software other than Analyst TF or SCIEX OS; SWATH written by software other than SCIEX OS (Analyst TF SWATH, e.g. TripleTOF, is unverified) | the software |
 | negative or unknown polarity on MRM or SWATH; unknown polarity on IDA | polarity code |
 | `DynaMRM` flag; `sMRM` flag other than 1 or without a window; scheduled MRM in the `MassRange` layout, with unscheduled or unnamed transitions, or without stored windows for every transition | scheduled MRM |
 | `srmAsSpectra` on scheduled MRM | srmAsSpectra on scheduled MRM |

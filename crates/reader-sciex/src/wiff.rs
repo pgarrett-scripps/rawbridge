@@ -227,6 +227,27 @@ impl Swath {
     }
 }
 
+/// Whether pwiz's BPC is 0 at TOF index records without data, from the software that wrote
+/// the file, or why the file is refused: Analyst TF gives 0, SCIEX OS the stored value (see
+/// [`Swath::empty_records_bpc_zero`]). Data-dependent files are verified from both (TripleTOF
+/// 5600+ and 6600 under Analyst TF, ZenoTOF 7600 under SCIEX OS); SWATH only from SCIEX OS
+/// (T24_WT_1_cj.wiff), so Analyst TF SWATH (TripleTOF) stays refused.
+fn empty_records_bpc_zero(software: &str, data_dependent: bool) -> Result<bool> {
+    if software.starts_with("SCIEX OS") {
+        Ok(false)
+    } else if data_dependent && software.starts_with("Analyst TF") {
+        Ok(true)
+    } else if data_dependent {
+        Err(unsupported(format!(
+            "data-dependent TOF data written by {software:?} are not verified (Analyst TF and SCIEX OS are)"
+        )))
+    } else {
+        Err(unsupported(format!(
+            "SWATH data written by {software:?} are not verified (SCIEX OS is)"
+        )))
+    }
+}
+
 /// The open-decoder view of a SWATH file, or why it is refused.
 fn open_swath(
     cfb: &Cfb,
@@ -391,16 +412,8 @@ fn open_swath(
             collision_energy,
         });
     }
-    let software = meta["software"].as_str().unwrap_or("");
-    let empty_records_bpc_zero = if software.starts_with("Analyst TF") {
-        true
-    } else if software.starts_with("SCIEX OS") {
-        false
-    } else {
-        return Err(unsupported(format!(
-            "TOF data written by {software:?} are not verified (Analyst TF and SCIEX OS are)"
-        )));
-    };
+    let empty_records_bpc_zero =
+        empty_records_bpc_zero(meta["software"].as_str().unwrap_or(""), data_dependent)?;
     let starts = sample_starts(&meta);
     Ok((
         Swath {
@@ -1227,6 +1240,19 @@ mod tests {
         );
         b.push(0);
         assert!(parse_swath_windows(&b).is_err());
+    }
+
+    #[test]
+    fn tof_software_rule() {
+        // IDA: Analyst TF (TripleTOF 5600+, 6600) and SCIEX OS (ZenoTOF 7600) are verified.
+        assert!(empty_records_bpc_zero("Analyst TF 1.8.1", true).unwrap());
+        assert!(!empty_records_bpc_zero("SCIEX OS 3.4.5", true).unwrap());
+        // SWATH: only SCIEX OS (T24_WT_1_cj.wiff) is verified.
+        assert!(!empty_records_bpc_zero("SCIEX OS 3.0.0", false).unwrap());
+        assert!(empty_records_bpc_zero("Analyst TF 1.8.1", false).is_err());
+        // Anything else fails closed.
+        assert!(empty_records_bpc_zero("Analyst 1.7.2", true).is_err());
+        assert!(empty_records_bpc_zero("", false).is_err());
     }
 
     #[test]
