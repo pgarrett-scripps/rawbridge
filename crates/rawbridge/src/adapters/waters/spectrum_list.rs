@@ -112,12 +112,6 @@ impl SpectrumListWaters {
             {
                 continue;
             }
-            if spectrum_type == MS_SRM_spectrum {
-                return Err(crate::adapters::waters::raw::unsupported(format!(
-                    "[SpectrumList_Waters] function {}: --srmAsSpectra (MRM scans as spectra) is not supported",
-                    f.number
-                )));
-            }
             if f.continuum.is_none() {
                 return Err(crate::adapters::waters::raw::unsupported(format!(
                     "[SpectrumList_Waters] function {}: whether its spectra are profile or centroid is unverified for this storage layout",
@@ -213,9 +207,10 @@ impl SpectrumListWaters {
                     )));
                 }
             };
-            if f.continuum.is_none() || f.drift_bins > 0 {
+            // drift functions: the processor reads the drift-summed DAT scans (HDDDA_Short_noLM)
+            if f.continuum.is_none() {
                 return Err(crate::adapters::waters::raw::unsupported(format!(
-                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout or drift data",
+                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout",
                     f.number
                 )));
             }
@@ -467,9 +462,10 @@ impl SpectrumListWaters {
                 // GetLockMassCorrectedMz without lockmass correction: the stored set mass
                 set_mass = v;
             }
-            // Daughters (quadrupole product-ion) functions: the vendor library reports the
-            // function's set mass where the scan statistics hold 0.
-            if f.function_type() == 6 && !self.has_sonar_functions() && !dda {
+            // Daughters (code 6), MRM (code 9) and MS2 (code 11) quadrupole functions: the vendor
+            // library reports the function's set mass where the scan statistics hold 0 (160109
+            // function 17: 602.795, MRM functions: 0.3; public MTBLS209 QC10 function 10: 50).
+            if matches!(f.function_type(), 6 | 9 | 11) && !self.has_sonar_functions() && !dda {
                 let function_set_mass = raw.daughter_set_mass(ie.function).map_err(io_err)?;
                 if set_mass == 0.0 {
                     set_mass = function_set_mass;
@@ -488,11 +484,25 @@ impl SpectrumListWaters {
             };
             let mut precursor = Precursor::default();
             if spectrum_type == MS_SRM_spectrum {
-                return Err(runtime(
-                    "[SpectrumList_Waters] SRM spectra are not supported".to_string(),
-                ));
-            }
-            if set_mass == 0.0 {
+                // pwiz: the isolation target is the first transition's Q1 of
+                // `ReadScan(function, 1, precursorMZs, ...)`; the selected ion is the set mass.
+                let q1 = raw
+                    .mrm_transitions(ie.function)
+                    .map_err(io_err)?
+                    .first()
+                    .map(|&(q1, _)| q1)
+                    .ok_or_else(|| {
+                        runtime(format!(
+                            "[SpectrumList_Waters] MRM function {} has no transitions",
+                            f.number
+                        ))
+                    })?;
+                precursor.isolation_window.set(
+                    MS_isolation_window_target_m_z,
+                    f64::from(q1),
+                    x_unit,
+                );
+            } else if set_mass == 0.0 {
                 set_mass = f64::from((max_mz + min_mz) / 2.0);
                 precursor.isolation_window.set(
                     MS_isolation_window_upper_offset,
@@ -512,9 +522,11 @@ impl SpectrumListWaters {
                     .isolation_window
                     .set(MS_isolation_window_upper_offset, upper, x_unit);
             }
-            precursor
-                .isolation_window
-                .set(MS_isolation_window_target_m_z, set_mass, x_unit);
+            if spectrum_type != MS_SRM_spectrum {
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_target_m_z, set_mass, x_unit);
+            }
 
             // AFAIK there is no Waters instrument with a trap collision cell
             precursor
@@ -593,6 +605,9 @@ impl SpectrumListWaters {
                                     f.continuum == Some(true),
                                 )
                                 .map_err(io_err)?,
+                            None if spectrum_type == MS_SRM_spectrum => {
+                                raw.mrm_spectrum(ie.function).map_err(io_err)?
+                            }
                             None => raw.read_scan(ie.function, ie.scan).map_err(io_err)?,
                         };
                         result.default_array_length = points.0.len();
@@ -689,31 +704,6 @@ impl SpectrumList for SpectrumListWaters {
 
     fn warn_once(&self, msg: &str) {
         self.base.warn_once(msg);
-    }
-
-    /// The open pickers on drift-bin (ion-mobility or SONAR block) profile spectra differ from
-    /// pwiz: their m/z differ from MassLynx by up to 2 single-precision ulps (see `build`).
-    fn open_peak_picking_refusal(&self) -> Option<String> {
-        if self.config.allow_unverified_open_peak_picking {
-            return None;
-        }
-        let mut checked: Vec<i32> = Vec::new();
-        for ie in self.index.iter().filter(|ie| ie.block.is_some()) {
-            if checked.contains(&ie.function) {
-                continue;
-            }
-            checked.push(ie.function);
-            // continuum unknown counts as profile: reading it fails closed anyway
-            let profile =
-                !matches!(self.raw.function(ie.function), Ok(f) if f.continuum == Some(false));
-            if profile {
-                return Some(format!(
-                    "Waters ion-mobility (drift-bin) profile spectra (function {}): their m/z differ from MassLynx by up to 2e-7 relative, which changes the picked peaks",
-                    ie.function + 1
-                ));
-            }
-        }
-        None
     }
 
     fn calibration_spectra_are_omitted(&self) -> bool {

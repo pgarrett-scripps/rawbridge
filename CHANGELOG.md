@@ -7,6 +7,20 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: round 2 (branch `rb/baf-round2-land`).** The BAF reader reads four more
+  acquisitions and matches pwiz on each: maXis negative LC-MS/MS (otofControl 4.0, MetaboLights
+  MTBLS7727), maXis 4G DDA (otofControl 3.2, PXD013039, first 500 spectra; spectra without a data
+  block are empty with TIC and base peak 0), micrOTOF-Q II LC-MS (micrOTOFcontrol 3.0, MTBLS2, with
+  the new 0xBCA2 exponential-Golomb profile decoder) and solariX 2xR negative direct infusion
+  (ftmsControl 2.3, MTBLS14041). Each new rule is limited to the writer its fixture verified:
+  negative polarity only on otofControl 4.0 maXis/impact/compact and the solariX (positive solariX
+  spectra fail closed), the 0xBCA2 profile only on the micrOTOF-Q and 0xEE77 only on
+  maXis/impact/compact, data-less spectra only on the otofControl 3.2 maXis. A BAF+U2 `.u2` is
+  now admitted when it starts with the HyStar header `#BFALCCHROM#` (pwiz writes nothing from
+  it), not only when it is the empty trace file; the `sha2` dependency is gone. A 0xBCA2 profile
+  whose sample count exceeds what its bit stream can hold is corrupt and is refused before any
+  allocation. See docs/differences/reader-bruker-baf.md.
+
 - **Shimadzu: single-quadrupole `.lcd` (LCMS-2020; branch `rb/shimadzu-round2`).**
   rawbridge-shimadzu reads `Mass Raw Data` centroid scans (new `QuadFile`, chosen by
   `rawbridge_shimadzu::kind`); every spectrum of MetaboLights MTBLS1960 `st.lcd` equals pwiz.

@@ -1,5 +1,5 @@
 {
-  "about": "Public Bruker Q-TOF BAF acquisitions used by tests/public_data.rs. Not committed: fetch.py downloads each archive, checks its SHA-256 and builds the directory the tests read (<root>/baf/<dir>). tree_sha256 is the parity harness's tree hash of that directory (parity/parity fixtures hash) and the first half of its oracle cache key.",
+  "about": "Public Bruker Q-TOF BAF acquisitions used by tests/bruker_baf_public_data.rs. Not committed: fetch.py downloads each archive, checks its SHA-256 and builds the directory the tests read (<root>/baf/<dir>). tree_sha256 is the parity harness's tree hash of that directory (parity/parity fixtures hash) and the first half of its oracle cache key.",
   "fixtures": [
     {
       "id": "public-baf-maxisplus-pxd078006",
@@ -47,6 +47,82 @@
       "members": "all of 4928_QTOF1_32IS_sample_03_BB8_01_63101.d/ except __MACOSX/",
       "tree_sha256": "777a14ecc262bcda1b47c17d66fde39089ac449fda5b7e8b24f94ca2cf243a28",
       "oracle_cell": "--32 --zlib --filter \"index 0-499\" (a full profile conversion is several GB)"
+    },
+    {
+      "id": "public-baf-maxis-neg-mtbls7727",
+      "accession": "MTBLS7727",
+      "licence": "CC0 (MetaboLights)",
+      "instrument": "maXis",
+      "mode": "LC with targeted MS/MS of one precursor in negative ion mode (CID, negative collision energies), 6047 line spectra (3679 MS1, 2368 MS2), TOF calibration kind 3, Calibrator.ami, ESI, empty HyStar .u2 (BAF+U2); otofControl 4.0 (writer AIDA5.2.0.3)",
+      "url": "https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/MTBLS7727/FILES/1-C14_CoM_standard.d.zip",
+      "archive_sha256": "398b678eb252a65fe945014d67e00ebf1da5fc16c8a5a070c3075bd53bcbea56",
+      "dir": "MTBLS7727/1-C14 CoM standard.d",
+      "members": "all of 1-C14 CoM standard.d/",
+      "tree_sha256": "7d874b0163afc12ac4df01dd523471c986df49506e9b188dca70a245ff3617f0",
+      "oracle_cell": "default (no arguments)"
+    },
+    {
+      "id": "public-baf-micrqtof2-mtbls2",
+      "accession": "MTBLS2",
+      "licence": "CC0 (MetaboLights)",
+      "instrument": "micrOTOF-Q II",
+      "mode": "LC MS1, 3566 spectra: one packed profile in the 0xBCA2 exponential-Golomb coding, then line spectra (element code 1), TOF calibration kind 3, ESI, a 14 MB HyStar UV trace .u2 (BAF+U2); micrOTOFcontrol 3.0 (writer BCC4_4_4_8)",
+      "url": "https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/MTBLS2/FILES/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d.zip",
+      "archive_sha256": "459b6edec3d45aa2eb24a32026d74d15a3e5ffb09256f95de67e646c6cb2da3d",
+      "dir": "MTBLS2/MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d",
+      "members": "all of MSpos-Ex1-Col0-48h-Ag-4_1-A,1_01_9824.d/",
+      "tree_sha256": "65aa45dff483b6cdf5f96b1f406954d5dd83dbf295f156b9b7060c071bc81e96",
+      "oracle_cell": "default (no arguments)"
+    },
+    {
+      "id": "public-baf-solarix2xr-mtbls14041",
+      "accession": "MTBLS14041",
+      "licence": "CC0 (MetaboLights)",
+      "instrument": "solariX 2xR",
+      "mode": "direct infusion in negative ion mode, one float32 profile spectrum (7278223 samples) with an FT-ICR calibration, retention time 353.185 s; ftmsControl 2.3 (writer AIDA4.7.436.6)",
+      "url": "https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/MTBLS14041/FILES/RAW_FILES/FTICR/1CB.d.zip",
+      "archive_sha256": "94b6cc3ba3a55f0aa50fa40f19e7738f1ea989be42322366270cd0661151e76f",
+      "dir": "MTBLS14041/1CB_000001.d",
+      "members": "all of 1CB_000001.d/ (the zip stores Windows separators; fetch.py turns them into directories)",
+      "tree_sha256": "d378c9b0a9371ad3fdc0662f0e219826018a951b6d79835c5b353486513901a7",
+      "oracle_cell": "default (no arguments)"
+    },
+    {
+      "id": "public-baf-maxis4g-pxd013039",
+      "accession": "PXD013039",
+      "licence": "CC0 (PRIDE)",
+      "instrument": "maXis 4G",
+      "mode": "nano-LC DDA (CID), 2030 spectra (872 MS1, 1158 MS2): 135 without any data block, then packed profiles; TOF calibration kind 10, Source_Type 9 (nano-ESI), empty HyStar .u2 of an ACQUITY system (BAF+U2); otofControl 3.2 (writer AIDA4.7.374.0)",
+      "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2019/04/PXD013039/X19643QF.d.zip",
+      "archive_sha256": "748d8d3d9451cf300b2f37d325cb68b92ff4ad3e3d160d50a7eb4709787747b1",
+      "dir": "PXD013039/X19643QF.d",
+      "members": "all of X19643QF.d/",
+      "tree_sha256": "5e03ffac51ef6a296e4364bc98467a31e99a67c8e9f6300d5db67bab1e9d6877",
+      "oracle_cell": "--32 --zlib --filter \"index 0-499\" (a full profile conversion is 4 GB)"
+    },
+    {
+      "id": "public-baf-solarixxr-msms-pxd048811",
+      "accession": "PXD048811",
+      "licence": "CC0 (PRIDE)",
+      "instrument": "solariX XR",
+      "mode": "LC with data-dependent MS/MS (ECD on in the method; pwiz reports CID): 1335 float32 profiles, 1334 MS2 of m/z 946.0 and a last MS1, FT-ICR calibration, MW_low 100.354 (reported 100); ftmsControl 2.3 (writer AIDA4.7.436.6)",
+      "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2024/06/PXD048811/FTocSGamL.d.zip",
+      "archive_sha256": null,
+      "dir": "PXD048811/FTocSGamL.d",
+      "members": {
+        "FTocSGamL.d/analysis.baf": "analysis.baf",
+        "FTocSGamL.d/analysis.baf_idx": "analysis.baf_idx",
+        "FTocSGamL.d/analysis.baf_xtr": "analysis.baf_xtr",
+        "FTocSGamL.d/calib.bin": "calib.bin"
+      },
+      "member_crc32": {
+        "analysis.baf": "4adb8010",
+        "analysis.baf_idx": "1e35dafe",
+        "analysis.baf_xtr": "53871033"
+      },
+      "note": "The zip is 3.1 GB (a 1.4 GB ser and chromatography-data.sqlite too); only the four members are needed. fetch.py does not handle this entry: extract the members with HTTP range requests (the zip's central directory gives offsets and CRC-32s) or download the zip and unzip them. archive_sha256 is not recorded because the whole zip was never downloaded.",
+      "tree_sha256": "b1f616fff97a12cf1c167af5bdbd56b1727d2a66e9be8bd3f7593882013c2f4f",
+      "oracle_cell": "--32 --zlib --filter \"index 0-19\" and --32 --zlib --filter \"index 1334\""
     }
   ]
 }
