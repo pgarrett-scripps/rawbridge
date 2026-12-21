@@ -1,8 +1,9 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu_Test.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. The pwiz test converts each .lcd in Reader_Shimadzu_Test.data with
 // a series of Reader::Config settings and diffs the result against the reference mzML files
-// beside it. The Q-TOF cases are reproduced here; the triple-quadrupole SRM file must fail
-// closed (docs/differences/reader-shimadzu.md). A missing file skips its case.
+// beside it. The Q-TOF cases are reproduced here; the triple-quadrupole SRM file's
+// chromatograms are checked in shimadzu_round2.rs, and srmAsSpectra must fail closed
+// (docs/differences/reader-shimadzu.md). A missing file skips its case.
 
 #![allow(missing_docs)]
 
@@ -213,32 +214,29 @@ fn qtof_global_chromatograms_are_ms1_only_fails_closed() {
     );
 }
 
-/// The triple-quadrupole SRM file (reference: 144 SRM chromatograms) is not verified against
-/// the oracle and must be refused with the reason, for every config the pwiz test uses.
+/// The triple-quadrupole SRM file: its chromatograms are read (compared with the reference in
+/// `shimadzu_round2.rs`); SRM spectra (srmAsSpectra) are not verified and must be refused.
 #[test]
-fn srm_fails_closed() {
+fn srm_as_spectra_fails_closed() {
     let lcd = data().join(format!("{SRM}.lcd"));
     if !present(&[&lcd]) {
         return;
     }
-    for srm_as_spectra in [false, true] {
-        let cfg = ReaderConfig {
-            srm_as_spectra,
-            ..Default::default()
-        };
-        let e = ReaderShimadzu
-            .read(lcd.to_str().unwrap(), &[], 0, &cfg)
-            .unwrap_err();
-        let msg = e.to_string();
-        assert!(
-            matches!(e, rawbridge_msdata::io::Error::Unsupported(_)),
-            "{msg}"
-        );
-        assert!(
-            msg.contains("only LCMS-9030 Q-TOF data (QTFL RawData) is supported"),
-            "{msg}"
-        );
-    }
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    let e = ReaderShimadzu
+        .read(lcd.to_str().unwrap(), &[], 0, &cfg)
+        .unwrap_err();
+    let msg = e.to_string();
+    assert!(
+        matches!(e, rawbridge_msdata::io::Error::Unsupported(_)),
+        "{msg}"
+    );
+    assert!(msg.contains("srmAsSpectra"), "{msg}");
+    let ours = read(SRM, &ReaderConfig::default());
+    assert_eq!(ours.run.chromatogram_list_ptr.unwrap().size(), 144);
 }
 
 /// Spectrum identity, `find` and detail levels.

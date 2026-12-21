@@ -1,14 +1,14 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/ChromatogramList_Shimadzu.cpp and
 // ChromatogramList_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder). SRM
-// transitions only occur in triple-quadrupole files, which `crate::adapters::shimadzu::RawFile` refuses, so the SRM
-// branch of the original has nothing to list.
+// The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder).
+// SRM transitions come from `rawbridge_shimadzu::SrmFile`; their segment numbers are the decoder's own.
 
 //! Chromatogram list over a Shimadzu .lcd file.
 
 use crate::adapters::shimadzu::RawFile;
 use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,6 +18,8 @@ use std::sync::Arc;
 struct IndexEntry {
     identity: ChromatogramIdentity,
     chromatogram_type: CVID,
+    /// Index into `SrmFile::transitions` for an SRM chromatogram.
+    transition: usize,
 }
 
 /// pwiz `ChromatogramList_Shimadzu`.
@@ -71,6 +73,40 @@ impl ChromatogramListShimadzu {
                 );
                 return Ok(());
             }
+            RawFile::Srm(f) => {
+                eprintln!(
+                    "[ChromatogramList_Shimadzu] SRM chromatograms hold the stored intensities; after a cycle-time change the Shimadzu SDK (and so pwiz) reports a few points differently, and segment numbers are rawbridge's own"
+                );
+                let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
+                    let index = self.index.len();
+                    self.id_map.insert(id.clone(), index);
+                    self.index.push(IndexEntry {
+                        identity: ChromatogramIdentity {
+                            index,
+                            id,
+                            ..Default::default()
+                        },
+                        chromatogram_type,
+                        transition,
+                    });
+                };
+                // the TIC: per block, the sum of its stored intensities
+                push("TIC".into(), MS_TIC_chromatogram, 0);
+                for (i, t) in f.transitions().iter().enumerate() {
+                    // pwiz polarityStringForFilter: "" for positive (negative is refused)
+                    let id = format!(
+                        "SRM SIC Q1={} Q3={} Channel={} Event={} Segment={} CE={}",
+                        format_g_msvc(t.q1, 10),
+                        format_g_msvc(t.q3, 10),
+                        t.channel,
+                        t.event,
+                        t.segment,
+                        format_g_msvc(t.collision_energy, 10)
+                    );
+                    push(id, MS_SRM_chromatogram, i);
+                }
+                return Ok(());
+            }
         };
         // The vendor TIC of a file with MS2 scans is not reproduced: it is not the smoothed
         // MS1 SumTIC (which holds whole-cycle sums there) and has points with no scan (13283
@@ -94,8 +130,9 @@ impl ChromatogramListShimadzu {
                 ..Default::default()
             },
             chromatogram_type: MS_TIC_chromatogram,
+            transition: 0,
         });
-        // SRM transitions: none (see the file header)
+        // SRM transitions: none in Q-TOF data
         Ok(())
     }
 }
@@ -145,6 +182,50 @@ impl ChromatogramList for ChromatogramListShimadzu {
 
         let get_binary_data = detail_level == DetailLevel::FullData;
 
+        if let RawFile::Srm(f) = &*self.rawfile {
+            if ci.chromatogram_type == MS_SRM_chromatogram {
+                let t = &f.transitions()[ci.transition];
+                result
+                    .precursor
+                    .isolation_window
+                    .set(MS_isolation_window_target_m_z, t.q1, MS_m_z);
+                result.precursor.activation.set_cv(MS_CID);
+                result.precursor.activation.set(
+                    MS_collision_energy,
+                    t.collision_energy,
+                    UO_electronvolt,
+                );
+                result.set_cv(MS_positive_scan);
+                result
+                    .product
+                    .isolation_window
+                    .set(MS_isolation_window_target_m_z, t.q3, MS_m_z);
+            }
+            if detail_level < DetailLevel::FullMetadata {
+                return Ok(Arc::new(result));
+            }
+            if self.global_chromatograms_are_ms1_only {
+                return Err(runtime(
+                    "[ChromatogramList_Shimadzu] globalChromatogramsAreMs1Only on SRM data is not verified",
+                ));
+            }
+            let (times, values) = if ci.chromatogram_type == MS_TIC_chromatogram {
+                f.tic()
+            } else {
+                f.chromatogram(ci.transition)
+                    .ok_or_else(|| runtime("[ChromatogramList_Shimadzu] bad transition"))?
+            };
+            if get_binary_data {
+                result.set_time_intensity_arrays(
+                    times,
+                    values,
+                    UO_second,
+                    MS_number_of_detector_counts,
+                )?;
+            }
+            result.default_array_length = times.len();
+            return Ok(Arc::new(result));
+        }
         if ci.chromatogram_type == MS_TIC_chromatogram {
             if detail_level < DetailLevel::FullMetadata {
                 return Ok(Arc::new(result));

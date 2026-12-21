@@ -688,6 +688,19 @@ fn shimadzu_lcd_stream_headers() {
     );
 }
 
+/// The pwiz triple-quadrupole SRM fixture (`TLM Raw Data`, zlib blocks).
+const SHIMADZU_SRM: &str = "20140312_六mix_column_1 (scheduled) 一个试.lcd";
+
+#[test]
+fn shimadzu_srm_lcd() {
+    mutate("Shimadzu", SHIMADZU_SRM, &[""], 16);
+}
+
+#[test]
+fn shimadzu_srm_stream_headers() {
+    mutate_streams("Shimadzu", SHIMADZU_SRM, &["/TLM Raw Data"], 48);
+}
+
 /// A single-quadrupole LCMS-2020 file (`Mass Raw Data`): public MetaboLights MTBLS1960
 /// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
 #[test]

@@ -1,19 +1,28 @@
-//! Single-quadrupole `.lcd` files against pwiz msconvert 3.0.26121
+//! Single-quadrupole and triple-quadrupole SRM `.lcd` files against pwiz msconvert 3.0.26121
 //! (ed8dc8a, Shimadzu vendor reader, docker + wine) output for the same files.
 //!
 //! Data (public; not committed): looked for under `$RAWBRIDGE_SHIMADZU_PUBLIC`, else
 //! `~/Data/public/rawbridge/shimadzu`, as `<accession>/<name>.lcd` with the oracle beside it as
 //! `<name>.pwiz-3.0.26121.mzML`; a missing file skips its test.
 //! - MetaboLights MTBLS1960 `st.lcd`: LCMS-2020 single quadrupole, 2400 scans.
+//! - PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd`, PXD080393 `PRT_G495F-1F22.lcd`:
+//!   LCMS-8060 scheduled MRM.
 //!
-//! Known difference, asserted here (docs/differences/reader-shimadzu.md): no TIC chromatogram
-//! (the vendor's smoothing is not reproduced).
+//! Known differences, asserted here (docs/differences/reader-shimadzu.md):
+//! - single quadrupole: no TIC chromatogram (the vendor's smoothing is not reproduced);
+//! - SRM: segment numbers are rawbridge's own, so chromatogram ids and order differ; the
+//!   transitions are matched by event and channel. Intensities are the stored counts; pwiz's
+//!   SDK reports some points differently after a cycle-time change, and the exact share is
+//!   pinned per file. pwiz writes a TIC for only some files; rawbridge always writes one (the
+//!   per-block sum of stored intensities).
 
-use msc_diff::{DiffConfig, diff_spectrum_list};
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::shimadzu::ReaderShimadzu;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 fn root() -> PathBuf {
     std::env::var_os("RAWBRIDGE_SHIMADZU_PUBLIC")
@@ -22,6 +31,12 @@ fn root() -> PathBuf {
             PathBuf::from(std::env::var("HOME").unwrap_or_default())
                 .join("Data/public/rawbridge/shimadzu")
         })
+}
+
+fn pwiz_fixtures() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(
+        ".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu_Test.data",
+    )
 }
 
 fn present(paths: &[&Path]) -> bool {
@@ -92,4 +107,174 @@ fn single_quadrupole_mtbls1960() {
     assert_metadata(&ours, &theirs);
     // the TIC is left out (documented difference)
     assert_eq!(ours.run.chromatogram_list_ptr.as_ref().unwrap().size(), 0);
+}
+
+/// (event, channel) of an `SRM SIC ... Channel=c Event=e ...` id.
+fn event_channel(id: &str) -> (u32, u32) {
+    let field = |name: &str| -> u32 {
+        let start = id.find(name).unwrap() + name.len();
+        id[start..].split(' ').next().unwrap().parse().unwrap()
+    };
+    (field("Event="), field("Channel="))
+}
+
+fn without_segment(id: &str) -> String {
+    id.split(' ')
+        .filter(|w| !w.starts_with("Segment="))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Checks an SRM file; returns (transitions, points, points whose intensity equals pwiz's).
+/// `f32_times`: the reference stores 32-bit time arrays (pwiz's own fixture).
+fn check_srm(lcd: &Path, reference: &Path, f32_times: bool) -> Option<(usize, usize, usize)> {
+    if !present(&[lcd, reference]) {
+        return None;
+    }
+    let ours = read(lcd);
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).unwrap();
+    assert_metadata(&ours, &theirs);
+    assert_eq!(
+        ours.run.spectrum_list_ptr.as_ref().map_or(0, |s| s.size()),
+        0
+    );
+    let ocl = ours.run.chromatogram_list_ptr.as_deref().unwrap();
+    let tcl = theirs.run.chromatogram_list_ptr.as_deref().unwrap();
+
+    let mut theirs_by_key: HashMap<(u32, u32), ChromatogramPtr> = HashMap::new();
+    let mut theirs_tic = None;
+    for i in 0..tcl.size() {
+        let c = tcl.chromatogram(i, true).unwrap();
+        if c.identity.id == "TIC" {
+            theirs_tic = Some(c);
+        } else {
+            assert!(
+                theirs_by_key
+                    .insert(event_channel(&c.identity.id), c)
+                    .is_none()
+            );
+        }
+    }
+    let ours_tic = ocl.chromatogram(0, true).unwrap();
+    assert_eq!(ours_tic.identity.id, "TIC");
+    assert_eq!(ocl.size() - 1, theirs_by_key.len(), "transition count");
+
+    // ours, renamed and reordered to the reference, with the counted intensities copied over
+    // so that the strict diff checks everything else (ids up to the segment, Q1, Q3, CE,
+    // polarity, activation, times)
+    let times_match = |a: &[f64], b: &[f64]| {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(&x, &y)| {
+                if f32_times {
+                    x as f32 as f64 == y
+                } else {
+                    x == y
+                }
+            })
+    };
+    let (mut points, mut exact) = (0, 0);
+    let mut normalized = vec![None; tcl.size()];
+    let theirs_index: HashMap<String, usize> = (0..tcl.size())
+        .map(|i| (tcl.chromatogram_identity(i).unwrap().id.clone(), i))
+        .collect();
+    for i in 1..ocl.size() {
+        let o = ocl.chromatogram(i, true).unwrap();
+        let t = &theirs_by_key[&event_channel(&o.identity.id)];
+        assert_eq!(
+            without_segment(&o.identity.id),
+            without_segment(&t.identity.id)
+        );
+        let (ot, oy) = (
+            o.get_time_array().unwrap().data.clone(),
+            o.get_intensity_array().unwrap().data.clone(),
+        );
+        let (tt, ty) = (
+            t.get_time_array().unwrap().data.clone(),
+            t.get_intensity_array().unwrap().data.clone(),
+        );
+        assert!(times_match(&ot, &tt), "{}: times differ", t.identity.id);
+        points += oy.len();
+        exact += oy.iter().zip(&ty).filter(|(a, b)| a == b).count();
+        let mut c = (*o).clone();
+        c.identity = t.identity.clone();
+        c.set_time_intensity_arrays(&tt, &ty, UO_second, MS_number_of_detector_counts)
+            .unwrap();
+        normalized[theirs_index[&t.identity.id]] = Some(Arc::new(c));
+    }
+    if let Some(t) = &theirs_tic {
+        // the TIC: the same times; values are the stored sums
+        let (ot, tt) = (
+            ours_tic.get_time_array().unwrap().data.clone(),
+            t.get_time_array().unwrap().data.clone(),
+        );
+        assert!(times_match(&ot, &tt), "TIC times differ");
+        let mut c = (*ours_tic).clone();
+        c.set_time_intensity_arrays(
+            &tt,
+            &t.get_intensity_array().unwrap().data,
+            UO_second,
+            MS_number_of_detector_counts,
+        )
+        .unwrap();
+        normalized[theirs_index["TIC"]] = Some(Arc::new(c));
+    }
+    let normalized = ChromatogramListSimple {
+        chromatograms: normalized.into_iter().map(Option::unwrap).collect(),
+        dp: None,
+    };
+    let (mut ab, mut ba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(&normalized, tcl, &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+        "chromatograms differ: ours={:?} reference={:?}",
+        ab.chromatograms.first().map(|c| format!("{c:?}")),
+        ba.chromatograms.first().map(|c| format!("{c:?}")),
+    );
+    Some((theirs_by_key.len(), points, exact))
+}
+
+#[test]
+fn srm_pwiz_fixture() {
+    let name = "20140312_六mix_column_1 (scheduled) 一个试";
+    let d = pwiz_fixtures();
+    if let Some(r) = check_srm(
+        &d.join(format!("{name}.lcd")),
+        &d.join(format!("{name}.mzML")),
+        true,
+    ) {
+        assert_eq!(r, (143, 16377, 14839));
+    }
+}
+
+fn public_srm(accession: &str, name: &str) -> Option<(usize, usize, usize)> {
+    let d = root().join(accession);
+    check_srm(
+        &d.join(format!("{name}.lcd")),
+        &d.join(format!("{name}.pwiz-3.0.26121.mzML")),
+        false,
+    )
+}
+
+#[test]
+fn srm_pxd041820() {
+    if let Some(r) = public_srm("PXD041820", "6") {
+        assert_eq!(r, (113, 21041, 20432));
+    }
+}
+
+#[test]
+fn srm_pxd080316() {
+    if let Some(r) = public_srm("PXD080316", "Jurkat-cont") {
+        assert_eq!(r, (336, 92288, 75127));
+    }
+}
+
+#[test]
+fn srm_pxd080393() {
+    if let Some(r) = public_srm("PXD080393", "PRT_G495F-1F22") {
+        assert_eq!(r, (1887, 130089, 129902));
+    }
 }
