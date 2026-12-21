@@ -102,8 +102,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and none of the tested precisions reproduces them (f32/f64 square root, coefficients, accumulation,
   Horner or power sum, square; a single-precision linear index-to-mass line). Arrays stay within the 1e-5
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
-  drift-bin and combined ion-mobility spectra fails closed (with the stored values, 150 of 400 HDMSe
-  spectra pick differently). Non-IMS profile m/z (calibration in f64, then single precision) are
+  drift-bin and combined ion-mobility spectra picks some peaks differently from pwiz (with the stored
+  values, 150 of 400 HDMSe spectra pick differently). Since 2026-12-20 it runs anyway (one open picker for
+  every vendor) and this difference is accepted. Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ).
 - **Drift time** (`GetDriftTime`): bin x 1000 / `Pusher Frequency` in single precision with
   `ADC Pushes Per IMS Increment` = 1 (HDMSe: 0.069252081215 ms per bin at 14440 Hz). Other push counts, or a
@@ -149,13 +150,12 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   mobility), on function types other than 0, 16 and 18, and with an unverified `_dda.inf` shape.
 - `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no oracle data). With both
   m/z at 0 the stored spectra are returned, as pwiz does.
-- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). Before that,
-  profile spectra failed closed. Centroid spectra pass through as pwiz passes them. Ion-mobility
-  spectra, which pwiz hands to its own picker, fail closed because their m/z are not bit-identical (above).
-  The refusal moved with the picker (`rb/readiness`): `SpectrumList::open_peak_picking_refusal` makes every
-  `peakPicking` form on a file with profile drift-bin or SONAR-block functions fail before output on the
-  msconvert path. The `rawbridge` library opts in (`ReaderConfig::allow_unverified_open_peak_picking`) and
-  notes the difference in its read report.
+- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+  `peakPicking` (any form) on profile drift-bin (ion-mobility) and SONAR-block spectra no longer fails
+  closed (2026-12-20, one open picker for every vendor): the local maximum picker runs on every spectrum,
+  and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
+  (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
+  `open_peak_picking_runs_on_drift_bins`.
 - `--ignoreCalibrationScans` on a file with a lock mass function (MSe_Short, HDMSe, HDDDA_Short_noLM,
   ATEHLSTLSEK_*): pwiz's only reference (HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans)
   is CWT-picked drift-bin data, which fails closed, so dropping the function is unverified. Without a lock
