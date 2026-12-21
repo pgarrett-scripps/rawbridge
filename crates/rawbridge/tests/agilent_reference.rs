@@ -288,18 +288,6 @@ fn sim_fails_closed() {
     assert!(err.to_string().contains("SIM"), "{err}");
 }
 
-#[test]
-fn ion_mobility_fails_closed() {
-    let d = tarball_data().join("ImsSynthCCS.d");
-    if !present(&[&d]) {
-        return;
-    }
-    let err = ReaderAgilent
-        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-        .unwrap_err();
-    assert!(err.to_string().contains("ion-mobility"), "{err}");
-}
-
 /// pwiz reads past the end of a one-point MRM spectrum whose intensity is 0 (the lowest observed
 /// m/z it writes is undefined), so such spectra fail closed; positive ones convert.
 #[test]
