@@ -533,3 +533,145 @@ fn sir_function_with_several_channels_fails_closed() {
         "{e}"
     );
 }
+
+/// A copy of public MTBLS209 QC10.raw's SIR and MRM functions (1-9) in a new temporary
+/// directory named after `tag`, or `None` (skipped) when QC10.raw is absent.
+fn qc10_sir_mrm_copy(tag: &str) -> Option<PathBuf> {
+    let src = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw");
+    if !present(&[&src]) {
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("rb-waters-{tag}-{}.raw", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        // functions 10 and 11 (tens of MB) are left out: a function without its files is skipped
+        if !(name.starts_with("_FUNC010") || name.starts_with("_FUNC011")) {
+            std::fs::copy(&p, dir.join(&name)).unwrap();
+        }
+    }
+    Some(dir)
+}
+
+/// `dir` read with the default configuration: `Ok`, or the error as a string after checking it
+/// is `Error::Unsupported`.
+fn read_unsupported(dir: &Path) -> std::result::Result<(), String> {
+    match ReaderWaters.read(dir.to_str().unwrap(), &[], 0, &ReaderConfig::default()) {
+        Ok(_) => Ok(()),
+        Err(rawbridge_msdata::io::Error::Unsupported(m)) => Err(m),
+        Err(e) => panic!("{}: not an Unsupported error: {e}", dir.display()),
+    }
+}
+
+/// SIR (code 1) and MS2 (code 11) are verified on negative-ion functions only (QC10, ES-):
+/// a positive-ion one fails closed. The input is the QC10 copy whose function 1 record code
+/// (`_FUNCTNS.INF` +0) is rewritten without the negative-ion bit 0x20, as SIR and as MS2.
+#[test]
+fn positive_ion_sir_and_ms2_functions_fail_closed() {
+    let Some(dir) = qc10_sir_mrm_copy("pos") else {
+        return;
+    };
+    let functns = std::fs::read(dir.join("_FUNCTNS.INF")).unwrap();
+    assert_eq!(u16::from_le_bytes([functns[0], functns[1]]), 0x0921);
+    let mut results = vec![("unchanged", read_unsupported(&dir))];
+    for (code, label) in [(0x0901u16, "SIR"), (0x090B, "MS2")] {
+        let mut f = functns.clone();
+        f[0..2].copy_from_slice(&code.to_le_bytes());
+        std::fs::write(dir.join("_FUNCTNS.INF"), f).unwrap();
+        results.push((label, read_unsupported(&dir)));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (label, r) in results {
+        match label {
+            "unchanged" => r.unwrap(),
+            _ => {
+                let e = r.expect_err(label);
+                let want = format!("function 1: positive-ion {label} functions are unverified");
+                assert!(e.contains(&want), "{label}: {e}");
+            }
+        }
+    }
+}
+
+/// The `_FUNCTNS.INF` record holds the (Q1, Q3) of at most 32 MRM transitions (+0xA0 and
+/// +0x120, 32 f32 slots each), so a function with more fails closed rather than reading past
+/// them. The input is the QC10 copy whose MRM function 9 (3 transitions, 22-byte index records,
+/// 2-byte values) is rewritten to store `n` values per scan: 32 reads, 33 fails.
+#[test]
+fn more_than_32_mrm_transitions_fail_closed() {
+    let mut results = Vec::new();
+    for n in [32usize, 33] {
+        let Some(dir) = qc10_sir_mrm_copy(&format!("mrm{n}")) else {
+            return;
+        };
+        let idx = std::fs::read(dir.join("_FUNC009.IDX")).unwrap();
+        let dat = std::fs::read(dir.join("_FUNC009.DAT")).unwrap();
+        assert_eq!(idx.len() % 22, 0);
+        assert_eq!(dat.len(), idx.len() / 22 * 6);
+        let mut idx2 = idx.clone();
+        for (i, r) in idx2.as_chunks_mut::<22>().0.iter_mut().enumerate() {
+            let w = u32::from_le_bytes(r[4..8].try_into().unwrap());
+            assert_eq!(w & 0x003F_FFFF, 3);
+            r[0..4].copy_from_slice(&((2 * n * i) as u32).to_le_bytes());
+            r[4..8].copy_from_slice(&((w & !0x003F_FFFF) | n as u32).to_le_bytes());
+        }
+        // each scan's 3 values repeated to n
+        let dat2: Vec<u8> = dat
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .flat_map(|s| (0..n).flat_map(move |k| [s[2 * (k % 3)], s[2 * (k % 3) + 1]]))
+            .collect();
+        std::fs::write(dir.join("_FUNC009.IDX"), idx2).unwrap();
+        std::fs::write(dir.join("_FUNC009.DAT"), dat2).unwrap();
+        results.push((n, read_unsupported(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    for (n, r) in results {
+        if n <= 32 {
+            r.unwrap_or_else(|e| panic!("{n} transitions: {e}"));
+        } else {
+            let e = r.expect_err("33 MRM transitions should fail closed");
+            assert!(
+                e.contains(
+                    "MRM function 9: 33 transitions exceed the 32 the function record holds"
+                ),
+                "{e}"
+            );
+        }
+    }
+}
+
+/// `--ignoreCalibrationScans` on public files with a lock mass function, against pwiz 3.0.26121
+/// run on them with that option (`--zlib --ignoreCalibrationScans`), kept beside the input under
+/// `~/Data/public/rawbridge/waters/<dataset>/pwiz-3.0.26121/ignoreCalibrationScans/`: PXD026505
+/// SP-2019-06-27-50n.raw (MSe, 1.5 GB) and PXD084819 20250711_PMA_RF436_1h_2_7 uL.raw (DDA,
+/// 1.7 GB). Ignored by default for its size and memory (several GB); run with
+/// `cargo test -p rawbridge --features waters --test waters_reference -- --include-ignored`.
+#[test]
+#[ignore = "public Waters data, several GB of memory"]
+fn public_ignore_calibration_scans_matches_pwiz() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters");
+    let cfg = ReaderConfig {
+        ignore_calibration_scans: true,
+        ..Default::default()
+    };
+    for (dataset, name) in [
+        ("PXD026505", "SP-2019-06-27-50n"),
+        ("PXD084819", "20250711_PMA_RF436_1h_2_7 uL"),
+    ] {
+        assert_matches_at(
+            &root.join(format!("{dataset}/raw/{name}.raw")),
+            &root.join(format!(
+                "{dataset}/pwiz-3.0.26121/ignoreCalibrationScans/{name}.mzML"
+            )),
+            &cfg,
+            None,
+            true,
+        );
+    }
+}
