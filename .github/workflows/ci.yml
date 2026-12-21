@@ -125,7 +125,7 @@ jobs:
               [ "$(wc -c < "x-$d/$d/$f")" -gt 500 ] || { echo "$c: $f is not a licence text"; exit 1; }
             done
           done
-          tar -tzf rawbridge-msdata-*.crate | grep -q '/LICENSE-BSL-1.0$' || { echo "rawbridge-msdata: no LICENSE-BSL-1.0"; exit 1; }
+          ls x-rawbridge-msdata-*/rawbridge-msdata-*/LICENSE-BSL-1.0 > /dev/null || { echo "rawbridge-msdata: no LICENSE-BSL-1.0"; exit 1; }
   advisories:
     runs-on: ubuntu-latest
     steps:
