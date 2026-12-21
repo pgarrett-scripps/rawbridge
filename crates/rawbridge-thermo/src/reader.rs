@@ -191,7 +191,7 @@ pub struct RawFileReader {
     pub scan_index: Vec<ScanIndexEntry>,
     pub scan_events: Vec<ScanEvent>,
     /// Scan event templates by segment, for files without per-scan events (TSQ SRM, format
-    /// 64+); empty otherwise. See [`RawFileReader::scan_event_at`].
+    /// 63+: TSQ Quantum PXD020246, TSQ Altis PXD072595); empty otherwise. See [`RawFileReader::scan_event_at`].
     pub scan_event_templates: Vec<Vec<ScanEvent>>,
     pub scan_parameters_header: GenericDataHeader,
     /// Every per-scan trailer record, when the reader was asked to keep them
@@ -752,7 +752,7 @@ impl RawFileReader {
         // Files without per-scan events (TSQ SRM) keep one event per (segment, event) pair
         // in a template table right after the error log (see `event_stream::decode_templates`).
         let scan_event_templates =
-            if scan_events.is_empty() && version >= 64 && run_header.ntrailer == 0 {
+            if scan_events.is_empty() && version >= 63 && run_header.ntrailer == 0 {
                 // an empty error log still has its u32 preamble (PXD072595: the table starts
                 // 4 bytes after error_log_addr)
                 let start = if n_errors == 0 {
