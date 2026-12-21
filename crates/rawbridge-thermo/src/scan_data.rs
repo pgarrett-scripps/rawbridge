@@ -645,11 +645,14 @@ pub fn read_flat_peaks<R: Read + Seek>(
         return Ok(Vec::new());
     }
 
-    // Try peak_count = data_size - 1 first, then data_size - 2 as fallback.
+    // Try peak_count = data_size - 1 first, then fewer, down to one: the first count whose
+    // every peak is plausible wins (PXD020246, TSQ Quantum: records with 1 and 2 fewer peaks
+    // than data_size - 1 both occur; scan 6198 has 4 peaks, which the oracle confirms).
     // Each peak occupies 9 bytes total: 8 bytes (f32 mz + f32 int) + 1 flag byte.
     // The peaks section is at the end of the record.
     let mut scratch = Vec::new();
-    for subtract in [1u32, 2] {
+    // at most eight readings, so a malformed data_size cannot make this loop long
+    for subtract in 1..data_size.min(9) {
         if data_size <= subtract {
             continue;
         }
@@ -681,12 +684,14 @@ pub fn read_flat_peaks<R: Read + Seek>(
             });
         }
 
-        // Validate: first peak mz should be a plausible mass value (or zero for empty transitions)
-        let looks_valid = if let Some(first) = peaks.first() {
-            first.mz == 0.0 || (first.mz > 10.0 && first.mz < 10_000.0)
-        } else {
-            true
-        };
+        // Validate: every peak a plausible mass with a finite, non-negative intensity, or a
+        // zero peak for an empty transition. Checking the first peak only took the 8-peak
+        // reading of a 7-peak record whose bytes before the peaks start with a zero
+        // (PXD020246 scan 5968, data_size 9: the oracle has the 7 peaks).
+        let looks_valid = peaks.iter().all(|p| {
+            (p.mz == 0.0 && p.intensity == 0.0)
+                || (p.mz > 10.0 && p.mz < 10_000.0 && p.intensity.is_finite() && p.intensity >= 0.0)
+        });
 
         if looks_valid {
             return Ok(peaks);

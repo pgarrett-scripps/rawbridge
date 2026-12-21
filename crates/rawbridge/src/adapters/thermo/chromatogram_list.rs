@@ -31,6 +31,20 @@ struct IndexEntry {
     q3_offset: f64,
     /// Non-MS chromatograms: the controller's position in the controller table.
     controller: Option<usize>,
+    /// SRM: center of the Q3 range (pwiz `q3`, `filterQ3`).
+    q3: f64,
+    /// SRM: the reaction energy of the filter's first scan, two decimals (pwiz
+    /// `getScanInfoFromFilterString(filter)->precursorActivationEnergy(0)`).
+    srm_energy: f64,
+}
+
+/// SRM chromatogram series by [`srm_key`], built in one pass over the scans.
+type SrmSeries = HashMap<String, (Vec<f64>, Vec<f64>)>;
+
+/// The key of an SRM series: polarity, q1 and the Q3 range as the filter prints them, which is
+/// how RawFileReader's partial filter "<polarity>SRM ms2 <q1> [<q3 range>]" matches scans.
+fn srm_key(polarity: CVID, q1: &str, low: &str, high: &str) -> String {
+    format!("{polarity:?}|{q1}|{low}-{high}")
 }
 
 /// pwiz `ChromatogramList_Thermo`.
@@ -39,6 +53,8 @@ pub struct ChromatogramListThermo {
     raw: Arc<RawFile>,
     index: Vec<IndexEntry>,
     id_map: HashMap<String, usize>,
+    /// Every SRM series, read on first use (an error is kept as its message).
+    srm_series: std::sync::OnceLock<std::result::Result<SrmSeries, String>>,
 }
 
 fn runtime(msg: impl Into<String>) -> Error {
@@ -55,6 +71,7 @@ impl ChromatogramListThermo {
             raw,
             index: Vec::new(),
             id_map: HashMap::new(),
+            srm_series: std::sync::OnceLock::new(),
         };
         list.create_index(config)?;
         list.create_analog_index()?;
@@ -81,6 +98,8 @@ impl ChromatogramListThermo {
             q1: 0.0,
             q3_offset: 0.0,
             controller: None,
+            q3: 0.0,
+            srm_energy: 0.0,
         });
         self.index.last_mut().expect("just pushed")
     }
@@ -98,10 +117,10 @@ impl ChromatogramListThermo {
             .ms1_only = ms1_only;
 
         // for certain filter types, support additional chromatograms (pwiz getFilters(): the
-        // distinct filter strings, in RawFileReader's order, which is sorted: MSV000100659's
-        // nine negative tSIM filters come out by ascending m/z, not in acquisition order).
-        // Ordinal string order is used; a file where it differs from numeric order of the
-        // first SIM range is refused below, since no fixture tells the two apart.
+        // distinct filter strings, in RawFileReader's order, which is sorted with numbers
+        // compared as numbers: MSV000100659's nine negative tSIM filters come out by ascending
+        // m/z, not in acquisition order, and PXD020246's SRM filters list 330.681 before
+        // 1008.046, which plain string order would not).
         let mut first_use = std::collections::BTreeMap::new();
         for scan in raw.first_scan()..=raw.last_scan() {
             let filter = raw.scan_info(scan)?.filter()?;
@@ -111,16 +130,60 @@ impl ChromatogramListThermo {
         // whose SIM scans all have one polarity
         let mut sim_polarity = None;
         let mut last_sim_low = f64::NEG_INFINITY;
+        let mut first_use: Vec<(String, u32)> = first_use.into_iter().collect();
+        first_use.sort_by_cached_key(|(filter, _)| filter_sort_key(filter));
         for (filter, scan) in first_use {
             let info = raw.scan_info(scan)?;
             match info.scan_type {
                 ScanType::Srm => {
+                    // produce spectra rather than a chromatogram
                     if config.srm_as_spectra {
                         continue;
                     }
-                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[ChromatogramList_Thermo] scan {scan}: SRM chromatograms are not supported"
-                    )));
+                    // q1 and the Q3 ranges as the filter prints them, which is what pwiz
+                    // reparses (PXD072595: "SRM SIC 431.923,357.25")
+                    let precursor = info.precursors.first().ok_or_else(|| {
+                        rawbridge_msdata::io::Error::Unsupported(format!(
+                            "[ChromatogramList_Thermo] scan {scan}: SRM scan without a precursor"
+                        ))
+                    })?;
+                    let q1 = round_to(precursor.isolation_mz, raw.filter_mass_precision)?;
+                    // pwiz reparses the filter string, which keeps two decimals (PXD020246:
+                    // 14.557 in the event, 14.56 in the oracle); this is the filter's first scan
+                    let srm_energy = (precursor.activation_energy * 100.0).round() / 100.0;
+                    let ranges = info.scan_ranges();
+                    // an SRM scan without Q3 ranges would give no chromatogram and no spectrum:
+                    // no oracle shows what pwiz does, so it is refused
+                    if ranges.is_empty() {
+                        return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                            "[ChromatogramList_Thermo] scan {scan}: SRM scan without Q3 ranges"
+                        )));
+                    }
+                    let polarity_type = translate_polarity(info.polarity_type());
+                    let polarity = ChromatogramListBase::polarity_string_for_filter(polarity_type);
+                    for (lo, hi) in ranges {
+                        let (lo, hi) = (
+                            round_to(lo, raw.filter_mass_precision)?,
+                            round_to(hi, raw.filter_mass_precision)?,
+                        );
+                        let scan_range = hi - lo;
+                        if scan_range > crate::adapters::thermo::spectrum_list::MAX_SRM_SCAN_RANGE {
+                            continue; // too wide
+                        }
+                        let filter_q3 = (lo + hi) / 2.0;
+                        let id = format!(
+                            "{polarity}SRM SIC {},{}",
+                            format_g_msvc(q1, 10),
+                            format_g_msvc(filter_q3, 10)
+                        );
+                        let ci = self.add_chromatogram(id, MS_SRM_chromatogram);
+                        ci.q1 = q1;
+                        ci.q3 = filter_q3;
+                        ci.polarity_type = polarity_type;
+                        ci.q3_offset = scan_range / 2.0;
+                        ci.filter = filter.clone();
+                        ci.srm_energy = srm_energy;
+                    }
                 }
                 ScanType::Sim => {
                     // produce spectra rather than a chromatogram (refused by
@@ -302,6 +365,82 @@ impl ChromatogramListThermo {
             l.push(ms_order as i64);
         }
         Ok((t, v, l))
+    }
+
+    /// SRM chromatogram data: every SRM scan of the same polarity whose precursor and one of
+    /// whose Q3 ranges print as the chromatogram's (RawFileReader's partial filter
+    /// "<polarity>SRM ms2 <q1> [<q3 range>]"), with the summed intensity of its peaks inside
+    /// that range (pwiz `getChromatogramData(Type_MassRange, ...)`). All series come from one
+    /// pass over the scans, made on the first request.
+    fn srm(&self, ci: &IndexEntry) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
+        let series = self
+            .srm_series
+            .get_or_init(|| self.read_srm_series().map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(|e| rawbridge_msdata::io::Error::Unsupported(e.clone()))?;
+        let precision = self.raw.filter_mass_precision;
+        let fixed = |x: f64| crate::adapters::thermo::filter::fixed(x, precision);
+        let key = srm_key(
+            ci.polarity_type,
+            &fixed(ci.q1),
+            &fixed(ci.q3 - ci.q3_offset),
+            &fixed(ci.q3 + ci.q3_offset),
+        );
+        Ok(series.get(&key).cloned().unwrap_or_default())
+    }
+
+    /// The one pass behind [`Self::srm`]: for each SRM scan and each of its distinct Q3
+    /// ranges, the summed intensity inside the range as the chromatogram index computes it
+    /// (center and half width from the printed range).
+    fn read_srm_series(&self) -> rawbridge_msdata::io::Result<SrmSeries> {
+        let raw = &*self.raw;
+        let precision = raw.filter_mass_precision;
+        let fixed = |x: f64| crate::adapters::thermo::filter::fixed(x, precision);
+        let mut out = SrmSeries::new();
+        for scan in raw.first_scan()..=raw.last_scan() {
+            let info = raw.scan_info(scan)?;
+            if info.scan_type != ScanType::Srm {
+                continue;
+            }
+            let Some(precursor) = info.precursors.first() else {
+                continue;
+            };
+            let polarity = translate_polarity(info.polarity_type());
+            let q1 = fixed(round_to(precursor.isolation_mz, precision)?);
+            let mut keys: Vec<(String, f64, f64)> = Vec::new();
+            for (lo, hi) in info.scan_ranges() {
+                let (lo, hi) = (round_to(lo, precision)?, round_to(hi, precision)?);
+                let (q3, offset) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
+                let (low, high) = (q3 - offset, q3 + offset);
+                let key = srm_key(polarity, &q1, &fixed(low), &fixed(high));
+                if !keys.iter().any(|(k, _, _)| *k == key) {
+                    keys.push((key, low, high));
+                }
+            }
+            if keys.is_empty() {
+                continue;
+            }
+            // read_scan_peaks: TSQ Quantum files keep flat peak records, not packets
+            let peaks = raw.with_source(|src| {
+                raw.raw.read_scan_peaks(src, scan).map_err(|e| {
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[Reader_Thermo] scan {scan}: {e}"
+                    ))
+                })
+            })?;
+            let rt = raw.rt(scan)?;
+            for (key, low, high) in keys {
+                let sum: f64 = peaks
+                    .iter()
+                    .filter(|p| p.mz >= low && p.mz <= high)
+                    .map(|p| f64::from(p.intensity))
+                    .sum();
+                let (t, v) = out.entry(key).or_default();
+                t.push(rt);
+                v.push(sum);
+            }
+        }
+        Ok(out)
     }
 
     /// SIM chromatogram data: the time of every MS1 SIM scan with the scan range
@@ -490,6 +629,38 @@ impl ChromatogramList for ChromatogramListThermo {
             } else {
                 result.default_array_length = t.len();
             }
+        } else if ci.chromatogram_type == MS_SRM_chromatogram {
+            result
+                .precursor
+                .isolation_window
+                .set(MS_isolation_window_target_m_z, ci.q1, MS_m_z);
+            // the SRM reaction has no activation of its own: pwiz assumes CID, with the
+            // reaction's energy and no unit (PXD072595)
+            result
+                .precursor
+                .activation
+                .set_cv(MS_collision_induced_dissociation);
+            result
+                .precursor
+                .activation
+                .set_value(MS_collision_energy, ci.srm_energy);
+            let w = &mut result.product.isolation_window;
+            w.set(MS_isolation_window_target_m_z, ci.q3, MS_m_z);
+            w.set(MS_isolation_window_lower_offset, ci.q3_offset, MS_m_z);
+            w.set(MS_isolation_window_upper_offset, ci.q3_offset, MS_m_z);
+            if detail_level < DetailLevel::FullMetadata {
+                return Ok(Arc::new(result));
+            }
+            let (t, v) = self
+                .srm(ci)
+                .map_err(|e| wrap(Error::runtime(e.to_string())))?;
+            if get_binary_data {
+                result
+                    .set_time_intensity_arrays(&t, &v, UO_minute, MS_number_of_detector_counts)
+                    .map_err(wrap)?;
+            } else {
+                result.default_array_length = t.len();
+            }
         } else if ci.chromatogram_type == MS_SIM_chromatogram {
             let window = &mut result.precursor.isolation_window;
             window.set(MS_isolation_window_target_m_z, ci.q1, MS_m_z);
@@ -526,4 +697,129 @@ fn round_to(value: f64, precision: usize) -> rawbridge_msdata::io::Result<f64> {
                 "unprintable scan range bound {value}"
             ))
         })
+}
+
+/// One token of a filter string's sort key: a number (`\d+(\.\d+)?`) or the text between
+/// numbers. Text never contains a digit, so its first character decides against every number
+/// at once, and the order is total (a `sort_by` comparator need not be).
+#[derive(Debug, Clone, PartialEq)]
+enum FilterToken {
+    Num(f64, String),
+    Text(String),
+}
+
+impl Eq for FilterToken {}
+
+impl PartialOrd for FilterToken {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FilterToken {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use FilterToken::{Num, Text};
+        match (self, other) {
+            (Num(x, xs), Num(y, ys)) => x.total_cmp(y).then_with(|| xs.cmp(ys)),
+            (Text(x), Text(y)) => x.cmp(y),
+            // as plain strings: a number starts with a digit, text does not
+            (Num(_, x), Text(y)) => x.as_str().cmp(y.as_str()),
+            (Text(x), Num(_, y)) => x.as_str().cmp(y.as_str()),
+        }
+    }
+}
+
+/// The sort key of a filter string, numbers compared as numbers: the order RawFileReader lists
+/// filters in (PXD020246 SRM: 330.681 before 1008.046; MSV000100659 SIM by ascending m/z).
+fn filter_sort_key(s: &str) -> Vec<FilterToken> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut text_start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if text_start < start {
+                out.push(FilterToken::Text(s[text_start..start].to_string()));
+            }
+            let num = &s[start..i];
+            // digits with at most one inner dot always parse
+            out.push(FilterToken::Num(
+                num.parse().unwrap_or(f64::NAN),
+                num.to_string(),
+            ));
+            text_start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if text_start < bytes.len() {
+        out.push(FilterToken::Text(s[text_start..].to_string()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod natural_order_tests {
+    use super::filter_sort_key;
+
+    #[test]
+    fn numbers_compare_as_numbers() {
+        assert!(
+            filter_sort_key("+ c ESI SRM ms2 330.681 [1.0-2.0]")
+                < filter_sort_key("+ c ESI SRM ms2 1008.046 [1.0-2.0]")
+        );
+        assert!(filter_sort_key("FTMS + p") < filter_sort_key("ITMS + c"));
+    }
+
+    /// The comparator that took "4" < "10" < "3.." < "4" is gone: the key orders these
+    /// totally, so sorting cannot panic.
+    #[test]
+    fn key_order_is_total() {
+        let mut v: Vec<&str> = vec!["4", "10", "3..", "4", "3.", ".5", "a1", "a10", "a9.9"];
+        v.sort_by_key(|s| filter_sort_key(s));
+        for w in v.windows(2) {
+            assert!(filter_sort_key(w[0]) <= filter_sort_key(w[1]));
+        }
+        assert_eq!(v[..3], [".5", "3.", "3.."]);
+    }
+}
+
+#[cfg(test)]
+mod srm_pass_tests {
+    use super::*;
+
+    /// Review finding 3: SRM chromatograms of PXD020246 (362 of them, 35098 scans) are read in a
+    /// bounded number of passes over the scans, not one pass per chromatogram. The index
+    /// takes one pass and the SRM series one more; per-chromatogram rescans would need ~12.7M.
+    #[test]
+    #[ignore = "needs ~/Data/public/rawbridge/thermo/PXD020246/joh_wt2_3-1.RAW"]
+    fn srm_chromatograms_take_a_bounded_number_of_passes() {
+        let path = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+            .join("Data/public/rawbridge/thermo/PXD020246/joh_wt2_3-1.RAW");
+        let raw = Arc::new(RawFile::open(&path).expect("open"));
+        let scans = (raw.last_scan() - raw.first_scan() + 1) as usize;
+        let list =
+            ChromatogramListThermo::new(raw.clone(), &ReaderConfig::default()).expect("index");
+        assert_eq!(list.size(), 363);
+        // the first 20 SRM chromatograms (index 0 is the TIC): one rescan per chromatogram
+        // would already be 20 passes
+        for i in 0..21 {
+            list.chromatogram(i, true).expect("chromatogram");
+        }
+        let builds = raw.scan_info_build_count();
+        assert!(
+            builds <= 3 * scans,
+            "{builds} scan infos built for {scans} scans: more than three passes"
+        );
+    }
 }
