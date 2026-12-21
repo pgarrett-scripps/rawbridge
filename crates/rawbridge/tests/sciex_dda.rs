@@ -14,6 +14,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::sciex::ReaderABI;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -30,7 +33,7 @@ fn root() -> Option<PathBuf> {
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.is_file());
     if !ok {
-        eprintln!("skipped: missing one of {paths:?}");
+        require_fixtures::skip(format!("missing one of {paths:?}"));
     }
     ok
 }
@@ -56,7 +59,7 @@ fn oracle_in(dir: &Path) -> Option<PathBuf> {
 fn assert_slice_matches(wiff: &Path, slice_dir: &Path, first: usize, last_slice: bool) {
     let scan = PathBuf::from(format!("{}.scan", wiff.display()));
     let Some(reference) = oracle_in(slice_dir) else {
-        eprintln!("skipped: no oracle mzML in {}", slice_dir.display());
+        require_fixtures::skip(format!("no oracle mzML in {}", slice_dir.display()));
         return;
     };
     if !present(&[wiff, &scan, &reference]) {
@@ -126,7 +129,7 @@ fn case(accession: &str, wiff: &str, first: usize, last: usize) {
 /// `last_slice`: the oracle slice reaches the end of the spectrum list.
 fn case_ending(accession: &str, wiff: &str, first: usize, last: usize, last_slice: bool) {
     let Some(root) = root() else {
-        eprintln!("skipped: no HOME or USERPROFILE");
+        require_fixtures::skip("no HOME or USERPROFILE");
         return;
     };
     let dir = root.join(accession);

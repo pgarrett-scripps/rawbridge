@@ -1,8 +1,33 @@
 #![cfg(feature = "tdf")]
+
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use rawbridge_bruker::tdf::{
     DecodeBuffers, ErrorKind, Limits, LineSpectrum, ProfileSpectrum, TsfReader,
 };
 use std::path::{Path, PathBuf};
+
+/// `name` under `SAGE_PLUS_PWIZ_BRUKER` when set, else in the pwiz checkout or the extracted
+/// `Reader_Bruker_Test.data` tarball under `~/.cache/msconvert-rs` (`parity/fixtures.toml`).
+fn pwiz_bruker(name: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = std::env::var_os("SAGE_PLUS_PWIZ_BRUKER")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    if let Some(home) = std::env::var_os("HOME") {
+        let cache = PathBuf::from(home).join(".cache/msconvert-rs");
+        roots.push(cache.join("pwiz/pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data"));
+        roots.push(cache.join("fixtures/Reader_Bruker_Test.data"));
+    }
+    let found = roots.iter().map(|r| r.join(name)).find(|p| p.exists());
+    if found.is_none() {
+        require_fixtures::skip(format!(
+            "{name} is not under SAGE_PLUS_PWIZ_BRUKER or ~/.cache/msconvert-rs \
+             (pwiz checkout, fixtures/Reader_Bruker_Test.data)"
+        ));
+    }
+    found
+}
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tdf/tsf.d")
@@ -184,11 +209,14 @@ fn reader_is_shareable_across_threads() {
     });
 }
 
-/// Set `SAGE_PLUS_TSF_URINE` to the ProteoWizard `timsTOF_autoMSMS_Urine_50s_neg.d`.
+/// `SAGE_PLUS_TSF_URINE`, else the ProteoWizard `timsTOF_autoMSMS_Urine_50s_neg.d` found by
+/// [`pwiz_bruker`].
 #[test]
 fn reads_real_tsf_run_when_available() {
-    let Some(path) = std::env::var_os("SAGE_PLUS_TSF_URINE") else {
-        println!("skipped: SAGE_PLUS_TSF_URINE is not set");
+    let Some(path) = std::env::var_os("SAGE_PLUS_TSF_URINE")
+        .map(PathBuf::from)
+        .or_else(|| pwiz_bruker("timsTOF_autoMSMS_Urine_50s_neg.d"))
+    else {
         return;
     };
     let reader = TsfReader::open(path).unwrap();
@@ -366,24 +394,37 @@ fn profile_spectra_decode_byte_planes_to_nonzero_samples() {
     );
 }
 
-/// Set `SAGE_PLUS_PWIZ_BRUKER` to ProteoWizard's
-/// `pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data` (Apache-2.0).
+/// ProteoWizard's `pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data` (Apache-2.0),
+/// found by [`pwiz_bruker`].
 /// The nonzero sample counts and intensity sums are those of the profile
 /// spectra msconvert writes in that directory's reference mzML files
 /// (`timsTOF_autoMSMS_Urine_50s_neg.mzML`, `20percLaser_100fold_1_0_H6_MS.mzML`),
 /// which also hold zero points around each run of nonzero samples.
 #[test]
 fn profile_spectra_match_msconvert_when_available() {
-    let Some(root) = std::env::var_os("SAGE_PLUS_PWIZ_BRUKER") else {
-        println!("skipped: SAGE_PLUS_PWIZ_BRUKER is not set");
+    let (Some(urine), Some(laser)) = (
+        pwiz_bruker("timsTOF_autoMSMS_Urine_50s_neg.d"),
+        pwiz_bruker("20percLaser_100fold_1_0_H6_MS.d"),
+    ) else {
         return;
     };
-    let root = PathBuf::from(root);
-    for (name, spectra, points, sum) in [
-        ("timsTOF_autoMSMS_Urine_50s_neg.d", 50, 199_432, 6_517_474),
-        ("20percLaser_100fold_1_0_H6_MS.d", 1, 117_464, 4_215_855),
+    for (name, path, spectra, points, sum) in [
+        (
+            "timsTOF_autoMSMS_Urine_50s_neg.d",
+            &urine,
+            50,
+            199_432,
+            6_517_474,
+        ),
+        (
+            "20percLaser_100fold_1_0_H6_MS.d",
+            &laser,
+            1,
+            117_464,
+            4_215_855,
+        ),
     ] {
-        let reader = TsfReader::open(root.join(name)).unwrap();
+        let reader = TsfReader::open(path).unwrap();
         assert!(reader.has_profile_spectra(), "{name}");
         let mut buffers = DecodeBuffers::default();
         let mut spectrum = ProfileSpectrum::default();
@@ -408,7 +449,7 @@ fn profile_spectra_match_msconvert_when_available() {
     }
     // The sample index is the TOF index: msconvert's first nonzero point of
     // the urine run's frame 1 is sample 8 at m/z 20.004967 (32-bit float).
-    let reader = TsfReader::open(root.join("timsTOF_autoMSMS_Urine_50s_neg.d")).unwrap();
+    let reader = TsfReader::open(&urine).unwrap();
     let spectrum = reader.read_profile_spectrum(1).unwrap();
     assert_eq!(spectrum.indices[..2], [8, 40]);
     let model = reader.mz_model(1).unwrap();

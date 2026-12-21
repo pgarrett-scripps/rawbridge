@@ -20,6 +20,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -103,7 +106,7 @@ fn home() -> Option<PathBuf> {
 /// A pwiz vendor-reader fixture, from the pwiz checkout or the extracted fixture cache.
 fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     let Some(home) = home() else {
-        eprintln!("skipped: fixture {vendor}/{name}: no HOME or USERPROFILE");
+        require_fixtures::skip(format!("fixture {vendor}/{name}: no HOME or USERPROFILE"));
         return None;
     };
     let candidates = [
@@ -116,7 +119,9 @@ fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     ];
     let found = candidates.into_iter().find(|p| p.exists());
     if found.is_none() {
-        eprintln!("skipped: fixture {vendor}/{name} is not under ~/.cache/msconvert-rs");
+        require_fixtures::skip(format!(
+            "fixture {vendor}/{name} is not under ~/.cache/msconvert-rs"
+        ));
     }
     found
 }
@@ -135,7 +140,7 @@ fn hdf5_fixture(kind: &str, name: &str, cell: &str, ext: &str) -> Option<PathBuf
             .find(|p| p.extension().is_some_and(|x| x == ext))
     });
     if found.is_none() {
-        eprintln!("skipped: no {ext} under {}", dir.display());
+        require_fixtures::skip(format!("no {ext} under {}", dir.display()));
     }
     found
 }

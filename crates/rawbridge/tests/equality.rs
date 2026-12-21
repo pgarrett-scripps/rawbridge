@@ -12,6 +12,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge::{Settings, Spectrum};
 use std::path::{Path, PathBuf};
 
@@ -25,7 +28,7 @@ fn home() -> Option<PathBuf> {
 /// A pwiz vendor-reader fixture, from the pwiz checkout or the extracted fixture cache.
 fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     let Some(home) = home() else {
-        eprintln!("skipped: fixture {vendor}/{name}: no HOME or USERPROFILE");
+        require_fixtures::skip(format!("fixture {vendor}/{name}: no HOME or USERPROFILE"));
         return None;
     };
     let candidates = [
@@ -38,7 +41,9 @@ fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     ];
     let found = candidates.into_iter().find(|p| p.exists());
     if found.is_none() {
-        eprintln!("skipped: fixture {vendor}/{name} is not under ~/.cache/msconvert-rs");
+        require_fixtures::skip(format!(
+            "fixture {vendor}/{name} is not under ~/.cache/msconvert-rs"
+        ));
     }
     found
 }
@@ -930,7 +935,7 @@ fn pwiz_output(relative: &str) -> Option<PathBuf> {
     if path.exists() {
         Some(path)
     } else {
-        eprintln!("skipped: pwiz output {relative} is not cached");
+        require_fixtures::skip(format!("pwiz output {relative} is not cached"));
         None
     }
 }

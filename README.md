@@ -149,11 +149,14 @@ Each vendor reader covers the acquisition modes verified against the oracle and 
 Status: **reads and matches pwiz** (equal to the pwiz oracle at tier A or better), **fails closed** (an
 error names the mode; no output), **unsupported** (no open decoder, or out of scope). Most tests skip when
 their data is absent: pwiz corpus files and public datasets are fetched, not committed. The committed
-exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`.
+exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. With
+`RAWBRIDGE_REQUIRE_FIXTURES=1` a missing file fails its test instead, naming the path
+(`tests/support/require_fixtures.rs`); the maintainers' local gate sets it, CI does not. Tests marked
+`#[ignore]` need `--ignored` and already fail when their data is missing.
 
 | Vendor | Mode | Status | Test or fixture |
 | --- | --- | --- | --- |
-| all | `peakPicking vendor` | unsupported: runs local maximum, one warning on stderr | `crates/app/tests/peak_picking_vendor.rs` |
+| all | `peakPicking vendor` | unsupported: runs local maximum, one warning on stderr; output differs from pwiz by design | `crates/app/tests/peak_picking_vendor.rs` |
 | Thermo | Orbitrap and ion-trap DDA (HCD, CID, ETD), MSX, SPS-MS3, turbo and rapid ion trap | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs`, `parity/fixtures.toml` |
 | Thermo | DIA (Fusion Lumos; Orbitrap Astral with FAIMS) | reads and matches pwiz | `parity/fixtures.toml` (`local-thermo-lumos-dia`, `local-thermo-astral-dia`) |
 | Thermo | EThcD, ETciD | reads and matches pwiz | `crates/rawbridge/tests/thermo_public_data.rs`, `crates/rawbridge-thermo/tests/ethcd_shared_precursor.rs` |

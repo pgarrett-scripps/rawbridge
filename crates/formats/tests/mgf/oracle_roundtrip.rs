@@ -2,6 +2,8 @@
 //! (msconvert 3.0.26121) is read with [`MgfReader`] and written again with [`MgfWriter`]; the
 //! bytes must be identical. Skips when the oracle cache is absent (e.g. CI without the cache).
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use rawbridge_formats::mgf::{MgfReader, MgfWriter};
 use rawbridge_msdata::io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
 use std::path::{Path, PathBuf};
@@ -23,6 +25,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn oracle_mgf_rewrites_byte_identical() {
     let Some(home) = std::env::var_os("HOME") else {
+        require_fixtures::skip("HOME is not set (oracle cache ~/.cache/msconvert-rs/oracle)");
         return;
     };
     let root = Path::new(&home).join(".cache/msconvert-rs/oracle");
@@ -30,7 +33,7 @@ fn oracle_mgf_rewrites_byte_identical() {
     collect(&root, &mut files);
     files.sort();
     if files.is_empty() {
-        eprintln!("oracle cache absent; skipping");
+        require_fixtures::skip(format!("no --mgf oracle output under {}", root.display()));
         return;
     }
     let config = WriteConfig {

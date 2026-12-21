@@ -10,6 +10,8 @@
 //! Report text is compared softly: mismatches are listed, and fail the test
 //! only with `MSC_DIFF_EXACT_REPORT=1`.
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use msc_diff::msdiff::{default_readers, read_file};
 use msc_diff::{DiffConfig, diff_msdata};
 use rawbridge_msdata::model::MSData;
@@ -85,7 +87,9 @@ fn oracle_agreement() {
             std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache/msconvert-rs/pwiz"))
         });
     let Some(pwiz_root) = pwiz_root.filter(|p| p.join("pwiz/data").is_dir()) else {
-        eprintln!("SKIP oracle_agreement: pwiz source not found (set MSC_PWIZ_ROOT)");
+        require_fixtures::skip(
+            "oracle_agreement: pwiz source not found (MSC_PWIZ_ROOT or ~/.cache/msconvert-rs/pwiz, needs pwiz/data)",
+        );
         return;
     };
     let out = std::env::temp_dir().join(format!("msc-diff-oracle-{}", std::process::id()));

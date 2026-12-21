@@ -8,6 +8,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::sciex::{ReaderABI, ReaderABIWiff2};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig};
@@ -22,7 +25,7 @@ fn data() -> PathBuf {
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.exists());
     if !ok {
-        eprintln!("skipping: missing {paths:?}");
+        require_fixtures::skip(format!("missing {paths:?}"));
     }
     ok
 }

@@ -6,6 +6,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge::adapters::sciex::ReaderABI;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -20,7 +23,7 @@ fn home() -> Option<PathBuf> {
 
 fn swath_file() -> Option<PathBuf> {
     let Some(home) = home() else {
-        eprintln!("skipped: no HOME or USERPROFILE");
+        require_fixtures::skip("no HOME or USERPROFILE");
         return None;
     };
     let p = home.join(".cache/msconvert-rs/large/inputs/sciex/T24_WT_1_cj.wiff");
@@ -28,7 +31,7 @@ fn swath_file() -> Option<PathBuf> {
     if p.is_file() && scan.is_file() {
         Some(p)
     } else {
-        eprintln!("skipped: {} (with .scan) is missing", p.display());
+        require_fixtures::skip(format!("{} (with .scan) is missing", p.display()));
         None
     }
 }

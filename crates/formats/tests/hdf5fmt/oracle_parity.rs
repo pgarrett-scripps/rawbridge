@@ -25,6 +25,8 @@
 //! MS:1001885 command line (they encode paths), as `docs/clone/research/output-formats.md`
 //! prescribes. The test passes vacuously when no oracle cache exists.
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use msc_diff::{DiffConfig, diff_msdata};
 use rawbridge_cli::cli::{Console, parse_args, run_with_console};
 use rawbridge_cli::convert::Converter;
@@ -192,7 +194,7 @@ fn oracle_cells_are_tier_a() {
     let base = base();
     let out = base.join("out");
     if !out.is_dir() {
-        eprintln!("no oracle cache at {}; skipping", out.display());
+        require_fixtures::skip(format!("no hdf5 oracle cache at {}", out.display()));
         return;
     }
     let mut failures = Vec::new();
@@ -333,7 +335,10 @@ fn comparison_detects_mz5_array_loss() {
         find_output(&dir.join("mzmlb"), "mzMLb"),
         find_output(&dir.join("mz5"), "mz5"),
     ) else {
-        eprintln!("no PASEF oracle cells; skipping");
+        require_fixtures::skip(format!(
+            "no PASEF mzMLb/mz5 oracle cells under {}",
+            dir.display()
+        ));
         return;
     };
     let mut a = read_any(&b);

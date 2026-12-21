@@ -116,7 +116,7 @@ Findings (read without an oracle and without an error), most severe first:
 | F4 | Thermo wideband scans read with a filter string missing `w` | **fixed**: fails closed; `wideband_scans_fail_closed`. Enhanced `E`, ultra `u` and `lock` have no known preamble byte: unchecked, open |
 | F5 | Thermo non-MS controllers (pump pressure, UV, PDA): chromatograms dropped with a warning (parity: chromatogram count differs on qehf-dda and lumos-dda) | documented as "unsupported: not written, warning"; **Ty decides** |
 | F6 | Shimadzu DDA files: TIC dropped with a warning | documented; **Ty decides** (same pattern as F5) |
-| F7 | Vendor oracle tests skip silently without fixtures; the parity matrix (2026-12-16) predates the 2026-12-19 vendor-picking change | open: proposal below |
+| F7 | Vendor oracle tests skip silently without fixtures; the parity matrix (2026-12-16) predates the 2026-12-19 vendor-picking change | **done**: `RAWBRIDGE_REQUIRE_FIXTURES=1` (item 3 below); matrix re-run, see item 3 |
 | F8 | Refusals without a test: Thermo SRM family, SCIEX SIM/negative/polarity switching, Agilent all-ions/devices, BAF other writers | open: needs mock lists or fixtures |
 | F9 | Bruker: a `PasefFrameMsMsInfo` row naming a precursor missing from `Precursors` becomes isolation m/z with intensity 0, charge 0; NULL `IsolationWidth`/`PrecursorCharge` in `FrameMsMsInfo` become 0 (`tims.rs`). pwiz behaviour unverified | open (low): a fail-closed check needs a new synthetic TDF fixture |
 | F10 | Waters MS1-only TIC: a missing Collision Energy stat counts the function as MS1 (`chromatogram_list.rs`; library settings only) | open (low) |
@@ -129,9 +129,19 @@ Findings (read without an oracle and without an error), most severe first:
 2. F5/F6: keep dropping Thermo non-MS controller chromatograms and the Shimadzu DDA TIC with a
    warning, or fail closed unless an opt-in is given (failing closed would refuse common QE HF
    and Lumos files).
-3. F7: make the vendor oracle tests fail when a fixture is missing under an env var (e.g.
+3. ~~F7: make the vendor oracle tests fail when a fixture is missing under an env var (e.g.
    `RAWBRIDGE_REQUIRE_FIXTURES=1`) in the local gate, and re-run the vendor and peak picking
-   parity matrix after the 2026-12-19 change.
+   parity matrix after the 2026-12-19 change.~~ **Done.** With `RAWBRIDGE_REQUIRE_FIXTURES=1`
+   (anything but empty or `0`) every skip-on-missing-fixture path in the vendor oracle and
+   real-data tests panics and names the missing path or variable, instead of printing
+   `skipped: ...` and passing. The helper is `tests/support/require_fixtures.rs`, included by
+   path from each crate's integration tests (the `tests/` directories are not published); the
+   one unit test that reads a fixture (`adapters/bruker/tims.rs`) checks the variable inline.
+   The local gate script sets it; CI does not. `#[ignore]` tests are unchanged: they run only
+   with `--ignored` and already panic when their data or variable is missing. The Bruker
+   `SAGE_PLUS_PWIZ_BRUKER` / `SAGE_PLUS_TSF_URINE` tests now fall back to the pwiz checkout and
+   fixture cache under `~/.cache/msconvert-rs` when the variable is unset. The parity matrix
+   was re-run after the 2026-12-19 change (`docs/differences/matrix-cells.md`).
 4. The Waters drift-bin refusal (F2) now refuses the whole file whenever any profile drift-bin
    function exists, also under `msLevel` choices that would not pick those spectra. Narrower
    per-spectrum refusal is possible if Ty prefers it.
