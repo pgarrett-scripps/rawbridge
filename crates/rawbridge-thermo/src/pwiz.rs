@@ -372,7 +372,7 @@ const NAME_TO_MODEL: &[(&str, InstrumentModelType, MatchType)] = &[
 ];
 
 /// pwiz `parseInstrumentModelType` (RawFileTypes.h at ed8dc8a): upper-case the InstID string,
-/// also form it with every space removed, and return the type of the first [`NAME_TO_MODEL`]
+/// also form it with every space removed, and return the type of the first `NAME_TO_MODEL`
 /// entry that matches. No match is `Unknown`, which gives pwiz's unknown-instrument behaviour
 /// ("Thermo Electron instrument model", an "instrument model" userParam, and an error with
 /// `unknownInstrumentIsError`).
