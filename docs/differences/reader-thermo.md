@@ -17,13 +17,13 @@ for the pwiz corpus, with the image's `msdiff` (equal on every tier-A cell).
 | pwiz-thermo-ft-hcd-msx | 1 | tier A, both cells (MSX precursors) |
 | pwiz-thermo-it-hcd-sps | 1 | tier B, both cells (2026-12-19: turbo scan rate read, ion-trap profile SPS MS3) |
 | pwiz-thermo-isolation-offset | 1 | tier A, both cells |
-| pwiz-thermo-source-cid | 3 | fails closed: source CID (scans 2-3); its turbo scan 1 is read |
+| pwiz-thermo-source-cid | 3 | read (2026-12-20): `sid=10.00`, `sid=20.00` from the scan events' source fragmentation values (`source_cid_matches_oracle`) |
 | pwiz-thermo-ltqvelos | 85 | tier B, both cells (sage-plus-raw 0.3.0, 2026-12-16): ion-trap profile spectra, MS3 chains and the three `SIM SIC` chromatograms. `peakPicking vendor` fails closed (ion-trap centroiding, below) |
 | local-thermo-velos-dda | 6363 | tier A, both cells |
 | local-thermo-hcdot-phospho | 7465 | tier A, both cells |
 | local-thermo-lumos-dia | 61061 | tier A, both cells |
-| local-thermo-qehf-dda | 3252 | fail: only the 2 pump pressure chromatograms are missing (warning printed) |
-| local-thermo-lumos-dda | 1053 | fail: only the 2 pump pressure chromatograms are missing (warning printed) |
+| local-thermo-qehf-dda | 3252 | tier A, `default` (2026-12-20: pump pressure chromatograms written) |
+| local-thermo-lumos-dda | 1053 | tier A, `default` (2026-12-20: pump pressure chromatograms written) |
 
 **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 
@@ -66,23 +66,27 @@ preamble byte and its value; it is never mapped to a guess.
 
 Principle: anything not verified against an oracle fixture fails closed with a precise error.
 
-- **Chromatograms of non-MS controllers are not produced.** pwiz writes "Pump Pressure n", "UV n"
-  and "CAD n" chromatograms from non-MS controllers. sage-plus-raw reads only the MS controller,
-  so these are missing (qehf-dda and lumos-dda: 2 each) and a warning is printed. Spectra are
-  unaffected.
+- **Non-MS controllers (2026-12-20).** Analog controllers (table types 2 and 4) give "Pump
+  Pressure n" (axis label containing "Pressure"; repeated values dropped, bar to pascal) and
+  "CAD n" (label ending in "pA"; scaled by 1e-6 to picoampere) chromatograms, numbered within
+  their table type, from each controller's scan index (rawbridge-thermo `controller_data`); a
+  controller with any other label gives none, as in pwiz. PDA controllers (table type 3) give
+  one absorption spectrum per scan after the MS spectra (`controllerType=4`), a PDA instrument
+  configuration, "electromagnetic radiation spectrum" in the file content and a "PDA n" total
+  scan chromatogram.
 - **Fails closed** (precise error, no output) on:
-  - TSQ/SRM flat-peak scan data, SRM/CRM/Q1/Q3 scan types, SRM chromatograms.
-  - Controller device types other than 0 (MS), 2 (pump pressure; qehf-dda, lumos-dda), 4
-    (pumps without oracle chromatograms; hcdot-phospho) and 5 (RawFileReader `Device.Other`,
-    pwiz's 64-bit `Controller_Other`, for which ChromatogramList_Thermo writes nothing; the
-    PXD028735 Q Exactive HF-X and deephela Exploris 480 files, table `[2, 2, 5, 0]`). pwiz's
-    ControllerType and Thermo's Device numbering disagree on UV and PDA, so 1 and 3 are not guessed.
-    Table type 3 is a PDA detector (MSV000096510, a Q Exactive Focus UHPLC-PDA file, table
-    `[5, 4, 5, 0, 3]`): pwiz writes its 10801 absorption spectra (`controllerType=4`) and a
-    "PDA 1" chromatogram, and the type-4 controller there gives "CAD 1"; no decoder for PDA or
-    analog detector data exists, so the file fails closed when opened. No public or local file
-    with table type 1 was found (537 local RAW files, PRIDE and MassIVE searches). More than one MS controller, or
-    a run header chosen by sage-plus-raw that is not the single type-0 controller's.
+  - TSQ/SRM flat-peak scan data of any scan type (`flat_peak_scans_fail_closed`; flat-peak
+    files open since round 2 so that their scan event templates are decoded, but their scan data
+    is not the packet layout the spectra are read from), SRM/CRM/Q1/Q3 scan types, SRM
+    chromatograms.
+  - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
+    MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
+    is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
+    (pump pressure), PDA 3, UV-type 4 (CAD, pumps) and Other 5 (pwiz writes nothing for it).
+  - An analog controller whose axis label is empty or starts with "UV" (pwiz's UV branch tests
+    the units field, which is not decoded), whose three flag words are not zero, or analog
+    chromatograms from both types 2 and 4 in one file (their order is unseen). A PDA packet with
+    more than one segment or scale words other than 0 and 1.
   - Reaction words other than the verified 1 (CID), 9 (ETD) and 11 (HCD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
     `qualified_activation()` or with the preamble's electron-transfer flag.
@@ -90,17 +94,24 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     other than the chained-activation flag 0x1000 on an EThcD/ETciD supplemental step.
   - MSn above MS2 without SPS in RAW format 65 (formats 64 and 66 are verified); SPS scans whose
     first SPS mass is not the MSn-1 reaction m/z (within the trailer's 0.005 rounding).
-  - FAIMS together with a scan-rate token (`t`, `r`) or `sa`: the position of `cv=` against them
-    is not observed. Preamble byte 129 values other than 0, 1 and 2; turbo and rapid together.
-  - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `r`, `cv=` or `sa`: only
-    `d w` is observed.
-  - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is not SIM.
+  - FAIMS together with turbo (`t`) or source CID (`sid=`): the position of `cv=` against them is
+    not observed (`cv= r` and `cv= d sa` are). Preamble byte 129 values other than 0, 1 and 2;
+    turbo and rapid together.
+  - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `cv=` or `sa`: only
+    `d w` and `r d w` are observed.
+  - Source CID (`sid=`) together with `r`, `w` or `sa`: only `sid= t` and `sid= d` are observed
+    (`unverified_sid_and_lock_combinations_fail_closed`, branch `rb/thermo-land`).
+  - Lock mass (`lock`) on a scan that is not a full MS1 scan (SIM, zoom, msx, MSn): only
+    `Full lock ms` is observed.
+  - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is neither SIM nor Full.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
   - RAW format versions other than 64-66.
-  - Source CID (preamble byte 8) switched on: read from one fixture only, and sage-plus-raw
-    does not expose the source CID energy (source_cid_test_3scans: oracle sid=10.00 and 20.00).
-  - SIM chromatograms of SIM scans above MS1 and of negative-polarity scans.
+  - Source CID (preamble byte 8) switched on in a scan event without a source fragmentation
+    value (events from the fixed-size fallback layout).
+  - SIM chromatograms of SIM scans above MS1 (no file found), of a file with SIM scans of both
+    polarities, and of SIM filters whose string order differs from their m/z order (the
+    chromatograms follow RawFileReader's sorted filter list, verified where the two agree).
   - Profile scans without a decoded profile packet, and an unreadable profile/centroid byte.
   - (Removed 2026-12-19: vendor centroiding of ion-trap profile scans; `peakPicking vendor` now runs the local maximum picker.)
   - "Multi Inject Info:" values pwiz cannot parse, except the observed `IT=a;b;c` form
@@ -125,11 +136,11 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   with `unknownInstrumentIsError`).
 - **Reimplemented from observation, not ported** (vendor_api is not opened):
   - Filter strings: tokens for analyzer, polarity, data type, ionization, `t`, `r`, `cv=`, `d`,
-    `w`, `sa`, scan type, `msx`, MS order, precursors with activation and energy (chained
+    `w`, `sa`, scan type, `lock`, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
-    is unknown (enhanced `E`, ultra `u`, `lock`, and others) are never written, so a file using
-    them gives a different filter string. Enhanced, ultra and lock have no known preamble byte and
-    are not checked.
+    is unknown (enhanced `E`, ultra `u`, and others) are never written, so a file using
+    them gives a different filter string. Enhanced and ultra have no known preamble byte and are
+    not checked; lock is preamble byte 42 = 0 (round 2).
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
@@ -174,8 +185,27 @@ test in `crates/rawbridge/tests/thermo_public_data.rs` (files under
 | SIM as spectra (`--simAsSpectra`) | pwiz LTQ Velos; PXD066444 NB_Q_06_tSIM1.raw (Q Exactive HF msx tSIM) | reads, tier B and A (was fail closed); msx SIM (`SIM msx ms`, preamble byte 124 = 1) |
 | SIM chromatograms, a range shared by two filters | PXD066444 | reads, tier B (was fail closed): each filter's chromatogram of that range holds the scans of both, as RawFileReader's partial filter match does |
 | Wideband activation (`w`, preamble byte 32 = 1) | PXD022452 16-1103_Govorun_PGC_M_6_b_ORBI1968.raw (LTQ Orbitrap Velos, RAW 64, 25754 `d w` CID MS2) | reads, tier A (was fail closed) |
-| Source CID | pwiz source_cid_test_3scans | still fails closed (energy not readable) |
-| PDA detector (controller table type 3) | MSV000096510 20220301_OK_75_OK2_50_29_1_neg.raw (Q Exactive Focus, UHPLC-PDA) | still fails closed: pwiz writes 10801 PDA spectra, "PDA 1" and "CAD 1"; no PDA or analog data decoder |
+| Source CID | pwiz source_cid_test_3scans | read since round 2 (below) |
+| PDA detector (controller table type 3) | MSV000096510 20220301_OK_75_OK2_50_29_1_neg.raw (Q Exactive Focus, UHPLC-PDA) | read since round 2 (below) |
+
+## Round 2 (2026-12-20, branch rb/thermo-round2)
+
+Same method: a public file holding the mode, the oracle run on it, a failing test, then the
+change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
+`crates/rawbridge/tests/thermo_public_data.rs`.
+
+| Mode | File | Result |
+| --- | --- | --- |
+| Source CID (`sid=`, source offset voltage) | pwiz source_cid_test_3scans; PXD055586 01_TK_THP-1_ADPr_inSource_26V.raw (Exploris 480, 14541 scans at 26 V) | reads, tier A: the value is the scan event's first source fragmentation value (rawbridge-thermo `ScanEvent::source_fragmentations`) |
+| msx full MS1 (`Full msx ms`) | PXD015669 QEHF1_09763_JB.raw (Q Exactive HF, 23 scans) | reads, tier A |
+| FAIMS with `sa` (EThcD) | PXD067389 01_TK_THP-1_pool_ADPr_EThcD_mz400-900_CV-85.raw (Fusion Lumos) | reads, tier A: `cv=-85.00 d sa` |
+| FAIMS with rapid ion trap | PXD081612 25-1010_..._ORBIA2323.raw (Orbitrap Ascend, 65764 MS2) | reads, tier A: `cv=` goes before `r` (`cv=-35.00 r d`), so `cv=` is now written before the scan rate |
+| Wideband with rapid ion trap | PXD029089 ACE_0298_JP01.raw (Orbitrap Elite, 10859 MS2) | reads, tier A: `r d w` |
+| Negative SIM chromatograms | MSV000100659 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw (Q Exactive tSIM, MassIVE) | reads, tier A: `- SIM SIC` ids; SIM chromatograms now follow RawFileReader's sorted filter list (acquisition order differed) |
+| Pump pressure chromatograms | PXD015669, MSV000100659, PXD081612, local qehf-dda and lumos-dda | written, tier A (was a known difference with a warning) |
+| CAD chromatogram, PDA spectra and chromatogram | MSV000096510 (Q Exactive Focus, Vanquish PDA, 10801 PDA scans) | reads, tier A (was fail closed): PDA packets decoded (rawbridge-thermo `pda_index`, `pda_spectrum`), wavelengths accumulated as RawFileReader does |
+| Lock mass (`lock`, preamble byte 42 = 0) | MSV000096510 (1073 `Full lock ms` MS1 scans) | reads, tier A; refused with msx or above MS1 (unseen) |
+| SRM, TSQ | PXD072595, PXD064022 (TSQ Altis), PXD020246 (TSQ Quantum, RAW 63) | not yet: the per-scan events are the template table after the error log (decoded, rawbridge-thermo `scan_event_at`); filter strings, SRM chromatograms and spectra still to port |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
 for an MS2 whose isolation m/z falls in its range (only visible with `--simAsSpectra` on LTQ

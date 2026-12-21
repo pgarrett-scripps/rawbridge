@@ -29,6 +29,9 @@ pub enum ControllerType {
     /// no spectra and no chromatograms; in MSV000096510 (Q Exactive Focus, table
     /// [5, 4, 5, 0, 3]) the oracle writes its 10616 points as the "CAD 1" chromatogram.
     Type4,
+    /// Table type 3: a photodiode array detector (MSV000096510, a Vanquish PDA: its 10801 scans
+    /// are the oracle's "PDA 1" chromatogram and its 10801 `controllerType=4` spectra).
+    Pda,
     /// Table type 5: Thermo `Device.Other` (RawFileReader numbering MS 0, MSAnalog 1, Analog 2,
     /// UV 3, Pda 4, Other 5; pwiz's 64-bit `Controller_Other`). Seen last-but-one in the
     /// PXD028735 Q Exactive HF-X and deephela Exploris 480 files ([2, 2, 5, 0]). pwiz's
@@ -106,13 +109,10 @@ impl RawFile {
                 raw.version
             )));
         }
-        if raw.flat_peaks {
-            return Err(Error::Unsupported(
-                "[Reader_Thermo] Thermo SRM/flat-peak scan data (TSQ triple quadrupole) is not supported: its scan metadata cannot be read faithfully".into(),
-            ));
-        }
+        // SRM/flat-peak files (TSQ) carry no per-scan events: each scan's event is a template
+        // named by its scan index entry (rawbridge-thermo `scan_event_at`)
         if raw.scan_index.len() != raw.num_scans as usize
-            || raw.scan_events.len() != raw.num_scans as usize
+            || (0..raw.scan_index.len()).any(|i| raw.scan_event_at(i).is_none())
         {
             return Err(malformed(
                 "[Reader_Thermo] incomplete RAW scan index or scan events",
@@ -218,7 +218,10 @@ impl RawFile {
 
     /// Scan event for a scan number.
     pub fn event(&self, scan: u32) -> Result<&ScanEvent> {
-        Ok(&self.raw.scan_events[self.idx(scan)?])
+        let idx = self.idx(scan)?;
+        self.raw
+            .scan_event_at(idx)
+            .ok_or_else(|| malformed("[Reader_Thermo] scan without a scan event"))
     }
 
     /// Scan index entry for a scan number.
@@ -450,19 +453,19 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
     }
     let p = found.ok_or_else(|| malformed("[Reader_Thermo] cannot locate the controller table"))?;
     // Only the table types seen in oracle fixtures are accepted: the type numbering differs
-    // between pwiz's ControllerType and Thermo's Device enumerations for UV and PDA. Table type
-    // 3 is a PDA detector (MSV000096510: its 10801 scans are the oracle's "PDA 1" chromatogram
-    // and its 10801 controllerType=4 absorption spectra), which nothing here decodes.
+    // between pwiz's ControllerType and Thermo's Device enumerations for UV and PDA (table 3 is
+    // a PDA, written by pwiz as controllerType=4).
     let mut out = Vec::with_capacity(addrs.len());
     for (k, &addr) in addrs.iter().enumerate() {
         let type_ = match u32_at(p + 16 * k - 8) {
             0 => ControllerType::Ms,
             2 => ControllerType::Type2,
+            3 => ControllerType::Pda,
             4 => ControllerType::Type4,
             5 => ControllerType::Other,
             t => {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 4 and 5 are read)"
+                    "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
                 )));
             }
         };
@@ -655,15 +658,33 @@ pub fn supplemental_reaction(
     Some((kind, supplemental.energy))
 }
 
+/// Flat-peak scan data (TSQ, or a file whose first scan record is under 100 bytes) is not the
+/// packet layout `read_scan` decodes. SRM, CRM, Q1 and Q3 scans pass here and are refused by
+/// the spectrum and chromatogram lists with their own message.
+fn check_flat_peak_scan(flat_peaks: bool, scan_type: ScanType, scan: u32) -> Result<()> {
+    if flat_peaks
+        && !matches!(
+            scan_type,
+            ScanType::Srm | ScanType::Crm | ScanType::Q1 | ScanType::Q3
+        )
+    {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: Thermo flat-peak (TSQ) scan data of a {scan_type:?} scan is not supported"
+        )));
+    }
+    Ok(())
+}
+
 impl<'a> ScanInfo<'a> {
     fn new(raw: &'a RawFile, scan: u32) -> Result<ScanInfo<'a>> {
         let idx = raw.idx(scan)?;
-        let event = &raw.raw.scan_events[idx];
+        let event = raw.event(scan)?;
         let entry = &raw.raw.scan_index[idx];
         let trailer = raw.trailer(scan)?;
         check_named_codes(event, scan)?;
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
+        check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
         let mut info = ScanInfo {
             raw,
             scan,
@@ -678,20 +699,17 @@ impl<'a> ScanInfo<'a> {
             supplemental_activation_type: activation::UNKNOWN,
             supplemental_activation_energy: 0.0,
         };
-        // Source CID is read from one fixture's preamble byte only, and its energy is not
-        // readable: refused until verified more widely. Turbo scan rate (byte 9) is only a
+        // Source CID needs its energy (the event's first source fragmentation value): checked
+        // here so that a scan without one fails at indexing. Turbo scan rate (byte 9) is only a
         // filter token (" t"), verified against the oracle on IT-HCD-SPS and PXD016766.
-        if info.source_cid_on() {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: source CID is on, and its energy is not readable"
-            )));
-        }
+        info.source_offset_voltage()?;
         if ms_order > 1 {
             info.build_precursors()?;
         } else if info.msx_flag() {
-            // multiplexed SIM (Q Exactive msx tSIM, PXD066444: "SIM msx ms"); a multiplexed
+            // multiplexed SIM (Q Exactive msx tSIM, PXD066444: "SIM msx ms") and full MS1
+            // (Q Exactive HF, PXD015669 QEHF1_09763_JB: 23 "Full msx ms" scans); a multiplexed
             // MS1 of another scan type is unverified
-            if scan_type != ScanType::Sim {
+            if !matches!(scan_type, ScanType::Sim | ScanType::Full) {
                 return Err(Error::Unsupported(format!(
                     "[Reader_Thermo] scan {scan}: multiplexed (msx) MS1 {scan_type:?} scans are not supported (only msx SIM is verified)"
                 )));
@@ -1018,16 +1036,30 @@ impl<'a> ScanInfo<'a> {
         self.event.preamble.bytes.get(8) == Some(&0)
     }
 
-    /// pwiz `sourceOffsetVoltage`. Source CID (preamble byte 8 = 0) is refused: its energy is
-    /// not exposed by sage-plus-raw and the flag is seen in one fixture only.
+    /// pwiz `sourceOffsetVoltage`: the event's first source fragmentation value when source
+    /// CID is on (preamble byte 8 = 0; 10 and 20 V on scans 2 and 3 of source_cid_test_3scans),
+    /// else 0. Source CID without a decoded value (an event read from the fixed-size fallback
+    /// layout) is refused.
     pub fn source_offset_voltage(&self) -> Result<f64> {
         if !self.source_cid_on() {
             return Ok(0.0);
         }
-        Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: source CID is on, and its energy is not readable",
-            self.scan
-        )))
+        self.event
+            .source_fragmentations
+            .first()
+            .copied()
+            .ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "[Reader_Thermo] scan {}: source CID is on, but the scan event holds no source fragmentation value",
+                    self.scan
+                ))
+            })
+    }
+
+    /// Lock mass correction on, the filter token "lock" (preamble byte 42 = 0, as byte 8 = 0
+    /// for source CID; MSV000096510).
+    pub fn lock_mass(&self) -> bool {
+        self.event.preamble.bytes.get(42) == Some(&0)
     }
 
     /// Wideband activation, the filter token "w" (preamble byte 32 is 1; 25754 "d w" MS2
@@ -1187,6 +1219,26 @@ mod tests {
         assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
     }
 
+    /// Flat-peak files (TSQ) open since their scan event templates are decoded, but only the
+    /// SRM-type scans the lists refuse may pass: any other scan type would be decoded as a
+    /// scan data packet, which flat-peak data is not.
+    #[test]
+    fn flat_peak_scans_fail_closed() {
+        for t in [
+            ScanType::Full,
+            ScanType::Sim,
+            ScanType::Zoom,
+            ScanType::Unknown,
+        ] {
+            let err = check_flat_peak_scan(true, t, 5).unwrap_err().to_string();
+            assert!(err.contains("flat-peak"), "{t:?}: {err}");
+        }
+        for t in [ScanType::Srm, ScanType::Crm, ScanType::Q1, ScanType::Q3] {
+            assert!(check_flat_peak_scan(true, t, 5).is_ok(), "{t:?}");
+        }
+        assert!(check_flat_peak_scan(false, ScanType::Full, 5).is_ok());
+    }
+
     /// Preamble byte 32 is the wideband activation flag (filter token "w", written by
     /// filter.rs as in the PXD022452 oracle): 0 (off), 1 (on) and 2 (undefined) all read.
     #[test]
@@ -1200,6 +1252,7 @@ mod tests {
                 reactions: Vec::new(),
                 fraction_collectors: Vec::new(),
                 coefficients: Vec::new(),
+                source_fragmentations: Vec::new(),
             }
         };
         for b32 in [0, 1, 2] {
