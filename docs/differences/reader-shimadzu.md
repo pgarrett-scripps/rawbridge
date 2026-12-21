@@ -160,15 +160,44 @@ against pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, strict diff
   smoothed per-cycle sum of both events (kernel about (1, 6, 11, 6, 1)/25), but it is 1-2 counts off and differs at
   the ends, so the rule is not known.
 
+## Triple-quadrupole SRM (LCMS-8050/8060, `TLM Raw Data`, since 2026-12-20)
+
+SRM chromatograms are read; srmAsSpectra (and so LCMS-8060RX files, which pwiz switches to it) fails closed.
+Verified against pwiz 3.0.26121 on the pwiz fixture `20140312_六mix_column_1 (scheduled) 一个试.lcd` (LCMS-8050,
+reference written by an older pwiz with 32-bit times) and PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd`,
+PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_round2.rs`.
+
+- Data: `Spectrum Index` (24-byte records: block size, event, u64 offset) points at zlib blocks in `MS Raw Data`
+  (`ffffffff`, uncompressed size, compressed size, zlib). A block: time (ms) at 0, event at 8, cycle at 12, a
+  44-byte header, then (Q1, Q3, intensity) u32 per channel, Q in 1/100 m/z.
+- Q1 and Q3 are the block values ((q · 100) · (1/10000)), which is what pwiz reports; the method's values can be more
+  precise (393.2658 for 393.25) and are only checked to agree within 0.05. Collision energy: the method's channel
+  record (`TLM Raw Data/Mass Parameters`, i32 at +98, 1e-3 V, negative), reported as its absolute value. Times:
+  ms · 0.001 s. Ids, activation, polarity and the instrument configuration (three quadrupoles, conversion dynode
+  electron multiplier) as pwiz writes them.
+- Equal to pwiz: every transition's Q1, Q3, CE, channel, event, polarity and time array (2479 transitions).
+- **Intensities are the stored counts.** pwiz's Shimadzu SDK reports some points differently once the cycle time
+  changes (for example from 579 to 419 ms when fewer windows overlap; a few counts up or down, rule unknown). Points
+  equal to pwiz: fixture 14839/16377 (90.6%), PXD041820 20432/21041 (97.1%), PXD080316 75127/92288 (81.4%),
+  PXD080393 129902/130089 (99.9%). A note on stderr says so once per file.
+- **Segment numbers are rawbridge's own**: events acquired over the same cycles form a segment, ordered by first
+  time, then last time descending, then event. pwiz's SDK groups the same events but orders tied segments
+  differently on some files (the fixture and PXD041820), so those chromatogram ids and their order differ.
+- **TIC**: always written, the per-block sum of the stored intensities at the block's time. pwiz writes one only
+  for some files (the fixture and PXD080393: same times, values equal except at the changed points) and none for
+  PXD041820 and PXD080316 (its SDK call fails there; why is unknown).
+- Polarity: every verified block has u16 0x0D18 or 0xCD18 at 0x20. A block with bit 2 set (taken as negative, by
+  analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
+  disagrees with the method.
+
 ## Fail-closed list (Error::Unsupported, with the reason)
 
-- `.lcd` without `QTFL RawData` or `Mass Raw Data`:
+- `.lcd` without `QTFL RawData`, `Mass Raw Data` or `TLM Raw Data`:
   - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
-  - triple-quadrupole SRM files (for example the pwiz `20140312_六mix_column_1 (scheduled) 一个试.lcd`, whose 144
-    SRM chromatograms are therefore not produced);
   - PDA-only files.
 - Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
+- SRM: srmAsSpectra, negative polarity, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
   `crates/rawbridge-shimadzu/docs/differences.md`.
