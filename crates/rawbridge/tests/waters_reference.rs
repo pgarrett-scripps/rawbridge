@@ -243,6 +243,22 @@ fn unsupported_modes_fail_closed() {
     if let Some(e) = read_err("160109_Mix1_calcurve_070.raw", &srm) {
         assert!(e.contains("srmAsSpectra"), "{e}");
     }
+    // pwiz's only ignoreCalibrationScans reference (HDDDA_Short_noLM) has no lock mass
+    // function, so dropping one is unverified (spectra and chromatograms).
+    let calib = ReaderConfig {
+        ignore_calibration_scans: true,
+        ..Default::default()
+    };
+    if let Some(e) = read_err("MSe_Short.raw", &calib) {
+        assert!(e.contains("ignoreCalibrationScans"), "{e}");
+    }
+    // without a lock mass function it drops nothing and reads as before
+    let d = data().join("HDDDA_Short_noLM.raw");
+    if present(&[&d]) {
+        ReaderWaters
+            .read(d.to_str().unwrap(), &[], 0, &calib)
+            .unwrap_or_else(|e| panic!("HDDDA_Short_noLM.raw: {e}"));
+    }
 }
 
 /// peakPicking vendor: profile spectra (including drift bins) fail closed, centroid spectra pass
