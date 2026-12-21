@@ -180,8 +180,14 @@ struct ScanHeader {
     /// 0x1C..0x24: four u16 codes: event number, MS level, an unknown code (2 on the fixture,
     /// 0 on the DDA runs) and the profile flag (1 profile, 0 centroid).
     codes: [u16; 4],
-    /// 0x24: value width in bytes.
+    /// 0x24: value width in bytes (one byte).
     value_width: u32,
+    /// 0x25: a flag byte, 0 or 1. MTBLS14820 has 1 on 57 scans (profile and centroid record
+    /// alike, MS1 and MS2) whose data decode and match pwiz like the others; meaning unknown.
+    /// 0x26..0x28 are zero.
+    flag: u8,
+    /// 0x26..0x28 (zero in every file seen).
+    reserved: u16,
     /// 0x28 / 0x2C: profile bins of the acquisition window.
     window_bins: (u32, u32),
     /// 0x30 / 0x34: profile stream start and end, in blocks of 512 bins.
@@ -215,7 +221,9 @@ impl ScanHeader {
                 u16_at(b, 0x20),
                 u16_at(b, 0x22),
             ],
-            value_width: u32_at(b, 0x24),
+            value_width: u32::from(b[0x24]),
+            flag: b[0x25],
+            reserved: u16_at(b, 0x26),
             window_bins: (u32_at(b, 0x28), u32_at(b, 0x2C)),
             block_range: (u32_at(b, 0x30), u32_at(b, 0x34)),
         }
@@ -985,10 +993,10 @@ impl LcdFile {
             } else {
                 CENTROID_INTENSITY_WIDTHS.contains(&h.value_width)
             };
-            if !ok {
+            if !ok || h.flag > 1 || h.reserved != 0 {
                 return Err(unsupported(format!(
-                    "scan {scan}: {what} value width {} bytes was not observed",
-                    h.value_width
+                    "scan {scan}: {what} value width {} bytes, flag {}, bytes 0x26..0x28 {:#x} were not observed",
+                    h.value_width, h.flag, h.reserved
                 )));
             }
         }

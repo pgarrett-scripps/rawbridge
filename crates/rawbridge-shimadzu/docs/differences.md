@@ -48,7 +48,9 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - 0x10: base peak raw intensity. 0x14: scan index.
   - 0x18: payload size.
   - 0x1C: four u16 codes, (1, 1, 2, 1) for profile and (1, 1, 2, 0) for centroid.
-  - 0x24: value width (profile 3, centroid 4).
+  - 0x24: value width (profile 3, centroid 4), one byte.
+  - 0x25: flag byte, 0 or 1 (1 on 57 scans of MTBLS14820, which decode like the rest; meaning unknown).
+    0x26..0x28: zero.
   - 0x28 and 0x2C: window bins.
   - 0x30 and 0x34: profile stream start and end, in blocks of 512 bins.
 - **m/z calibration.** sqrt(m/z) = a + b·t is the unweighted least-squares line through the calibrant points
@@ -158,7 +160,8 @@ in addition to the ones above:
 - An event polarity field other than absent or 1; an event the index uses that `Mass Parameters` does not
   define.
 - Scan header codes other than (event, MS level, 0 or 2, profile flag).
-- Profile value width ≠ 3, or centroid intensity width not 1, 2 or 4.
+- Profile value width ≠ 3, or centroid intensity width not 1, 2 or 4; header flag byte 0x25 above 1, or
+  bytes 0x26..0x28 not zero.
 - A polarity in use without exactly 3 calibration tables, or fewer than 2 calibrant points; mass-correction
   terms other than the linear c0 + c1·t.
 - An intensity divisor D divisible by 8: raw·100/D could then end in exactly .5, and the vendor's rounding of

@@ -36,7 +36,11 @@ Extra checks in `crates/rawbridge/tests/shimadzu_reference.rs`:
   spectrum is diffed against pwiz 3.0.26121 output, default and `peakPicking vendor msLevel=1-`, with the
   differences below removed. The files are not committed (52 MB each); the test reads them, and the oracle
   mzML beside them, from `$RAWBRIDGE_SHIMADZU_DATA` or `~/Data/public/rawbridge/shimadzu/MTBLS13204` and skips
-  when they are missing. The decoder rules for DDA (scan events, mass correction, precursor m/z) are in
+  when they are missing. A third run, MetaboLights MTBLS14820 (CC0) `Sibisi_Tugela_0hpi_S3.lcd` (LCMS-9030,
+  negative DDA, 7463 scans, 3645 MS2; deposited as "DIA", but it has a `DDA` stream), is diffed the same way
+  (default conversion only) from `$RAWBRIDGE_SHIMADZU_MTBLS14820` or `~/Data/public/rawbridge/shimadzu/MTBLS14820`.
+  Its oracle needed `--ignoreUnknownInstrumentError`: the system name `DESKTOP-5FQBARN-Instrument1` names no
+  model, so both write `Shimadzu instrument model` and a `system name` userParam. The decoder rules for DDA (scan events, mass correction, precursor m/z) are in
   `crates/rawbridge-shimadzu/docs/differences.md`.
 - MS2 precursor, as pwiz writes it: the precursor m/z as both `isolation window target m/z` and `selected ion
   m/z`, activation `beam-type collision-induced dissociation`, no isolation offsets and no collision energy.
@@ -60,7 +64,10 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - 0x10: base peak raw intensity. 0x14: scan index.
   - 0x18: payload size.
   - 0x1C: four u16 codes, (1, 1, 2, 1) for profile and (1, 1, 2, 0) for centroid.
-  - 0x24: value width (profile 3, centroid 4).
+  - 0x24: value width (profile 3, centroid 4), one byte.
+  - 0x25: a flag byte, 0 or 1. MTBLS14820 has 1 on 57 scans (MS1 and MS2, profile and centroid record
+    alike); their data decode and match pwiz like the rest. Meaning unknown; other values fail closed.
+    0x26..0x28 are zero.
   - 0x28 and 0x2C: window bins.
   - 0x30 and 0x34: profile stream start and end, in blocks of 512 bins.
 - **m/z calibration.** sqrt(m/z) = a + b·t is the unweighted least-squares line through the calibrant points
@@ -111,8 +118,11 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   points for 13073 scans on the positive DDA run: one smoothed series per scan event, merged by time, plus MS2
   points with no scan), but in DDA files `Centroid SumTIC` holds whole-cycle sums and the smoothing differs
   from the MS1-only rule, so it is not reproduced.
-- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere.
-  Which scans get it is not derivable from the streams, so the clone reports no charge.
+- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere,
+  and on MTBLS14820 charge 1 on 193 and charge 2 on 1 of 3645 MS2 scans. A charge appears only where the
+  survey record in `QTFL RawData/DDA` has field 40 (and equals it), but most scans with field 40 get none
+  (MTBLS14820: 194 of 513; neither the dependent record's fields nor the scan headers separate them). Which
+  scans get it is not derivable from the streams, so the clone reports no charge.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
 
