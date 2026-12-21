@@ -1571,6 +1571,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A synthetic `.cd` descriptor in the layout `rawbridge_agilent::layout::signal_directory`
+    /// reads: one signal per `(id, kind)`, each with `count` = 0 at offset 0.
+    fn cd_file(signals: &[(&str, i32)]) -> Vec<u8> {
+        let pstr = |b: &mut Vec<u8>, s: &str| {
+            b.push(s.len() as u8);
+            b.extend_from_slice(s.as_bytes());
+        };
+        let mut b = vec![0u8; rawbridge_agilent::layout::DATA_START];
+        b.extend_from_slice(&0i32.to_le_bytes());
+        b.extend_from_slice(&1i32.to_le_bytes());
+        b.extend_from_slice(&(signals.len() as i32).to_le_bytes());
+        for &(id, kind) in signals {
+            pstr(&mut b, id);
+            pstr(&mut b, "");
+            b.extend_from_slice(&kind.to_le_bytes());
+            b.extend_from_slice(&0i64.to_le_bytes());
+            b.extend_from_slice(&0i32.to_le_bytes());
+            b.extend_from_slice(&[0u8; 40]);
+            pstr(&mut b, "mAU");
+            b.extend_from_slice(&1f64.to_le_bytes());
+            b.extend_from_slice(&[0u8; 8]);
+        }
+        b
+    }
+
+    /// DAD and VWD signals: kind 2 (lamp, reference and temperature curves; MTBLS8088,
+    /// PXD073416) is not written, as pwiz does; any other kind but 1 is unverified and fails
+    /// closed instead of being dropped.
+    #[test]
+    fn unknown_detector_signal_kind_is_unsupported() {
+        let dir = std::env::temp_dir().join(format!("agilent-cd-kind-{}", std::process::id()));
+        for (kind, ok) in [(2, true), (0, false), (3, false)] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
+            std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
+            let got = super::signals(&dir, &[]);
+            if ok {
+                assert!(got.unwrap().is_empty(), "kind {kind}");
+            } else {
+                assert!(
+                    matches!(got, Err(super::Error::Unsupported(_))),
+                    "kind {kind}: {:?}",
+                    got.map(|s| s.len())
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// MaxMsPerFrame (IMSFrameMeth.xml) beyond what MIDAC's int holds is unsupported: a huge
     /// value used to overflow the scanId arithmetic.
     #[test]
