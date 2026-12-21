@@ -19,6 +19,8 @@ pub const MAX_SAMPLES: usize = 64 << 20;
 pub const ZLIB_CODING: u8 = 9;
 /// First word of a packed profile in every development file.
 pub const PACKED_MARKER: u32 = 0xEE77;
+/// First word of the exponential-Golomb packed profile (micrOTOFcontrol 3.0, micrOTOF-Q II).
+pub const GOLOMB_MARKER: u32 = 0xBCA2;
 
 /// A spectrum record.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -272,6 +274,9 @@ impl Bits<'_> {
 #[allow(clippy::many_single_char_names)]
 pub fn decode_packed(data: &[u8]) -> Result<Vec<i64>> {
     let marker = le_u32(data, 0).ok_or_else(|| bad("packed profile too short"))?;
+    if marker == GOLOMB_MARKER {
+        return decode_golomb(data);
+    }
     if marker != PACKED_MARKER {
         return Err(Error::unsupported(
             FORMAT_ID,
@@ -357,6 +362,59 @@ pub fn decode_packed(data: &[u8]) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Decode the exponential-Golomb packed profile (marker 0xBCA2): a header (marker, sample
+/// count, a word that is 1) and a bit stream, most significant bit first, whose first byte is
+/// the first sample and whose codes are the deltas to the next samples. A code is q zero
+/// bits, a one, then 5 + q bits r; with w = 5 + q, u = 2^w - 2^5 + r (exponential Golomb of
+/// order 5) and the delta is u / 2, negative when u is odd. Derived from the one profile of
+/// the micrOTOF-Q II acquisition of MetaboLights MTBLS2 (69056 samples, every one equal to the
+/// vendor API's); other values of the header word or of the first byte are refused.
+pub fn decode_golomb(data: &[u8]) -> Result<Vec<i64>> {
+    const K: u32 = 5;
+    let n = le_u32(data, 4).ok_or_else(|| bad("packed profile too short"))? as usize;
+    let word = le_u32(data, 8).ok_or_else(|| bad("packed profile too short"))?;
+    if n > MAX_SAMPLES {
+        return Err(bad(format!("packed profile of {n} samples")));
+    }
+    let stream = data.get(12..).unwrap_or(&[]);
+    if word != 1 || stream.first() != Some(&0) {
+        return Err(Error::unsupported(
+            FORMAT_ID,
+            format!(
+                "a 0xBCA2 packed profile with header word {word} and first byte {:?}",
+                stream.first()
+            ),
+            "Only header word 1 and a first sample of 0 are known; read the centroids instead (`spectrum --view centroid`).",
+        ));
+    }
+    let mut out = Vec::with_capacity(n);
+    if n == 0 {
+        return Ok(out);
+    }
+    out.push(0i64);
+    let mut r = Bits { d: stream, pos: 8 };
+    let mut cur = 0i64;
+    while out.len() < n {
+        let mut q = 0u32;
+        while r.bit()? == 0 {
+            q += 1;
+            if q > 32 - K {
+                return Err(bad(format!("bad exponential-Golomb code at bit {}", r.pos)));
+            }
+        }
+        let w = K + q;
+        let u = (1u64 << w) - (1u64 << K) + r.bits(w)?;
+        let mag = (u >> 1) as i64;
+        cur = if u & 1 == 1 {
+            cur.wrapping_sub(mag)
+        } else {
+            cur.wrapping_add(mag)
+        };
+        out.push(cur);
+    }
+    Ok(out)
+}
+
 /// The value of variable `id` as a number, through its definition's type.
 pub fn variable(
     vars: &BTreeMap<u16, [u8; 8]>,
@@ -425,6 +483,80 @@ mod tests {
         let mut short = rec.clone();
         short[24] = short[24].wrapping_sub(1);
         assert_eq!(parse_profile(&short).unwrap_err().exit_code(), 4);
+    }
+
+    #[test]
+    fn golomb_packed_profiles() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&GOLOMB_MARKER.to_le_bytes());
+        data.extend_from_slice(&6u32.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        // first sample 0, then +0, +6, +21 (u = 42: q 1), -31 (u = 63: q 1), -1 (u = 3)
+        let mut w = W(vec![0], 0);
+        w.put(0b1_00000, 6);
+        w.put(0b1_01100, 6);
+        w.put(0b01_001010, 8);
+        w.put(0b01_011111, 8);
+        w.put(0b1_00011, 6);
+        data.extend_from_slice(&w.0);
+        assert_eq!(decode_packed(&data).unwrap(), [0, 0, 6, 27, -4, -5]);
+        // another header word or first sample is refused (exit 6); a cut stream is corrupt (exit 4)
+        let mut other = data.clone();
+        other[8] = 2;
+        assert_eq!(decode_packed(&other).unwrap_err().exit_code(), 6);
+        let mut other = data.clone();
+        other[12] = 7;
+        assert_eq!(decode_packed(&other).unwrap_err().exit_code(), 6);
+        assert_eq!(decode_packed(&data[..14]).unwrap_err().exit_code(), 4);
+    }
+
+    /// Seeded mutations of a valid 0xBCA2 profile (bytes overwritten, flipped, cut or
+    /// appended, sample counts changed) never panic: each returns samples or an error.
+    #[test]
+    fn golomb_mutations_never_panic() {
+        let mut base = Vec::new();
+        base.extend_from_slice(&GOLOMB_MARKER.to_le_bytes());
+        base.extend_from_slice(&40u32.to_le_bytes());
+        base.extend_from_slice(&1u32.to_le_bytes());
+        let mut w = W(vec![0], 0);
+        for k in 0..39u64 {
+            let q = (k % 7) as u32;
+            w.put(0, q);
+            w.put(1, 1);
+            w.put(k * 2654435761 % (1 << (5 + q)), 5 + q);
+        }
+        base.extend_from_slice(&w.0);
+        assert_eq!(decode_packed(&base).unwrap().len(), 40);
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..20_000 {
+            let mut d = base.clone();
+            for _ in 0..1 + next() % 4 {
+                let r = next();
+                let at = (r as usize >> 8) % d.len();
+                match r % 5 {
+                    0 => d[at] = (r >> 40) as u8,
+                    1 => d[at] ^= 1 << ((r >> 40) % 8),
+                    2 => d.truncate(at),
+                    3 => d.extend_from_slice(&(r >> 16).to_le_bytes()),
+                    _ => {
+                        if d.len() >= 8 {
+                            let n = [0u32, 1, 41, 1 << 20, u32::MAX][(r >> 40) as usize % 5];
+                            d[4..8].copy_from_slice(&n.to_le_bytes());
+                        }
+                    }
+                }
+                if d.is_empty() {
+                    break;
+                }
+            }
+            let _ = decode_packed(&d);
+        }
     }
 
     #[test]
