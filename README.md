@@ -176,8 +176,10 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`.
 | Waters | `--ddaProcessing` on ion mobility or SONAR, `--srmAsSpectra` on MRM, `--reportSonarBins` | fails closed | `crates/rawbridge/tests/waters_reference.rs` |
 | Waters | SIR functions, `lockmassRefiner` with a reference m/z | fails closed | none |
 | SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/rawbridge/tests/sciex_reference.rs` |
+| SCIEX | scheduled MRM (sMRM, QTRAP 6500+, public MTBLS6084) | reads and matches pwiz (TIC, BPC, every SRM chromatogram) | `crates/rawbridge/tests/sciex_scheduled_mrm.rs` |
 | SCIEX | positive SWATH (ZenoTOF 7600) | reads and matches pwiz (three oracle slices) | `crates/rawbridge/tests/sciex_swath.rs` |
-| SCIEX | IDA, scheduled MRM, negative polarity, other scan types | fails closed | none |
+| SCIEX | IDA/DDA TOF, positive and negative (TripleTOF 5600+ and 6600, ZenoTOF 7600; public PXD069939, PXD070374, MTBLS11360) | reads and matches pwiz (oracle slices); no precursor charge, as pwiz | `crates/rawbridge/tests/sciex_dda.rs` |
+| SCIEX | `--srmAsSpectra` on scheduled MRM, DynaMRM, negative MRM or SWATH, polarity switching, other scan types | fails closed | `crates/rawbridge/tests/sciex_scheduled_mrm.rs` |
 | SCIEX | `.wiff2` | unsupported (encrypted) | `crates/rawbridge/tests/sciex_reference.rs` |
 | Agilent | QQQ scan, product ion, neutral loss, MRM (6410) | reads and matches pwiz | `crates/rawbridge/tests/agilent_reference.rs` |
 | Agilent | TOF centroids with DAD (G6220A), TOF profile (G6230B) | reads and matches pwiz | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |

@@ -146,7 +146,13 @@ impl ChromatogramListABI {
                     .iter()
                     .map(|&i| {
                         let r = &s.index[i];
-                        if bpc { r.base_peak_intensity } else { r.tic }
+                        if !bpc {
+                            r.tic
+                        } else if r.byte_len == 0 && swath.empty_records_bpc_zero {
+                            0.0
+                        } else {
+                            r.base_peak_intensity
+                        }
                     })
                     .collect(),
                 order
@@ -189,6 +195,16 @@ impl ChromatogramListABI {
             .zip(rows)
             .map(|(r, row)| (r.time_ms / 60000.0, f64::from(row[transition])))
             .collect();
+        if self.wiff.experiment.scheduled {
+            // Scheduled MRM: the records inside the transition's window (MTBLS6084
+            // SL_ST_Blank2.wiff, 165 transitions).
+            return Ok(all
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| s.scheduled_active(transition, i))
+                .map(|(_, &p)| p)
+                .unzip());
+        }
         let kept: &[(f64, f64)] = match self.wiff.layout {
             // Every cycle (pwiz-sciex-pressuretrace-srm, 33 transitions).
             Layout::MassRangeEx => &all,

@@ -1,6 +1,6 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/ABI/SpectrumList_ABI.cpp at ed8dc8a
-// (Apache-2.0). See NOTICE. Only the MRM path (`srmAsSpectra`) and the SWATH TOF path of the
-// verified acquisitions are reachable: crate::adapters::sciex::wiff refuses every other experiment type when the
+// (Apache-2.0). See NOTICE. Only the MRM path (`srmAsSpectra`) and the TOF path (SWATH and
+// data-dependent) of the verified acquisitions are reachable: crate::adapters::sciex::wiff refuses every other experiment type when the
 // file is opened.
 
 //! `SpectrumList_ABI`.
@@ -8,7 +8,7 @@
 use crate::adapters::sciex::detail::{
     ExperimentType, Polarity, translate_as_spectrum_type, translate_polarity,
 };
-use crate::adapters::sciex::wiff::{Sample, WiffFile};
+use crate::adapters::sciex::wiff::{DEPENDENT_ISOLATION_OFFSET, Sample, WiffFile};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::sync::Arc;
@@ -75,6 +75,11 @@ impl SpectrumListABI {
         }
         if !self.config.srm_as_spectra {
             return Ok(());
+        }
+        if self.wiff.experiment.scheduled {
+            return Err(rawbridge_msdata::io::Error::Unsupported(
+                "[SpectrumList_ABI] srmAsSpectra on scheduled MRM data is not verified".into(),
+            ));
         }
         let wiff = self.wiff.clone();
         let sample = &wiff.samples[self.sample];
@@ -149,7 +154,8 @@ impl SpectrumListABI {
         }
     }
 
-    /// A SWATH spectrum: TOF MS (MS1) or a TOF product-ion window (MS2), in profile.
+    /// A TOF spectrum of a SWATH or data-dependent method: TOF MS (MS1) or TOF product ion
+    /// (MS2), in profile.
     fn build_swath(
         &self,
         index: usize,
@@ -186,10 +192,10 @@ impl SpectrumListABI {
             ExperimentType::Product
         };
         result.set_cv(translate_as_spectrum_type(experiment_type));
-        result.set_cv(translate_polarity(Polarity::Positive));
+        result.set_cv(translate_polarity(exp.polarity));
         if ms_levels_to_centroid(ms_level) {
             return Err(rawbridge_msdata::io::Error::Unsupported(
-                "[SpectrumList_ABI] vendor centroiding of SWATH TOF spectra is not verified".into(),
+                "[SpectrumList_ABI] vendor centroiding of TOF spectra is not verified".into(),
             ));
         }
         result.set_cv(MS_profile_spectrum);
@@ -199,7 +205,37 @@ impl SpectrumListABI {
             MS_m_z,
         ));
 
-        if let (Some((lo, hi)), Some(ce)) = (exp.isolation, exp.collision_energy) {
+        if ms_level == 2 && swath.data_dependent {
+            // Data-dependent: the precursor of this cycle's slot, isolation +-0.5 m/z, beam-type
+            // CID and the method collision energy when it is not rolling (IDA oracle slices).
+            let target = swath.dependent_precursor(sample, ie.record)?;
+            let mut precursor = Precursor::default();
+            precursor
+                .isolation_window
+                .set(MS_isolation_window_target_m_z, target, MS_m_z);
+            precursor.isolation_window.set(
+                MS_isolation_window_lower_offset,
+                DEPENDENT_ISOLATION_OFFSET,
+                MS_m_z,
+            );
+            precursor.isolation_window.set(
+                MS_isolation_window_upper_offset,
+                DEPENDENT_ISOLATION_OFFSET,
+                MS_m_z,
+            );
+            let mut ion = SelectedIon::default();
+            ion.set(MS_selected_ion_m_z, target, MS_m_z);
+            precursor.selected_ions.push(ion);
+            precursor
+                .activation
+                .set_cv(MS_beam_type_collision_induced_dissociation);
+            if let Some(ce) = exp.collision_energy {
+                precursor
+                    .activation
+                    .set(MS_collision_energy, ce, UO_electronvolt);
+            }
+            result.precursors.push(precursor);
+        } else if let (Some((lo, hi)), Some(ce)) = (exp.isolation, exp.collision_energy) {
             let target = (lo + hi) / 2.0;
             let mut precursor = Precursor::default();
             precursor
