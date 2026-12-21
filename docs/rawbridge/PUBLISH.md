@@ -53,6 +53,19 @@ rawbridge-cli-contract` (cargo 1.90 or newer) works the order out itself; done b
 13 new crates at crates.io's default new-crate rate (burst 5, then one per 10 minutes) take about
 (13 - 5) x 10 min = 80 minutes.
 
+## Checks run on `rb/rename` (13 crates, 2026-12-20)
+
+- `cargo package --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --no-verify`:
+  all 13 `.crate` files built (plus rawbridge-robustness, which packages but is `publish = false`).
+  Largest: rawbridge-filters 1.1 MB, rawbridge-cv 0.36 MB, rawbridge-formats 0.22 MB.
+- `cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract`
+  (cargo 1.100.1, local overlay registry): all 13 crates packaged, verified (built from their
+  `.crate` files) and reached "aborting upload due to dry run"; exit 0. Only warnings: tests
+  excluded from the packages ("ignoring test ... not included"), as intended.
+- Per crate, outside the workspace overlay, `cargo publish --dry-run -p X` can only pass for crates
+  with no workspace dependency (rawbridge-cv, -core, -thermo, -shimadzu) until the crates before
+  them in the order are on crates.io; the workspace dry run above is the check for the others.
+
 ## What `rb/publish-ready` changed (33 crates, before the rename)
 
 - `publish = false` removed (33 crates, table above).
