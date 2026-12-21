@@ -187,12 +187,19 @@ pub(crate) struct ImsData {
 }
 
 /// MIDAC's drift bins per frame from a frame method's MaxMsPerFrame: one less, for the
-/// frame-summed spectrum (all three pwiz fixtures: 355 - 1).
+/// frame-summed spectrum (all three pwiz fixtures: 355 - 1). MIDAC holds the count in an int,
+/// so a value past i32::MAX is not a 6560 acquisition and fails closed; the bound also keeps
+/// frame index * bins + bin (the scanId) inside i64.
 pub(crate) fn drift_bins_per_frame(max_ms_per_frame: Option<i64>) -> Result<i64> {
-    max_ms_per_frame
+    let n = max_ms_per_frame
         .filter(|&n| n > 1)
-        .map(|n| n - 1)
-        .ok_or_else(|| unsupported("frame method without MaxMsPerFrame"))
+        .ok_or_else(|| unsupported("frame method without MaxMsPerFrame"))?;
+    if n > i64::from(i32::MAX) {
+        return Err(unsupported(format!(
+            "MaxMsPerFrame {n} is past what MIDAC holds"
+        )));
+    }
+    Ok(n - 1)
 }
 
 impl MassHunterData {

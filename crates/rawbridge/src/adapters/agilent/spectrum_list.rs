@@ -34,9 +34,17 @@ pub struct SpectrumListAgilent {
 }
 
 /// The oracle's scanId of an ion-mobility drift scan: frame index * drift bins per frame +
-/// drift bin.
+/// drift bin, an error rather than an overflow (the bin count comes from IMSFrameMeth.xml).
 fn ims_scan_id(frame_index: usize, drift_bins_per_frame: i64, drift_bin: i64) -> Result<i64> {
-    Ok(frame_index as i64 * drift_bins_per_frame + drift_bin)
+    i64::try_from(frame_index)
+        .ok()
+        .and_then(|i| i.checked_mul(drift_bins_per_frame))
+        .and_then(|s| s.checked_add(drift_bin))
+        .ok_or_else(|| {
+            Error::Unsupported(format!(
+                "[Reader_Agilent] frame {frame_index} drift bin {drift_bin}: scanId past i64 ({drift_bins_per_frame} drift bins per frame)"
+            ))
+        })
 }
 
 fn runtime(msg: impl Into<String>) -> Error {
