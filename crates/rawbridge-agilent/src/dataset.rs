@@ -21,11 +21,11 @@ use serde_json::{Value, json};
 
 use crate::layout::{
     Calibration, DATA_START, DadRecord, DefaultCalibration, FALLBACK_XSD_V5, FALLBACK_XSD_V6,
-    FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ScanFileHeader,
-    ScanLayout, ScanRecord, SignalDef, SignalDirectory, dad_values, decode_ims_profile,
-    decode_peaks, decode_profile, decode_quad_profile, default_calibrations, frame_layout_from_xsd,
-    frame_methods, mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
-    scan_layout_from_xsd, signal_block, signal_directory,
+    FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile,
+    ScanFileHeader, ScanLayout, ScanRecord, SignalDef, SignalDirectory, dad_values,
+    decode_ims_profile, decode_peaks, decode_profile, decode_quad_profile, default_calibrations,
+    frame_layout_from_xsd, frame_methods, mass_cal_values, parse_dad_index, read_frames,
+    read_record, scan_file_header, scan_layout_from_xsd, signal_block, signal_directory,
 };
 use crate::{AgilentMsReader, FORMAT_ID};
 
@@ -656,13 +656,15 @@ impl AgilentDataset {
         }
     }
 
-    /// An ion-mobility drift-bin spectrum: its profile block decoded, non-zero bins and the zero
-    /// bins next to them, calibrated to m/z.
-    fn ims_spectrum(&self, r: &ScanRecord, index: u64) -> Result<Spectrum> {
-        let blk = r.blocks.first();
-        let mut sp = Self::meta_of(r, index, blk, true, false);
-        let Some(b) = blk else {
-            return Ok(sp);
+    /// The stored bins of an ion-mobility drift-bin record (`records()[index]`) and its m/z
+    /// calibration: `None` for a record without a profile block.
+    pub fn ims_profile(&self, index: usize) -> Result<Option<(ImsProfile, Calibration)>> {
+        let r = self
+            .records
+            .get(index)
+            .ok_or_else(|| Error::Usage(format!("no record {index}")))?;
+        let Some(b) = r.blocks.first() else {
+            return Ok(None);
         };
         if b.uncompressed_byte_count
             .is_some_and(|u| u > 0 && u != b.byte_count)
@@ -702,6 +704,20 @@ impl AgilentDataset {
                 "Neither MSMassCal.bin nor DefaultMassCal.xml holds the frame method's calibration.",
             )
         })?;
+        Ok(Some((p, cal)))
+    }
+
+    /// An ion-mobility drift-bin spectrum: its profile block decoded, non-zero bins and the zero
+    /// bins next to them, calibrated to m/z.
+    fn ims_spectrum(&self, r: &ScanRecord, index: u64) -> Result<Spectrum> {
+        let blk = r.blocks.first();
+        let mut sp = Self::meta_of(r, index, blk, true, false);
+        if blk.is_none() {
+            return Ok(sp);
+        }
+        let Some((p, cal)) = self.ims_profile(index as usize)? else {
+            return Ok(sp);
+        };
         let mut bins: Vec<(u32, i64)> = Vec::with_capacity(p.bins.len() * 2);
         for (k, &(bin, v)) in p.bins.iter().enumerate() {
             if v == 0 {
@@ -725,6 +741,14 @@ impl AgilentDataset {
             .collect();
         sp.intensity = bins.iter().map(|&(_, v)| v as f32).collect();
         Ok(sp)
+    }
+
+    /// Ion-mobility frames (`IMSFrame.bin`, in file order) and frame methods
+    /// (`IMSFrameMeth.xml`), for a 6560 acquisition; `None` otherwise.
+    pub fn ims_frames(&self) -> Option<(&[FrameRecord], &[FrameMethod])> {
+        self.ims
+            .as_ref()
+            .map(|i| (i.frames.as_slice(), i.methods.as_slice()))
     }
 
     /// Decoded scan records in file order.

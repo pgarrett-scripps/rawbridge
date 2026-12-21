@@ -90,6 +90,10 @@ name = "agilent_public_data"
 required-features = ["agilent"]
 
 [[test]]
+name = "agilent_ims"
+required-features = ["agilent"]
+
+[[test]]
 name = "agilent_qtof"
 required-features = ["agilent"]
 

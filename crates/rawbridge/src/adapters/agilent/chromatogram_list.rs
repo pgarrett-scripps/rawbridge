@@ -106,6 +106,21 @@ impl ChromatogramListAgilent {
         let mut t = Vec::new();
         let mut v = Vec::new();
         let mut l = Vec::new();
+        if let Some(ims) = &self.data.ims {
+            // MIDAC: one TIC point per frame
+            for f in &ims.frames {
+                if only_ms1 && f.ms_level != 1 {
+                    continue;
+                }
+                t.push(f.rt_min);
+                v.push(f64::from(f.tic as f32));
+                // the scan records pwiz asks for the levels report MS1 for every frame, high-energy
+                // ones included (ImsSynthAllIons.d: 97 ones); MS1-only keeps the 49 low-energy
+                // frames, as pwiz's ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML
+                l.push(1);
+            }
+            return (t, v, l);
+        }
         for row in &self.data.rows {
             if only_ms1 && row.rec.ms_level != 1 {
                 continue;
