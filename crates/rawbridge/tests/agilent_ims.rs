@@ -1,12 +1,16 @@
 // Agilent 6560 ion-mobility data diffed in full against the pwiz oracle (msconvert 3.0.26121 at
 // ed8dc8a): the three ImsSynth*.d acquisitions of pwiz's Reader_Agilent_Test.data, converted
 // with default arguments and with --combineIonMobilitySpectra. Neither the inputs nor the oracle
-// output are in the repo; a case skips when its files are missing.
+// output are in the repo; a case skips when its files are missing (and fails under
+// RAWBRIDGE_REQUIRE_FIXTURES=1).
 //
 //   $AGILENT_PUBLIC_CORPUS (default ~/.cache/msconvert-rs/fixtures/Reader_Agilent_Test.data)/<name>.d
 //   $RAWBRIDGE_PUBLIC_DATA (default ~/Data/public/rawbridge/agilent)/oracle/ims/{default,combine}/<name>.mzML
 
 #![allow(missing_docs)]
+
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::agilent::ReaderAgilent;
@@ -42,14 +46,18 @@ fn diff_config() -> DiffConfig {
 }
 
 fn read(name: &str, mode: &str, config: &ReaderConfig) -> Option<(MSData, MSData)> {
-    let d = corpus()?.join(format!("{name}.d"));
-    let oracle = oracle_root()?.join(mode).join(format!("{name}.mzML"));
+    let (Some(corpus), Some(oracle_root)) = (corpus(), oracle_root()) else {
+        require_fixtures::skip("no HOME");
+        return None;
+    };
+    let d = corpus.join(format!("{name}.d"));
+    let oracle = oracle_root.join(mode).join(format!("{name}.mzML"));
     if !d.is_dir() || !oracle.is_file() {
-        eprintln!(
-            "skipped: {} or {} is missing",
+        require_fixtures::skip(format!(
+            "{} or {} is missing",
             d.display(),
             oracle.display()
-        );
+        ));
         return None;
     }
     let ours = ReaderAgilent
@@ -160,9 +168,11 @@ fn ims_chrom_combined() {
 #[test]
 fn ims_unverified_options_fail_closed() {
     let Some(d) = corpus().map(|c| c.join("ImsSynthCCS.d")) else {
+        require_fixtures::skip("no HOME");
         return;
     };
     if !d.is_dir() {
+        require_fixtures::skip(format!("{} is missing", d.display()));
         return;
     }
     for config in [
@@ -189,17 +199,18 @@ fn ims_unverified_options_fail_closed() {
 #[test]
 fn ims_all_ions_ms1_only_chromatograms() {
     let (Some(d), Some(h)) = (corpus().map(|c| c.join("ImsSynthAllIons.d")), home()) else {
+        require_fixtures::skip("no HOME");
         return;
     };
     let reference = h.join(
         ".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers/Agilent/Reader_Agilent_Test.data/ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML",
     );
     if !d.is_dir() || !reference.is_file() {
-        eprintln!(
-            "skipped: {} or {} is missing",
+        require_fixtures::skip(format!(
+            "{} or {} is missing",
             d.display(),
             reference.display()
-        );
+        ));
         return;
     }
     let config = ReaderConfig {
