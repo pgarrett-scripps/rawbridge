@@ -1195,3 +1195,26 @@ fn sciex_wiff_swath_rolling_ce() {
 fn sciex_wiff_negative_swath() {
     sciex_public("MTBLS851", "fresh_Mar1_neg.wiff", 16, 0);
 }
+
+/// Precursor ion and neutral loss scans (QTRAP 5500, 51 experiments a method): bytes of both
+/// files, then the stream headers of the first precursor ion and the neutral loss experiment.
+#[test]
+fn sciex_wiff_precursor_ion_and_neutral_loss() {
+    let wiff = "51803_R014_SGN_PL_20121126.wiff";
+    let Some(p) = public_sciex("MTBLS143", wiff) else {
+        return;
+    };
+    let name = format!("{wiff} (MTBLS143)");
+    mutate_source("ABI", &name, &p, &["", &format!("{wiff}.scan")], 32);
+    mutate_streams_source(
+        "ABI",
+        &name,
+        &p,
+        &[
+            "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/",
+            "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment50/",
+            "/SampleTable",
+        ],
+        48,
+    );
+}

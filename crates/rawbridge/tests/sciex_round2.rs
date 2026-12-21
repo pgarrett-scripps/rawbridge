@@ -177,6 +177,12 @@ fn slice_case(accession: &str, wiff: &str, first: usize, last: usize, last_slice
 /// Every run of `wiff` against the whole default conversion in `oracle/default-<stem>/`, one
 /// mzML per sample named by run id; returns the number of runs compared.
 fn whole_case(accession: &str, wiff: &str, cfg: &ReaderConfig) -> usize {
+    whole_case_except(accession, wiff, cfg, &[])
+}
+
+/// [`whole_case`], where the runs in `failing` (0-based) must fail to read, as they do under
+/// pwiz (a sample without a scan index); returns the number of runs compared.
+fn whole_case_except(accession: &str, wiff: &str, cfg: &ReaderConfig, failing: &[usize]) -> usize {
     let Some(wiff) = input(accession, wiff) else {
         return 0;
     };
@@ -192,7 +198,16 @@ fn whole_case(accession: &str, wiff: &str, cfg: &ReaderConfig) -> usize {
     let path = wiff.to_str().unwrap();
     let runs = ReaderABI.run_count(path, &[]).expect("run count");
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut compared = 0;
     for run in 0..runs {
+        if failing.contains(&run) {
+            assert!(
+                ReaderABI.read(path, &[], run, cfg).is_err(),
+                "{path} run {run} should fail to read"
+            );
+            continue;
+        }
+        compared += 1;
         let ours = ReaderABI
             .read(path, &[], run, cfg)
             .unwrap_or_else(|e| panic!("{path} run {run}: {e}"));
@@ -220,7 +235,7 @@ fn whole_case(accession: &str, wiff: &str, cfg: &ReaderConfig) -> usize {
             &what,
         );
     }
-    runs
+    compared
 }
 
 // Analyst TF SWATH with rolling collision energy: PXD066161 `SWATH_mFPE_no_15.wiff` (TripleTOF
@@ -347,12 +362,28 @@ fn per_sample_methods_q1_and_product_ion_scans() {
     );
 }
 
-// MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (QTRAP 5500, 66 samples on 3 methods of
-// precursor-ion and neutral-loss scans, many experiments each) is refused: those scans are not
-// read yet.
+// Precursor ion and neutral loss scans: MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (+ scan;
+// QTRAP 5500, Analyst, negative; 66 samples on 3 methods, each 50 precursor ion experiments then
+// one neutral loss; MetaboLights, CC0). Every chromatogram and spectrum of every run, strict;
+// samples 2 and 34 have no scan index and fail, as under pwiz (no oracle output for them).
 #[test]
-fn precursor_and_neutral_loss_methods_are_refused() {
-    refused("MTBLS143", "51803_R014_SGN_PL_20121126.wiff", "SWATHMethod");
+fn precursor_ion_and_neutral_loss_scans() {
+    let wiff = "51803_R014_SGN_PL_20121126.wiff";
+    assert_eq!(
+        whole_case_except("MTBLS143", wiff, &ReaderConfig::default(), &[1, 33]),
+        if input("MTBLS143", wiff).is_some() {
+            64
+        } else {
+            0
+        }
+    );
+}
+
+// MTBLS143 `51803_R014_SGP_PL_20121126.wiff` (QTRAP 5500, positive precursor ion and neutral
+// loss scans over several periods) stays refused.
+#[test]
+fn positive_precursor_ion_methods_are_refused() {
+    refused("MTBLS143", "51803_R014_SGP_PL_20121126.wiff", "");
 }
 
 /// m/z bound for QTRAP ion-trap scans (lead's call, 2026-12-21): pwiz's m/z arithmetic is not

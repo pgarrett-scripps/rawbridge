@@ -29,7 +29,7 @@ use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wiff::WiffFile;
+use wiff::{GridScan, WiffFile};
 
 fn iends_with(path: &str, ext: &str) -> bool {
     path.len() >= ext.len()
@@ -202,11 +202,29 @@ fn fill_in_metadata(
                 .file_content
                 .set_cv(MS_SRM_chromatogram);
         }
+        // Precursor ion and neutral loss scans give their own spectrum types (MTBLS143 SGN).
         let grid_level = |l: i32| {
+            wiff.experiments.iter().any(|e| {
+                e.product_ion
+                    .as_ref()
+                    .is_some_and(|p| p.ms_level == l && p.scan == GridScan::Other)
+            })
+        };
+        let grid_scan = |k: GridScan| {
             wiff.experiments
                 .iter()
-                .any(|e| e.product_ion.as_ref().is_some_and(|p| p.ms_level == l))
+                .any(|e| e.product_ion.as_ref().is_some_and(|p| p.scan == k))
         };
+        if grid_scan(GridScan::PrecursorIon) {
+            msd.file_description
+                .file_content
+                .set_cv(MS_precursor_ion_spectrum);
+        }
+        if grid_scan(GridScan::NeutralLoss) {
+            msd.file_description
+                .file_content
+                .set_cv(MS_constant_neutral_loss_spectrum);
+        }
         if grid_level(1) {
             msd.file_description.file_content.set_cv(MS_MS1_spectrum);
         }

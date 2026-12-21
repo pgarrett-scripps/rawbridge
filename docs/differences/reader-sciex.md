@@ -91,6 +91,17 @@ are named "Q1 / Q3" to one decimal, and MRM records of one value per transition 
 method shape. **E7** = MTBLS15115 `C13-AKG-NEG.wiff` (+ scan; Analyst, QTRAP 5500, 7 samples on 7
 methods: 3 Q1, 2 product ion, 2 MRM; MetaboLights, CC0): every run strict, m/z exact.
 
+**Precursor ion and neutral loss scans** (scan type codes 5 and 7), read as methods of those scans
+alone, negative, on the QTRAP 5500, from the same grid-scan decode. A precursor ion scan is pwiz's
+"precursor ion spectrum", MS level 2, with no precursor: the `ExperimentHeader` fixed m/z (the
+product ion) is the isolation window target, +-0.5, of a product. A neutral loss scan is a
+"constant neutral loss spectrum", MS level 2, whose precursor has the fixed m/z (the loss) as its
+selected ion m/z and beam-type CID, with no isolation window or collision energy. fileContent lists
+the two spectrum types. **E8** = MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (+ scan; Analyst,
+QTRAP 5500, negative; 66 samples on 3 methods of 50 precursor ion experiments then one neutral loss;
+MetaboLights, CC0): every run strict, m/z exact; samples 2 and 34 have no scan index and fail, as in
+pwiz. The positive SGP file of the same study (several periods) stays refused.
+
 `.wiff2` (SCIEX OS 2 and later, e.g. the `.wiff2` beside D7 on PRIDE) is encrypted and stays unsupported:
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
 `.wiff.scan` when the instrument wrote both, or with the vendor's own software.
@@ -220,8 +231,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | more than one period | period count |
 | a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
 | more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
-| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, or MRM then EPI (Q3, EMS, ER, precursor, neutral loss, SIM; ER's segment layout is unknown) | scan type code |
-| Q1 / product ion scans on instruments other than the QTRAP 5500, or in positive polarity (only negative is verified, E7) | instrument / polarity |
+| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, MRM then EPI, or precursor ion and neutral loss scans alone (Q3, EMS, ER, SIM; ER's segment layout is unknown) | scan type code |
+| Q1 / product ion / precursor ion / neutral loss scans on instruments other than the QTRAP 5500, or in positive polarity (only negative is verified, E7, E8); precursor ion or neutral loss scans mixed with other scan types | instrument / polarity / method shape |
 | EPI in negative polarity (only positive is verified, E5 and E6) | polarity |
 | EPI after a scheduled MRM survey; more than one EPI experiment; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |
 | negative MRM on instruments other than the QTRAP 5500 / 6500 / 6500+; MRM polarity switching on instruments other than the QTRAP 6500 / 6500+ (MTBLS14720) | instrument |
@@ -247,6 +258,8 @@ pwiz's `read(results)` logs a failing sample and continues; here a failing sampl
 ## Parity
 
 Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tests that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) fails closed.
+
+Precursor ion / neutral loss, 2026-12-21: `sciex_round2.rs` diffs every run of E8 (64 runs) strictly, checks samples 2 and 34 fail, and that the SGP file is refused; `rawbridge-robustness` mutates E8.
 
 Round 2 batch 2, 2026-12-21: `sciex_round2.rs` diffs every chromatogram and spectrum of E5 (3 samples)
 and E6 against the default conversion with the m/z bound above (largest |m/z diff| printed: E5
