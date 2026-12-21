@@ -110,7 +110,7 @@ jobs:
           set -euo pipefail
           cd target/package
           want="rawbridge rawbridge-agilent rawbridge-bruker rawbridge-cli rawbridge-core rawbridge-cv rawbridge-filters rawbridge-formats rawbridge-msdata rawbridge-sciex rawbridge-shimadzu rawbridge-thermo rawbridge-waters"
-          got=$(ls *.crate | sed 's/-[0-9][0-9.]*\.crate$//' | sort | tr '\n' ' ' | sed 's/ $//')
+          got=$(ls *.crate | sed 's/-[0-9][0-9.]*\.crate$//' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
           [ "$got" = "$want" ] || { echo "packaged: $got"; echo "expected: $want"; exit 1; }
           for c in *.crate; do
             d=${c%.crate}
