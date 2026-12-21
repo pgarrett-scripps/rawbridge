@@ -43,6 +43,11 @@ const TAG_INSTRUMENT: u32 = 0xBFA0_0024;
 /// II MTBLS2). A `.u2` without this header fails closed.
 pub(crate) const U2_MAGIC: &[u8] = b"#BFALCCHROM#";
 
+/// The instrument string and writer id of the one FT-ICR MS/MS acquisition an oracle verified
+/// (PXD048811).
+const SOLARIX_MSMS_INSTRUMENT: &str = "solariX XR";
+const SOLARIX_MSMS_WRITER: &str = "AIDA4.7.436.6";
+
 /// Largest record read whole.
 const MAX_RECORD: u64 = 1 << 30;
 
@@ -81,7 +86,8 @@ pub(crate) struct BafSpectrum {
 }
 
 /// The precursor of an MS2 spectrum as the vendor API reports it. Activation is always CID
-/// (`MSMS_FragmentationMode_Act` 0; other modes fail closed).
+/// (Q-TOF: `MSMS_FragmentationMode_Act` 0, other modes fail closed; solariX XR: as the vendor API
+/// reports its MS/MS, ECD in the method included).
 #[derive(Clone, Debug)]
 pub(crate) struct BafPrecursor {
     /// The record's (float32) isolation m/z: both the selected ion and the isolation target.
@@ -243,10 +249,10 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// The vendor API's scan-range bound from an FT-ICR acquisition variable (`MW_low`, `MW_high`).
-/// Observed: `MW_low` 346.5081143496826 is reported as 347.0 and `MW_high` 2000.0 as 2000.0.
-/// Rounding to nearest and rounding up agree on these; values with a fractional part at or
-/// below one half, where they would disagree, fail closed.
+/// The vendor API's scan-range bound from an FT-ICR acquisition variable (`MW_low`, `MW_high`):
+/// rounded to the nearest whole m/z. Observed: `MW_low` 346.5081143496826 -> 347.0 (apex CsI),
+/// 100.35360432809158 -> 100.0 (solariX XR PXD048811), whole values as stored. A fraction of
+/// exactly one half, where the rounding direction is unverified, fails closed.
 pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
     if !v.is_finite() || v <= 0.0 {
         return Err(unsupported(format!(
@@ -254,15 +260,12 @@ pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
         )));
     }
     let frac = v - v.floor();
-    if frac == 0.0 {
-        Ok(v)
-    } else if frac > 0.5 {
-        Ok(v.ceil())
-    } else {
-        Err(unsupported(format!(
-            "scan range variable {name} = {v}: only whole values and fractions above one half are verified (the vendor API reports 346.508 as 347)"
-        )))
+    if frac == 0.5 {
+        return Err(unsupported(format!(
+            "scan range variable {name} = {v}: a fraction of exactly one half is unverified (the vendor API rounds 346.508 up and 100.354 down)"
+        )));
     }
+    Ok(v.round())
 }
 
 /// Where the ion source of an acquisition comes from.
@@ -611,9 +614,30 @@ impl BafData {
                         charge: charge as i32,
                     })
                 }
+                // solariX XR MS/MS (PXD048811: ftmsControl 2.3, positive, ECD switched on in
+                // the method): the vendor API reports the record's m/z as selected ion and
+                // isolation target, CID, and no isolation width, collision energy or charge.
+                1 if family == Family::SolariX
+                    && instrument == SOLARIX_MSMS_INSTRUMENT
+                    && writer == SOLARIX_MSMS_WRITER
+                    && positive =>
+                {
+                    let mz = f64::from(s.precursors[0]);
+                    if !mz.is_finite() || mz <= 0.0 {
+                        return Err(unsupported(format!(
+                            "spectrum {id}: precursor m/z {mz} is not a positive number"
+                        )));
+                    }
+                    Some(BafPrecursor {
+                        mz,
+                        isolation_width: 0.0,
+                        collision_energy: 0.0,
+                        charge: 0,
+                    })
+                }
                 k => {
                     return Err(unsupported(format!(
-                        "spectrum {id} is MS{}; only MS2 spectra of maXis/impact/compact acquisitions are verified (precursors, isolation and activation of other BAF MS/MS spectra are unverified)",
+                        "spectrum {id} is MS{}; only MS2 spectra of maXis/impact/compact acquisitions and positive MS2 of {SOLARIX_MSMS_INSTRUMENT} acquisitions written by {SOLARIX_MSMS_WRITER} are verified (precursors, isolation and activation of other BAF MS/MS spectra are unverified)",
                         k + 1
                     )));
                 }
@@ -690,6 +714,12 @@ impl BafData {
                         "spectrum {id} lacks a scan range (Mode_ScanBegin/Mode_ScanEnd or MW_low/MW_high): the scan window is unknown"
                     )));
                 };
+                // Q-TOF bounds were whole in every fixture: a fractional one stays unverified.
+                if !family.is_ft() && (low.fract() != 0.0 || high.fract() != 0.0) {
+                    return Err(unsupported(format!(
+                        "spectrum {id}: scan range {low}-{high} is not whole; only whole Q-TOF scan ranges are verified"
+                    )));
+                }
                 (scan_bound(low_name, low)?, scan_bound(high_name, high)?)
             };
             spectra.push(BafSpectrum {
@@ -901,7 +931,7 @@ mod tests {
     fn scan_bound_rounding_gate() {
         assert_eq!(scan_bound("MW_low", 346.5081143496826).unwrap(), 347.0);
         assert_eq!(scan_bound("MW_high", 2000.0).unwrap(), 2000.0);
-        assert!(scan_bound("MW_low", 346.25).is_err());
+        assert_eq!(scan_bound("MW_low", 100.35360432809158).unwrap(), 100.0);
         assert!(scan_bound("MW_low", 346.5).is_err());
         assert!(scan_bound("MW_low", 0.0).is_err());
     }
