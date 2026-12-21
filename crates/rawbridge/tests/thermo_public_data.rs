@@ -622,3 +622,85 @@ fn pxd020246_tsq_quantum_raw63_srm_matches_oracle() {
     // 7 of the 8-peak reading: the record's peak count is searched, not assumed
     assert_eq!(spectrum_by_scan(&msd, 5968).default_array_length, 7);
 }
+
+/// Review finding 7: an SRM scan without Q3 ranges fails closed instead of being dropped from
+/// both lists. PXD072595 is changed in a copy: the template whose Q3 ranges start
+/// [506.271-506.273, ...] gets a range count of 0, its 64 range bytes are taken out and the
+/// rest of the template table moves up, padded at the table's end (the data after it is read
+/// by absolute address, so it must not move).
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_srm_scan_without_q3_ranges_fails_closed() {
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    // the template table: 4 bytes after the (empty) error log, then u32 segment count and per
+    // segment u32 event count and that many format-66 events (136-byte preamble, 56-byte
+    // reactions, 16-byte Q3 ranges, two f64 lists, a 16-byte list and UTF-16 text)
+    let raw = rawbridge_thermo::RawFileReader::open_path(&path).unwrap();
+    assert_eq!(raw.version, 66);
+    let u32_at = |b: &[u8], p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
+    let mut p = raw.run_header.error_log_addr as usize + 4;
+    let segments = u32_at(&bytes, p);
+    p += 4;
+    for _ in 0..segments {
+        let events = u32_at(&bytes, p);
+        p += 4;
+        for _ in 0..events {
+            p += 136;
+            for item in [56, 16, 8, 8, 16, 2] {
+                p += 4 + u32_at(&bytes, p) * item;
+            }
+        }
+    }
+    let region_end = p;
+    // count 4, then the first range as f64 of f32 (506.271, 506.273): found by its bytes
+    let first: Vec<u8> = [506.271f32, 506.273f32]
+        .iter()
+        .flat_map(|v| f64::from(*v).to_le_bytes())
+        .collect();
+    let at = bytes
+        .windows(first.len())
+        .position(|w| w == first.as_slice())
+        .expect("range bytes");
+    assert!(at < region_end, "range found outside the template table");
+    let count_at = at - 4;
+    assert_eq!(bytes[count_at..at], 4u32.to_le_bytes());
+    bytes[count_at..at].copy_from_slice(&0u32.to_le_bytes());
+    bytes.copy_within(at + 64..region_end, at);
+    bytes[region_end - 64..region_end].fill(0);
+    let dir = std::env::temp_dir().join(format!("rb-srm-noranges-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mutated = dir.join("srm_no_ranges.raw");
+    std::fs::write(&mutated, &bytes).unwrap();
+    let mutated = mutated.to_string_lossy().into_owned();
+    for srm_as_spectra in [false, true] {
+        let config = ReaderConfig {
+            srm_as_spectra,
+            ..ReaderConfig::default()
+        };
+        // the error may come at open or while reading the lists
+        let outcome = ReaderThermo
+            .read(&mutated, &[], 0, &config)
+            .map_err(|e| e.to_string())
+            .and_then(|msd| {
+                let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+                for i in 0..sl.size() {
+                    sl.spectrum(i, false).map_err(|e| e.to_string())?;
+                }
+                let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+                for i in 0..cl.size() {
+                    cl.chromatogram(i, false).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            });
+        let err = outcome.expect_err("an SRM scan without Q3 ranges must fail closed");
+        assert!(
+            err.contains("without Q3 ranges"),
+            "srmAsSpectra={srm_as_spectra}: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

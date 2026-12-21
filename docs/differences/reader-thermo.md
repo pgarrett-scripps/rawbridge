@@ -77,7 +77,11 @@ Principle: anything not verified against an oracle fixture fails closed with a p
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 files
-    other than single-controller TSQ SRM.
+    outside the verified layout (flat peaks, no per-scan events, no trailer, a template table:
+    `v63_needs_the_verified_layout`).
+  - SRM other than on the verified instruments and writers (TSQ Altis, RAW 66, Xcalibur
+    3.4.3268.22; TSQ Quantum, RAW 63, Xcalibur 1.4), negative-polarity SRM, an SRM scan without
+    Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
   - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
     MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
     is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
@@ -205,7 +209,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | CAD chromatogram, PDA spectra and chromatogram | MSV000096510 (Q Exactive Focus, Vanquish PDA, 10801 PDA scans) | reads, tier A (was fail closed): PDA packets decoded (rawbridge-thermo `pda_index`, `pda_spectrum`), wavelengths accumulated as RawFileReader does |
 | Lock mass (`lock`, preamble byte 42 = 0) | MSV000096510 (1073 `Full lock ms` MS1 scans) | reads, tier A; refused with msx or above MS1 (unseen) |
 | SRM, TSQ (format 64+) | PXD072595, PXD064022 (TSQ Altis) | reads, tier A, default and `--srmAsSpectra`: scan events from the template table after the error log (rawbridge-thermo `scan_event_at`; it starts 4 bytes after an empty error log), no analyzer token (byte 40 = 6, read as the triple quadrupole for the instrument configuration), reaction word 12 as an unknown activation (bare precursor mass, CID with the reaction energy), "SRM SIC q1,q3" chromatograms, trailer labels missing from the schema read as 0 |
-| SRM, TSQ Quantum (RAW 63) | PXD020246 joh_wt2_3-1.RAW | reads, tier A, default and `--srmAsSpectra`: format 63 is read for single-controller TSQ SRM files only; flat peak records with the peak count searched (every peak plausible); filters listed with numbers compared as numbers (330.681 before 1008.046); collision energies rounded from 15 significant digits ("@cid19.92" for 19.915) |
+| SRM, TSQ Quantum (RAW 63) | PXD020246 joh_wt2_3-1.RAW | reads, tier A, default and `--srmAsSpectra`: format 63 is read for single-controller TSQ SRM files only; flat peak records with the peak count searched (every peak plausible); filters listed with numbers compared as numbers (330.681 before 1008.046); collision energies of SRM scans rounded from 15 significant digits ("@cid19.92" for 19.915; other scans keep exact rounding, which no oracle contradicts) |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports

@@ -114,7 +114,7 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     out.push_str(match p.analyzer() {
         // byte 40 = 6 on the SRM scans of TSQ Altis files (PXD072595, PXD064022), for which
         // the oracle writes no analyzer token ("+ c ESI SRM ms2 ...")
-        None if p.bytes.get(40) == Some(&6) => "",
+        None if p.bytes.get(40) == Some(&6) && info.scan_type == ScanType::Srm => "",
         Some(A::ITMS) => "ITMS",
         Some(A::TQMS) => "TQMS",
         Some(A::SQMS) => "SQMS",
@@ -270,7 +270,13 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
         // precursor mass ("SRM ms2 546.593 [...]")
         if !token.is_empty() {
-            let _ = write!(out, "@{}{}", token, fixed_energy(r.energy));
+            // 15-significant-digit rounding is verified on SRM scans only (PXD020246)
+            let energy = if info.scan_type == ScanType::Srm {
+                fixed_energy(r.energy)
+            } else {
+                fixed(r.energy, 2)
+            };
+            let _ = write!(out, "@{}{}", token, energy);
         }
     }
     let ranges = info.scan_ranges();

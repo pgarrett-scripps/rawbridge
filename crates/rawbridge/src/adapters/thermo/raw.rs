@@ -76,6 +76,9 @@ pub struct RawFile {
     /// Controller table, in file order.
     pub controllers: Vec<Controller>,
     method_text: std::sync::OnceLock<Option<String>>,
+    /// How many [`ScanInfo`]s were built: lets a test prove a list reads the file in a bounded
+    /// number of passes (review finding 3: SRM chromatograms were quadratic).
+    scan_info_builds: std::sync::atomic::AtomicUsize,
 }
 
 /// Size of a version 64+ RunHeader: SampleInfo (592), 13 file names (13 x 520) with two
@@ -108,7 +111,15 @@ impl RawFile {
         .map_err(|e| raw_error("cannot open RAW file", e))?;
         // 63 is read for TSQ Quantum SRM files (PXD020246) only: one controller, no per-scan
         // events (checked below)
-        if !(63..=66).contains(&raw.version) || (raw.version == 63 && !raw.flat_peaks) {
+        if !(63..=66).contains(&raw.version)
+            || (raw.version == 63
+                && !v63_layout_verified(
+                    raw.flat_peaks,
+                    raw.scan_events.is_empty(),
+                    raw.run_header.ntrailer,
+                    !raw.scan_event_templates.is_empty(),
+                ))
+        {
             return Err(Error::Unsupported(format!(
                 "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 64 to 66, and 63 for TSQ SRM files, have been qualified against ProteoWizard",
                 raw.version
@@ -137,6 +148,13 @@ impl RawFile {
             RUN_HEADER_SIZE_V64
         };
         let instrument_data = read_inst_id(&mut f, own + run_header_size)?;
+        // format 63 is verified on one TSQ Quantum file only (PXD020246)
+        if raw.version == 63 && instrument_data.model != "TSQ Quantum" {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] RAW format 63 from a {:?} is not verified against ProteoWizard: only the TSQ Quantum is",
+                instrument_data.model
+            )));
+        }
         let controllers = if raw.version == 63 {
             // the format-63 controller table is not decoded; a single run header is the MS
             // controller (PXD020246: one controller)
@@ -171,6 +189,7 @@ impl RawFile {
             filter_mass_precision: filter_mass_precision as usize,
             controllers,
             method_text: std::sync::OnceLock::new(),
+            scan_info_builds: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -295,8 +314,10 @@ impl RawFile {
         // analyzer byte 6 (RawFileReader's "any"), on the SRM scans of TSQ Altis files: the
         // oracle gives those scans the triple-quadrupole configuration (PXD072595,
         // --srmAsSpectra), so it is read as the TQMS analyzer
+        // (SRM scans only: `check_analyzer_byte` refuses byte 6 on any other scan type)
+        let srm = scan_type(event, 0).ok() == Some(ScanType::Srm);
         let analyzer = match event.preamble.bytes.get(40) {
-            Some(6) => Some(rawbridge_thermo::Analyzer::TQMS),
+            Some(6) if srm => Some(rawbridge_thermo::Analyzer::TQMS),
             _ => event.preamble.analyzer(),
         };
         rawbridge_thermo::pwiz::mass_analyzer_type(analyzer, self.model)
@@ -368,7 +389,16 @@ impl RawFile {
 
     /// Builds the [`ScanInfo`] of a scan (pwiz `getScanInfo`).
     pub fn scan_info(&self, scan: u32) -> Result<ScanInfo<'_>> {
+        self.scan_info_builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ScanInfo::new(self, scan)
+    }
+
+    /// How many scan infos were built so far (see `scan_info_builds`).
+    #[cfg(test)]
+    pub(crate) fn scan_info_build_count(&self) -> usize {
+        self.scan_info_builds
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -714,6 +744,64 @@ fn check_flat_peak_scan(flat_peaks: bool, scan_type: ScanType, scan: u32) -> Res
     Ok(())
 }
 
+/// A trailer value, with 0 for a missing label on SRM scans only (TSQ Altis and Quantum, where
+/// the oracle writes 0); elsewhere a missing label stays missing, as before SRM was read.
+fn trailer_value_or_zero(scan_type: ScanType, value: Option<f64>) -> Option<f64> {
+    if scan_type == ScanType::Srm {
+        Some(value.unwrap_or(0.0))
+    } else {
+        value
+    }
+}
+
+/// Format 63 is read only in the layout PXD020246 (TSQ Quantum) verifies: flat peak records,
+/// no per-scan events, no trailer, and a scan event template table.
+fn v63_layout_verified(
+    flat_peaks: bool,
+    no_scan_events: bool,
+    ntrailer: u32,
+    has_templates: bool,
+) -> bool {
+    flat_peaks && no_scan_events && ntrailer == 0 && has_templates
+}
+
+/// Analyzer byte 40 = 6 (RawFileReader's "any") is verified on TSQ SRM scans only (PXD072595,
+/// PXD064022, PXD020246): on any other scan type it stays refused, as before SRM was read.
+fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Result<()> {
+    if event.preamble.bytes.get(40) == Some(&6) && scan_type != ScanType::Srm {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: mass analyzer code 6 on a {scan_type:?} scan is not verified against ProteoWizard (only on SRM scans)"
+        )));
+    }
+    Ok(())
+}
+
+/// The SRM files an oracle verifies: (instrument model, RAW format version, Xcalibur version).
+/// PXD072595 and PXD064022 (TSQ Altis), PXD020246 (TSQ Quantum); all positive polarity.
+const VERIFIED_SRM: [(&str, u32, &str); 2] =
+    [("TSQ Altis", 66, "3.4.3268.22"), ("TSQ Quantum", 63, "1.4")];
+
+/// SRM scans read only on the instrument, format and writer versions an oracle verifies, and
+/// with positive polarity, the only one any SRM fixture has.
+fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
+    let id = &raw.instrument_data;
+    let verified = VERIFIED_SRM.iter().any(|&(model, version, software)| {
+        id.model == model && raw.raw.version == version && id.software_version == software
+    });
+    if !verified {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis (format 66, Xcalibur 3.4.3268.22) and TSQ Quantum (format 63, Xcalibur 1.4) are",
+            id.model, raw.raw.version, id.software_version
+        )));
+    }
+    if event.preamble.polarity() != Some(rawbridge_thermo::Polarity::Positive) {
+        return Err(Error::Unsupported(format!(
+            "[Reader_Thermo] scan {scan}: negative-polarity SRM is not verified against ProteoWizard"
+        )));
+    }
+    Ok(())
+}
+
 impl<'a> ScanInfo<'a> {
     fn new(raw: &'a RawFile, scan: u32) -> Result<ScanInfo<'a>> {
         let idx = raw.idx(scan)?;
@@ -724,6 +812,10 @@ impl<'a> ScanInfo<'a> {
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
         check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
+        check_analyzer_byte(event, scan_type, scan)?;
+        if scan_type == ScanType::Srm {
+            check_srm_scan(raw, event, scan)?;
+        }
         let mut info = ScanInfo {
             raw,
             scan,
@@ -964,10 +1056,7 @@ impl<'a> ScanInfo<'a> {
     /// PXD072595, whose three-field TSQ trailer has neither. None without a trailer, except on
     /// SRM scans, where the oracle writes 0 for a TSQ Quantum file with no trailer (PXD020246).
     pub fn trailer_double_or_zero(&self, label: &str) -> Option<f64> {
-        if self.trailer.is_none() {
-            return (self.scan_type == ScanType::Srm).then_some(0.0);
-        }
-        Some(self.trailer_double(label).unwrap_or(0.0))
+        trailer_value_or_zero(self.scan_type, self.trailer_double(label))
     }
 
     /// pwiz `trailerExtraValueLong(label)`: 0 when absent.
@@ -1308,6 +1397,43 @@ mod tests {
             assert!(check_flat_peak_scan(true, t, 5).is_ok(), "{t:?}");
         }
         assert!(check_flat_peak_scan(false, ScanType::Full, 5).is_ok());
+    }
+
+    /// Review finding 1: byte 40 = 6 is verified on SRM scans only.
+    #[test]
+    fn analyzer_byte_6_only_on_srm_scans() {
+        use rawbridge_thermo::scan_event::{ScanEvent, ScanEventPreamble};
+        let mut bytes = vec![0u8; 41];
+        bytes[40] = 6;
+        let event = ScanEvent {
+            preamble: ScanEventPreamble { bytes },
+            reactions: Vec::new(),
+            fraction_collectors: Vec::new(),
+            coefficients: Vec::new(),
+            source_fragmentations: Vec::new(),
+        };
+        for t in [ScanType::Full, ScanType::Sim, ScanType::Zoom, ScanType::Crm] {
+            assert!(check_analyzer_byte(&event, t, 3).is_err(), "{t:?}");
+        }
+        assert!(check_analyzer_byte(&event, ScanType::Srm, 3).is_ok());
+    }
+
+    /// Review finding 2: format 63 needs the whole verified layout, not only flat peaks.
+    #[test]
+    fn v63_needs_the_verified_layout() {
+        assert!(v63_layout_verified(true, true, 0, true));
+        assert!(!v63_layout_verified(true, false, 0, true)); // per-scan events
+        assert!(!v63_layout_verified(true, true, 3, true)); // a trailer
+        assert!(!v63_layout_verified(true, true, 0, false)); // no templates
+        assert!(!v63_layout_verified(false, true, 0, true)); // packet scan data
+    }
+
+    /// Review finding 6: zeros for missing trailer labels on SRM scans only.
+    #[test]
+    fn missing_trailer_labels_are_zero_on_srm_only() {
+        assert_eq!(trailer_value_or_zero(ScanType::Srm, None), Some(0.0));
+        assert_eq!(trailer_value_or_zero(ScanType::Full, None), None);
+        assert_eq!(trailer_value_or_zero(ScanType::Full, Some(2.5)), Some(2.5));
     }
 
     /// Preamble byte 32 is the wideband activation flag (filter token "w", written by

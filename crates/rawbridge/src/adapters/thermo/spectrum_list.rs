@@ -184,6 +184,12 @@ impl SpectrumListThermo {
             }
             // SRM scans become SRM chromatograms, unless srmAsSpectra or a scan range is too
             // wide for a chromatogram (pwiz MAX_SRM_SCAN_RANGE)
+            if scan_type == ScanType::Srm && info.scan_ranges().is_empty() {
+                // no oracle shows what pwiz does with an SRM scan without Q3 ranges
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                    "[SpectrumList_Thermo] scan {scan}: SRM scan without Q3 ranges"
+                )));
+            }
             if scan_type == ScanType::Srm
                 && !self.config.srm_as_spectra
                 && info
