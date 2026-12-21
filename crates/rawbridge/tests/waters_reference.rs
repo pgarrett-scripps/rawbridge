@@ -460,3 +460,76 @@ fn dda_processing_on_ion_mobility_dda() {
         true,
     );
 }
+
+/// A SIR function with more than one channel fails closed: only one channel per function is
+/// verified (public MTBLS209 QC10), and several channels could fall in one another's +-0.5 m/z
+/// window of `ReadMassChromatogram`. The input is a copy of QC10.raw's SIR and MRM functions
+/// (1-9) whose function 1 index and data are rewritten to store two 2-byte values per scan.
+#[test]
+fn sir_function_with_several_channels_fails_closed() {
+    let src = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw");
+    if !present(&[&src]) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rb-waters-sir2-{}.raw", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        // functions 10 and 11 (tens of MB) are left out: a function without its files is skipped
+        if name.starts_with("_FUNC010") || name.starts_with("_FUNC011") {
+            continue;
+        }
+        std::fs::copy(&p, dir.join(&name)).unwrap();
+    }
+    // Function 1: 22-byte index records, one 2-byte value per scan. Store each value twice
+    // and give every record a count of 2 at offset 4 x scan.
+    let idx = std::fs::read(src.join("_FUNC001.IDX")).unwrap();
+    let dat = std::fs::read(src.join("_FUNC001.DAT")).unwrap();
+    assert_eq!(idx.len() % 22, 0);
+    assert_eq!(dat.len(), idx.len() / 22 * 2);
+    let mut idx2 = idx.clone();
+    for (i, r) in idx2.as_chunks_mut::<22>().0.iter_mut().enumerate() {
+        let w = u32::from_le_bytes(r[4..8].try_into().unwrap());
+        assert_eq!(w & 0x003F_FFFF, 1);
+        r[0..4].copy_from_slice(&(4 * i as u32).to_le_bytes());
+        r[4..8].copy_from_slice(&((w & !0x003F_FFFF) | 2).to_le_bytes());
+    }
+    let dat2: Vec<u8> = dat
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|v| [v[0], v[1], v[0], v[1]])
+        .collect();
+    std::fs::write(dir.join("_FUNC001.IDX"), idx2).unwrap();
+    std::fs::write(dir.join("_FUNC001.DAT"), dat2).unwrap();
+
+    let read = |d: &Path| {
+        ReaderWaters
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let unchanged = dir.with_extension("orig.raw");
+    let _ = std::fs::remove_dir_all(&unchanged);
+    std::fs::create_dir_all(&unchanged).unwrap();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, unchanged.join(p.file_name().unwrap())).unwrap();
+    }
+    std::fs::copy(src.join("_FUNC001.IDX"), unchanged.join("_FUNC001.IDX")).unwrap();
+    std::fs::copy(src.join("_FUNC001.DAT"), unchanged.join("_FUNC001.DAT")).unwrap();
+    let ok = read(&unchanged);
+    let err = read(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&unchanged).unwrap();
+    // the copy without functions 10 and 11 reads; only the second channel makes it fail
+    ok.unwrap();
+    let e = err.expect_err("a SIR function with two channels should fail closed");
+    assert!(
+        e.contains("SIR function 1: 2 channels are unverified"),
+        "{e}"
+    );
+}
