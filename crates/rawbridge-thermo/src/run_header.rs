@@ -5,6 +5,7 @@ use std::io::{Read, Seek};
 
 /// Run header - the secondary index structure with pointers to all data streams.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct RunHeader {
     pub sample_info: SampleInfo,
     pub file_names: Vec<String>,

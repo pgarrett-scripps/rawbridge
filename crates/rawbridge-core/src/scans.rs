@@ -19,6 +19,7 @@ use crate::{Error, Result, Spectrum};
 
 /// Everything about one spectrum except its peaks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ScanHeader {
     /// Zero-based spectrum index within its run (`spectrum --spectrum`).
     pub index: u64,
@@ -245,6 +246,7 @@ impl ScanFilter {
 
 /// Output of `scans`: the matching scans of one run, one page of them listed.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ScanList {
     /// The input file.
     pub path: String,
@@ -279,6 +281,7 @@ pub struct ScanList {
 
 /// How [`visit_scans`] obtained the headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HeaderSource {
     /// The reader's header-only path (no peaks decoded).
     Headers,
@@ -400,6 +403,7 @@ pub fn scan_list(
 
 /// Matching scans counted and one page of them kept (see [`list_scans`]).
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ScanPage {
     /// Scans visited (every scan of the run, once the walk is complete).
     pub scanned: u64,
@@ -573,6 +577,7 @@ pub const PROTON_DA: f64 = 1.007_276;
 
 /// One of the most intense peaks of a mass spectrum, with its charge from the isotope pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct MsPeak {
     /// m/z.
     pub mz: f64,

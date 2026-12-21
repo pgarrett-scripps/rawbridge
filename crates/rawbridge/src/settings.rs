@@ -55,6 +55,7 @@ pub struct PeakPickingSettings {
 /// The peak picker of [`PeakPickingSettings`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PeakPickingAlgorithm {
     /// pwiz's local maximum picker (window 3): `--filter "peakPicking false <ms_levels>"`
     /// (the same picker as rawbridge's `peakPicking true`; the pwiz-equal spelling), the default,
@@ -120,6 +121,7 @@ pub struct ThermoSettings {
 /// Source of Thermo precursors; see [`ThermoSettings::precursors`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ThermoPrecursors {
     /// rawbridge-thermo's precursor (sage-plus-raw's).
     #[default]

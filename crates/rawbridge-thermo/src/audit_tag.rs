@@ -4,6 +4,7 @@ use std::io::{Read, Seek};
 
 /// Audit tag embedded in FileHeader (112 bytes).
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct AuditTag {
     /// Unix timestamp (seconds since epoch).
     pub time: f64,

@@ -177,6 +177,7 @@ pub fn region_buffer(
 /// (≥ `width` × bytes per pixel), its top-left pixel at `(x, y)` in the plane's coordinates
 /// (it may start left of or above the plane).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct PlacedTile<'a> {
     /// The tile's samples, row by row.
     pub data: &'a [u8],

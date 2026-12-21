@@ -127,6 +127,7 @@ pub enum ByteOrder {
 
 /// General-purpose compression applied after precision conversion and numpress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Compression {
     /// No compression.
     #[default]
@@ -358,6 +359,7 @@ impl fmt::Display for Config {
 
 /// Codec failure. Messages follow pwiz's wording where it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// A mode, mode combination or CV term this codec (or pwiz) does not support.
     UnsupportedMode(String),

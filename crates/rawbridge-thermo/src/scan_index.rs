@@ -11,6 +11,7 @@ use std::io::{Read, Seek};
 /// between `scan_index_addr` and the trailer stream that follows it are
 /// exactly `num_scans * 88`, and in a version 64 file `num_scans * 80`.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ScanIndexEntry {
     pub index: u32,
     pub scan_event: u16,

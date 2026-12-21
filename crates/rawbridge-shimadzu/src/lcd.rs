@@ -82,6 +82,7 @@ pub enum Polarity {
 /// second entries miss the oracle). With a mass correction (c0, c1) the raw time is replaced
 /// by c0 + c1 * raw time first. Every m/z is reproduced after rounding to 4 decimals.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Calibration {
     /// Line intercept.
     pub intercept: f64,
@@ -605,6 +606,7 @@ struct ScanEntry {
 
 /// A decoded scan in pwiz `Shimadzu::Spectrum` terms.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct QtofSpectrum {
     /// Scan time in milliseconds (pwiz `getScanTime`).
     pub scan_time_ms: f64,

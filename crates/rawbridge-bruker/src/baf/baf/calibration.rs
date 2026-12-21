@@ -9,6 +9,7 @@ const MAX_POLY: usize = 32;
 
 /// A calibration the reader can apply.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Calibration {
     /// Time of flight, kinds 3 (residual polynomial) and 10 (mass shift).
     Tof(TofCalibration),
@@ -18,6 +19,7 @@ pub enum Calibration {
 
 /// Time-of-flight constants.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TofCalibration {
     /// Payload kind: 3 or 10.
     pub kind: u16,
@@ -43,6 +45,7 @@ pub struct TofCalibration {
 
 /// FT-ICR constants.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct FtCalibration {
     /// `c2`, a frequency offset (Hz).
     pub c2: f64,
@@ -56,6 +59,7 @@ pub struct FtCalibration {
 
 /// Why a payload is not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CalibrationIssue {
     /// A kind no development file showed.
     Unknown(String),
@@ -272,6 +276,7 @@ impl DriftSettings {
 /// A reference calibration of the acquisition header (kinds 2 and 12): its t0, K, Q and the
 /// drift reference temperatures and gradients after the marker `2, 2`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ReferenceCalibration {
     /// Time offset, ns (matches the spectra it belongs to).
     pub t0_ns: f64,

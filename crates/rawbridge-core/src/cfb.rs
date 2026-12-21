@@ -21,6 +21,7 @@ const MAX_CHAIN: usize = 1 << 24;
 
 /// A directory entry: a storage (folder) or a stream (file).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CfbEntry {
     /// Index in the directory.
     pub id: u32,

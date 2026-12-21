@@ -5,6 +5,7 @@ use std::fmt;
 /// A reader error. The decoder fails closed: anything not verified against the oracle is
 /// [`Error::Unsupported`] with the precise mode named.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The input or a mode in it is not supported.
     Unsupported(String),

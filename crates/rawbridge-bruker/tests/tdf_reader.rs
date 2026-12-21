@@ -712,7 +712,7 @@ fn with_binary(source: &std::path::Path, binary: &[u8]) -> tempfile::TempDir {
 
 #[test]
 fn truncated_frames_are_errors_unless_the_caller_opts_in() {
-    use rawbridge_bruker::tdf::{ErrorKind, FrameTruncation};
+    use rawbridge_bruker::tdf::ErrorKind;
     // lzf.d frame 10 declares 2 scans and 2 peaks. Write it as one peak per
     // scan, TOF 4 then TOF 5, as literal-only LZF blocks.
     let mut binary = Vec::new();
@@ -751,15 +751,15 @@ fn truncated_frames_are_errors_unless_the_caller_opts_in() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        truncation,
-        FrameTruncation {
-            scans_declared: 2,
-            scans_read: 1,
-            peaks_declared: 2,
-            peaks_read: 1,
-            bytes_declared: 38,
-            bytes_available: 37,
-        }
+        (
+            truncation.scans_declared,
+            truncation.scans_read,
+            truncation.peaks_declared,
+            truncation.peaks_read,
+            truncation.bytes_declared,
+            truncation.bytes_available,
+        ),
+        (2, 1, 2, 1, 38, 37)
     );
     assert_eq!((truncation.scans_lost(), truncation.peaks_lost()), (1, 1));
     assert_eq!(frame.scan_offsets, [0, 1]);

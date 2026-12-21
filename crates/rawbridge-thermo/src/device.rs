@@ -217,6 +217,7 @@ fn contains_word(haystack: &[u8], needle: &[u8]) -> bool {
 /// Detection result carrying the exact model (when found) and the coarse
 /// family.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DetectedInstrument {
     /// Exact canonical model name, e.g. "Orbitrap Fusion Lumos", if detected.
     pub model: Option<&'static str>,

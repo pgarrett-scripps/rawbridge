@@ -36,6 +36,7 @@ const MAX_RECORDS: usize = 1 << 26;
 
 /// Where a spectrum's records are.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SpectrumEntry {
     /// The parsed spectrum record.
     pub record: SpectrumRecord,

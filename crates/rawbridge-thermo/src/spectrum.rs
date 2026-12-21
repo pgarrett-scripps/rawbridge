@@ -14,6 +14,7 @@ use crate::RawFileReader;
 /// either an absolute eV value or, when `ce_is_nce == true`, a normalized
 /// collision energy.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct PrecursorInfo {
     pub target_mz: Option<f64>,
     pub selected_mz: Option<f64>,
@@ -32,6 +33,7 @@ pub struct PrecursorInfo {
 ///
 /// Returned by [`try_extract_spectrum`] and [`try_iter_spectra`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SpectrumRecord {
     pub index: usize,
     pub scan_number: u32,
@@ -429,6 +431,7 @@ pub fn try_iter_spectra<'a, R: Read + Seek>(
 /// Strict arrays with full profile precision, before narrowing to f32 for
 /// [`SpectrumRecord`]. Centroid intensities are widened losslessly from f32.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SpectrumArrays {
     pub metadata: ScanMetadata,
     pub mz: Vec<f64>,

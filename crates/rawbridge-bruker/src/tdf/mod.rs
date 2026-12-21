@@ -150,6 +150,7 @@ pub struct Frame {
 /// run past the end of `analysis.tdf_bin`. The frame holds scans
 /// `0..scans_read`, each decoded whole; nothing after them was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FrameTruncation {
     /// Scans the frame header declares.
     pub scans_declared: usize,
