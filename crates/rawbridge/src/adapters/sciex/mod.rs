@@ -192,6 +192,10 @@ fn fill_in_metadata(
         msd.file_description
             .file_content
             .set_cv(MS_SRM_chromatogram);
+        // MRM-triggered EPI: the EPI scans' MSn spectra after the SRM chromatograms (PXD009850).
+        if wiff.experiments.iter().any(|e| e.product_ion.is_some()) {
+            msd.file_description.file_content.set_cv(MS_MSn_spectrum);
+        }
     }
 
     let p = PathBuf::from(wiffpath);

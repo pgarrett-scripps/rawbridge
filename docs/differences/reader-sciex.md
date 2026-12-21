@@ -64,6 +64,22 @@ TripleTOF 5600+, 1 + 30 experiments); **D7** = PXD070374
 1 + 45 experiments, rolling collision energy); **D6** = MTBLS11360 `Col-0-1_N.wiff` (+ scan, 53 MB;
 Analyst TF 1.8.1, TripleTOF 6600, negative, 1 + 12 experiments).
 
+MRM-triggered EPI (QTRAP IDA) on the QTRAP 5500 and 6500/6500+: experiment 1 MRM (the survey),
+experiments 2..n enhanced product ion (EPI) ion-trap scans, each sample's precursors in
+`DDERealTimeData`. Output: the MRM chromatograms as above, TIC and BPC over every record (EPI records:
+the stored TIC, the scan's largest intensity as BPC, MS level 2), and one profile MS2 spectrum per EPI
+record with data and a non-zero TIC, ordered by time: scan window = smallest mass-range start to largest
+end, precursor = DDERealTimeData slot (cycle - 1) x EPI experiments + position, isolation +-0.5, no
+charge state (refused if `DDERealTimeDataEx` yields one), beam-type CID at the method CE. Points: the
+grid scan's counts x segment scale, each segment ending where the next starts, m/z = grid value
+rounded to 0.01, one zero point either side of every run. **m/z bound:** pwiz's QTRAP grid m/z is
+not reproduced exactly; on unit-resolution ion-trap scans the reader is held to |m/z - pwiz| <= 0.002
+(lead's call, 2026-12-21), everything else exact. Measured: **E5** = PXD009850 `B5801_rep2.wiff`
+(+ scan, 4.3 MB; Analyst 1.6.2, QTRAP 5500, 3 samples; PRIDE, CC0): max 1.1e-13; **E6** = PXD022088
+`Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3, QTRAP 6500+; PRIDE, CC0): max 0.0010 (every EPI m/z
+0.001 below the grid, and two SRM transitions whose Q1/Q3 pwiz reports in a form other than the f32's
+shortest decimal, e.g. stored 751.30145263671875, pwiz 751.3015).
+
 `.wiff2` (SCIEX OS 2 and later, e.g. the `.wiff2` beside D7 on PRIDE) is encrypted and stays unsupported:
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
 `.wiff.scan` when the instrument wrote both, or with the vendor's own software.
@@ -193,7 +209,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | more than one period | period count |
 | a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
 | more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
-| a single experiment other than MRM, or a multi-experiment method other than TOF MS + TOF product ion or all MRM (Q1/Q3, EMS/EPI, precursor, neutral loss, SIM) | scan type code |
+| a single experiment other than MRM, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, or MRM then EPI (Q1/Q3, EMS, ER, precursor, neutral loss, SIM; ER's segment layout is unknown) | scan type code |
+| EPI on instruments other than QTRAP 5500 / 6500 / 6500+ (4000 QTRAP: other isolation offsets); EPI precursor charge states; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
 | SWATH: window count not one per product-ion experiment, a stored CE of 0, no mass range | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only`; `peakPicking vendor` on TOF spectra | the setting |
 | TOF: experiments of different polarities (polarity switching), mass ranges with different CE; IDA: no `DDERealTimeData`, no whole cycle | the experiment / sample |
@@ -213,6 +230,10 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 pwiz's `read(results)` logs a failing sample and continues; here a failing sample fails the input.
 
 ## Parity
+
+Round 2 batch 2, 2026-12-21: `sciex_round2.rs` diffs every chromatogram and spectrum of E5 (3 samples)
+and E6 against the default conversion with the m/z bound above (largest |m/z diff| printed: E5
+1.1e-13, E6 0.0010); PXD001824 (4000 QTRAP, EMS/ER/EPI) is tested to fail closed.
 
 Round 2, 2026-12-21: `crates/rawbridge/tests/sciex_round2.rs` diffs, strict as below, oracle slices of W6
 (`index 0-299`, `40000-40299`, `87570-87869`, the tail: 87870 spectra) and W5 (`0-299`, `30000-30299`,

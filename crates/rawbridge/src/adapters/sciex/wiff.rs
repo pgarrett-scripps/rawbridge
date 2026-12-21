@@ -18,8 +18,9 @@ use rawbridge_msdata::io::{Error, Result};
 use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
     IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
-    SCAN_TYPE_MRM, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, expand_zero_runs,
-    index_trailing, parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
+    SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_MRM, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT,
+    STREAM_PREAMBLE, decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing,
+    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
     parse_smrm_window_s, parse_windows, precursor_slot, sample_strings, utf16_runs,
 };
 use serde_json::Value;
@@ -78,6 +79,115 @@ pub(crate) struct Experiment {
     pub targets: Vec<Target>,
     /// Scheduled MRM (`sMRM` flag set): each transition is acquired only inside its window.
     pub scheduled: bool,
+    /// A data-dependent enhanced product ion (EPI) scan of a QTRAP method that starts with an
+    /// MRM survey (no targets then); `None` for an MRM experiment.
+    pub product_ion: Option<ProductIon>,
+}
+
+/// An enhanced product ion (EPI) experiment: an ion-trap MS2 scan triggered by the MRM survey,
+/// its data a grid scan.
+#[derive(Clone, Debug)]
+pub(crate) struct ProductIon {
+    /// `getAcquisitionMassRange`: the smallest mass-range start to the largest end
+    /// (`MassRangeEx` f32 at 0 and 4 of each range; PXD009850: 100-1000).
+    pub scan_window: (f64, f64),
+    /// The method collision energy (first mass range's CE, magnitude).
+    pub collision_energy: f64,
+}
+
+/// pwiz's isolation window offsets of an EPI precursor on the QTRAP 5500 and 6500+: 0.5 m/z
+/// either side (PXD009850, PXD022088; a 4000 QTRAP file shows 1.0, so that model is refused).
+pub(crate) const PRODUCT_ION_ISOLATION_OFFSET: f64 = 0.5;
+
+/// A grid scan (EPI) as pwiz lists it.
+pub(crate) struct GridSpectrum {
+    pub mz: Vec<f64>,
+    pub intensity: Vec<f64>,
+    /// The largest intensity and the m/z of its first point.
+    pub base_peak: Option<(f64, f64)>,
+}
+
+/// The pwiz points of a grid scan. A segment ends where the next one starts (EPI segments
+/// overlap: 99.96-280 then 275.04-1000, and the first holds (275.04 - 99.96) / 0.12 steps), the
+/// last one at its own end. A point's m/z is the grid value rounded to 0.01 (every point of
+/// PXD009850's EPI spectra and PXD001824's EMS and EPI spectra, within 1e-6), its intensity count
+/// x segment scale. A zero point goes on either side of every run of points, but not before the
+/// first or after the last (the decoder's rule).
+pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, String> {
+    let g = decode_grid_scan(bytes)?;
+    let segs = &g.segments;
+    let mut bounds = Vec::with_capacity(segs.len());
+    let mut base = 0u64;
+    for (i, sg) in segs.iter().enumerate() {
+        let end = segs.get(i + 1).map_or(sg.end, |next| next.first);
+        let n = ((end - sg.first) / sg.step).round();
+        if !(n.is_finite() && (0.0..=1e9).contains(&n)) {
+            return Err(format!("grid segment {i} has no usable length"));
+        }
+        bounds.push((base, n as u64));
+        base += n as u64;
+    }
+    let at = |k: u64| -> Option<(f64, f64)> {
+        for (i, (&(b, n), sg)) in bounds.iter().zip(segs).enumerate() {
+            let last = i + 1 == segs.len();
+            if k < b + n || (last && k == b + n) {
+                let m = sg.first + (k - b) as f64 * sg.step;
+                return Some(((m * 100.0).round() / 100.0, sg.scale));
+            }
+        }
+        None
+    };
+    let mut mz = Vec::with_capacity(g.points.len() * 2);
+    let mut intensity = Vec::with_capacity(g.points.len() * 2);
+    let mut base_peak: Option<(f64, f64)> = None;
+    let mut last: Option<u64> = None;
+    for (i, &(k, count)) in g.points.iter().enumerate() {
+        if last.is_some_and(|l| l + 1 < k)
+            && let Some((m, _)) = at(k - 1)
+        {
+            mz.push(m);
+            intensity.push(0.0);
+        }
+        let (m, scale) = at(k).ok_or_else(|| format!("point at step {k} lies past the grid"))?;
+        let v = f64::from(count) * scale;
+        if base_peak.is_none_or(|b| v > b.0) {
+            base_peak = Some((v, m));
+        }
+        mz.push(m);
+        intensity.push(f64::from(v as f32));
+        last = Some(k);
+        if g.points.get(i + 1).is_some_and(|p| p.0 > k + 1)
+            && let Some((m, _)) = at(k + 1)
+        {
+            mz.push(m);
+            intensity.push(0.0);
+            last = Some(k + 1);
+        }
+    }
+    Ok(GridSpectrum {
+        mz,
+        intensity,
+        base_peak,
+    })
+}
+
+/// Each mass range's (start, end) in a `MassRangeEx` stream (f32 at 0 and 4 of a range record;
+/// the decoder reads the second as a u32).
+fn mass_range_bounds(b: &[u8], count: usize) -> Option<Vec<(f32, f32)>> {
+    let n_params = le_u32(b, STREAM_PREAMBLE + 4)? as usize;
+    if n_params > 64 {
+        return None;
+    }
+    let mut p = STREAM_PREAMBLE + 8;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push((le_f32(b, p)?, le_f32(b, p + 4)?));
+        p += 22 + le_u16(b, p + 20)? as usize;
+        for _ in 0..n_params {
+            p += 2 + le_u16(b, p)? as usize + 12;
+        }
+    }
+    (p <= b.len()).then_some(out)
 }
 
 /// One LC device channel (pwiz `getADCTraceName` / `getADCTrace`).
@@ -494,7 +604,10 @@ fn has_entry(cfb: &Cfb, path: &str) -> bool {
 }
 
 /// The shortest decimal form of a method f32, as the vendor API reports Q1/Q3 (580.31, not
-/// 580.3099975585938; observed on both fixtures' isolation window targets and SRM m/z arrays).
+/// 580.3099975585938; every transition of the earlier fixtures and of PXD009850). On PXD022088
+/// two transitions differ from pwiz in the 4th decimal (stored 751.30145263671875, pwiz
+/// 751.3015; 855.39953613, pwiz 855.3995), within the QTRAP m/z bound of
+/// docs/differences/reader-sciex.md.
 pub(crate) fn decimal(x: f32) -> f64 {
     x.to_string().parse().unwrap_or(f64::from(x))
 }
@@ -696,6 +809,7 @@ impl WiffFile {
             (Layout::MassRangeEx, Vec::new(), Some(swath), starts)
         };
         let any_scheduled = mrm.iter().any(|e| e.scheduled);
+        let any_product_ion = mrm.iter().any(|e| e.product_ion.is_some());
 
         // Samples.
         let sample_count = (1..=4096u32)
@@ -728,6 +842,12 @@ impl WiffFile {
                 };
                 // A scheduled MRM sample also holds its windows (SampleDAM).
                 let scheduled_child = any_scheduled && child.eq_ignore_ascii_case("SampleDAM");
+                // MRM-triggered EPI also holds its precursors.
+                let dependent_child = any_product_ion
+                    && ["DDERealTimeData", "DDERealTimeDataEx"]
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case(child));
+                let scheduled_child = scheduled_child || dependent_child;
                 if !scheduled_child && !allowed.iter().any(|c| c.eq_ignore_ascii_case(child)) {
                     return Err(unsupported(format!(
                         "sample {n} holds {sdir}/{child}, which is not part of a verified acquisition (e.g. DAD data or scheduled-MRM windows)"
@@ -766,11 +886,10 @@ impl WiffFile {
                         "sample {n}: no whole cycle of {n_exp} experiments in the scan index"
                     )));
                 }
-                if let Some(i) = index
-                    .iter()
-                    .enumerate()
-                    .position(|(i, r)| r.byte_len == 0 && !mrm[i % n_exp].scheduled)
-                {
+                if let Some(i) = index.iter().enumerate().position(|(i, r)| {
+                    let e = &mrm[i % n_exp];
+                    r.byte_len == 0 && !e.scheduled && e.product_ion.is_none()
+                }) {
                     return Err(unsupported(format!(
                         "sample {n}: record {} of unscheduled experiment {} has no data, which is not verified",
                         i + 1,
@@ -811,6 +930,25 @@ impl WiffFile {
                     || {
                         unsupported(format!(
                             "sample {n} of a data-dependent method has no DDERealTimeData (no precursors)"
+                        ))
+                    },
+                )?
+            } else if any_product_ion {
+                // MRM-triggered EPI: precursors as for TOF IDA. Charge states (from
+                // DDERealTimeDataEx) are unverified: pwiz reports none on PXD009850, whose
+                // DDERealTimeDataEx yields none either.
+                if let Some(ex) =
+                    read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeDataEx"))
+                    && !dependent_charges(&ex).is_empty()
+                {
+                    return Err(unsupported(format!(
+                        "sample {n}: EPI precursor charge states (DDERealTimeDataEx) are not verified"
+                    )));
+                }
+                read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeData")).ok_or_else(
+                    || {
+                        unsupported(format!(
+                            "sample {n} of an MRM-triggered EPI method has no DDERealTimeData (no precursors)"
                         ))
                     },
                 )?
@@ -863,6 +1001,19 @@ impl WiffFile {
                     "instrument Component ID {component_id:?} has no verified instrument model mapping"
                 ))
             })?;
+        // EPI is verified on the QTRAP 5500 (PXD009850) and 6500+ (PXD022088, whose m/z pwiz
+        // writes 0.001 below the grid: within the documented 0.002 bound). The 4000 QTRAP reports
+        // other isolation offsets (PXD001824: 1.0) and is refused.
+        if any_product_ion
+            && !matches!(
+                instrument_model,
+                InstrumentModel::API5500QTrap | InstrumentModel::API6500QTrap
+            )
+        {
+            return Err(unsupported(format!(
+                "EPI (enhanced product ion) scans on {component_id:?} are not verified (QTRAP 5500 and 6500/6500+ are)"
+            )));
+        }
 
         // `.wiff.scan`: one block per sample, a 24-byte header (u32 0x11111111, u32, u32 sample
         // number, 12 zero bytes) then the scans its index points to.
@@ -921,11 +1072,10 @@ impl WiffFile {
         let mut out = Vec::with_capacity(sample.index.len());
         let n_exp = self.experiments.len().max(1);
         for (i, r) in sample.index.iter().enumerate() {
-            let n = self
-                .experiments
-                .get(i % n_exp)
-                .map_or(0, |e| e.targets.len());
-            if r.byte_len == 0 {
+            let exp = self.experiments.get(i % n_exp);
+            let n = exp.map_or(0, |e| e.targets.len());
+            // An EPI record holds a grid scan, read by `grid`.
+            if r.byte_len == 0 || exp.is_some_and(|e| e.product_ion.is_some()) {
                 out.push(vec![0.0; n]);
                 continue;
             }
@@ -962,6 +1112,53 @@ impl WiffFile {
         Ok(out)
     }
 
+    /// The EPI grid scan of index record `record` of `sample`.
+    pub(crate) fn grid(&self, sample: &Sample, record: usize) -> Result<GridSpectrum> {
+        let r = sample
+            .index
+            .get(record)
+            .ok_or_else(|| malformed(format!("no index record {record}")))?;
+        let mut f = std::fs::File::open(&self.scan_path)?;
+        f.seek(SeekFrom::Start(sample.scan_base + u64::from(r.offset)))?;
+        let mut buf = vec![0u8; r.byte_len as usize];
+        f.read_exact(&mut buf)?;
+        grid_spectrum(&buf).map_err(|e| {
+            malformed(format!(
+                "sample {} record {}: {e}",
+                sample.number,
+                record + 1
+            ))
+        })
+    }
+
+    /// The precursor m/z of the EPI scan in index record `record`: `DDERealTimeData` slot
+    /// (cycle - 1) x EPI experiments + its position among them (PXD009850: every EPI spectrum of
+    /// three samples).
+    pub(crate) fn product_ion_precursor(&self, sample: &Sample, record: usize) -> Result<f64> {
+        let n_exp = self.experiments.len();
+        let (cycle, position) = (record / n_exp, record % n_exp);
+        let dependent: Vec<usize> = self
+            .experiments
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.product_ion.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        let pos = dependent
+            .iter()
+            .position(|&i| i == position)
+            .ok_or_else(|| malformed(format!("index record {record} is not an EPI scan")))?;
+        let slot = cycle * dependent.len() + pos;
+        precursor_slot(&sample.dependent_precursors, slot)
+            .map(|(mz, _)| mz)
+            .ok_or_else(|| {
+                malformed(format!(
+                    "sample {}: no precursor in DDERealTimeData slot {slot}",
+                    sample.number
+                ))
+            })
+    }
+
     /// pwiz `getSampleNames`.
     pub(crate) fn sample_names(&self) -> Vec<String> {
         self.samples.iter().map(|s| s.name.clone()).collect()
@@ -992,12 +1189,6 @@ fn open_mrm(
         let header = read_stream(cfb, f, path, &format!("{dir}/ExperimentHeader"))
             .and_then(|b| parse_experiment_header(&b))
             .ok_or_else(|| malformed(format!("experiment {number} has no ExperimentHeader")))?;
-        if header.scan_type != SCAN_TYPE_MRM {
-            return Err(unsupported(format!(
-                "experiment {number} scan type {} is not supported (only MRM experiments are verified in a method that starts with one; TOF, Q1/Q3, EMS/EPI, precursor, neutral loss and SIM scans are not)",
-                header.scan_type
-            )));
-        }
         let polarity = match header.polarity {
             0 => Polarity::Positive,
             1 => Polarity::Negative,
@@ -1007,6 +1198,57 @@ fn open_mrm(
                 )));
             }
         };
+        // MRM-triggered EPI (PXD009850): an enhanced product ion experiment after the MRM
+        // survey, its precursors in each sample's DDERealTimeData.
+        if header.scan_type == SCAN_TYPE_ENHANCED_PRODUCT_ION && j > 0 {
+            let raw = read_stream(cfb, f, path, &format!("{dir}/MassRangeEx/MassRangeEx"))
+                .ok_or_else(|| malformed(format!("experiment {number} has no MassRangeEx")))?;
+            let bounds = mass_range_bounds(&raw, header.range_count as usize)
+                .filter(|b| !b.is_empty())
+                .ok_or_else(|| malformed(format!("experiment {number}: unreadable mass ranges")))?;
+            let lo = bounds.iter().map(|b| b.0).fold(f32::INFINITY, f32::min);
+            let hi = bounds.iter().map(|b| b.1).fold(f32::NEG_INFINITY, f32::max);
+            let ces: Vec<Option<f32>> = ranges.iter().map(|r| r.parameter("CE")).collect();
+            let ce = ces
+                .first()
+                .copied()
+                .flatten()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "experiment {number}: EPI without a collision energy"
+                    ))
+                })?;
+            if ces.iter().any(|&c| c != Some(ce))
+                || ranges
+                    .iter()
+                    .any(|r| r.parameter("CES").is_some_and(|v| v != 0.0))
+            {
+                return Err(unsupported(format!(
+                    "experiment {number}: EPI mass ranges with different collision energies or a spread are not verified"
+                )));
+            }
+            if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+                return Err(malformed(format!("experiment {number}: no scan range")));
+            }
+            out.push(Experiment {
+                number: number as i32,
+                polarity,
+                targets: Vec::new(),
+                scheduled: false,
+                product_ion: Some(ProductIon {
+                    scan_window: (f64::from(lo), f64::from(hi)),
+                    collision_energy: f64::from(ce.abs()),
+                }),
+            });
+            continue;
+        }
+        if header.scan_type != SCAN_TYPE_MRM {
+            return Err(unsupported(format!(
+                "experiment {number} scan type {} is not supported (verified: MRM experiments, and EPI after an MRM survey; TOF, Q1/Q3, EMS, ER, precursor, neutral loss and SIM scans are not)",
+                header.scan_type
+            )));
+        }
         // Scheduled MRM: sMRM flag (u32 at 0x24) 1 with a detection window in seconds at 0x28
         // (MTBLS6084 SL_ST_Blank2.wiff: 120 s). Any other set flag is refused, as is DynaMRM.
         let smrm = read_stream(cfb, f, path, &format!("{dir}/sMRM"));
@@ -1087,11 +1329,17 @@ fn open_mrm(
                 None => target(this_layout, r),
             })
             .collect::<Result<Vec<_>>>()?;
+        if j > 0 && out.iter().any(|e| e.product_ion.is_some()) {
+            return Err(unsupported(
+                "MRM experiments after an EPI experiment are not verified",
+            ));
+        }
         out.push(Experiment {
             number: number as i32,
             polarity,
             targets,
             scheduled: window_s.is_some(),
+            product_ion: None,
         });
     }
     let layout = layout.ok_or_else(|| malformed("the method has no experiments"))?;

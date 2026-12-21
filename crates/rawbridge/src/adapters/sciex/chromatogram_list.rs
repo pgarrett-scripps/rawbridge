@@ -172,22 +172,43 @@ impl ChromatogramListABI {
             return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let times: Vec<f64> = s.index.iter().map(|r| r.time_ms / 60000.0).collect();
-        let values: Vec<f64> = if bpc {
+        let n_exp = self.wiff.experiments.len().max(1);
+        let is_epi = |i: usize| {
             self.wiff
-                .rows(s)?
-                .iter()
-                .map(|r| f64::from(r.iter().copied().fold(0.0f32, f32::max)))
-                .collect()
+                .experiments
+                .get(i % n_exp)
+                .is_some_and(|e| e.product_ion.is_some())
+        };
+        let values: Vec<f64> = if bpc {
+            // MRM records: the largest transition value; EPI records: the scan's largest
+            // intensity (PXD009850: 608 of 608), 0 without data.
+            let rows = self.wiff.rows(s)?;
+            let mut v = Vec::with_capacity(rows.len());
+            for (i, row) in rows.iter().enumerate() {
+                v.push(if is_epi(i) {
+                    if s.index[i].byte_len == 0 {
+                        0.0
+                    } else {
+                        self.wiff.grid(s, i)?.base_peak.map_or(0.0, |b| b.0)
+                    }
+                } else {
+                    f64::from(row.iter().copied().fold(0.0f32, f32::max))
+                });
+            }
+            v
         } else {
             s.index.iter().map(|r| r.tic).collect()
         };
-        // multimap by time: a stable sort; MRM experiments report MS level 1.
+        // multimap by time: a stable sort; MRM experiments report MS level 1, EPI 2.
         let mut order: Vec<usize> = (0..times.len()).collect();
         order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
         Ok((
             order.iter().map(|&i| times[i]).collect(),
             order.iter().map(|&i| values[i]).collect(),
-            vec![1; order.len()],
+            order
+                .iter()
+                .map(|&i| if is_epi(i) { 2 } else { 1 })
+                .collect(),
         ))
     }
 

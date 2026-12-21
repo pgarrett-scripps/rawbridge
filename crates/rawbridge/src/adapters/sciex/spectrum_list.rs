@@ -8,7 +8,9 @@
 use crate::adapters::sciex::detail::{
     ExperimentType, translate_as_spectrum_type, translate_polarity,
 };
-use crate::adapters::sciex::wiff::{DEPENDENT_ISOLATION_OFFSET, Sample, WiffFile};
+use crate::adapters::sciex::wiff::{
+    DEPENDENT_ISOLATION_OFFSET, PRODUCT_ION_ISOLATION_OFFSET, Sample, WiffFile,
+};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::sync::Arc;
@@ -73,6 +75,21 @@ impl SpectrumListABI {
             self.create_swath_index();
             return Ok(());
         }
+        if self
+            .wiff
+            .experiments
+            .iter()
+            .any(|e| e.product_ion.is_some())
+        {
+            if self.config.srm_as_spectra {
+                return Err(rawbridge_msdata::io::Error::Unsupported(
+                    "[SpectrumList_ABI] srmAsSpectra on MRM-triggered EPI data is not verified"
+                        .into(),
+                ));
+            }
+            self.create_product_ion_index();
+            return Ok(());
+        }
         if !self.config.srm_as_spectra {
             return Ok(());
         }
@@ -114,6 +131,129 @@ impl SpectrumListABI {
             });
         }
         Ok(())
+    }
+
+    /// `createIndex` of MRM-triggered EPI: one spectrum per EPI record with data and a non-zero
+    /// TIC (records whose grid holds no point are not listed), ordered by time; MRM records give
+    /// chromatograms only (PXD009850: 559, 608 and 556 spectra).
+    fn create_product_ion_index(&mut self) {
+        let wiff = self.wiff.clone();
+        let n_exp = wiff.experiments.len();
+        let sample = &wiff.samples[self.sample];
+        let mut by_time: Vec<(f64, usize)> = sample
+            .index
+            .iter()
+            .enumerate()
+            .filter(|&(i, r)| {
+                wiff.experiments[i % n_exp].product_ion.is_some() && r.byte_len > 0 && r.tic > 0.0
+            })
+            .map(|(i, r)| (r.time_ms / 60000.0, i))
+            .collect();
+        by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (k, (_, record)) in by_time.into_iter().enumerate() {
+            let id = format!(
+                "sample={} period=1 cycle={} experiment={}",
+                sample.number,
+                record / n_exp + 1,
+                wiff.experiments[record % n_exp].number
+            );
+            self.index.push(IndexEntry {
+                identity: SpectrumIdentity {
+                    index: k,
+                    id,
+                    spot_id: String::new(),
+                    source_file_position: -1,
+                },
+                record,
+                decoder_index: 0,
+            });
+        }
+    }
+
+    /// An EPI spectrum: ion-trap MS2 in profile, the grid scan's points, the precursor from
+    /// DDERealTimeData with pwiz's 0.5 isolation offsets, beam-type CID at the method CE.
+    fn build_product_ion(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+    ) -> rawbridge_msdata::io::Result<Spectrum> {
+        let ie = self.index.get(index).ok_or_else(|| {
+            rawbridge_msdata::io::Error::Malformed(format!(
+                "[SpectrumList_ABI::spectrum()] Bad index: {index}"
+            ))
+        })?;
+        let exp = &self.wiff.experiments[ie.record % self.wiff.experiments.len()];
+        let pi = exp.product_ion.as_ref().expect("an EPI record");
+        let sample = self.sample();
+        let rec = &sample.index[ie.record];
+
+        let mut result = Spectrum::default();
+        result.identity.index = index;
+        result.identity.id = ie.identity.id.clone();
+        result.scan_list.set_cv(MS_no_combination);
+        let mut scan = Scan::default();
+        let scan_time = rec.time_ms / 60000.0;
+        if scan_time > 0.0 {
+            scan.set(MS_scan_start_time, scan_time, UO_minute);
+        }
+        scan.set(MS_preset_scan_configuration, exp.number, CVID_Unknown);
+        scan.instrument_configuration_ptr = self.default_ic.clone();
+        result.set(MS_ms_level, 2, CVID_Unknown);
+        result.set_cv(translate_as_spectrum_type(ExperimentType::Product));
+        result.set_cv(translate_polarity(exp.polarity));
+        if ms_levels_to_centroid(2) {
+            return Err(rawbridge_msdata::io::Error::Unsupported(
+                "[SpectrumList_ABI] vendor centroiding of EPI spectra is not verified".into(),
+            ));
+        }
+        result.set_cv(MS_profile_spectrum);
+        scan.scan_windows
+            .push(ScanWindow::new(pi.scan_window.0, pi.scan_window.1, MS_m_z));
+
+        let target = self.wiff.product_ion_precursor(sample, ie.record)?;
+        let mut precursor = Precursor::default();
+        precursor
+            .isolation_window
+            .set(MS_isolation_window_target_m_z, target, MS_m_z);
+        precursor.isolation_window.set(
+            MS_isolation_window_lower_offset,
+            PRODUCT_ION_ISOLATION_OFFSET,
+            MS_m_z,
+        );
+        precursor.isolation_window.set(
+            MS_isolation_window_upper_offset,
+            PRODUCT_ION_ISOLATION_OFFSET,
+            MS_m_z,
+        );
+        let mut ion = SelectedIon::default();
+        ion.set(MS_selected_ion_m_z, target, MS_m_z);
+        precursor.selected_ions.push(ion);
+        precursor
+            .activation
+            .set_cv(MS_beam_type_collision_induced_dissociation);
+        precursor
+            .activation
+            .set(MS_collision_energy, pi.collision_energy, UO_electronvolt);
+        result.precursors.push(precursor);
+        result.scan_list.scans.push(scan);
+        if detail_level == DetailLevel::InstantMetadata {
+            return Ok(result);
+        }
+        let grid = self.wiff.grid(sample, ie.record)?;
+        // Base peak: the largest point (count x scale, as f64) and its m/z; TIC: the record's.
+        if let Some((y, x)) = grid.base_peak {
+            result.set(MS_base_peak_intensity, y, MS_number_of_detector_counts);
+            result.set(MS_base_peak_m_z, x, MS_m_z);
+        }
+        result.set(MS_total_ion_current, rec.tic, MS_number_of_detector_counts);
+        if detail_level == DetailLevel::FullData {
+            result
+                .set_mz_intensity_arrays(&grid.mz, &grid.intensity, MS_number_of_detector_counts)
+                .map_err(rawbridge_msdata::io::Error::Model)?;
+        }
+        result.default_array_length = grid.mz.len();
+        Ok(result)
     }
 
     /// `createIndex` of a SWATH file: one spectrum per index record that holds data, ordered by
@@ -309,6 +449,14 @@ impl SpectrumListABI {
     ) -> rawbridge_msdata::io::Result<Spectrum> {
         if self.wiff.swath.is_some() {
             return self.build_swath(index, detail_level, ms_levels_to_centroid);
+        }
+        if self
+            .wiff
+            .experiments
+            .iter()
+            .any(|e| e.product_ion.is_some())
+        {
+            return self.build_product_ion(index, detail_level, ms_levels_to_centroid);
         }
         let ie = self.index.get(index).ok_or_else(|| {
             rawbridge_msdata::io::Error::Malformed(format!(
