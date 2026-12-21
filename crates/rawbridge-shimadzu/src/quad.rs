@@ -83,7 +83,7 @@ fn parse_method_events(method: &[u8]) -> Result<Vec<QuadEvent>> {
         .ok_or_else(bad)?;
     let _count = fields.next().ok_or_else(bad)?;
     let hex = fields.next().ok_or_else(bad)?.trim();
-    if hex.len() != 2 * size || !hex.is_ascii() {
+    if size.checked_mul(2) != Some(hex.len()) || !hex.is_ascii() {
         return Err(bad());
     }
     let b: Vec<u8> = (0..size)
@@ -328,5 +328,27 @@ impl QuadFile {
             ),
             precursor_mz: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utf16(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// A stored byte count near usize::MAX must be refused, not overflow `2 * size` (which
+    /// wraps to 2 here and would let the hex loop index past the 2-character string).
+    #[test]
+    fn method_size_overflow_is_malformed() {
+        let size = usize::MAX / 2 + 2;
+        let method = utf16(&format!("<UPD ID=\"Mass\"><Val>{size}\t1\t00</Val>"));
+        let r = std::panic::catch_unwind(|| parse_method_events(&method));
+        assert!(
+            matches!(r, Ok(Err(crate::Error::Malformed(_)))),
+            "expected a Malformed error, got {r:?}"
+        );
     }
 }
