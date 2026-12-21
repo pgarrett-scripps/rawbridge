@@ -649,6 +649,112 @@ fn bruker_baf_public() {
     }
 }
 
+/// The first `k` spectra of a BAF as a smaller valid BAF in `dir`: the records up to spectrum
+/// `k + 1`, then the summary table cut to ids <= `k`, then the trailer index cut to offsets in
+/// the copied prefix, with the pointer record moved to them. For mutating an acquisition too
+/// large to rewrite per case. `None` when the layout is not the expected one.
+fn baf_prefix(src: &Path, dir: &Path, k: u32) -> Option<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(src).ok()?;
+    let len = f.metadata().ok()?.len();
+    let head = |f: &mut std::fs::File, at: u64, n: usize| -> Option<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut b).ok()?;
+        Some(b)
+    };
+    let u32_at = |b: &[u8], i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let u64_at = |b: &[u8], i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?));
+    let ptr = head(&mut f, 0, 36)?;
+    let (summary_at, trailer_at) = (u64_at(&ptr, 20)?, u64_at(&ptr, 28)?);
+    // The prefix ends where spectrum record k + 1 starts.
+    let (mut at, mut seen, mut end) = (0u64, 0u32, None);
+    while at + 8 <= len {
+        let h = head(&mut f, at, 8)?;
+        let (rlen, tag) = (u64::from(u32_at(&h, 0)?), u32_at(&h, 4)?);
+        if rlen < 8 || tag >> 16 != 0xBFA0 {
+            return None;
+        }
+        if tag == 0xBFA0_2002 {
+            seen += 1;
+            if seen == k + 1 {
+                end = Some(at);
+                break;
+            }
+        }
+        at += rlen;
+    }
+    let end = end?;
+    if end > 64 << 20 {
+        return None;
+    }
+    let mut out = head(&mut f, 0, usize::try_from(end).ok()?)?;
+    // Summary table: header, then sized entries; keep ids <= k.
+    let slen = u32_at(&head(&mut f, summary_at, 4)?, 0)? as usize;
+    let sum = head(&mut f, summary_at, slen)?;
+    let hdr = usize::from(u16::from_le_bytes(sum.get(8..10)?.try_into().ok()?));
+    let n = u32_at(&sum, 16)? as usize;
+    let mut kept = sum.get(..hdr)?.to_vec();
+    let (mut p, mut count) = (hdr, 0u32);
+    for _ in 0..n {
+        let size = usize::from(u16::from_le_bytes(sum.get(p..p + 2)?.try_into().ok()?));
+        if u32_at(&sum, p + 20)? <= k {
+            kept.extend_from_slice(sum.get(p..p + size)?);
+            count += 1;
+        }
+        p += size;
+    }
+    let kept_len = u32::try_from(kept.len()).ok()?;
+    kept[0..4].copy_from_slice(&kept_len.to_le_bytes());
+    kept[16..20].copy_from_slice(&count.to_le_bytes());
+    // Trailer index: header, then (id, offset) entries of 12 bytes; keep those in the prefix.
+    let tlen = u32_at(&head(&mut f, trailer_at, 4)?, 0)? as usize;
+    let tr = head(&mut f, trailer_at, tlen)?;
+    let thdr = u32_at(&tr, 12)? as usize;
+    let mut trail = tr.get(..thdr)?.to_vec();
+    for e in tr.get(thdr..)?.as_chunks::<12>().0 {
+        if u64_at(e, 4)? < end {
+            trail.extend_from_slice(e);
+        }
+    }
+    let trail_len = u32::try_from(trail.len()).ok()?;
+    trail[0..4].copy_from_slice(&trail_len.to_le_bytes());
+    out[20..28].copy_from_slice(&end.to_le_bytes());
+    out[28..36].copy_from_slice(&(end + kept.len() as u64).to_le_bytes());
+    out.extend_from_slice(&kept);
+    out.extend_from_slice(&trail);
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(dir.join("analysis.baf"), out).ok()
+}
+
+/// solariX XR MS/MS (PRIDE PXD048811, 2.7 GB): its first three MS2 spectra cut into a smaller
+/// BAF, then mutated. Skipped (or failed under `RAWBRIDGE_REQUIRE_FIXTURES`) when absent.
+#[test]
+fn bruker_baf_solarix_msms() {
+    let root = std::env::var_os("RAWBRIDGE_PUBLIC_DATA")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join("Data/public/rawbridge")));
+    let Some(src) = root
+        .map(|r| r.join("baf/PXD048811/FTocSGamL.d/analysis.baf"))
+        .filter(|p| p.exists())
+    else {
+        require_fixtures::skip("public BAF PXD048811/FTocSGamL.d (fixtures.json)");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().join("FTocSGamL.d");
+    baf_prefix(&src, &dir, 3).expect("cut the first three spectra");
+    let opened = rawbridge_msdata::io::Reader::read(
+        &rawbridge::adapters::bruker_baf::ReaderBrukerBaf,
+        dir.to_str().unwrap(),
+        &[],
+        0,
+        &rawbridge_msdata::io::ReaderConfig::default(),
+    );
+    assert!(opened.is_ok(), "the cut BAF must read: {:?}", opened.err());
+    mutate_source("Bruker", "FTocSGamL.d", &dir, &["analysis.baf"], 48);
+}
+
 #[test]
 fn waters_raw() {
     mutate("Waters", "Minimal_DDA.raw", &[], 160);
