@@ -156,8 +156,10 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   `peakPicking` form on a file with profile drift-bin or SONAR-block functions fail before output on the
   msconvert path. The `rawbridge` library opts in (`ReaderConfig::allow_unverified_open_peak_picking`) and
   notes the difference in its read report.
-- `--ignoreCalibrationScans` on a file with a lock mass function (MSe_Short, HDMSe, ATEHLSTLSEK_*): pwiz's
-  only reference (HDDDA_Short_noLM) has none, so dropping one is unverified. Without one it is a no-op.
+- `--ignoreCalibrationScans` on a file with a lock mass function (MSe_Short, HDMSe, HDDDA_Short_noLM,
+  ATEHLSTLSEK_*): pwiz's only reference (HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans)
+  is CWT-picked drift-bin data, which fails closed, so dropping the function is unverified. Without a lock
+  mass function the option is a no-op.
 - `--srmAsSpectra` on MRM data; SIR (SIM) functions (no verified function type code).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and

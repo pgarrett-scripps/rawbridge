@@ -113,8 +113,9 @@ impl Reader for ReaderWaters {
                 "[Reader_Waters] --ddaProcessing on ion-mobility or SONAR data is not supported: what the MassLynx DDA processor reports for drift-resolved functions is unverified".into(),
             ));
         }
-        // pwiz's one ignoreCalibrationScans reference (HDDDA_Short_noLM) has no lock mass
-        // function; what dropping one does to spectra and chromatograms has no oracle.
+        // pwiz's one ignoreCalibrationScans reference (HDDDA_Short_noLM, combined and
+        // CWT-picked) cannot be compared: peak picking of drift-bin spectra fails closed. What
+        // dropping the lock mass function does to spectra and chromatograms is unverified.
         if config.ignore_calibration_scans && raw.lockmass_function.is_some() {
             return Err(Error::Unsupported(
                 "[Reader_Waters] --ignoreCalibrationScans on a file with a lock mass function is not supported: dropping the calibration scans is unverified".into(),
