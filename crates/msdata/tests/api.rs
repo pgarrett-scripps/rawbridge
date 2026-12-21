@@ -1,16 +1,18 @@
 //! Per-array config resolution, CV terms, term parsing and round trips across every mode.
 
-use msc_numcodec::{
+use rawbridge_msdata::numcodec::{
     ArrayKind, ByteOrder, Compression, Config, DecodedArray, Format, Numpress, Precision,
     Prediction, accession as acc, builtin_term_class, config_from_terms, cv_terms, decode, encode,
     encode_integers, mzmlb,
 };
 
-fn accs(e: &msc_numcodec::EncodedArray) -> Vec<&'static str> {
+fn accs(e: &rawbridge_msdata::numcodec::EncodedArray) -> Vec<&'static str> {
     e.cv_terms.iter().map(|t| t.accession).collect()
 }
 
-fn dec(e: &msc_numcodec::EncodedArray) -> Result<DecodedArray, msc_numcodec::Error> {
+fn dec(
+    e: &rawbridge_msdata::numcodec::EncodedArray,
+) -> Result<DecodedArray, rawbridge_msdata::numcodec::Error> {
     decode(&e.data, accs(e), e.config.format, builtin_term_class, None)
 }
 
@@ -182,8 +184,8 @@ fn linear_absolute_tolerance() {
     };
     let e = encode(&m, &c, acc::M_Z_ARRAY).unwrap();
     assert_eq!(e.config.numpress, Numpress::Linear);
-    let fp = msc_numcodec::numpress::decode_fixed_point(
-        &msc_numcodec::base64::decode(e.text().unwrap().as_bytes()).unwrap(),
+    let fp = rawbridge_msdata::numcodec::numpress::decode_fixed_point(
+        &rawbridge_msdata::numcodec::base64::decode(e.text().unwrap().as_bytes()).unwrap(),
     )
     .unwrap();
     assert_eq!(fp, 0.5 / 1e-4);
@@ -337,7 +339,7 @@ fn every_plain_mode_round_trips() {
                             })
                             .collect();
                         // Codec level: every byte order and container.
-                        let encoder = msc_numcodec::Encoder::new(c.clone());
+                        let encoder = rawbridge_msdata::numcodec::Encoder::new(c.clone());
                         let (payload, _, _) = encoder.encode(&data).unwrap();
                         let d = encoder.decode(&payload, Some(n)).unwrap();
                         let got: Vec<u64> = d.iter().map(|x| x.to_bits()).collect();
@@ -345,7 +347,10 @@ fn every_plain_mode_round_trips() {
                         // Writer level: mzML only, little-endian only.
                         let e = encode(&data, &c, acc::M_Z_ARRAY);
                         if byte_order == ByteOrder::BigEndian {
-                            assert!(matches!(e, Err(msc_numcodec::Error::UnsupportedMode(_))));
+                            assert!(matches!(
+                                e,
+                                Err(rawbridge_msdata::numcodec::Error::UnsupportedMode(_))
+                            ));
                             continue;
                         }
                         let e = e.unwrap();
@@ -486,14 +491,16 @@ fn display_matches_pwiz_writeconfig() {
 
 #[test]
 fn unknown_encoding_terms_fail_closed() {
-    use msc_numcodec::TermClass;
+    use rawbridge_msdata::numcodec::TermClass;
     // 16-bit float is a binary data type pwiz does not implement.
     let r = config_from_terms(
         ["MS:1000520", acc::NO_COMPRESSION],
         Format::MzML,
         builtin_term_class,
     );
-    assert!(matches!(r, Err(msc_numcodec::Error::UnsupportedMode(m)) if m.contains("data type")));
+    assert!(
+        matches!(r, Err(rawbridge_msdata::numcodec::Error::UnsupportedMode(m)) if m.contains("data type"))
+    );
     // A compression child the codec does not know, as classified by a CV.
     let cv = |a: &str| match a {
         "MS:9999999" => TermClass::Compression,
@@ -501,7 +508,7 @@ fn unknown_encoding_terms_fail_closed() {
     };
     let r = config_from_terms([acc::FLOAT_64, "MS:9999999"], Format::MzML, cv);
     assert!(
-        matches!(r, Err(msc_numcodec::Error::UnsupportedMode(m)) if m.contains("compression type"))
+        matches!(r, Err(rawbridge_msdata::numcodec::Error::UnsupportedMode(m)) if m.contains("compression type"))
     );
     // Non-encoding terms pass through.
     assert!(
@@ -563,7 +570,7 @@ fn length_checks_and_decompression_caps() {
         use std::io::Write;
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
         z.write_all(&vec![0u8; 50_000_000]).unwrap();
-        msc_numcodec::base64::encode(&z.finish().unwrap())
+        rawbridge_msdata::numcodec::base64::encode(&z.finish().unwrap())
     };
     let r = decode(
         bomb.as_bytes(),
@@ -572,7 +579,10 @@ fn length_checks_and_decompression_caps() {
         builtin_term_class,
         Some(10),
     );
-    assert!(matches!(r, Err(msc_numcodec::Error::Compression(_))));
+    assert!(matches!(
+        r,
+        Err(rawbridge_msdata::numcodec::Error::Compression(_))
+    ));
     // Bad base64 is an error, not zero bits.
     assert!(
         decode(

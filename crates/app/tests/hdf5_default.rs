@@ -104,11 +104,11 @@ fn mzmlb_output_and_input_work() {
     assert!(mgf.contains("BEGIN IONS"), "{mgf}");
 }
 
-/// mz5 input (written by libhdf5: msc-hdf5fmt's committed `tiny.mz5`).
+/// mz5 input (written by libhdf5: rawbridge_formats::hdf5fmt's committed `tiny.mz5`).
 #[test]
 fn mz5_input_works() {
     let s = Scratch::new("mz5in");
-    let tiny = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hdf5fmt/tests/data/tiny.mz5");
+    let tiny = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/hdf5fmt/data/tiny.mz5");
     std::fs::copy(&tiny, s.0.join("tiny.mz5")).unwrap();
     let out = rawbridge(&s.0, &["convert", "tiny.mz5", "-o", "out"]);
     assert_ok(&out, "mz5 to mzML");

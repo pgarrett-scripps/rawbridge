@@ -4,7 +4,7 @@
 use super::*;
 use crate::factory::wrap;
 use crate::tests::tiny;
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 const PRECURSOR_CHARGE: i32 = 3;
 const PRECURSOR_MZ: f64 = 445.34;

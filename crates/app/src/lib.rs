@@ -4,23 +4,32 @@
 //! `rawbridge` binary runs it as `rawbridge convert <msconvert args>`; the binary named
 //! `msconvert` (cargo feature `msconvert-bin`, off by default) runs it directly. Both go through
 //! this one function, so their output is identical.
+//!
+//! Modules (each was its own crate before): [`cli`] the msconvert command line parsing, help
+//! text, output naming and exit codes (`rawbridge_cli::cli`); [`convert`] the conversion driver,
+//! reader and writer registries and per-file loop (`rawbridge_cli::convert`); [`report`] the
+//! `--report` JSON run report (`rawbridge_cli::report`). Their API follows the pwiz code they port
+//! and may change between releases.
 
+pub mod cli;
+pub mod convert;
 mod registry;
+pub mod report;
 
 use std::ffi::OsString;
 
-use msc_cli::{Console, emit_outcome, parse_args, run};
-use msc_convert::{Converter, FilterFactory};
-use msc_model::MSData;
+use crate::cli::{Console, emit_outcome, parse_args, run};
+use crate::convert::{Converter, FilterFactory};
+use rawbridge_msdata::model::MSData;
 
-/// Adapter from the driver's filter hook to msc-filters (pwiz SpectrumListFactory /
+/// Adapter from the driver's filter hook to rawbridge-filters (pwiz SpectrumListFactory /
 /// ChromatogramListFactory).
 struct Filters;
 
-fn map(e: msc_filters::FilterError) -> msc_io::Error {
+fn map(e: rawbridge_filters::FilterError) -> rawbridge_msdata::io::Error {
     match e {
-        msc_filters::FilterError::User(m) => msc_io::Error::User(m),
-        msc_filters::FilterError::Runtime(m) => msc_io::Error::Malformed(m),
+        rawbridge_filters::FilterError::User(m) => rawbridge_msdata::io::Error::User(m),
+        rawbridge_filters::FilterError::Runtime(m) => rawbridge_msdata::io::Error::Malformed(m),
     }
 }
 
@@ -30,16 +39,16 @@ impl FilterFactory for Filters {
         msd: &mut MSData,
         filter: &str,
         _warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
-        msc_filters::wrap(msd, filter).map_err(map)
+    ) -> rawbridge_msdata::io::Result<()> {
+        rawbridge_filters::wrap(msd, filter).map_err(map)
     }
     fn wrap_chromatogram_list(
         &self,
         msd: &mut MSData,
         filter: &str,
         _warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
-        msc_filters::wrap_chromatogram(msd, filter).map_err(map)
+    ) -> rawbridge_msdata::io::Result<()> {
+        rawbridge_filters::wrap_chromatogram(msd, filter).map_err(map)
     }
 }
 
@@ -58,12 +67,12 @@ fn run_with_report(argv: &[OsString]) -> Option<i32> {
     {
         return None;
     }
-    Some(match msc_report::extract_args(argv) {
+    Some(match crate::report::extract_args(argv) {
         Err(m) => {
             Console::stdio(false).stderr(&format!("{m}\n"));
             1
         }
-        Ok((rest, opts)) => msc_report::run_reported(argv, &rest, &opts, |recorder| {
+        Ok((rest, opts)) => crate::report::run_reported(argv, &rest, &opts, |recorder| {
             Box::new(engine().with_observer(recorder))
         }),
     })

@@ -17,8 +17,8 @@
 //!   equality for parity tier A (`DiffConfig::strict`).
 
 use crate::{DiffConfig, diff_msdata};
-use msc_io::{ReaderConfig, ReaderList, read_head};
-use msc_model::MSData;
+use rawbridge_msdata::io::{ReaderConfig, ReaderList, read_head};
+use rawbridge_msdata::model::MSData;
 use std::io::Write;
 
 /// pwiz msdiff `Config`.
@@ -70,7 +70,7 @@ fn parse_double(s: &str) -> Option<f64> {
     if t.is_empty() || t.len() != s.len() {
         return None;
     }
-    let (v, n) = msc_model::lexical::strtod(s);
+    let (v, n) = rawbridge_msdata::model::lexical::strtod(s);
     if n == s.len() { Some(v) } else { None }
 }
 
@@ -226,10 +226,10 @@ pub fn main_with(
 /// appended here (BTDX, mzMLb, mz5 and the vendor readers are not built yet).
 pub fn default_readers() -> ReaderList {
     let mut list = ReaderList::new();
-    list.push(Box::new(msc_mzml::read::ReaderMzML));
-    list.push(Box::new(msc_mzxml::MzXMLReader));
-    list.push(Box::new(msc_mgf::MgfReader));
-    list.push(Box::new(msc_ms12::ReaderMS1));
-    list.push(Box::new(msc_ms12::ReaderMS2));
+    list.push(Box::new(rawbridge_formats::mzml::read::ReaderMzML));
+    list.push(Box::new(rawbridge_formats::mzxml::MzXMLReader));
+    list.push(Box::new(rawbridge_formats::mgf::MgfReader));
+    list.push(Box::new(rawbridge_formats::ms12::ReaderMS1));
+    list.push(Box::new(rawbridge_formats::ms12::ReaderMS2));
     list
 }

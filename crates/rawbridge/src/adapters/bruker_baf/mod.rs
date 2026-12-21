@@ -19,7 +19,7 @@
 //!
 //! pwiz registers `Reader_Bruker_BAF` first among the Bruker readers and its `identify`
 //! recognises every Bruker format. This reader identifies BAF, BAF+U2, YEP, FID and U2 sources
-//! with pwiz's names and leaves TDF and TSF to `msc-reader-bruker` (whose `identify` claims only
+//! with pwiz's names and leaves TDF and TSF to `rawbridge::adapters::bruker` (whose `identify` claims only
 //! those two), so the two readers never claim the same input. BAF is read, and BAF+U2 when the
 //! `.u2` is the empty HyStar trace file; YEP, FID and U2 traces fail closed (no open decoder
 //! verified against oracle output). Within BAF, only what the oracle fixtures verified is
@@ -35,8 +35,8 @@ pub use chromatogram_list::ChromatogramListBrukerBaf;
 pub use spectrum_list::SpectrumListBrukerBaf;
 
 use baf::BafData;
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::*;
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ fn exists_ci(dir: &Path, names: &[&str]) -> bool {
 }
 
 /// pwiz `detail::Bruker::format(path)`. pwiz walks the directory in file-system order; here
-/// the subdirectories are visited sorted by name (as in `msc-reader-bruker`).
+/// the subdirectories are visited sorted by name (as in `rawbridge::adapters::bruker`).
 pub fn format(path: &str) -> BrukerFormat {
     let source = Path::new(path);
     if !source.is_dir() {
@@ -152,7 +152,7 @@ impl Reader for ReaderBrukerBaf {
         "Bruker BAF"
     }
 
-    /// pwiz `Reader_Bruker::identify`, except TDF and TSF (claimed by `msc-reader-bruker`).
+    /// pwiz `Reader_Bruker::identify`, except TDF and TSF (claimed by `rawbridge::adapters::bruker`).
     fn identify(&self, path: &str, _head: &[u8]) -> Option<&'static str> {
         match format(path) {
             BrukerFormat::Fid => Some("Bruker FID"),

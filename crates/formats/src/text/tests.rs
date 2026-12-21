@@ -4,7 +4,7 @@
 // oracle `--text` outputs.
 
 use super::*;
-use msc_io::NoProgress;
+use rawbridge_msdata::io::NoProgress;
 use std::sync::Arc;
 
 fn render(f: impl FnOnce(&mut TextWriter<'_, '_>)) -> String {
@@ -20,7 +20,7 @@ fn render(f: impl FnOnce(&mut TextWriter<'_, '_>)) -> String {
 
 fn tiny() -> MSData {
     let mut msd = MSData::default();
-    msc_model::examples::initialize_tiny(&mut msd);
+    rawbridge_msdata::model::examples::initialize_tiny(&mut msd);
     msd
 }
 
@@ -241,13 +241,13 @@ fn tiny_golden() {
     let got = String::from_utf8(out).unwrap();
     if std::env::var_os("MSC_TEXT_BLESS").is_some() {
         std::fs::write(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/tiny.txt"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/text/data/tiny.txt"),
             &got,
         )
         .unwrap();
         return;
     }
-    let want = include_str!("../tests/data/tiny.txt");
+    let want = include_str!("../../tests/text/data/tiny.txt");
     if got != want {
         for (i, (g, w)) in got.lines().zip(want.lines()).enumerate() {
             assert_eq!(g, w, "first difference at line {}", i + 1);
@@ -266,7 +266,7 @@ fn writer_contract() {
     let err = TextSerializer
         .write(&msd, &mut out, &config, &mut NoProgress)
         .unwrap_err();
-    assert!(matches!(err, msc_io::Error::Unsupported(_)));
+    assert!(matches!(err, rawbridge_msdata::io::Error::Unsupported(_)));
 }
 
 struct FailingWriter;
@@ -283,7 +283,7 @@ impl Write for FailingWriter {
 fn io_errors_propagate() {
     let msd = tiny();
     let err = write_msdata(&msd, &mut FailingWriter).unwrap_err();
-    assert!(matches!(err, msc_io::Error::Io(_)), "{err}");
+    assert!(matches!(err, rawbridge_msdata::io::Error::Io(_)), "{err}");
 }
 
 #[test]

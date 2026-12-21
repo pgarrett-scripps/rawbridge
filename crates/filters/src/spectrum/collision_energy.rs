@@ -11,7 +11,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::spectrum_list_filter::{
     Predicate, SpectrumListFilter, Tribool, is_mass_spectrum, ms_level,
 };
-use msc_model::{
+use rawbridge_msdata::model::{
     MS_collision_energy, MS_collision_induced_dissociation, MS_dissociation_method, Spectrum,
     SpectrumIdentity, SpectrumListPtr, cv_is_a,
 };

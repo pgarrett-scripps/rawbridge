@@ -2,7 +2,7 @@
 //! accessors for reading them (`list`≡`large_list`, `string`≡`large_string`, any integer or
 //! float width), as the specification asks of readers.
 
-use crate::params::{MzParam, PVal};
+use crate::mzpeak::params::{MzParam, PVal};
 use arrow_array::builder::{
     BooleanBuilder, Float64Builder, Int32Builder, Int64Builder, LargeStringBuilder, StringBuilder,
     UInt8Builder,

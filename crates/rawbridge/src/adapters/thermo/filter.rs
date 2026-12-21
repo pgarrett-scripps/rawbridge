@@ -12,9 +12,9 @@
 //! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
 //! wideband "w", ultra "u", lock mass "lock") are never written.
 
-use crate::detail::ScanType;
-use crate::raw::ScanInfo;
-use msc_io::{Error, Result};
+use crate::adapters::thermo::detail::ScanType;
+use crate::adapters::thermo::raw::ScanInfo;
+use rawbridge_msdata::io::{Error, Result};
 use std::fmt::Write;
 
 /// `value` with `decimals` fractional digits, rounding the exact binary value half away from
@@ -138,7 +138,8 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if faims_cv.is_some()
         && (info.turbo_scan()
             || rapid
-            || info.supplemental_activation_type != crate::detail::activation::UNKNOWN)
+            || info.supplemental_activation_type
+                != crate::adapters::thermo::detail::activation::UNKNOWN)
     {
         return Err(Error::Unsupported(format!(
             "[Reader_Thermo] scan {}: the filter order of \"cv=\" against a scan-rate or \"sa\" token is not verified",
@@ -157,7 +158,7 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if info.is_dependent() {
         out.push_str(" d");
     }
-    if info.supplemental_activation_type != crate::detail::activation::UNKNOWN {
+    if info.supplemental_activation_type != crate::adapters::thermo::detail::activation::UNKNOWN {
         // observed for EThcD: "FTMS + c NSI d sa Full ms2 ..."
         out.push_str(" sa");
     }
@@ -186,10 +187,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         &[]
     };
     for r in reactions {
-        let token = crate::raw::PrecursorInfo::token(r.unknown_long1);
+        let token = crate::adapters::thermo::raw::PrecursorInfo::token(r.unknown_long1);
         // a chained activation (EThcD/ETciD supplemental step, validated when the precursors
         // were built) continues the previous token: "766.3613@etd123.04@hcd28.00"
-        if !crate::raw::is_chained(r.unknown_long1) {
+        if !crate::adapters::thermo::raw::is_chained(r.unknown_long1) {
             let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
         }
         let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));

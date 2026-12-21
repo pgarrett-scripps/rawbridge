@@ -12,7 +12,7 @@
 //! Like pwiz, the read-ahead window is `threads * 4` items; unlike pwiz the thread count is not
 //! capped at 16 and is set by the caller (`--threads`, an extra not in pwiz).
 
-use crate::{Result, SpectrumList, SpectrumPtr};
+use crate::model::{Result, SpectrumList, SpectrumPtr};
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex, MutexGuard};

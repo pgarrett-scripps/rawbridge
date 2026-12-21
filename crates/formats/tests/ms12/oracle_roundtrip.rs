@@ -11,9 +11,9 @@
 //! Skips (passes) when the oracle cache is absent. Set `MSC_ORACLE_DIR` to override
 //! `~/.cache/msconvert-rs/oracle`.
 
-use msc_io::{NoProgress, Reader, ReaderConfig};
-use msc_model::*;
-use msc_ms12::{MSnType, ReaderMS1, SerializerMSn};
+use rawbridge_formats::ms12::{MSnType, ReaderMS1, SerializerMSn};
+use rawbridge_msdata::io::{NoProgress, Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

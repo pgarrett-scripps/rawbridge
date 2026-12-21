@@ -6,10 +6,12 @@
 // ~/.cache/msconvert-rs; vendor centroiding is checked against cached oracle output. A missing file
 // skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_agilent::{ReaderAgilent, SpectrumListAgilent};
+use rawbridge::adapters::agilent::{ReaderAgilent, SpectrumListAgilent};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 fn home() -> PathBuf {
@@ -93,7 +95,7 @@ fn assert_oracle(name: &str, input_sha256: &str, args: &[&str], cfg: &ReaderConf
         return;
     }
     let ours = read(&d, cfg);
-    let theirs = msc_mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
     assert_spectra_match(
         ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
         theirs.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
@@ -168,7 +170,7 @@ fn global_chromatograms_are_ms1_only() {
         ..Default::default()
     };
     let ours = read(&d, &cfg);
-    let theirs = msc_mzml::read::read_mzml(&reference).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read reference");
     assert_chromatograms_match(&ours, &theirs, name);
 }
 
@@ -215,7 +217,7 @@ fn tof_vendor_centroiding_matches_oracle() {
         return;
     }
     let ours = read(&d, &ReaderConfig::default());
-    let theirs = msc_mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let a = a.as_any().downcast_ref::<SpectrumListAgilent>().unwrap();
     let centroided = SpectrumListSimple {
@@ -256,7 +258,7 @@ fn tof_dad_matches_oracle() {
         return;
     }
     let ours = read(&d, &ReaderConfig::default());
-    let theirs = msc_mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
     assert_spectra_match(
         ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
         theirs.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),

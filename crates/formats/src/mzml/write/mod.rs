@@ -5,7 +5,7 @@
 
 //! mzML 1.1 writer (owner: S1-mzml-write). pwiz: `Serializer_mzML::write` + `IO::write`.
 //!
-//! - [`MzMLWriter`] implements [`msc_io::Writer`] for [`Format::MzML`].
+//! - [`MzMLWriter`] implements [`rawbridge_msdata::io::Writer`] for [`Format::MzML`].
 //! - [`write_mzml`] is the serializer: `<?xml ...?>`, the optional `<indexedmzML>` wrapper,
 //!   `<mzML>` (see [`io`]), then `<indexList>` with the byte offset of every `<spectrum` and
 //!   `<chromatogram`, `<indexListOffset>` and `<fileChecksum>` (SHA-1 of every byte up to and
@@ -20,21 +20,21 @@ pub mod io;
 pub mod xml;
 
 use io::ListWriteOptions;
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::cv::MS_pwiz;
-use msc_model::{MSData, Software, SoftwarePtr};
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::cv::MS_pwiz;
+use rawbridge_msdata::model::{MSData, Software, SoftwarePtr};
 use std::io::Write as _;
 use std::sync::Arc;
 use xml::{Attributes, EmptyElementTag, STYLE_INLINE_INNER, XmlWriter, XmlWriterConfig};
 
 /// The ProteoWizard version this clone reproduces (`pwiz::msdata::Version::str()`).
-pub use msc_model::PWIZ_VERSION;
+pub use rawbridge_msdata::model::PWIZ_VERSION;
 
 /// pwiz `Serializer_mzML::Config`.
 #[derive(Clone, Debug)]
 pub struct SerializerConfig {
     /// Binary array encoding. The byte order is forced to little-endian, as pwiz does.
-    pub binary_encoder: msc_numcodec::Config,
+    pub binary_encoder: rawbridge_msdata::numcodec::Config,
     /// Write `<indexedmzML>` with index, offsets and checksum.
     pub indexed: bool,
     /// pwiz `continueOnError`: skip spectra/chromatograms whose retrieval fails.
@@ -46,7 +46,7 @@ pub struct SerializerConfig {
 impl Default for SerializerConfig {
     fn default() -> Self {
         SerializerConfig {
-            binary_encoder: msc_numcodec::Config::default(),
+            binary_encoder: rawbridge_msdata::numcodec::Config::default(),
             indexed: true,
             continue_on_error: false,
             threads: 1,
@@ -181,8 +181,8 @@ pub fn write_mzml_with_log(
     let mut spectrum_positions = Vec::new();
     let mut chromatogram_positions = Vec::new();
     let mut bde = config.binary_encoder.clone();
-    bde.byte_order = msc_numcodec::ByteOrder::LittleEndian; // mzML always little endian
-    bde.format = msc_numcodec::Format::MzML;
+    bde.byte_order = rawbridge_msdata::numcodec::ByteOrder::LittleEndian; // mzML always little endian
+    bde.format = rawbridge_msdata::numcodec::Format::MzML;
     let mut opts = ListWriteOptions {
         progress,
         continue_on_error: config.continue_on_error,

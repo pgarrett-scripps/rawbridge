@@ -5,7 +5,7 @@
 //! by default and look for each file under `~/Data/public/rawbridge/thermo/<accession>/`
 //! (override the directory with `RAWBRIDGE_PUBLIC_THERMO`). Fetch them from PRIDE (licence CC0,
 //! the PRIDE default) with the URLs below, check the SHA-256, then run
-//! `cargo test -p rawbridge-msc-reader-thermo --test public_data -- --ignored`. A missing file fails.
+//! `cargo test -p rawbridge --features thermo-msconvert --test thermo_public_data -- --ignored`. A missing file fails.
 //!
 //! | Accession | File | Size | SHA-256 |
 //! | --- | --- | --- | --- |
@@ -19,9 +19,9 @@
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
 //! `.../2021/03/PXD021708/<file>`.
 
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_thermo::ReaderThermo;
+use rawbridge::adapters::thermo::ReaderThermo;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::PathBuf;
 
 fn public(accession: &str, name: &str) -> String {

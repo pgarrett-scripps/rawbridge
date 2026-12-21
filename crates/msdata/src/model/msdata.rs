@@ -7,11 +7,11 @@
 //! ported code maps one-to-one. Structs that derive from `ParamContainer` in
 //! pwiz embed `params` and deref to it.
 
-use crate::error::{Error, Result};
 use crate::impl_param_container;
-use crate::lists::{ChromatogramListPtr, SpectrumListPtr};
-use crate::params::{CVParam, ParamContainer, ParamGroupPtr};
-use msc_cv::{
+use crate::model::error::{Error, Result};
+use crate::model::lists::{ChromatogramListPtr, SpectrumListPtr};
+use crate::model::params::{CVParam, ParamContainer, ParamGroupPtr};
+use rawbridge_cv::{
     CV, CVID, CVID_Unknown, MS_charge_state, MS_detector_type, MS_intensity_array,
     MS_ionization_type, MS_m_z, MS_m_z_array, MS_mass_analyzer_type, MS_peak_intensity,
     MS_scan_window_lower_limit, MS_scan_window_upper_limit, MS_selected_ion_m_z, MS_time_array,

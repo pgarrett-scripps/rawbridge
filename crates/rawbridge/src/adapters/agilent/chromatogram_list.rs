@@ -1,13 +1,13 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Agilent/ChromatogramList_Agilent.cpp and
 // ChromatogramList_Agilent.hpp at ed8dc8a (Apache-2.0). See NOTICE. The vendor-API calls are
-// answered by crate::data; SIM transitions and pump (pressure, flow) signals fail closed there.
+// answered by crate::adapters::agilent::data; SIM transitions and pump (pressure, flow) signals fail closed there.
 
 //! `ChromatogramList_Agilent`.
 
-use crate::data::MassHunterData;
-use crate::detail::*;
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::agilent::data::MassHunterData;
+use crate::adapters::agilent::detail::*;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 

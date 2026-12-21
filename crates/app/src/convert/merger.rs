@@ -8,7 +8,7 @@
 //! As in pwiz, only the spectrum list is merged; the merged run has no chromatogram list,
 //! no default instrument configuration and no default source file.
 
-use msc_model::{
+use rawbridge_msdata::model::{
     CV, CVParam, Component, Contact, DataProcessing, DataProcessingPtr, InstrumentConfiguration,
     MSData, ParamContainer, ProcessingMethod, Referents, Resolve, Result, Sample, Software,
     SourceFile, SourceFilePtr, SpectrumIdentity, SpectrumList, SpectrumListBase, SpectrumListPtr,
@@ -17,7 +17,7 @@ use msc_model::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// `!Diff<ParamContainer>(a, b)`: msc-model's `ParamContainer` equality is pwiz's diff
+/// `!Diff<ParamContainer>(a, b)`: rawbridge_msdata::model's `ParamContainer` equality is pwiz's diff
 /// (set comparison, 1e-6 numeric tolerance, deep param groups).
 fn pc_same(a: &ParamContainer, b: &ParamContainer) -> bool {
     a == b
@@ -244,7 +244,7 @@ impl SpectrumList for SpectrumListMerger {
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
-            msc_model::Error::runtime(format!(
+            rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumListMerger::spectrumIdentity()] Bad index: {index}"
             ))
         })
@@ -259,7 +259,7 @@ impl SpectrumList for SpectrumListMerger {
 
     fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
         let e = self.index.get(index).ok_or_else(|| {
-            msc_model::Error::runtime(format!(
+            rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumListMerger::spectrum()] Bad index: {index}"
             ))
         })?;
@@ -283,7 +283,7 @@ impl SpectrumList for SpectrumListMerger {
 
 /// `MSDataMerger(inputs)`: the merged document. Errors only if reading an input spectrum or a
 /// run start time stamp fails.
-pub fn merge(inputs: Vec<MSData>) -> msc_io::Result<MSData> {
+pub fn merge(inputs: Vec<MSData>) -> rawbridge_msdata::io::Result<MSData> {
     let mut merged = MSData::new();
     let mut run_ids: Vec<String> = Vec::new();
     let mut timestamps: Vec<String> = Vec::new();
@@ -301,7 +301,7 @@ pub fn merge(inputs: Vec<MSData>) -> msc_io::Result<MSData> {
         run_ids.push(msd.run.id.clone());
         if !msd.run.start_time_stamp.is_empty() {
             let key = decode_xml_datetime(&msd.run.start_time_stamp).ok_or_else(|| {
-                msc_io::Error::Unsupported(format!(
+                rawbridge_msdata::io::Error::Unsupported(format!(
                     "[MSDataMerger] unsupported run startTimeStamp \"{}\" in run {}",
                     msd.run.start_time_stamp, msd.run.id
                 ))

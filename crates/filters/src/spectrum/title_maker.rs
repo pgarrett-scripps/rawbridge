@@ -9,8 +9,8 @@
 use crate::args;
 use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
-use msc_model::lexical::LexicalString;
-use msc_model::{
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{
     CVID, MS_ABI_WIFF_format, MS_Agilent_MassHunter_format, MS_Bruker_Agilent_YEP_format,
     MS_Bruker_BAF_format, MS_Bruker_FID_format, MS_Bruker_TDF_format, MS_ISB_mzXML_format,
     MS_Mascot_MGF_format, MS_PSI_mzData_format, MS_SCIEX_TOF_TOF_T2D_format, MS_TIC,
@@ -36,7 +36,11 @@ pub struct SpectrumListTitleMaker {
 
 impl SpectrumListTitleMaker {
     /// pwiz `SpectrumList_TitleMaker(msd, format)`; `inner` is `msd.run.spectrumListPtr`.
-    pub fn new(msd: &msc_model::MSData, inner: SpectrumListPtr, format: &str) -> Self {
+    pub fn new(
+        msd: &rawbridge_msdata::model::MSData,
+        inner: SpectrumListPtr,
+        format: &str,
+    ) -> Self {
         SpectrumListTitleMaker {
             base: SpectrumListWrapper::new(inner),
             format: format.to_string(),
@@ -48,7 +52,10 @@ impl SpectrumListTitleMaker {
     }
 
     /// pwiz anonymous `spectrumSourceFilePtr`.
-    fn spectrum_source_file_ptr(&self, s: &Spectrum) -> msc_model::Result<Option<SourceFilePtr>> {
+    fn spectrum_source_file_ptr(
+        &self,
+        s: &Spectrum,
+    ) -> rawbridge_msdata::model::Result<Option<SourceFilePtr>> {
         if let Some(sf) = &s.source_file_ptr {
             return Ok(Some(sf.clone()));
         }
@@ -60,7 +67,7 @@ impl SpectrumListTitleMaker {
                 .find(|sf| sf.id == source_file_id)
             {
                 Some(sf) => Ok(Some(sf.clone())),
-                None => Err(msc_model::Error::runtime(format!(
+                None => Err(rawbridge_msdata::model::Error::runtime(format!(
                     "id \"{}\" does not match the id of a source file",
                     s.id()
                 ))),
@@ -141,7 +148,7 @@ fn path_extension(p: &str) -> &str {
 }
 
 /// `(bfs::path(location) / name).string().substr(7)` (Windows: '\' is inserted).
-fn joined_without_scheme(sf: &SourceFile) -> msc_model::Result<String> {
+fn joined_without_scheme(sf: &SourceFile) -> rawbridge_msdata::model::Result<String> {
     let mut joined = sf.location.clone();
     if !joined.is_empty()
         && !sf.name.is_empty()
@@ -156,7 +163,7 @@ fn joined_without_scheme(sf: &SourceFile) -> msc_model::Result<String> {
         Some(rest) => Ok(rest.to_string()),
         None if joined.len() == 7 => Ok(String::new()),
         // std::string::substr past the end throws std::out_of_range
-        None => Err(msc_model::Error::OutOfRange(
+        None => Err(rawbridge_msdata::model::Error::OutOfRange(
             "invalid string position".into(),
         )),
     }
@@ -166,7 +173,7 @@ fn joined_without_scheme(sf: &SourceFile) -> msc_model::Result<String> {
 fn translate_source_file_type_to_run_id(
     sf: &SourceFile,
     source_file_type: CVID,
-) -> msc_model::Result<String> {
+) -> rawbridge_msdata::model::Result<String> {
     let name_extension = path_extension(&sf.name).to_ascii_lowercase();
     let location_extension = path_extension(&sf.location).to_ascii_lowercase();
     let location_filename = || path_filename(&sf.location).to_string();
@@ -248,11 +255,18 @@ impl SpectrumList for SpectrumListTitleMaker {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let mut sp = self.base.inner.spectrum(index, get_binary_data)?;
         let s: &Spectrum = &sp;
 
@@ -379,7 +393,7 @@ mod tests {
     use super::*;
     use crate::factory::wrap;
     use crate::tests::{edit_tiny_spectrum, tiny};
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     fn titles(msd: &MSData) -> Vec<String> {
         let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();

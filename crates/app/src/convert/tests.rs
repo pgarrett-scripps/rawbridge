@@ -2,10 +2,12 @@
 // (Apache-2.0). See NOTICE.
 
 use super::*;
-use msc_cli::{IntegerSet, run_with_console};
-use msc_io::{Format, Reader, ReaderConfig, WriteConfig};
-use msc_model::examples::initialize_tiny;
-use msc_model::{MS_SHA_1, MS_contact_name, SourceFile, SpectrumListPtr, SpectrumListSimple};
+use crate::cli::{IntegerSet, run_with_console};
+use rawbridge_msdata::io::{Format, Reader, ReaderConfig, WriteConfig};
+use rawbridge_msdata::model::examples::initialize_tiny;
+use rawbridge_msdata::model::{
+    MS_SHA_1, MS_contact_name, SourceFile, SpectrumListPtr, SpectrumListSimple,
+};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,7 +60,7 @@ impl Reader for FakeReader {
     fn identify(&self, path: &str, head: &[u8]) -> Option<&'static str> {
         (path.ends_with(".fake") && !head.starts_with(b"unreadable")).then_some("fake")
     }
-    fn run_count(&self, path: &str, _: &[u8]) -> msc_io::Result<usize> {
+    fn run_count(&self, path: &str, _: &[u8]) -> rawbridge_msdata::io::Result<usize> {
         Ok(std::fs::read_to_string(path)?.trim().split(',').count())
     }
     fn read(
@@ -67,7 +69,7 @@ impl Reader for FakeReader {
         _: &[u8],
         run_index: usize,
         _: &ReaderConfig,
-    ) -> msc_io::Result<MSData> {
+    ) -> rawbridge_msdata::io::Result<MSData> {
         let text = std::fs::read_to_string(path)?;
         let ids: Vec<&str> = text.trim().split(',').collect();
         if ids[run_index] == "broken" {
@@ -96,7 +98,13 @@ impl Reader for GreedyReader {
     fn identify(&self, path: &str, _: &[u8]) -> Option<&'static str> {
         path.ends_with(".greedy").then_some("greedy")
     }
-    fn read(&self, _: &str, _: &[u8], _: usize, _: &ReaderConfig) -> msc_io::Result<MSData> {
+    fn read(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: usize,
+        _: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<MSData> {
         Err(Error::Malformed("greedy reader".into()))
     }
 }
@@ -117,7 +125,7 @@ impl Writer for SummaryWriter {
         out: &mut dyn std::io::Write,
         config: &WriteConfig,
         progress: &mut dyn Progress,
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         writeln!(
             out,
             "format={} threads={}",
@@ -178,7 +186,7 @@ impl FilterFactory for FakeFilters {
         msd: &mut MSData,
         filter: &str,
         _: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         self.0.lock().unwrap().push(format!("s:{filter}"));
         let Some(inner) = msd.run.spectrum_list_ptr.clone() else {
             return Ok(());
@@ -199,7 +207,7 @@ impl FilterFactory for FakeFilters {
             // a wrapper copies the inner list's dataProcessing (same id) and extends it
             let mut dp = (*msd.data_processing_ptrs[0]).clone();
             dp.processing_methods
-                .push(msc_model::ProcessingMethod::default());
+                .push(rawbridge_msdata::model::ProcessingMethod::default());
             let spectra = (0..inner.size())
                 .map(|i| inner.spectrum(i, true).unwrap())
                 .collect();
@@ -221,7 +229,7 @@ impl FilterFactory for FakeFilters {
         _: &mut MSData,
         filter: &str,
         warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         self.0.lock().unwrap().push(format!("c:{filter}"));
         warn(&format!(
             "[ChromatogramListFactory] Ignoring wrapper: {filter}\n"
@@ -491,7 +499,13 @@ fn output_equal_to_input_is_user_error() {
         fn identify(&self, _: &str, _: &[u8]) -> Option<&'static str> {
             Some("any")
         }
-        fn read(&self, p: &str, h: &[u8], i: usize, c: &ReaderConfig) -> msc_io::Result<MSData> {
+        fn read(
+            &self,
+            p: &str,
+            h: &[u8],
+            i: usize,
+            c: &ReaderConfig,
+        ) -> rawbridge_msdata::io::Result<MSData> {
             let _ = (p, h, i, c);
             let mut m = MSData::new();
             initialize_tiny(&mut m);
@@ -672,8 +686,8 @@ fn merger_matches_pwiz_test() {
     assert_eq!(merged.id, "tiny");
     assert_eq!(merged.run.id, "tiny");
     let fc = &merged.file_description.file_content.params;
-    assert!(fc.has_cv_param(msc_model::MS_MSn_spectrum));
-    assert!(fc.has_cv_param(msc_model::MS_centroid_spectrum));
+    assert!(fc.has_cv_param(rawbridge_msdata::model::MS_MSn_spectrum));
+    assert!(fc.has_cv_param(rawbridge_msdata::model::MS_centroid_spectrum));
     let nsf = reference.file_description.source_file_ptrs.len();
     assert_eq!(merged.file_description.source_file_ptrs.len(), nsf * copies);
     for i in 0..copies {

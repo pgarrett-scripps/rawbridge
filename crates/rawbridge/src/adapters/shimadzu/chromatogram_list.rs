@@ -1,15 +1,15 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/ChromatogramList_Shimadzu.cpp and
 // ChromatogramList_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The vendor API calls of the original are mapped to `crate::lcd` (clean-room decoder). SRM
-// transitions only occur in triple-quadrupole files, which `crate::lcd` refuses, so the SRM
+// The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder). SRM
+// transitions only occur in triple-quadrupole files, which `crate::adapters::shimadzu::lcd` refuses, so the SRM
 // branch of the original has nothing to list.
 
 //! Chromatogram list over a Shimadzu .lcd file.
 
-use crate::lcd::LcdFile;
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::shimadzu::lcd::LcdFile;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -40,7 +40,10 @@ impl ChromatogramListShimadzu {
     /// versions don't provide TIC"). Here the TIC is refused when its smoothing was not
     /// verified, and that is an error, not an omission: dropping it would look like the
     /// vendor case.
-    pub(crate) fn new(rawfile: Arc<LcdFile>, config: &ReaderConfig) -> msc_io::Result<Self> {
+    pub(crate) fn new(
+        rawfile: Arc<LcdFile>,
+        config: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = ChromatogramListShimadzu {
             base: ChromatogramListBase::default(),
             rawfile,
@@ -57,7 +60,7 @@ impl ChromatogramListShimadzu {
     }
 
     /// pwiz `createIndex`.
-    fn create_index(&mut self) -> msc_io::Result<()> {
+    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         // The vendor TIC of a file with MS2 scans is not reproduced: it is not the smoothed
         // MS1 SumTIC (which holds whole-cycle sums there) and has points with no scan (13283
         // for 13073 scans on a DDA run). Leaving it out keeps the spectra readable; the
@@ -71,7 +74,7 @@ impl ChromatogramListShimadzu {
         // support file-level TIC for all file types
         self.rawfile
             .tic(self.global_chromatograms_are_ms1_only)
-            .map_err(crate::lcd::io_err)?;
+            .map_err(crate::adapters::shimadzu::lcd::io_err)?;
         let index = self.index.len();
         self.id_map.insert("TIC".into(), index);
         self.index.push(IndexEntry {

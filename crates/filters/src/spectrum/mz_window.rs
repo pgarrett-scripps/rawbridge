@@ -16,7 +16,7 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
-use msc_model::{
+use rawbridge_msdata::model::{
     BinaryDataArray, SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper,
     SpectrumPtr,
 };
@@ -45,11 +45,18 @@ impl SpectrumList for SpectrumListMzWindow {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let spectrum = self.base.inner.spectrum(index, get_binary_data)?;
         if !get_binary_data {
             return Ok(spectrum);
@@ -57,10 +64,12 @@ impl SpectrumList for SpectrumListMzWindow {
 
         // pwiz dereferences getMZArray() unchecked; fail closed instead
         let mz_bda = spectrum.get_mz_array().ok_or_else(|| {
-            msc_model::Error::runtime("[SpectrumList_MZWindow] spectrum has no m/z array")
+            rawbridge_msdata::model::Error::runtime(
+                "[SpectrumList_MZWindow] spectrum has no m/z array",
+            )
         })?;
         let mz = &mz_bda.data;
-        let equal_length = |bda: &&msc_model::BinaryDataArrayPtr| {
+        let equal_length = |bda: &&rawbridge_msdata::model::BinaryDataArrayPtr| {
             !Arc::ptr_eq(bda, &mz_bda) && bda.data.len() == mz.len()
         };
 
@@ -73,7 +82,7 @@ impl SpectrumList for SpectrumListMzWindow {
         let end = sorted_mz.partition_point(|&v| v <= self.mz_high);
         if end < begin {
             // pwiz resizes to (end - begin) as size_t, which wraps; fail closed
-            return Err(msc_model::Error::runtime(format!(
+            return Err(rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumList_MZWindow] empty m/z range [{},{}] with data points between its bounds",
                 self.mz_low, self.mz_high
             )));
@@ -142,7 +151,7 @@ mod tests {
     use super::*;
     use crate::factory::wrap;
     use crate::tests::{edit_tiny_spectrum, tiny};
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     /// pwiz `createSpectrumList`: 10 spectra with data (i+j, 1000+j), j < 5.
     fn create_spectrum_list() -> SpectrumListPtr {

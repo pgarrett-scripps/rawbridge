@@ -15,9 +15,9 @@
 
 use super::connection::{Configuration, Connection, DataSet, translate_mz};
 use super::types::*;
-use msc_io::{Error, Progress, Result, WriteConfig};
-use msc_model::cv::{CVID, cv_term_info};
-use msc_model::*;
+use rawbridge_msdata::io::{Error, Progress, Result, WriteConfig};
+use rawbridge_msdata::model::cv::{CVID, cv_term_info};
+use rawbridge_msdata::model::*;
 use std::any::Any;
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -727,7 +727,7 @@ fn write_chromatograms(
     unsafe {
         conn.create_and_write(
             DataSet::ChromatogramIndex,
-            crate::h5::t_ulong(),
+            crate::hdf5fmt::h5::t_ulong(),
             index.len(),
             index.as_ptr() as *const c_void,
         )?;
@@ -764,7 +764,7 @@ fn write_spectra(
     let mut index: Vec<u32> = Vec::with_capacity(sl.size());
     let mut acc: u32 = 0;
     let mut ok = true;
-    msc_model::workers::with_spectra(
+    rawbridge_msdata::model::workers::with_spectra(
         sl.as_ref(),
         threads,
         |s| s,
@@ -817,7 +817,7 @@ fn write_spectra(
     unsafe {
         conn.create_and_write(
             DataSet::SpectrumIndex,
-            crate::h5::t_ulong(),
+            crate::hdf5fmt::h5::t_ulong(),
             index.len(),
             index.as_ptr() as *const c_void,
         )?;

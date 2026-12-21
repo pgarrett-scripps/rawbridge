@@ -1,10 +1,10 @@
 //! Write/read round trips compared with msc-diff in strict mode (parity tier A).
 
-use crate::{read_mzpeak, write_mzpeak};
+use crate::mzpeak::{read_mzpeak, write_mzpeak};
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::{Format, NoProgress, WriteConfig};
-use msc_model::*;
-use msc_numcodec::Precision;
+use rawbridge_msdata::io::{Format, NoProgress, WriteConfig};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::Precision;
 use std::path::{Path, PathBuf};
 
 fn config(precision: Precision) -> WriteConfig {
@@ -20,7 +20,7 @@ fn config(precision: Precision) -> WriteConfig {
 fn msconvert_default() -> WriteConfig {
     let mut c = config(Precision::Bits64);
     c.binary_encoder.precision_overrides.insert(
-        msc_numcodec::accession::INTENSITY_ARRAY.into(),
+        rawbridge_msdata::numcodec::accession::INTENSITY_ARRAY.into(),
         Precision::Bits32,
     );
     c
@@ -65,7 +65,7 @@ fn mini_parity_inputs_round_trip_at_tier_a() {
     let inputs = mini_parity_inputs();
     assert!(inputs.len() >= 5);
     for input in inputs {
-        let msd = msc_mzml::read::read_mzml(&input).unwrap();
+        let msd = crate::mzml::read::read_mzml(&input).unwrap();
         let name = input.file_name().unwrap().to_string_lossy().to_string();
         for (tag, cfg) in [
             ("64", config(Precision::Bits64)),
@@ -81,16 +81,16 @@ fn mini_parity_inputs_round_trip_at_tier_a() {
 fn archive_is_conformant_shape() {
     let dir = tempfile::tempdir().unwrap();
     let input = &mini_parity_inputs()[0];
-    let msd = msc_mzml::read::read_mzml(input).unwrap();
+    let msd = crate::mzml::read::read_mzml(input).unwrap();
     let path = dir.path().join("a.mzpeak");
     let mut f = std::fs::File::create(&path).unwrap();
     write_mzpeak(&msd, &mut f, &msconvert_default(), &mut NoProgress).unwrap();
     drop(f);
-    let members = crate::zip::list_members(&path).unwrap();
+    let members = crate::mzpeak::zip::list_members(&path).unwrap();
     assert_eq!(members.last().unwrap().name, "mzpeak_index.json");
     let file = std::sync::Arc::new(std::fs::File::open(&path).unwrap());
     let index: serde_json::Value = serde_json::from_slice(
-        &crate::zip::FileSlice::new(
+        &crate::mzpeak::zip::FileSlice::new(
             file.clone(),
             members.last().unwrap().start,
             members.last().unwrap().len,
@@ -99,7 +99,7 @@ fn archive_is_conformant_shape() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(index["metadata"]["version"], crate::SPEC_VERSION);
+    assert_eq!(index["metadata"]["version"], crate::mzpeak::SPEC_VERSION);
     // every member except the index is listed, with a matching SHA-512
     use sha2::Digest;
     for m in &members[..members.len() - 1] {
@@ -109,7 +109,7 @@ fn archive_is_conformant_shape() {
             .iter()
             .find(|f| f["name"] == m.name.as_str())
             .unwrap_or_else(|| panic!("{} not in index", m.name));
-        let bytes = crate::zip::FileSlice::new(file.clone(), m.start, m.len)
+        let bytes = crate::mzpeak::zip::FileSlice::new(file.clone(), m.start, m.len)
             .read_all()
             .unwrap();
         let hex: String = sha2::Sha512::digest(&bytes)
@@ -122,7 +122,7 @@ fn archive_is_conformant_shape() {
 
 #[test]
 fn reader_identifies_archives_only() {
-    use msc_io::Reader;
+    use rawbridge_msdata::io::Reader;
     let dir = tempfile::tempdir().unwrap();
     let mut msd = MSData::new();
     examples::initialize_tiny(&mut msd);
@@ -130,21 +130,21 @@ fn reader_identifies_archives_only() {
     let mut f = std::fs::File::create(&path).unwrap();
     write_mzpeak(&msd, &mut f, &config(Precision::Bits64), &mut NoProgress).unwrap();
     drop(f);
-    let head = msc_io::read_head(path.to_str().unwrap(), 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(path.to_str().unwrap(), 512).unwrap();
     assert_eq!(
-        crate::ReaderMzPeak.identify(path.to_str().unwrap(), &head),
+        crate::mzpeak::ReaderMzPeak.identify(path.to_str().unwrap(), &head),
         Some("mzPeak")
     );
     let other = dir.path().join("x.zip");
     {
         let mut f = std::fs::File::create(&other).unwrap();
-        let mut z = crate::zip::ZipOut::new(&mut f);
+        let mut z = crate::mzpeak::zip::ZipOut::new(&mut f);
         z.add_bytes("a.txt", b"x").unwrap();
         z.finish().unwrap();
     }
-    let head = msc_io::read_head(other.to_str().unwrap(), 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(other.to_str().unwrap(), 512).unwrap();
     assert_eq!(
-        crate::ReaderMzPeak.identify(other.to_str().unwrap(), &head),
+        crate::mzpeak::ReaderMzPeak.identify(other.to_str().unwrap(), &head),
         None
     );
 }
@@ -366,7 +366,7 @@ fn awkward_document_round_trips_at_tier_a() {
 #[test]
 fn worker_threads_give_identical_archives() {
     let input = &mini_parity_inputs()[0];
-    let msd = msc_mzml::read::read_mzml(input).unwrap();
+    let msd = crate::mzml::read::read_mzml(input).unwrap();
     let write = |threads: usize| {
         let mut c = msconvert_default();
         c.worker_threads = threads;

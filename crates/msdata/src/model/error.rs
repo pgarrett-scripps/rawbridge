@@ -47,8 +47,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-impl From<msc_cv::CvError> for Error {
-    fn from(e: msc_cv::CvError) -> Self {
+impl From<rawbridge_cv::CvError> for Error {
+    fn from(e: rawbridge_cv::CvError) -> Self {
         Error::OutOfRange(e.0)
     }
 }

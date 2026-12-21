@@ -38,13 +38,13 @@ use codec::{CodecParams, IsolationWindow, PrecursorMaskCodec};
 use demultiplexers::{Demultiplexer, MsxParams, OverlapParams};
 use helpers::{id_tokens, precursor_mz_high, precursor_mz_low, try_get_ms_level};
 use matrix::Mat;
-use msc_model::{
+use nnls::NnlsSolver;
+use rawbridge_msdata::model::{
     DetailLevel, Error, MS_data_processing, MS_isolation_window_lower_offset,
     MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_number_of_detector_counts,
     MS_peak_intensity, MS_profile_spectrum, MS_selected_ion_m_z, Spectrum, SpectrumIdentity,
     SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
-use nnls::NnlsSolver;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -219,11 +219,18 @@ impl SpectrumList for SpectrumCache {
         self.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         {
             let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             let (clock, map) = &mut *guard;
@@ -282,7 +289,10 @@ struct IndexMapper {
 
 impl IndexMapper {
     /// pwiz `IndexMapper(original, pmc)`.
-    fn new(original: &dyn SpectrumList, pmc: &PrecursorMaskCodec) -> msc_model::Result<Self> {
+    fn new(
+        original: &dyn SpectrumList,
+        pmc: &PrecursorMaskCodec,
+    ) -> rawbridge_msdata::model::Result<Self> {
         let mut mapper = IndexMapper {
             spectrum_identities: Vec::new(),
             index_map: Vec::new(),
@@ -348,7 +358,7 @@ impl IndexMapper {
         num_overlap: usize,
         lowest_mz: f64,
         highest_mz: f64,
-    ) -> msc_model::Result<()> {
+    ) -> rawbridge_msdata::model::Result<()> {
         let mut num_demux_indices = (num_precursors * num_overlap) as i64;
         if ms_level != 2 || spectrum.precursors.is_empty() {
             num_demux_indices = 1;
@@ -394,7 +404,12 @@ struct LastSolved {
 
 /// pwiz `NNLSSolver::Solve`: one NNLS solve per signal column with the same design matrix; the
 /// solver's result is used even when it stops at the iteration limit.
-fn nnls_solve(masks: &Mat, signal: &Mat, max_iter: i32, eps: f64) -> msc_model::Result<Mat> {
+fn nnls_solve(
+    masks: &Mat,
+    signal: &Mat,
+    max_iter: i32,
+    eps: f64,
+) -> rawbridge_msdata::model::Result<Mat> {
     let mut solution = Mat::zeros(masks.cols, signal.cols);
     let mut solver = NnlsSolver::new(masks, max_iter, eps);
     for frag_index in 0..signal.cols {
@@ -420,7 +435,10 @@ pub struct SpectrumListDemux {
 impl SpectrumListDemux {
     /// pwiz `SpectrumList_Demux(inner, p)`: reads the isolation scheme and maps every output
     /// spectrum to its source (this reads the metadata of every input spectrum).
-    pub fn new(inner: SpectrumListPtr, params: DemuxParams) -> msc_model::Result<Self> {
+    pub fn new(
+        inner: SpectrumListPtr,
+        params: DemuxParams,
+    ) -> rawbridge_msdata::model::Result<Self> {
         let mut base = SpectrumListWrapper::new(inner.clone());
         let codec_params = CodecParams {
             variable_fill: params.variable_fill,
@@ -459,7 +477,7 @@ impl SpectrumListDemux {
         })
     }
 
-    fn request(&self, index: usize) -> msc_model::Result<DemuxRequestIndex> {
+    fn request(&self, index: usize) -> rawbridge_msdata::model::Result<DemuxRequestIndex> {
         self.index_mapper
             .index_map
             .get(index)
@@ -473,7 +491,10 @@ impl SpectrumListDemux {
     }
 
     /// The solution block for `orig`, solving it unless it is the last one solved.
-    fn solution_for(&self, orig: usize) -> msc_model::Result<(Arc<Mat>, Arc<Vec<usize>>)> {
+    fn solution_for(
+        &self,
+        orig: usize,
+    ) -> rawbridge_msdata::model::Result<(Arc<Mat>, Arc<Vec<usize>>)> {
         let mut guard = self.last_solved.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last) = guard.as_ref()
             && last.orig_spec_index == orig
@@ -509,7 +530,7 @@ impl SpectrumListDemux {
         &self,
         index: usize,
         request: DemuxRequestIndex,
-    ) -> msc_model::Result<Spectrum> {
+    ) -> rawbridge_msdata::model::Result<Spectrum> {
         let ref_spectrum = self.sl.spectrum(request.spectrum_original_index, true)?;
         let (solution, reference_demux_indices) =
             self.solution_for(request.spectrum_original_index)?;
@@ -565,7 +586,7 @@ impl SpectrumListDemux {
         demuxed.binary_data_array_ptrs.clear();
         let (original_mzs, original_intensities) = extractor::mz_intensity(&ref_spectrum)?;
 
-        let row_of = |k: usize| -> msc_model::Result<Vec<f64>> {
+        let row_of = |k: usize| -> rawbridge_msdata::model::Result<Vec<f64>> {
             let r = *reference_demux_indices
                 .get(k)
                 .ok_or_else(|| Error::runtime("[SpectrumList_Demux] demux index out of range"))?;
@@ -623,7 +644,10 @@ impl SpectrumList for SpectrumListDemux {
         self.index_mapper.index_map.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.index_mapper
             .spectrum_identities
             .get(index)
@@ -635,7 +659,11 @@ impl SpectrumList for SpectrumListDemux {
     }
 
     /// pwiz `spectrum(index, getBinaryData)`: binary data is always produced.
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let request = self.request(index)?;
         if request.ms_level != 2 {
             let original = self.sl.spectrum(request.spectrum_original_index, true)?;
@@ -652,7 +680,7 @@ impl SpectrumList for SpectrumListDemux {
         &self,
         index: usize,
         _detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum(index, true)
     }
 

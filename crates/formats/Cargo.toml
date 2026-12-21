@@ -1,10 +1,10 @@
 [package]
-name = "rawbridge-msc-mzml"
+name = "rawbridge-formats"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "mzML reader and writer, a port of ProteoWizard Serializer_mzML (rawbridge)"
+description = "Open mass-spectrometry formats for rawbridge: mzML, MGF, MS1/MS2, mzXML, text, mzMLb/mz5 and mzPeak readers and writers (ports of ProteoWizard serializers), one cargo feature per format"
 repository.workspace = true
 readme = "README.md"
 keywords = ["mass-spectrometry", "proteomics", "msconvert", "proteowizard", "mzml"]
@@ -12,21 +12,150 @@ categories = ["science", "parser-implementations"]
 exclude = ["tests/", "src/**/testdata/", "src/**/tests/"]
 
 [lib]
-name = "msc_mzml"
+name = "rawbridge_formats"
+
+[features]
+# Every format, as when each was its own crate. Library users that want only some formats (the
+# rawbridge library) set default-features = false and name them.
+default = ["mzml", "mgf", "ms12", "mzxml", "text", "hdf5fmt", "mzpeak"]
+# mzML reader and writer (port of pwiz Serializer_mzML). The XML writer is shared by ms12, mzxml
+# and hdf5fmt.
+mzml = ["dep:tempfile", "dep:sha1"]
+# MGF reader and writer (Serializer_MGF).
+mgf = []
+# MS1, CMS1, MS2, CMS2, BMS1 and BMS2 readers and writers (Serializer_MSn).
+ms12 = ["mzml", "dep:chrono"]
+# mzXML reader and writer (Serializer_mzXML).
+mzxml = ["mzml"]
+# msconvert --text output (TextWriter).
+text = []
+# mzMLb and mz5 readers and writers (pwiz mzmlb/ and mz5/), pure Rust through hdf5-pure.
+hdf5fmt = ["mzml", "dep:hdf5-pure", "dep:blosc-decode", "dep:tempfile", "dep:quick-xml"]
+# mz5 and mzMLb writing through the HDF5 C library (bundled source built with CMake; no system
+# libhdf5-dev needed): hdf5-pure cannot write mz5's compound types with variable-length
+# members, and writes mzMLb only in the HDF5 1.10 format, which pwiz (HDF5 1.8.7) cannot open.
+# Also the independent reader of the round-trip tests. Reading is hdf5-pure in every build.
+# Off by default.
+hdf5-c-write = ["hdf5fmt", "dep:hdf5-sys", "dep:parking_lot"]
+# Experimental mzPeak (HUPO-PSI, Parquet-based) writer and reader; an extra, not in pwiz.
+mzpeak = ["dep:parquet", "dep:arrow-array", "dep:arrow-buffer", "dep:arrow-schema", "dep:bytes", "dep:crc32fast", "dep:sha2", "dep:serde_json", "dep:tempfile"]
+# Byte/semantic parity of the ms12 writers against the cached msconvert oracle outputs, reading the
+# oracle's mzML inputs with the mzML reader (tests/ms12/oracle_parity.rs).
+oracle-parity = ["ms12"]
 
 [dependencies]
-msc-cv = { package = "rawbridge-msc-cv", version = "0.1.0", path = "../cv" }
-msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model" }
-msc-numcodec = { package = "rawbridge-msc-numcodec", version = "0.1.0", path = "../numcodec", default-features = false }
-msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io" }
+rawbridge-cv = { version = "0.1.0", path = "../cv" }
+rawbridge-msdata = { version = "0.1.0", path = "../msdata" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-tempfile = "3"
-sha1 = "0.11"
+# mzml, hdf5fmt, mzpeak
+tempfile = { version = "3", optional = true }
+# mzml
+sha1 = { version = "0.11", optional = true }
+# ms12
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
+# hdf5fmt. Pure-Rust HDF5: mzMLb read and write, mz5 read. Pinned: young crate with frequent
+# releases, and the round-trip tests (src/hdf5fmt/verify.rs) are the check on each upgrade.
+hdf5-pure = { version = "=0.48.0", default-features = false, features = ["std", "checksum", "deflate"], optional = true }
+# Blosc chunks (HDF5 filter 32001) in third-party mzMLb, read chunk by chunk.
+blosc-decode = { version = "=0.3.0", optional = true }
+quick-xml = { version = "0.41", optional = true }
+# HDF5 C library (1.14, bundled source built with CMake: no system libhdf5-dev needed), feature
+# `hdf5-c-write` only.
+hdf5-sys = { package = "hdf5-metno-sys", version = "0.12.8", features = ["static", "zlib"], optional = true }
+parking_lot = { version = "0.12", optional = true }
+# mzpeak. Parquet/Arrow without default features: only the Arrow bridge and the zstd codec. The
+# default features would switch flate2 to zlib-rs for the whole build (see crates/app).
+parquet = { version = "60.2", default-features = false, features = ["arrow", "zstd"], optional = true }
+arrow-array = { version = "60.2", optional = true }
+arrow-buffer = { version = "60.2", optional = true }
+arrow-schema = { version = "60.2", optional = true }
+bytes = { version = "1", optional = true }
+crc32fast = { version = "1.5", optional = true }
+sha2 = { version = "0.11", optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Tests write zstd arrays (the library build above leaves libzstd out).
-msc-numcodec = { package = "rawbridge-msc-numcodec", path = "../numcodec", features = ["zstd-encode"] }
+rawbridge-msdata = { path = "../msdata", features = ["zstd-encode"] }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
+# hdf5fmt tests convert through the msconvert driver.
+rawbridge-cli = { path = "../app" }
 quick-xml = "0.41"
 base64 = "0.22"
 roxmltree = "0.21"
-msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
+serde_json = { workspace = true }
+
+[[test]]
+name = "mzml_read_corpus"
+path = "tests/mzml/read_corpus.rs"
+required-features = ["mzml"]
+
+[[test]]
+name = "mzml_read_roundtrip"
+path = "tests/mzml/read_roundtrip.rs"
+required-features = ["mzml"]
+
+[[test]]
+name = "mzml_read_tiny"
+path = "tests/mzml/read_tiny.rs"
+required-features = ["mzml"]
+
+[[test]]
+name = "mzml_write_oracle"
+path = "tests/mzml/write_oracle.rs"
+required-features = ["mzml"]
+
+[[test]]
+name = "mzml_write_tiny"
+path = "tests/mzml/write_tiny.rs"
+required-features = ["mzml"]
+
+[[test]]
+name = "mgf_oracle_roundtrip"
+path = "tests/mgf/oracle_roundtrip.rs"
+required-features = ["mgf"]
+
+[[test]]
+name = "mgf_serializer_mgf"
+path = "tests/mgf/serializer_mgf.rs"
+required-features = ["mgf"]
+
+[[test]]
+name = "mgf_spectrum_list_mgf"
+path = "tests/mgf/spectrum_list_mgf.rs"
+required-features = ["mgf"]
+
+[[test]]
+name = "ms12_oracle_parity"
+path = "tests/ms12/oracle_parity.rs"
+required-features = ["ms12"]
+
+[[test]]
+name = "ms12_oracle_roundtrip"
+path = "tests/ms12/oracle_roundtrip.rs"
+required-features = ["ms12"]
+
+[[test]]
+name = "ms12_pwiz_tests"
+path = "tests/ms12/pwiz_tests.rs"
+required-features = ["ms12"]
+
+[[test]]
+name = "mzxml_oracle_parity"
+path = "tests/mzxml/oracle_parity.rs"
+required-features = ["mzxml"]
+
+[[test]]
+name = "mzxml_pwiz_tests"
+path = "tests/mzxml/pwiz_tests.rs"
+required-features = ["mzxml"]
+
+[[test]]
+name = "mzxml_write_read"
+path = "tests/mzxml/write_read.rs"
+required-features = ["mzxml"]
+
+[[test]]
+name = "hdf5fmt_oracle_parity"
+path = "tests/hdf5fmt/oracle_parity.rs"
+required-features = ["hdf5fmt"]

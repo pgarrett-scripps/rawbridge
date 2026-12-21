@@ -15,7 +15,7 @@ use hdf5_sys::h5i::{H5Idec_ref, hid_t};
 use hdf5_sys::h5p::*;
 use hdf5_sys::h5s::*;
 use hdf5_sys::h5t::*;
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use std::ffi::{CString, c_void};
 use std::sync::Once;
 
@@ -491,9 +491,9 @@ pub(crate) fn root_names(file: &File) -> Result<Vec<String>> {
 /// Every dataset of the root group read by the C library: each element converted to its
 /// native memory type and decoded from memory (variable-length members through the `hvl_t`
 /// and `char*` libhdf5 fills in), plus each attribute. The independent reader of the
-/// round-trip tests ([`crate::verify`]).
-pub(crate) fn dump(path: &str) -> Result<crate::verify::Dump> {
-    use crate::verify::{DatasetDump, Dump};
+/// round-trip tests ([`crate::hdf5fmt::verify`]).
+pub(crate) fn dump(path: &str) -> Result<crate::hdf5fmt::verify::Dump> {
+    use crate::hdf5fmt::verify::{DatasetDump, Dump};
     let file = File::open_read(path, None)?;
     let mut out = Dump::default();
     for name in root_names(&file)? {
@@ -570,7 +570,7 @@ pub(crate) fn dump(path: &str) -> Result<crate::verify::Dump> {
             let value = if v.len() == 1 {
                 v.remove(0)
             } else {
-                crate::pure::Value::Array(v)
+                crate::hdf5fmt::pure::Value::Array(v)
             };
             attributes.insert(String::from_utf8_lossy(&nb).into_owned(), value);
         }
@@ -587,7 +587,7 @@ fn read_memory(
     t: hid_t,
     read: impl FnOnce(*mut c_void) -> Result<()>,
     space: hid_t,
-) -> Result<Vec<crate::pure::Value>> {
+) -> Result<Vec<crate::hdf5fmt::pure::Value>> {
     let size = unsafe { H5Tget_size(t) };
     let mut buf = vec![0u8; count.saturating_mul(size).max(1)];
     read(buf.as_mut_ptr() as *mut c_void)?;
@@ -615,8 +615,12 @@ fn read_memory(
 ///
 /// # Safety
 /// `p` must point to one element of `t` filled by the library.
-unsafe fn decode_memory(t: hid_t, p: *const u8, depth: usize) -> Result<crate::pure::Value> {
-    use crate::pure::Value;
+unsafe fn decode_memory(
+    t: hid_t,
+    p: *const u8,
+    depth: usize,
+) -> Result<crate::hdf5fmt::pure::Value> {
+    use crate::hdf5fmt::pure::Value;
     if depth > 32 {
         return Err(Error::Malformed("[HDF5] datatype nested too deeply".into()));
     }

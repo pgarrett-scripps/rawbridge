@@ -15,7 +15,7 @@ use super::spline::CubicHermiteSpline;
 use super::*;
 use crate::factory::wrap;
 use crate::tests::{edit_tiny_spectrum, tiny};
-use msc_model::*;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 fn tiny_list(msd: &MSData) -> SpectrumListPtr {
@@ -372,7 +372,10 @@ fn extract_peaks() {
 // PrecursorMaskCodecTest
 // ---------------------------------------------------------------------------
 
-fn codec(sl: &dyn SpectrumList, variable_fill: bool) -> msc_model::Result<PrecursorMaskCodec> {
+fn codec(
+    sl: &dyn SpectrumList,
+    variable_fill: bool,
+) -> rawbridge_msdata::model::Result<PrecursorMaskCodec> {
     PrecursorMaskCodec::new(
         sl,
         CodecParams {

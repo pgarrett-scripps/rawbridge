@@ -5,8 +5,8 @@
 
 //! The edits msconvert itself makes to an `MSData` before writing it.
 
-use msc_io::{Error, Result};
-use msc_model::{CVID, Contact, MS_SHA_1, MSData, ParamGroup, UserParam};
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::{CVID, Contact, MS_SHA_1, MSData, ParamGroup, UserParam};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,7 @@ pub fn read_contact(xml: &str) -> Result<Contact> {
         Ok(None)
     }
     fn term(accession: &str) -> Result<CVID> {
-        msc_cv::cv_term_info_by_id(accession)
+        rawbridge_cv::cv_term_info_by_id(accession)
             .map(|t| t.cvid)
             .map_err(|e| Error::Malformed(e.0))
     }
@@ -77,7 +77,8 @@ pub fn read_contact(xml: &str) -> Result<Contact> {
         match name.as_str() {
             "contact" => {}
             "cvParam" => {
-                let mut p = msc_model::CVParam::new(msc_model::CVID_Unknown);
+                let mut p =
+                    rawbridge_msdata::model::CVParam::new(rawbridge_msdata::model::CVID_Unknown);
                 if let Some(acc) = attr(&e, "accession")? {
                     p.cvid = term(&acc)?;
                 }

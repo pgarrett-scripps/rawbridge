@@ -4,8 +4,8 @@
 
 //! `pwiz::msdata::detail::ABI`: translation of vendor enums to PSI-MS terms.
 
-use msc_io::{Error, Result};
-use msc_model::*;
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::*;
 
 /// The instrument models `Reader_ABI_Detail.cpp` translates.
 #[allow(missing_docs)]

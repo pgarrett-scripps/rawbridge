@@ -2,8 +2,8 @@
 //! (msconvert 3.0.26121) is read with [`MgfReader`] and written again with [`MgfWriter`]; the
 //! bytes must be identical. Skips when the oracle cache is absent (e.g. CI without the cache).
 
-use msc_io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
-use msc_mgf::{MgfReader, MgfWriter};
+use rawbridge_formats::mgf::{MgfReader, MgfWriter};
+use rawbridge_msdata::io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
 use std::path::{Path, PathBuf};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {

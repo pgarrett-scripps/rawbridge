@@ -10,8 +10,8 @@
 //!
 //! Not part of the stable API (tests use it).
 
-use crate::pure::{H5File, Value};
-use msc_io::Result;
+use crate::hdf5fmt::pure::{H5File, Value};
+use rawbridge_msdata::io::Result;
 use std::collections::BTreeMap;
 
 /// One dataset: its elements and its attributes.
@@ -59,7 +59,7 @@ pub fn read_pure(path: &str) -> Result<Dump> {
         let d = file.dataset(&name)?;
         let values = d
             .read_values(&file)
-            .map_err(|e| msc_io::Error::Malformed(format!("dataset {name}: {e}")))?;
+            .map_err(|e| rawbridge_msdata::io::Error::Malformed(format!("dataset {name}: {e}")))?;
         let attributes = d
             .attribute_values()?
             .into_iter()
@@ -73,7 +73,7 @@ pub fn read_pure(path: &str) -> Result<Dump> {
 /// Reads every dataset and attribute of `path` with the HDF5 C library.
 #[cfg(feature = "hdf5-c-write")]
 pub fn read_libhdf5(path: &str) -> Result<Dump> {
-    crate::h5::dump(path)
+    crate::hdf5fmt::h5::dump(path)
 }
 
 /// The first difference between two readings, or `None` when they are equal.

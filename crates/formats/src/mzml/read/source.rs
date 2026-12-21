@@ -15,8 +15,8 @@
 //! random access afterwards. Reads use positioned I/O
 //! (`pread`), so the file can be shared between threads without a lock.
 
-use crate::read::sax::io_err;
-use msc_model::{Error, Result};
+use crate::mzml::read::sax::io_err;
+use rawbridge_msdata::model::{Error, Result};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;

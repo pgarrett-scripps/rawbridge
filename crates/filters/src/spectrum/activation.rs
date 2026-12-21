@@ -13,7 +13,7 @@ use crate::istream::IStream;
 use crate::spectrum_list_filter::{
     Predicate, SpectrumListFilter, Tribool, is_mass_spectrum, ms_level,
 };
-use msc_model::*;
+use rawbridge_msdata::model::*;
 use std::collections::BTreeSet;
 
 /// pwiz `SpectrumList_FilterPredicate_ActivationType`.

@@ -6,11 +6,11 @@
 //! - Every pwiz corpus mzML: read, write, read again; the two reads must not differ.
 
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::NoProgress;
-use msc_model::*;
-use msc_mzml::read::read_mzml;
-use msc_mzml::write::{SerializerConfig, write_mzml};
-use msc_numcodec::{Compression, Numpress, Precision};
+use rawbridge_formats::mzml::read::read_mzml;
+use rawbridge_formats::mzml::write::{SerializerConfig, write_mzml};
+use rawbridge_msdata::io::NoProgress;
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{Compression, Numpress, Precision};
 use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {

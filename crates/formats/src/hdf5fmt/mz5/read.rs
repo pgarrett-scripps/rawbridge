@@ -13,16 +13,16 @@
 
 use super::connection::{ConnectionRead, DataSet};
 use super::types::*;
-use crate::pure::{HDF5_SIGNATURE, Value};
-use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
-use msc_model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
-use msc_model::*;
+use crate::hdf5fmt::pure::{HDF5_SIGNATURE, Value};
+use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
+use rawbridge_msdata::model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-fn rt(m: impl Into<String>) -> msc_model::Error {
-    msc_model::Error::Runtime(m.into())
+fn rt(m: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::Runtime(m.into())
 }
 
 /// pwiz `Reader_mz5`.
@@ -103,7 +103,11 @@ impl RefRead {
     }
 
     /// pwiz `ReferenceRead_mz5::fill(cv, user, groups, ...)`: replaces each non-empty range.
-    fn fill(&self, pc: &mut ParamContainer, pl: &ParamListMZ5) -> msc_model::Result<()> {
+    fn fill(
+        &self,
+        pc: &mut ParamContainer,
+        pl: &ParamListMZ5,
+    ) -> rawbridge_msdata::model::Result<()> {
         if pl.cv_end != pl.cv_start {
             let (s, e) = (pl.cv_start as usize, pl.cv_end as usize);
             if self.cv_params.len() < e || s > e {
@@ -146,12 +150,12 @@ impl RefRead {
                         .cloned()
                         .ok_or_else(|| rt("ReferenceRead_mz5::getParamGroupPtr: out of range"))
                 })
-                .collect::<msc_model::Result<_>>()?;
+                .collect::<rawbridge_msdata::model::Result<_>>()?;
         }
         Ok(())
     }
 
-    fn params(&self, pl: &ParamListMZ5) -> msc_model::Result<ParamContainer> {
+    fn params(&self, pl: &ParamListMZ5) -> rawbridge_msdata::model::Result<ParamContainer> {
         let mut pc = ParamContainer::default();
         self.fill(&mut pc, pl)?;
         Ok(pc)
@@ -182,7 +186,7 @@ impl RefRead {
     }
 
     /// pwiz `PrecursorMZ5::fillPrecursor`.
-    fn precursor(&self, p: &Precursor5) -> msc_model::Result<Precursor> {
+    fn precursor(&self, p: &Precursor5) -> rawbridge_msdata::model::Result<Precursor> {
         let mut out = Precursor::default();
         if self.minor_version >= 10 {
             self.fill(&mut out.params, &p.params)?;
@@ -371,9 +375,12 @@ impl SpectrumList for SpectrumListMz5 {
     fn size(&self) -> usize {
         self.spectra.len()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.identities.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(
+            rawbridge_msdata::model::Error::OutOfRange(
                 "[SpectrumList_mz5Impl::spectrumIdentity()] out of range".into(),
             )
         })
@@ -384,9 +391,15 @@ impl SpectrumList for SpectrumListMz5 {
     fn find_spot_id(&self, spot_id: &str) -> IndexList {
         self.spot_map.get(spot_id).cloned().unwrap_or_default()
     }
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let s5 = self.spectra.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange("[SpectrumList_mz5Impl::spectrum()] out of range".into())
+            rawbridge_msdata::model::Error::OutOfRange(
+                "[SpectrumList_mz5Impl::spectrum()] out of range".into(),
+            )
         })?;
         let r = &self.rref;
         let mut s = Spectrum::default();
@@ -486,9 +499,12 @@ impl ChromatogramList for ChromatogramListMz5 {
     fn size(&self) -> usize {
         self.chromatograms.len()
     }
-    fn chromatogram_identity(&self, index: usize) -> msc_model::Result<&ChromatogramIdentity> {
+    fn chromatogram_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&ChromatogramIdentity> {
         self.identities.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(
+            rawbridge_msdata::model::Error::OutOfRange(
                 "ChromatogramList_mz5Impl::chromatogramIdentity() out of range".into(),
             )
         })
@@ -500,9 +516,9 @@ impl ChromatogramList for ChromatogramListMz5 {
         &self,
         index: usize,
         get_binary_data: bool,
-    ) -> msc_model::Result<ChromatogramPtr> {
+    ) -> rawbridge_msdata::model::Result<ChromatogramPtr> {
         let c5 = self.chromatograms.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(
+            rawbridge_msdata::model::Error::OutOfRange(
                 "ChromatogramList_mz5Impl::chromatogram() out of range".into(),
             )
         })?;
@@ -535,9 +551,9 @@ impl ChromatogramList for ChromatogramListMz5 {
             let b = &self.bins[index];
             for (is_x, pl, dp) in [(true, &b.x_params, b.x_dp), (false, &b.y_params, b.y_dp)] {
                 let target = if is_x {
-                    msc_model::cv::MS_time_array
+                    rawbridge_msdata::model::cv::MS_time_array
                 } else {
-                    msc_model::cv::MS_intensity_array
+                    rawbridge_msdata::model::cv::MS_intensity_array
                 };
                 if let Some(i) = c
                     .binary_data_array_ptrs
@@ -559,9 +575,9 @@ impl ChromatogramList for ChromatogramListMz5 {
     }
 }
 
-fn err(e: msc_model::Error) -> IoError {
+fn err(e: rawbridge_msdata::model::Error) -> IoError {
     match e {
-        msc_model::Error::Runtime(m) => IoError::Malformed(m),
+        rawbridge_msdata::model::Error::Runtime(m) => IoError::Malformed(m),
         other => IoError::Model(other),
     }
 }

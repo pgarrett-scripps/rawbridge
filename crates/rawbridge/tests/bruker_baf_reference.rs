@@ -6,10 +6,12 @@
 // from the pwiz checkout and the extracted corpus tarball under ~/.cache/msconvert-rs; a
 // missing file skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Error, Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_bruker_baf::ReaderBrukerBaf;
+use rawbridge::adapters::bruker_baf::ReaderBrukerBaf;
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 fn home() -> PathBuf {
@@ -48,7 +50,7 @@ fn csi() -> PathBuf {
 }
 
 fn assert_spectra_match(ours: &MSData, reference: &Path) {
-    let theirs = msc_mzml::read::read_mzml(reference).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
@@ -87,7 +89,7 @@ fn csi_matches_oracle() {
         .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
         .expect("read .d");
     assert_spectra_match(&ours, &reference);
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let (mut ab, mut ba) = (
         ChromatogramListSimple::default(),
         ChromatogramListSimple::default(),
@@ -120,7 +122,7 @@ fn csi_profile_mz_is_exact() {
     let ours = ReaderBrukerBaf
         .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
         .unwrap();
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let a = ours
         .run
         .spectrum_list_ptr
@@ -159,7 +161,7 @@ fn csi_vendor_centroiding_fails_closed() {
     let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
     let baf = sl
         .as_any()
-        .downcast_ref::<msc_reader_bruker_baf::SpectrumListBrukerBaf>()
+        .downcast_ref::<rawbridge::adapters::bruker_baf::SpectrumListBrukerBaf>()
         .expect("SpectrumListBrukerBaf");
     let e = baf
         .spectrum_centroided(0, DetailLevel::FullData, &|_| true)

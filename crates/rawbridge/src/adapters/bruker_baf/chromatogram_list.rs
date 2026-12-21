@@ -1,13 +1,13 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/ChromatogramList_Bruker.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. BAF path: TIC and BPC from the vendor API's getTIC/getBPC
-// (reconstructed in crate::baf: one point per spectrum, retention time against the spectrum's
+// (reconstructed in crate::adapters::bruker_baf::baf: one point per spectrum, retention time against the spectrum's
 // TIC or base peak intensity; observed on CsI_Pos_0_G1_000003.d). chromatography-data.sqlite
-// traces are refused by crate::baf.
+// traces are refused by crate::adapters::bruker_baf::baf.
 
 //! `ChromatogramList_Bruker` for BAF.
 
-use crate::baf::BafData;
-use msc_model::*;
+use crate::adapters::bruker_baf::baf::BafData;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 /// pwiz `ChromatogramList_Bruker` (BAF).
@@ -47,9 +47,13 @@ impl ChromatogramListBrukerBaf {
         self.dp = Some(dp);
     }
 
-    fn build(&self, index: usize, detail_level: DetailLevel) -> msc_io::Result<Chromatogram> {
+    fn build(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> rawbridge_msdata::io::Result<Chromatogram> {
         let (identity, chromatogram_type) = self.index.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!(
+            rawbridge_msdata::io::Error::Malformed(format!(
                 "[ChromatogramList_Bruker::chromatogram()] Bad index: {index}"
             ))
         })?;
@@ -70,7 +74,7 @@ impl ChromatogramListBrukerBaf {
             .collect();
         result
             .set_time_intensity_arrays(&times, &values, UO_second, MS_number_of_detector_counts)
-            .map_err(|e| msc_io::Error::Malformed(e.to_string()))?;
+            .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
         // The times always match the spectrum count here (one point per spectrum).
         let mut levels = IntegerDataArray::default();
         levels.set(

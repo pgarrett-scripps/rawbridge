@@ -1,12 +1,12 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. Only the BAF code path is ported (createIndex "scan=N" ids, the MS
-// branch of spectrum()); the vendor-API calls are answered by crate::baf.
+// branch of spectrum()); the vendor-API calls are answered by crate::adapters::bruker_baf::baf.
 
 //! `SpectrumList_Bruker` for BAF.
 
-use crate::baf::BafData;
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::bruker_baf::baf::BafData;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 /// pwiz `SpectrumList_Bruker` (BAF).
@@ -69,9 +69,9 @@ impl SpectrumListBrukerBaf {
         index: usize,
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
-    ) -> msc_io::Result<Spectrum> {
+    ) -> rawbridge_msdata::io::Result<Spectrum> {
         let si = self.identities.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!(
+            rawbridge_msdata::io::Error::Malformed(format!(
                 "[SpectrumList_Bruker::spectrum()] Bad index: {index}"
             ))
         })?;
@@ -162,7 +162,7 @@ impl SpectrumListBrukerBaf {
 
         let get_line_data = ms_levels_to_centroid(ms_level);
         if get_line_data {
-            return Err(msc_io::Error::Unsupported(format!(
+            return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                 "[SpectrumList_Bruker] vendor centroiding (line data) of Bruker BAF spectra is unverified; spectrum {} was asked for centroids",
                 si.id
             )));
@@ -178,7 +178,7 @@ impl SpectrumListBrukerBaf {
             });
             result
                 .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
-                .map_err(|e| msc_io::Error::Malformed(e.to_string()))?;
+                .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
             result.default_array_length = mz.len();
         } else if detail_level == DetailLevel::FullMetadata {
             result.default_array_length = v.data_size;

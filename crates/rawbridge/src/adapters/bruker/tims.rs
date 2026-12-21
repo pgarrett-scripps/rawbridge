@@ -8,11 +8,11 @@
 //! no vendor binary or vendor API source was consulted. Each rule names the oracle evidence in
 //! `docs/differences/reader-bruker.md`.
 
-use msc_io::{Error, Result};
 use rawbridge_bruker::tdf::{
     DecodeBuffers, Frame, FrameInfo, MetadataDatabase, MetadataRow, MobilityModel, MzModel,
     SqlValue, TdfReader, TsfFrameInfo, TsfReader,
 };
+use rawbridge_msdata::io::{Error, Result};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

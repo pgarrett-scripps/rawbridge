@@ -1,13 +1,13 @@
 //! The report document and the recorder that fills it while msconvert runs.
 
-use crate::list::{Collector, StatsSpectrumList};
-use crate::stats::{RunStats, StatsJson};
-use crate::sys::{self, RssScope};
-use msc_cli::run::SharedBuffer;
-use msc_cli::{Config, Console, ConvertError, Engine};
-use msc_convert::ConvertObserver;
-use msc_model::cv::try_cv_term_info;
-use msc_model::{
+use crate::cli::run::SharedBuffer;
+use crate::cli::{Config, Console, ConvertError, Engine};
+use crate::convert::ConvertObserver;
+use crate::report::list::{Collector, StatsSpectrumList};
+use crate::report::stats::{RunStats, StatsJson};
+use crate::report::sys::{self, RssScope};
+use rawbridge_msdata::model::cv::try_cv_term_info;
+use rawbridge_msdata::model::{
     MS_instrument_model, MS_instrument_serial_number, MS_mass_spectrometer_file_format, MSData,
 };
 use serde::Serialize;
@@ -190,7 +190,7 @@ impl Recorder {
     }
 }
 
-fn term_name(p: &msc_model::CVParam) -> String {
+fn term_name(p: &rawbridge_msdata::model::CVParam) -> String {
     try_cv_term_info(p.cvid).map_or_else(|| format!("{:?}", p.cvid), |i| i.name.to_string())
 }
 
@@ -205,7 +205,7 @@ impl ConvertObserver for Recorder {
         });
     }
 
-    fn read_failed(&self, input: &str, error: &msc_io::Error) {
+    fn read_failed(&self, input: &str, error: &rawbridge_msdata::io::Error) {
         let mut m = self.merge_inputs.lock().unwrap_or_else(|e| e.into_inner());
         match m
             .iter_mut()
@@ -326,7 +326,7 @@ pub struct ReportingEngine<'a> {
     inner: &'a dyn Engine,
     recorder: Arc<Recorder>,
     hash: bool,
-    tee: Mutex<Option<crate::tee::StderrTee>>,
+    tee: Mutex<Option<crate::report::tee::StderrTee>>,
     files: Mutex<Vec<FileEntry>>,
     merged: Mutex<Option<MergedEntry>>,
     preamble_warnings: Mutex<Vec<String>>,
@@ -341,7 +341,7 @@ impl<'a> ReportingEngine<'a> {
             inner,
             recorder,
             hash,
-            tee: Mutex::new(crate::tee::StderrTee::start()),
+            tee: Mutex::new(crate::report::tee::StderrTee::start()),
             files: Mutex::new(Vec::new()),
             merged: Mutex::new(None),
             preamble_warnings: Mutex::new(Vec::new()),

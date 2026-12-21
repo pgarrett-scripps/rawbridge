@@ -2,8 +2,8 @@
 //! `mzpeak_index.json`. Column names follow the specification (and the reference
 //! implementation's files), so generic Parquet tooling sees the usual schema.
 
-use crate::params::{Kind, Promo, term_name};
-use msc_cv::*;
+use crate::mzpeak::params::{Kind, Promo, term_name};
+use rawbridge_cv::*;
 use serde_json::{Value, json};
 
 const MZ: &[(CVID, f64)] = &[(MS_m_z, 1.0), (CVID_Unknown, 1.0)];

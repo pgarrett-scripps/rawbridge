@@ -1,15 +1,17 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Thermo/SpectrumList_Thermo.cpp and
 // SpectrumList_Thermo.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The RawFileReader calls of the original are mapped to `crate::raw` (sage-plus-raw based).
+// The RawFileReader calls of the original are mapped to `crate::adapters::thermo::raw` (sage-plus-raw based).
 
 //! Lazy spectrum list over a Thermo RAW file.
 
-use crate::detail::{ScanType, set_activation_type, translate_analyzer, translate_polarity};
-use crate::raw::{ControllerType, RawFile, ScanInfo};
-use msc_io::ReaderConfig;
-use msc_model::lexical::lexical_cast_string;
-use msc_model::*;
+use crate::adapters::thermo::detail::{
+    ScanType, set_activation_type, translate_analyzer, translate_polarity,
+};
+use crate::adapters::thermo::raw::{ControllerType, RawFile, ScanInfo};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::lexical_cast_string;
+use rawbridge_msdata::model::*;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -86,7 +88,7 @@ fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
 
-fn io_to_model(e: msc_io::Error) -> Error {
+fn io_to_model(e: rawbridge_msdata::io::Error) -> Error {
     runtime(e.to_string())
 }
 
@@ -94,7 +96,10 @@ impl SpectrumListThermo {
     /// pwiz constructor (`createIndex`). `instrument_configurations` are the MSData's
     /// configurations (pwiz reads them through `msd_` at spectrum time; they are fixed before
     /// any spectrum is read).
-    pub(crate) fn new(raw: Arc<RawFile>, config: &ReaderConfig) -> msc_io::Result<Self> {
+    pub(crate) fn new(
+        raw: Arc<RawFile>,
+        config: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = SpectrumListThermo {
             base: SpectrumListBase::default(),
             raw,
@@ -134,11 +139,11 @@ impl SpectrumListThermo {
     }
 
     /// pwiz `createIndex` (MS controller only: PDA files are refused when the file is opened).
-    fn create_index(&mut self) -> msc_io::Result<()> {
+    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         let raw = self.raw.clone();
         let n_ms = raw.number_of_controllers_of_type(ControllerType::Ms);
         if n_ms > 1 {
-            return Err(msc_io::Error::Unsupported(
+            return Err(rawbridge_msdata::io::Error::Unsupported(
                 "[SpectrumList_Thermo::createIndex] RAW file has multiple MS controllers; only one can be read".into(),
             ));
         }
@@ -158,7 +163,7 @@ impl SpectrumListThermo {
                 scan_type,
                 ScanType::Srm | ScanType::Crm | ScanType::Q1 | ScanType::Q3
             ) {
-                return Err(msc_io::Error::Unsupported(format!(
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                     "[SpectrumList_Thermo::createIndex] scan {scan}: {scan_type:?} scans are not supported"
                 )));
             }
@@ -303,7 +308,7 @@ impl SpectrumListThermo {
         let scan_info = raw.scan_info(ie.scan).map_err(io_to_model)?;
 
         // MS scan metadata beyond this point
-        if scan_info.ionization_type() == crate::detail::IonizationType::MALDI {
+        if scan_info.ionization_type() == crate::adapters::thermo::detail::IonizationType::MALDI {
             result.identity.spot_id = format!(
                 "{},{},{}x{}",
                 scan_info
@@ -560,15 +565,17 @@ impl SpectrumListThermo {
             ));
 
             let mut activation_type = precursor_info.activation_type;
-            if activation_type == crate::detail::activation::UNKNOWN {
-                activation_type = crate::detail::activation::CID; // assume CID
+            if activation_type == crate::adapters::thermo::detail::activation::UNKNOWN {
+                activation_type = crate::adapters::thermo::detail::activation::CID; // assume CID
             }
             set_activation_type(
                 activation_type,
                 scan_info.supplemental_activation_type,
                 &mut precursor.activation,
             );
-            if activation_type & (crate::detail::activation::CID | crate::detail::activation::HCD)
+            if activation_type
+                & (crate::adapters::thermo::detail::activation::CID
+                    | crate::adapters::thermo::detail::activation::HCD)
                 != 0
             {
                 precursor.activation.set(
@@ -577,7 +584,9 @@ impl SpectrumListThermo {
                     UO_electronvolt,
                 );
             }
-            if scan_info.supplemental_activation_type != crate::detail::activation::UNKNOWN {
+            if scan_info.supplemental_activation_type
+                != crate::adapters::thermo::detail::activation::UNKNOWN
+            {
                 precursor.activation.set(
                     MS_supplemental_collision_energy,
                     scan_info.supplemental_activation_energy,
@@ -783,8 +792,8 @@ impl SpectrumListThermo {
                 }
 
                 let mut activation_type = precursor_info.activation_type;
-                if activation_type == crate::detail::activation::UNKNOWN {
-                    activation_type = crate::detail::activation::CID; // assume CID
+                if activation_type == crate::adapters::thermo::detail::activation::UNKNOWN {
+                    activation_type = crate::adapters::thermo::detail::activation::CID; // assume CID
                 }
                 set_activation_type(
                     activation_type,
@@ -792,7 +801,8 @@ impl SpectrumListThermo {
                     &mut precursor.activation,
                 );
                 if activation_type
-                    & (crate::detail::activation::CID | crate::detail::activation::HCD)
+                    & (crate::adapters::thermo::detail::activation::CID
+                        | crate::adapters::thermo::detail::activation::HCD)
                     != 0
                 {
                     precursor.activation.set(
@@ -801,7 +811,9 @@ impl SpectrumListThermo {
                         UO_electronvolt,
                     );
                 }
-                if scan_info.supplemental_activation_type != crate::detail::activation::UNKNOWN {
+                if scan_info.supplemental_activation_type
+                    != crate::adapters::thermo::detail::activation::UNKNOWN
+                {
                     precursor.activation.set(
                         MS_supplemental_collision_energy,
                         scan_info.supplemental_activation_energy,
@@ -863,8 +875,8 @@ impl SpectrumListThermo {
                 }
 
                 let mut activation_type = precursor_info.activation_type;
-                if activation_type == crate::detail::activation::UNKNOWN {
-                    activation_type = crate::detail::activation::CID; // assume CID
+                if activation_type == crate::adapters::thermo::detail::activation::UNKNOWN {
+                    activation_type = crate::adapters::thermo::detail::activation::CID; // assume CID
                 }
                 set_activation_type(
                     activation_type,
@@ -872,7 +884,8 @@ impl SpectrumListThermo {
                     &mut precursor.activation,
                 );
                 if activation_type
-                    & (crate::detail::activation::CID | crate::detail::activation::HCD)
+                    & (crate::adapters::thermo::detail::activation::CID
+                        | crate::adapters::thermo::detail::activation::HCD)
                     != 0
                 {
                     precursor.activation.set(
@@ -881,7 +894,9 @@ impl SpectrumListThermo {
                         UO_electronvolt,
                     );
                 }
-                if scan_info.supplemental_activation_type != crate::detail::activation::UNKNOWN {
+                if scan_info.supplemental_activation_type
+                    != crate::adapters::thermo::detail::activation::UNKNOWN
+                {
                     precursor.activation.set(
                         MS_supplemental_collision_energy,
                         scan_info.supplemental_activation_energy,

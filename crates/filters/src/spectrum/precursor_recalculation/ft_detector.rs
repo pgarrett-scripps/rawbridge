@@ -16,8 +16,8 @@
 use super::chemistry::{IsotopeEnvelopeEstimator, ion_mz, ion_neutral_mass};
 use super::math::{Complex, lower_bound, msvc_f64_to_i32, msvc_round};
 use crate::msvc_sort::msvc_sort;
-use msc_model::MZIntensityPair;
-use msc_model::lexical::format_g;
+use rawbridge_msdata::model::MZIntensityPair;
+use rawbridge_msdata::model::lexical::format_g;
 use std::f64::consts::PI;
 
 /// Detector failure.

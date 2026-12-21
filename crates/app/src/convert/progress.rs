@@ -4,7 +4,7 @@
 
 //! `--verbose` progress lines.
 
-use msc_io::Progress;
+use rawbridge_msdata::io::Progress;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How often the registry forwards updates to the listener.

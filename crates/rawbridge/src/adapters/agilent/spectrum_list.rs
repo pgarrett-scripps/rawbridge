@@ -1,14 +1,14 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Agilent/SpectrumList_Agilent.cpp and
 // SpectrumList_Agilent.hpp at ed8dc8a (Apache-2.0). See NOTICE. The ion-mobility paths are not
-// ported (ion-mobility data fails closed in crate::data); the vendor-API calls are answered by
-// crate::data.
+// ported (ion-mobility data fails closed in crate::adapters::agilent::data); the vendor-API calls are answered by
+// crate::adapters::agilent::data.
 
 //! `SpectrumList_Agilent`.
 
-use crate::data::{BlockKind, MassHunterData};
-use crate::detail::*;
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::agilent::data::{BlockKind, MassHunterData};
+use crate::adapters::agilent::detail::*;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 

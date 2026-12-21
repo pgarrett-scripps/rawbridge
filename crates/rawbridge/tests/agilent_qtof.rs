@@ -4,9 +4,11 @@
 // `peakPicking vendor` (docs/differences/reader-agilent.md). The 904 MB input is not in the repo:
 // the test skips when ~/.cache/msconvert-rs/large/inputs/agilent/3T3-L1_LD.d is missing.
 
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_agilent::{ReaderAgilent, SpectrumListAgilent};
+#![allow(missing_docs)]
+
+use rawbridge::adapters::agilent::{ReaderAgilent, SpectrumListAgilent};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::PathBuf;
 
 /// The home directory (`HOME`, or `USERPROFILE` on Windows); `None` when neither is set.

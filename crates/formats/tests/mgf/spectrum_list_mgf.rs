@@ -1,8 +1,8 @@
 // Ported from ProteoWizard pwiz/data/msdata/SpectrumList_MGF_Test.cpp at ed8dc8a (Apache-2.0). See NOTICE.
 
-use msc_mgf::SpectrumListMgf;
-use msc_model::cv::*;
-use msc_model::*;
+use rawbridge_formats::mgf::SpectrumListMgf;
+use rawbridge_msdata::model::cv::*;
+use rawbridge_msdata::model::*;
 use std::io::Cursor;
 
 const TEST_MGF: &str = "BEGIN IONS

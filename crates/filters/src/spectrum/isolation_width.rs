@@ -12,7 +12,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::mz_tolerance::{MzTolerance, MzUnits};
 use crate::spectrum::mz_precursors::{lower_bound, parse_bracket_list, to_set};
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool, ms_level};
-use msc_model::{
+use rawbridge_msdata::model::{
     MS_isolation_window_lower_offset, MS_isolation_window_upper_offset, Spectrum, SpectrumIdentity,
     SpectrumListPtr,
 };

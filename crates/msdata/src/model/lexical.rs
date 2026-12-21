@@ -25,7 +25,7 @@
 //!   used by `ParamContainer::set(cvid, double)`. Examples: `5.0`, `0.1`,
 //!   `123456.0` prints as `1.23456e05`.
 
-use crate::error::{Error, Result};
+use crate::model::error::{Error, Result};
 use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------

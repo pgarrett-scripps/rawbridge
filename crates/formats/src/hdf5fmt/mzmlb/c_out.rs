@@ -3,13 +3,13 @@
 
 //! mzMLb output through the HDF5 C library (feature `hdf5-c-write`): libhdf5's HDF5 1.8
 //! file format (superblock version 2, version 1 B-tree chunk indexes), which
-//! pwiz 3.0.26121 (HDF5 1.8.7) reads. Same interface as [`crate::pure::SpoolWriter`]; each
+//! pwiz 3.0.26121 (HDF5 1.8.7) reads. Same interface as [`crate::hdf5fmt::pure::SpoolWriter`]; each
 //! append goes straight to the file (`H5Dset_extent` + hyperslab write), as in pwiz.
 
-use crate::h5::{self, Dataset, DatasetCreate, File, Hid};
-use crate::pure::{Kind, StreamProps};
+use crate::hdf5fmt::h5::{self, Dataset, DatasetCreate, File, Hid};
+use crate::hdf5fmt::pure::{Kind, StreamProps};
 use hdf5_sys::h5i::hid_t;
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 

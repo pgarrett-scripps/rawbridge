@@ -2,9 +2,9 @@
 //! specification's JSON documents, plus `opt_` keys for what mzPeak has no slot for
 //! (param groups, string instrument configuration ids, the mzML version).
 
-use crate::SPEC_VERSION;
-use crate::params::{container_json, json_container};
-use msc_model::*;
+use crate::mzpeak::SPEC_VERSION;
+use crate::mzpeak::params::{container_json, json_container};
+use rawbridge_msdata::model::*;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 

@@ -36,8 +36,10 @@ pub mod zip;
 pub use read::{ChromatogramListMzPeak, SpectrumListMzPeak, read_mzpeak};
 pub use write::write_mzpeak;
 
-use msc_io::{Error, Format, Progress, Reader, ReaderConfig, Result, WriteConfig, Writer};
-use msc_model::MSData;
+use rawbridge_msdata::io::{
+    Error, Format, Progress, Reader, ReaderConfig, Result, WriteConfig, Writer,
+};
+use rawbridge_msdata::model::MSData;
 use std::io::Write;
 use std::path::Path;
 

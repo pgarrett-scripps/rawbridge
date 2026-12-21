@@ -14,10 +14,10 @@
 //! Override with `MSC_MZML_CORPUS=dir1:dir2`. Data is never committed.
 
 use base64::Engine;
-use msc_io::Reader;
-use msc_model::*;
-use msc_mzml::read::ReaderMzML;
 use quick_xml::events::{BytesStart, Event};
+use rawbridge_formats::mzml::read::ReaderMzML;
+use rawbridge_msdata::io::Reader;
+use rawbridge_msdata::model::*;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -361,13 +361,13 @@ fn check_arrays(
 
 fn check_file(path: &Path) -> std::result::Result<String, String> {
     let p = path.to_str().unwrap();
-    let head = msc_io::read_head(p, 512).map_err(|e| e.to_string())?;
+    let head = rawbridge_msdata::io::read_head(p, 512).map_err(|e| e.to_string())?;
     let reader = ReaderMzML;
     if reader.identify(p, &head) != Some("mzML") {
         return Err("not identified as mzML".into());
     }
     let msd = reader
-        .read(p, &head, 0, &msc_io::ReaderConfig::default())
+        .read(p, &head, 0, &rawbridge_msdata::io::ReaderConfig::default())
         .map_err(|e| format!("open: {e}"))?;
     let x = parse_independently(path);
 

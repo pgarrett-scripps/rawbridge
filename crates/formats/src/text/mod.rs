@@ -12,15 +12,15 @@
 //! | `TextWriter(os, depth, arrayExampleCount)` | [`TextWriter::new`] |
 //! | `TextWriter::child()` | [`TextWriter::child`] |
 //! | `operator()(...)` overloads | one method per type ([`TextWriter::msdata`], [`TextWriter::spectrum`], ...) |
-//! | `MSDataFile::write` with `Format_Text` | [`TextSerializer`] ([`msc_io::Writer`]) |
+//! | `MSDataFile::write` with `Format_Text` | [`TextSerializer`] ([`rawbridge_msdata::io::Writer`]) |
 //!
 //! Every line ends in `\n` (pwiz opens output files in binary mode). Binary data values are
 //! printed as `ostream << double` with `precision(12)`, i.e. C `%.12g` as the MSVC UCRT
 //! renders it; integer arrays as plain decimal.
 
-use msc_cv::{CVID_Unknown, cv_term_info};
-use msc_io::{Format, Progress, WriteConfig, Writer};
-use msc_model::*;
+use rawbridge_cv::{CVID_Unknown, cv_term_info};
+use rawbridge_msdata::io::{Format, Progress, WriteConfig, Writer};
+use rawbridge_msdata::model::*;
 use std::io::{self, Write};
 
 /// The output sink shared by a `TextWriter` and its children. Remembers the first I/O
@@ -684,11 +684,11 @@ impl<'s, 'a> TextWriter<'s, 'a> {
 /// (`nan`, `-nan(ind)` for the default indeterminate NaN, `nan(snan)` for a signalling
 /// NaN); infinities are `inf` and `-inf`.
 pub fn format_double_12(v: f64) -> String {
-    msc_model::lexical::format_g_msvc(v, 12)
+    rawbridge_msdata::model::lexical::format_g_msvc(v, 12)
 }
 
 /// pwiz `MSDataFile::write` for `Format_Text`: `TextWriter(os, 0, -1)(msd)`.
-pub fn write_msdata(msd: &MSData, out: &mut dyn Write) -> msc_io::Result<()> {
+pub fn write_msdata(msd: &MSData, out: &mut dyn Write) -> rawbridge_msdata::io::Result<()> {
     let mut buffered = io::BufWriter::with_capacity(1 << 16, out);
     let mut sink = Sink::new(&mut buffered);
     let mut w = TextWriter::new(&mut sink, 0, -1);
@@ -714,10 +714,10 @@ impl Writer for TextSerializer {
         out: &mut dyn Write,
         config: &WriteConfig,
         _progress: &mut dyn Progress,
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         if config.format != Format::Text {
-            return Err(msc_io::Error::Unsupported(format!(
-                "[msc-text] TextSerializer cannot write format {}",
+            return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                "[TextSerializer] cannot write format {}",
                 config.format
             )));
         }

@@ -10,10 +10,10 @@
 //! `Arc::make_mut` (copy-on-write), so a shared object is copied rather than
 //! changed under other holders.
 
-use crate::error::{Error, Result};
-use crate::lists::{ChromatogramListSimple, SpectrumListSimple};
-use crate::msdata::*;
-use crate::params::{ParamContainer, ParamGroup, ParamGroupPtr};
+use crate::model::error::{Error, Result};
+use crate::model::lists::{ChromatogramListSimple, SpectrumListSimple};
+use crate::model::msdata::*;
+use crate::model::params::{ParamContainer, ParamGroup, ParamGroupPtr};
 use std::sync::Arc;
 
 /// Snapshot of everything a reference can point at: the `MSData` lists plus
@@ -353,7 +353,10 @@ pub fn resolve_msdata(msd: &mut MSData) -> Result<()> {
     Ok(())
 }
 
-fn resolve_simple_spectra(sl: &mut crate::lists::SpectrumListPtr, r: &Referents) -> Result<()> {
+fn resolve_simple_spectra(
+    sl: &mut crate::model::lists::SpectrumListPtr,
+    r: &Referents,
+) -> Result<()> {
     if let Some(list) = Arc::get_mut(sl) {
         if let Some(simple) = list.as_any_mut().downcast_mut::<SpectrumListSimple>() {
             return simple.spectra.resolve(r);
@@ -370,7 +373,7 @@ fn resolve_simple_spectra(sl: &mut crate::lists::SpectrumListPtr, r: &Referents)
 }
 
 fn resolve_simple_chromatograms(
-    cl: &mut crate::lists::ChromatogramListPtr,
+    cl: &mut crate::model::lists::ChromatogramListPtr,
     r: &Referents,
 ) -> Result<()> {
     if let Some(list) = Arc::get_mut(cl) {

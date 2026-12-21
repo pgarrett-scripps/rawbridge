@@ -15,7 +15,7 @@ use super::peptide::{Fragmentation, residue_mono_mass};
 use super::threshold::parse_double_set;
 use super::*;
 use crate::factory::FilterContext;
-use msc_model::{
+use rawbridge_msdata::model::{
     BinaryDataArray, Component, MS_MS_GF_, MS_MS_GF_SpecEValue, MS_MSn_spectrum,
     MS_Thermo_nativeID_format, MS_quadrupole, MS_radial_ejection_linear_ion_trap, SelectedIon,
     SourceFile, SpectrumListSimple, UO_minute,
@@ -95,18 +95,20 @@ fn test_msdata(ic: Arc<InstrumentConfiguration>) -> (MSData, Vec<Checked>) {
             p.isolation_window.params.cv_params.push(CVParam {
                 cvid: MS_isolation_window_target_m_z,
                 value: c[5].to_string(),
-                units: msc_model::MS_m_z,
+                units: rawbridge_msdata::model::MS_m_z,
             });
             let mut si = SelectedIon::default();
             si.params.cv_params.push(CVParam {
                 cvid: MS_selected_ion_m_z,
                 value: c[6].to_string(),
-                units: msc_model::MS_m_z,
+                units: rawbridge_msdata::model::MS_m_z,
             });
             p.selected_ions.push(si);
             if c[7] != "-" {
                 p.activation.params.cv_params.push(CVParam::new(
-                    msc_model::cv_term_info_by_id(c[7]).unwrap().cvid,
+                    rawbridge_msdata::model::cv_term_info_by_id(c[7])
+                        .unwrap()
+                        .cvid,
                 ));
             }
             s.precursors.push(p);
@@ -122,7 +124,7 @@ fn test_msdata(ic: Arc<InstrumentConfiguration>) -> (MSData, Vec<Checked>) {
                 s.params.cv_params.push(CVParam {
                     cvid,
                     value: v.clone(),
-                    units: msc_model::MS_m_z,
+                    units: rawbridge_msdata::model::MS_m_z,
                 });
             }
             let (i1, i2): (usize, usize) = (before[3].parse().unwrap(), before[5].parse().unwrap());
@@ -161,7 +163,7 @@ fn unit_assert_equal(a: f64, b: f64, epsilon: f64) {
     assert!((a - b).abs() <= epsilon, "{a} != {b} (epsilon {epsilon})");
 }
 
-fn value(s: &Spectrum, cvid: msc_model::CVID) -> f64 {
+fn value(s: &Spectrum, cvid: rawbridge_msdata::model::CVID) -> f64 {
     s.params.cv_param(cvid).value_as::<f64>().unwrap()
 }
 
@@ -454,15 +456,15 @@ fn test_score_translation() {
     );
     assert_eq!(
         pepxml_score_name_to_cvid(MS_MS_GF_, "SpecEValue "),
-        msc_model::CVID_Unknown
+        rawbridge_msdata::model::CVID_Unknown
     );
     assert_eq!(
-        pepxml_score_name_to_cvid(msc_model::CVID_Unknown, "SpecEValue"),
-        msc_model::CVID_Unknown
+        pepxml_score_name_to_cvid(rawbridge_msdata::model::CVID_Unknown, "SpecEValue"),
+        rawbridge_msdata::model::CVID_Unknown
     );
     assert_eq!(
-        ident::pepxml_score_name_to_cvid(msc_model::MS_Percolator, "pep"),
-        msc_model::MS_percolator_PEP
+        ident::pepxml_score_name_to_cvid(rawbridge_msdata::model::MS_Percolator, "pep"),
+        rawbridge_msdata::model::MS_percolator_PEP
     );
 }
 

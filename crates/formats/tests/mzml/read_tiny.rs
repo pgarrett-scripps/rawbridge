@@ -6,10 +6,10 @@
 //! fail-closed cases. pwiz's own tests write tiny with `Serializer_mzML::write`
 //! first; the round-trip versions live in `read_roundtrip.rs` once the writer lands.
 
-use msc_io::Reader;
-use msc_model::*;
-use msc_mzml::read::{ReaderMzML, fill_in_common_metadata, read_mzml};
-use msc_numcodec::{Compression, Config, Numpress, Precision, accession, encode};
+use rawbridge_formats::mzml::read::{ReaderMzML, fill_in_common_metadata, read_mzml};
+use rawbridge_msdata::io::Reader;
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{Compression, Config, Numpress, Precision, accession, encode};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -52,7 +52,7 @@ fn f32zlib() -> Config {
     }
 }
 
-fn encoding_terms_xml(terms: &[msc_numcodec::CvTerm]) -> String {
+fn encoding_terms_xml(terms: &[rawbridge_msdata::numcodec::CvTerm]) -> String {
     terms
         .iter()
         .map(|t| {
@@ -130,18 +130,30 @@ fn tiny_body() -> String {
     let int_array = format!(
         "<binaryDataArray encodedLength=\"{len}\">\n{terms}\n<cvParam cvRef=\"MS\" accession=\"MS:1000786\" name=\"non-standard data array\" value=\"charge\"/>\n<binary>{text}</binary>\n</binaryDataArray>\n",
         len = {
-            let e = msc_numcodec::encode_integers(&[1, 2, -3, 4], &Config::default(), "MS:1000786")
-                .unwrap();
+            let e = rawbridge_msdata::numcodec::encode_integers(
+                &[1, 2, -3, 4],
+                &Config::default(),
+                "MS:1000786",
+            )
+            .unwrap();
             e.text().unwrap().len()
         },
         terms = {
-            let e = msc_numcodec::encode_integers(&[1, 2, -3, 4], &Config::default(), "MS:1000786")
-                .unwrap();
+            let e = rawbridge_msdata::numcodec::encode_integers(
+                &[1, 2, -3, 4],
+                &Config::default(),
+                "MS:1000786",
+            )
+            .unwrap();
             encoding_terms_xml(&e.cv_terms)
         },
         text = {
-            let e = msc_numcodec::encode_integers(&[1, 2, -3, 4], &Config::default(), "MS:1000786")
-                .unwrap();
+            let e = rawbridge_msdata::numcodec::encode_integers(
+                &[1, 2, -3, 4],
+                &Config::default(),
+                "MS:1000786",
+            )
+            .unwrap();
             e.text().unwrap().to_string()
         }
     );
@@ -462,12 +474,12 @@ fn gzip(content: &[u8]) -> Vec<u8> {
     e.finish().unwrap()
 }
 
-fn read_with_reader(path: &std::path::Path) -> msc_io::Result<MSData> {
+fn read_with_reader(path: &std::path::Path) -> rawbridge_msdata::io::Result<MSData> {
     let p = path.to_str().unwrap();
-    let head = msc_io::read_head(p, 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(p, 512).unwrap();
     let r = ReaderMzML;
     assert_eq!(r.identify(p, &head), Some("mzML"));
-    r.read(p, &head, 0, &msc_io::ReaderConfig::default())
+    r.read(p, &head, 0, &rawbridge_msdata::io::ReaderConfig::default())
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +492,7 @@ fn spectrum_list_test(indexed: bool) {
     let msd = read_mzml(&path).unwrap();
     let sl = msd.run.spectrum_list_ptr.clone().unwrap();
     let l = sl
-        .downcast_ref::<msc_mzml::read::SpectrumListMzML>()
+        .downcast_ref::<rawbridge_formats::mzml::read::SpectrumListMzML>()
         .unwrap();
     assert_eq!(l.uses_index_list(), indexed);
 
@@ -832,7 +844,7 @@ fn identify() {
     let gz = write_file("id.mzML.gz", &gzip(tiny(true).as_bytes()));
     for p in [&indexed, &plain, &gz] {
         let p = p.to_str().unwrap();
-        let head = msc_io::read_head(p, 512).unwrap();
+        let head = rawbridge_msdata::io::read_head(p, 512).unwrap();
         assert_eq!(r.identify(p, &head), Some("mzML"), "{p}");
     }
     assert_eq!(
@@ -897,7 +909,7 @@ fn bad_index_offsets_fall_back_to_scan() {
     let msd = read_mzml(&path).unwrap();
     let sl = msd.run.spectrum_list_ptr.clone().unwrap();
     let l = sl
-        .downcast_ref::<msc_mzml::read::SpectrumListMzML>()
+        .downcast_ref::<rawbridge_formats::mzml::read::SpectrumListMzML>()
         .unwrap();
     assert!(l.uses_index_list());
     let s = sl.spectrum(1, true).unwrap();

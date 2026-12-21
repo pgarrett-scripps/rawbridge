@@ -12,8 +12,8 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
-use msc_model::lexical::LexicalString;
-use msc_model::{
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{
     LexicalCast, MS_MSn_spectrum, MS_charge_state, MS_highest_observed_m_z, MS_intensity_array,
     MS_low_intensity_data_point_removal, MS_m_z, MS_m_z_array, MS_ms_level, MS_selected_ion_m_z,
     MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr, UserParam,
@@ -100,7 +100,9 @@ fn double_to_int(d: f64) -> i32 {
 }
 
 /// Indices of the first m/z and intensity arrays (pwiz `getMZArray`, `getIntensityArray`).
-pub(crate) fn mz_intensity_indices(s: &Spectrum) -> msc_model::Result<(usize, usize)> {
+pub(crate) fn mz_intensity_indices(
+    s: &Spectrum,
+) -> rawbridge_msdata::model::Result<(usize, usize)> {
     let arrays = &s.binary_data_array_ptrs;
     let mi = arrays
         .iter()
@@ -111,7 +113,7 @@ pub(crate) fn mz_intensity_indices(s: &Spectrum) -> msc_model::Result<(usize, us
     match (mi, ii) {
         (Some(mi), Some(ii)) if mi != ii => Ok((mi, ii)),
         // pwiz dereferences a null array pointer here
-        _ => Err(msc_model::Error::runtime(format!(
+        _ => Err(rawbridge_msdata::model::Error::runtime(format!(
             "spectrum \"{}\" has no separate m/z and intensity arrays",
             s.id()
         ))),
@@ -120,7 +122,7 @@ pub(crate) fn mz_intensity_indices(s: &Spectrum) -> msc_model::Result<(usize, us
 
 impl Ms2NoiseFilter {
     /// pwiz anonymous `FilterSpectrum`.
-    fn filter_spectrum(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn filter_spectrum(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let (mi, ii) = mz_intensity_indices(spectrum)?;
         let mut mass_list =
             std::mem::take(&mut Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mi]).data);
@@ -137,14 +139,14 @@ impl Ms2NoiseFilter {
         spectrum: &mut Spectrum,
         mass_list: &mut Vec<f64>,
         intensities: &mut Vec<f64>,
-    ) -> msc_model::Result<()> {
+    ) -> rawbridge_msdata::model::Result<()> {
         let params = &self.params;
         if mass_list.is_empty() {
             return Ok(());
         }
         if intensities.len() != mass_list.len() {
             // pwiz would index past the shorter array
-            return Err(msc_model::Error::runtime(format!(
+            return Err(rawbridge_msdata::model::Error::runtime(format!(
                 "[MS2NoiseFilter] spectrum \"{}\": m/z and intensity arrays differ in length",
                 spectrum.id()
             )));
@@ -249,13 +251,13 @@ impl Ms2NoiseFilter {
 }
 
 impl SpectrumDataFilter for Ms2NoiseFilter {
-    fn apply(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn apply(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         if spectrum.cv_param(MS_ms_level).value_as::<i32>()? > 1
             && !spectrum.cv_param(MS_MSn_spectrum).empty()
         {
             // pwiz indexes precursors[0] unchecked
             let Some(p) = spectrum.precursors.first() else {
-                return Err(msc_model::Error::runtime(format!(
+                return Err(rawbridge_msdata::model::Error::runtime(format!(
                     "[MS2NoiseFilter] MSn spectrum \"{}\" has no precursor",
                     spectrum.id()
                 )));
@@ -274,19 +276,19 @@ impl SpectrumDataFilter for Ms2NoiseFilter {
             "num masses in window",
             self.params.num_masses_in_window.lexical_string(),
             "",
-            msc_model::CVID_Unknown,
+            rawbridge_msdata::model::CVID_Unknown,
         ));
         method.user_params.push(UserParam::new(
             "window width (Da)",
             self.params.window_width.lexical_string(),
             "",
-            msc_model::CVID_Unknown,
+            rawbridge_msdata::model::CVID_Unknown,
         ));
         method.user_params.push(UserParam::new(
             "allow more data below multiply charged precursor",
             self.params.relax_low_mass.lexical_string(),
             "",
-            msc_model::CVID_Unknown,
+            rawbridge_msdata::model::CVID_Unknown,
         ));
     }
 }
@@ -337,7 +339,7 @@ mod tests {
     use super::*;
     use crate::factory::wrap;
     use crate::tests::tiny;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     fn parse(a: &str) -> Vec<f64> {
         a.split_whitespace().map(|t| t.parse().unwrap()).collect()

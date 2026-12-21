@@ -4,7 +4,7 @@
 // Test data: test_data.txt, the ten Thermo Q-Exactive cases of that file, one per three lines.
 
 use super::*;
-use msc_model::{MSData, Precursor, Scan, UO_second};
+use rawbridge_msdata::model::{MSData, Precursor, Scan, UO_second};
 
 struct Case {
     mz: Vec<f64>,

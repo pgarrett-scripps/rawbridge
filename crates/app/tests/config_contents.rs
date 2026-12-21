@@ -1,8 +1,8 @@
 //! The parsed `Config` for each flag, not only the printed dump: encoder overrides and
 //! tolerances, writer and reader settings, and the lenient number parsing the oracle accepts.
 
-use msc_cli::config::{Compression, Numpress, Precision, Prediction, accession as acc};
-use msc_cli::{Config, parse_args_in};
+use rawbridge_cli::cli::config::{Compression, Numpress, Precision, Prediction, accession as acc};
+use rawbridge_cli::cli::{Config, parse_args_in};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,7 @@ fn defaults() {
     let c = parse(&d.0, &[]);
     let w = &c.write_config;
     let e = &w.binary_encoder;
-    assert_eq!(w.format, msc_cli::Format::MzML);
+    assert_eq!(w.format, rawbridge_cli::cli::Format::MzML);
     assert_eq!(c.extension, ".mzML");
     assert!(w.indexed && !w.gzipped && !w.continue_on_error);
     assert_eq!(
@@ -59,7 +59,7 @@ fn defaults() {
     assert!(c.reader.unknown_instrument_is_error);
     assert_eq!(
         c.reader,
-        msc_cli::config::ReaderConfig {
+        rawbridge_cli::cli::config::ReaderConfig {
             unknown_instrument_is_error: true,
             ..Default::default()
         }
@@ -221,7 +221,7 @@ fn writer_settings() {
     assert!(c.write_config.continue_on_error);
     assert_eq!(c.extension, ".mzML.gz");
     let c = parse(&d.0, &["--mgf", "-g", "-e", ".x"]);
-    assert_eq!(c.write_config.format, msc_cli::Format::Mgf);
+    assert_eq!(c.write_config.format, rawbridge_cli::cli::Format::Mgf);
     assert!(c.write_config.gzipped);
     assert_eq!(c.extension, ".x");
     let c = parse(
@@ -233,23 +233,23 @@ fn writer_settings() {
             "--mzMLbChunkSize=100",
         ],
     );
-    assert_eq!(c.write_config.format, msc_cli::Format::MzMLb);
+    assert_eq!(c.write_config.format, rawbridge_cli::cli::Format::MzMLb);
     assert_eq!(c.write_config.mzmlb_compression_level, 7);
     assert_eq!(c.write_config.mzmlb_chunk_size, 100);
     assert_eq!(
         parse(&d.0, &["--ms1", "--ms2"]).write_config.format,
-        msc_cli::Format::Ms2
+        rawbridge_cli::cli::Format::Ms2
     );
     assert_eq!(
         parse(&d.0, &["--ms1", "--mzXML"]).write_config.format,
-        msc_cli::Format::Ms1
+        rawbridge_cli::cli::Format::Ms1
     );
 }
 
 #[test]
 fn reader_flags() {
     let d = Dir::new("reader");
-    type Get = fn(&msc_cli::config::ReaderConfig) -> bool;
+    type Get = fn(&rawbridge_cli::cli::config::ReaderConfig) -> bool;
     let table: &[(&str, Get)] = &[
         ("--simAsSpectra", |r| r.sim_as_spectra),
         ("--srmAsSpectra", |r| r.srm_as_spectra),
@@ -349,7 +349,7 @@ fn single_threaded() {
 #[cfg(unix)]
 #[test]
 fn non_utf8_fails_closed() {
-    use msc_cli::OutcomeKind;
+    use rawbridge_cli::cli::OutcomeKind;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let d = Dir::new("utf8");
     let err = |argv: Vec<OsString>| {
@@ -420,7 +420,7 @@ fn parse_err(base: &Path, args: &[&str]) -> String {
 fn mzpeak_extra() {
     let d = Dir::new("mzpeak");
     let c = parse(&d.0, &["--mzPeak"]);
-    assert_eq!(c.write_config.format, msc_cli::Format::MzPeak);
+    assert_eq!(c.write_config.format, rawbridge_cli::cli::Format::MzPeak);
     assert_eq!(c.extension, ".mzpeak");
     // the archive is never gzipped, so no ".gz"
     assert_eq!(parse(&d.0, &["--mzPeak", "-g"]).extension, ".mzpeak");
@@ -432,7 +432,7 @@ fn mzpeak_extra() {
     assert!(!amb.contains("mzPeak"), "{amb}");
     // .mzpeak is stripped from --outfile only when writing mzPeak
     let c = parse(&d.0, &["--mzPeak", "--outfile", "run.mzpeak"]);
-    assert!(msc_cli::output_filename(&c, "in.raw", "x").ends_with("/run.mzpeak"));
+    assert!(rawbridge_cli::cli::output_filename(&c, "in.raw", "x").ends_with("/run.mzpeak"));
     let c = parse(&d.0, &["--outfile", "run.mzpeak"]);
-    assert!(msc_cli::output_filename(&c, "in.raw", "x").ends_with("/run.mzpeak.mzML"));
+    assert!(rawbridge_cli::cli::output_filename(&c, "in.raw", "x").ends_with("/run.mzpeak.mzML"));
 }

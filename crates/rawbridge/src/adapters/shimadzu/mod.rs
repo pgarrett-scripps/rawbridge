@@ -14,7 +14,7 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Reader_Shimadzu` | [`ReaderShimadzu`] (`msc_io::Reader`, type `"Shimadzu LCD"`) |
+//! | `Reader_Shimadzu` | [`ReaderShimadzu`] (`rawbridge_msdata::io::Reader`, type `"Shimadzu LCD"`) |
 //! | `SpectrumList_Shimadzu` | [`SpectrumListShimadzu`] |
 //! | `ChromatogramList_Shimadzu` | [`ChromatogramListShimadzu`] |
 //! | `Reader_Shimadzu_Detail` | [`detail`] |
@@ -32,10 +32,12 @@ pub mod lcd {
     pub use rawbridge_shimadzu::lcd::*;
 
     /// Map a decoder error onto the msconvert reader error of the same kind.
-    pub(crate) fn io_err(e: rawbridge_shimadzu::Error) -> msc_io::Error {
+    pub(crate) fn io_err(e: rawbridge_shimadzu::Error) -> rawbridge_msdata::io::Error {
         match e {
-            rawbridge_shimadzu::Error::Unsupported(m) => msc_io::Error::Unsupported(m),
-            rawbridge_shimadzu::Error::Malformed(m) => msc_io::Error::Malformed(m),
+            rawbridge_shimadzu::Error::Unsupported(m) => {
+                rawbridge_msdata::io::Error::Unsupported(m)
+            }
+            rawbridge_shimadzu::Error::Malformed(m) => rawbridge_msdata::io::Error::Malformed(m),
         }
     }
 }
@@ -44,9 +46,9 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListShimadzu;
 pub use spectrum_list::SpectrumListShimadzu;
 
-use crate::lcd::LcdFile;
-use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
-use msc_model::*;
+use crate::adapters::shimadzu::lcd::LcdFile;
+use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
+use rawbridge_msdata::model::*;
 use std::path::Path;
 use std::sync::Arc;
 

@@ -4,7 +4,7 @@
 #![allow(clippy::field_reassign_with_default)]
 
 use super::*;
-use msc_model::examples::initialize_tiny;
+use rawbridge_msdata::model::examples::initialize_tiny;
 
 fn up(name: &str) -> UserParam {
     UserParam::named(name)

@@ -25,7 +25,7 @@
 //! copy, `spectrum_with_detail` calls `spectrum(index, level == FullData)`.
 //!
 //! ```
-//! use msc_model::*;
+//! use rawbridge_msdata::model::*;
 //! struct EvenOnly { base: SpectrumListWrapper }
 //! impl SpectrumList for EvenOnly {
 //!     fn size(&self) -> usize { self.base.inner.size() / 2 }
@@ -56,14 +56,14 @@
 //! pwiz's `SpectrumWorkerThreads`. File-backed lists use interior mutability
 //! (`Mutex`) for their readers and caches.
 
-use crate::error::{Error, Result};
-use crate::id;
-use crate::lexical::LexicalCast;
-use crate::msdata::{
+use crate::model::error::{Error, Result};
+use crate::model::id;
+use crate::model::lexical::LexicalCast;
+use crate::model::msdata::{
     Chromatogram, ChromatogramIdentity, ChromatogramPtr, DataProcessing, DataProcessingPtr,
     DetailLevel, IndexList, Spectrum, SpectrumIdentity, SpectrumPtr,
 };
-use msc_cv::{CVID, MS_negative_scan};
+use rawbridge_cv::{CVID, MS_negative_scan};
 use std::any::Any;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;

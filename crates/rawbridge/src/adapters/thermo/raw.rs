@@ -5,10 +5,10 @@
 
 //! Per-file and per-scan access to a Thermo RAW file, shaped like the vendor API pwiz calls.
 
-use crate::detail::{
+use crate::adapters::thermo::detail::{
     InstrumentModelType, IonizationType, MassAnalyzerType, PolarityType, ScanType, activation,
 };
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use rawbridge_thermo::scan_event::ScanEvent;
 use rawbridge_thermo::scan_index::ScanIndexEntry;
 use rawbridge_thermo::{OpenOptions, RawFileReader, ScanParams};
@@ -1055,7 +1055,7 @@ impl<'a> ScanInfo<'a> {
 
     /// The scan filter string, rendered as RawFileReader does (see `filter.rs`).
     pub fn filter(&self) -> Result<String> {
-        crate::filter::render(self, self.raw.filter_mass_precision)
+        crate::adapters::thermo::filter::render(self, self.raw.filter_mass_precision)
     }
 }
 

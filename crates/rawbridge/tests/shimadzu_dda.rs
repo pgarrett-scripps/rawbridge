@@ -17,9 +17,9 @@
 //! - TIC chromatogram: not produced for files with MS2 scans (the vendor rule is unknown).
 
 use msc_diff::{DiffConfig, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
+use rawbridge::adapters::shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -102,7 +102,7 @@ fn profile(name: &str) {
         return;
     }
     let ours = read(name);
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let theirs_sl = theirs.run.spectrum_list_ptr.as_deref().unwrap();
     let ours_sl = ours.run.spectrum_list_ptr.as_deref().unwrap();
     assert_eq!(ours_sl.size(), theirs_sl.size());
@@ -152,7 +152,7 @@ fn vendor_centroid(name: &str) {
             .collect(),
         dp: None,
     };
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let theirs_sl = theirs.run.spectrum_list_ptr.as_deref().unwrap();
     assert_spectra_equal(&centroided, &without_charge(theirs_sl, true), name);
 }

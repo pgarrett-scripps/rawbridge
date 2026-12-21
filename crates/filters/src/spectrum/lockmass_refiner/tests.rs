@@ -7,7 +7,7 @@
 use super::*;
 use crate::factory::wrap;
 use crate::tests::tiny;
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 fn wrap_err(arg: &str) -> FilterError {
     let mut msd = tiny();
@@ -110,10 +110,17 @@ impl SpectrumList for FakeWaters {
     fn size(&self) -> usize {
         self.inner.size()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.inner.spectrum_identity(index)
     }
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.inner.spectrum(index, get_binary_data)
     }
 }
@@ -130,7 +137,7 @@ impl WatersLockmassSpectrumList for FakeWaters {
         mz_negative_scans: f64,
         tolerance: f64,
         ms_levels_to_centroid: &IntegerSet,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         if !self.implements_lockmass {
             return FakeWatersUnimplemented.lockmass_spectrum(
                 index,

@@ -31,7 +31,7 @@ pub(crate) struct ThermoBackend {
     configured_analyzers: Vec<rawbridge_thermo::pwiz::MassAnalyzerType>,
     /// msconvert-rs's Thermo spectrum list, for `precursors = "msconvert"`.
     #[cfg(feature = "thermo-msconvert")]
-    msconvert: Option<msc_model::SpectrumListPtr>,
+    msconvert: Option<rawbridge_msdata::model::SpectrumListPtr>,
 }
 
 /// A rawbridge-thermo error, kept typed: the source to downcast and its category.
@@ -236,7 +236,7 @@ impl Backend for ThermoBackend {
                 return Ok((s, dropped));
             }
             let m = list
-                .spectrum_with_detail(at, msc_model::DetailLevel::FullMetadata)
+                .spectrum_with_detail(at, rawbridge_msdata::model::DetailLevel::FullMetadata)
                 .map_err(|e| Error::Spectrum {
                     path: self.path.clone(),
                     index,
@@ -367,12 +367,12 @@ fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
 }
 
 #[cfg(feature = "thermo-msconvert")]
-fn msconvert_list(path: &Path) -> Result<msc_model::SpectrumListPtr> {
+fn msconvert_list(path: &Path) -> Result<rawbridge_msdata::model::SpectrumListPtr> {
     let backend = crate::msc::MscBackend::open_with_reader(
         path,
         crate::Format::Thermo,
-        &msc_reader_thermo::ReaderThermo,
-        &msc_io::ReaderConfig::default(),
+        &crate::adapters::thermo::ReaderThermo,
+        &rawbridge_msdata::io::ReaderConfig::default(),
         0,
         None,
     )?;

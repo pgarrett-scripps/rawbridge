@@ -15,11 +15,11 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use msc_io::NoProgress;
-use msc_model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
-use msc_model::*;
-use msc_mzml::write::{SerializerConfig, write_mzml};
-use msc_numcodec::{
+use rawbridge_formats::mzml::write::{SerializerConfig, write_mzml};
+use rawbridge_msdata::io::NoProgress;
+use rawbridge_msdata::model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{
     DecodedArray, Format, TermClass, builtin_term_class, config_from_terms, decode,
 };
 use roxmltree::Node;
@@ -37,7 +37,7 @@ struct Refs {
     ics: HashMap<String, InstrumentConfigurationPtr>,
     dps: HashMap<String, DataProcessingPtr>,
     samples: HashMap<String, SamplePtr>,
-    codec: msc_numcodec::Config,
+    codec: rawbridge_msdata::numcodec::Config,
     codec_set: bool,
 }
 
@@ -205,18 +205,22 @@ fn binary_array(n: Node, refs: &mut Refs, default_len: usize) -> R<Arr> {
     let terms = codec_terms.iter().map(String::as_str);
     let (cfg, _) = config_from_terms(terms.clone(), Format::MzML, builtin_term_class)
         .map_err(|e| e.to_string())?;
-    if cfg.numpress != msc_numcodec::Numpress::None {
+    if cfg.numpress != rawbridge_msdata::numcodec::Numpress::None {
         return Err("SKIP numpress".into());
     }
     // record the declared encoding as a per-array override
-    let array_type = pc.cv_param_child(msc_model::cv::MS_binary_data_array).cvid;
+    let array_type = pc
+        .cv_param_child(rawbridge_msdata::model::cv::MS_binary_data_array)
+        .cvid;
     if !refs.codec_set {
         refs.codec.precision = cfg.precision;
         refs.codec.compression = cfg.compression;
         refs.codec_set = true;
     }
     if array_type != CVID_Unknown {
-        let acc = msc_model::cv::cv_term_info(array_type).id.to_string();
+        let acc = rawbridge_msdata::model::cv::cv_term_info(array_type)
+            .id
+            .to_string();
         refs.codec
             .precision_overrides
             .insert(acc.clone(), cfg.precision);
@@ -562,10 +566,13 @@ impl SpectrumList for SourceSpectrumList {
     fn size(&self) -> usize {
         self.spectra.len()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         Ok(&self.identities[index])
     }
-    fn spectrum(&self, index: usize, _: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(&self, index: usize, _: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         Ok(self.spectra[index].clone())
     }
     fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
@@ -784,7 +791,7 @@ fn mask_touches_only_payload_fields() {
 #[test]
 fn xml_id_decode_round_trip() {
     for s in ["20perc.d\\a", "a b", "é", "plain_id"] {
-        let enc = msc_mzml::write::xml::encode_xml_id(s).unwrap();
+        let enc = rawbridge_formats::mzml::write::xml::encode_xml_id(s).unwrap();
         assert_eq!(decode_xml_id(&enc), s);
     }
 }

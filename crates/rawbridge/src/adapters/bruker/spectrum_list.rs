@@ -1,12 +1,12 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp at ed8dc8a (Apache-2.0).
 // See NOTICE. Only the TDF and TSF code paths are ported; the vendor-API calls are answered by
-// crate::tims (reconstructed on sage-plus-tdf).
+// crate::adapters::bruker::tims (reconstructed on sage-plus-tdf).
 
 //! `SpectrumList_Bruker` for TDF and TSF.
 
-use crate::tims::{Backend, CompassData, ccs_to_one_over_k0, one_over_k0_to_ccs};
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::bruker::tims::{Backend, CompassData, ccs_to_one_over_k0, one_over_k0_to_ccs};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::sync::{Arc, OnceLock};
 
 const CHUNK: usize = 1 << 14;
@@ -104,7 +104,7 @@ impl SpectrumListBruker {
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
     ) -> Result<SpectrumPtr> {
-        crate::spectrum::build(self, index, detail_level, ms_levels_to_centroid)
+        crate::adapters::bruker::spectrum::build(self, index, detail_level, ms_levels_to_centroid)
             .map(Arc::new)
             .map_err(|e| Error::Runtime(e.to_string()))
     }

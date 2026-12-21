@@ -16,9 +16,9 @@
 #![cfg_attr(not(feature = "hdf5-c-write"), allow(dead_code))]
 
 #[cfg(feature = "hdf5-c-write")]
-use crate::h5::{self, Compound, Hid};
+use crate::hdf5fmt::h5::{self, Compound, Hid};
 #[cfg(feature = "hdf5-c-write")]
-use msc_io::Result;
+use rawbridge_msdata::io::Result;
 #[cfg(feature = "hdf5-c-write")]
 use std::ffi::{c_char, c_void};
 #[cfg(feature = "hdf5-c-write")]

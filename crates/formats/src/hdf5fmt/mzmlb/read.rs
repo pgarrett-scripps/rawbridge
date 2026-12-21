@@ -6,7 +6,7 @@
 //!
 //! pwiz reads mzMLb by running its mzML parser over the `mzML` dataset and, at each
 //! `<binary>`, reading the array from the external dataset. Here the `mzML` dataset is
-//! copied to an anonymous temporary file and parsed with `msc-mzml`'s reader (header and
+//! copied to an anonymous temporary file and parsed with `rawbridge_formats::mzml`'s reader (header and
 //! lazy spectrum/chromatogram lists); each spectrum or chromatogram it returns is then
 //! completed from HDF5: the encoding and external-array cvParams of every
 //! `<binaryDataArray>` are re-read from that element's XML (the mzML reader consumes the
@@ -19,22 +19,22 @@
 //! docs/differences/hdf5.md for pwiz's spotID index quirk, which is not reproduced).
 
 use super::connection::ConnectionMzMLb;
-use crate::pure::HDF5_SIGNATURE;
-use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
-use msc_model::cv::{
+use crate::hdf5fmt::pure::HDF5_SIGNATURE;
+use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
+use rawbridge_msdata::model::cv::{
     CVID, MS_binary_data_compression_type, MS_binary_data_type, MS_external_HDF5_dataset,
     MS_external_array_length, MS_external_offset, MS_intensity_array, MS_m_z_array, MS_time_array,
     MS_wavelength_array, cv_is_a, cv_term_info_by_id,
 };
-use msc_model::*;
-use msc_numcodec::{ArrayKind, Format, Numpress, TermClass};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{ArrayKind, Format, Numpress, TermClass};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 fn classify(accession: &str) -> TermClass {
     match cv_term_info_by_id(accession) {
-        Ok(t) if t.cvid != msc_model::cv::CVID_Unknown => {
+        Ok(t) if t.cvid != rawbridge_msdata::model::cv::CVID_Unknown => {
             if cv_is_a(t.cvid, MS_binary_data_type) {
                 TermClass::DataType
             } else if cv_is_a(t.cvid, MS_binary_data_compression_type) {
@@ -47,11 +47,11 @@ fn classify(accession: &str) -> TermClass {
     }
 }
 
-fn rt(m: impl Into<String>) -> msc_model::Error {
-    msc_model::Error::Runtime(m.into())
+fn rt(m: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::Runtime(m.into())
 }
 
-fn io_to_model(e: IoError) -> msc_model::Error {
+fn io_to_model(e: IoError) -> rawbridge_msdata::model::Error {
     rt(e.to_string())
 }
 
@@ -114,7 +114,7 @@ fn parse_arrays(
     xml: &std::fs::File,
     offset: u64,
     element: &[u8],
-) -> msc_model::Result<Vec<ArrayXml>> {
+) -> rawbridge_msdata::model::Result<Vec<ArrayXml>> {
     use quick_xml::events::Event;
     let mut f = xml.try_clone().map_err(|e| rt(e.to_string()))?;
     f.seek(SeekFrom::Start(offset))
@@ -215,7 +215,7 @@ impl Shared {
         floats: &mut [BinaryDataArrayPtr],
         integers: &mut [IntegerDataArrayPtr],
         default_array_length: &mut usize,
-    ) -> msc_model::Result<()> {
+    ) -> rawbridge_msdata::model::Result<()> {
         if floats.is_empty() && integers.is_empty() {
             return Ok(());
         }
@@ -229,13 +229,15 @@ impl Shared {
                 if let Some(g) = self.groups.iter().find(|g| g.id == *r) {
                     for p in &g.params.cv_params {
                         ax.terms.push((
-                            msc_model::cv::cv_term_info(p.cvid).id.to_string(),
+                            rawbridge_msdata::model::cv::cv_term_info(p.cvid)
+                                .id
+                                .to_string(),
                             p.value.clone(),
                         ));
                     }
                 }
             }
-            let (config, kind) = msc_numcodec::config_from_terms(
+            let (config, kind) = rawbridge_msdata::numcodec::config_from_terms(
                 ax.terms.iter().map(|(a, _)| a.as_str()),
                 Format::MzMLb,
                 classify,
@@ -300,7 +302,7 @@ impl Shared {
                         *v = if bytes.is_empty() {
                             Vec::new()
                         } else {
-                            msc_numcodec::Encoder::new(cfg)
+                            rawbridge_msdata::numcodec::Encoder::new(cfg)
                                 .decode(&bytes, None)
                                 .map_err(|e| rt(e.to_string()))?
                         };
@@ -309,10 +311,14 @@ impl Shared {
                     } else {
                         v.clear();
                     }
-                    msc_numcodec::mzmlb::unpredict(v, config.precision, config.prediction);
+                    rawbridge_msdata::numcodec::mzmlb::unpredict(
+                        v,
+                        config.precision,
+                        config.prediction,
+                    );
                 }
                 Data::Integer(v) => {
-                    if config.prediction != msc_numcodec::Prediction::None {
+                    if config.prediction != rawbridge_msdata::numcodec::Prediction::None {
                         return Err(rt(
                             "[mzMLb] prediction on an integer array is not supported",
                         ));
@@ -348,7 +354,10 @@ impl SpectrumList for SpectrumListMzMLb {
     fn size(&self) -> usize {
         self.inner.size()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.inner.spectrum_identity(index)
     }
     fn find(&self, id: &str) -> usize {
@@ -357,7 +366,11 @@ impl SpectrumList for SpectrumListMzMLb {
     fn find_spot_id(&self, spot_id: &str) -> IndexList {
         self.inner.find_spot_id(spot_id)
     }
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         // pwiz reads the external arrays whenever it parses <binary>, whatever was asked.
         let mut s = (*self.inner.spectrum(index, true)?).clone();
         let offset = self.inner.spectrum_identity(index)?.source_file_position;
@@ -374,7 +387,7 @@ impl SpectrumList for SpectrumListMzMLb {
         &self,
         index: usize,
         detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         match detail_level {
             DetailLevel::FullData | DetailLevel::FullMetadata => self.spectrum(index, true),
             _ => self.inner.spectrum_with_detail(index, detail_level),
@@ -396,7 +409,10 @@ impl ChromatogramList for ChromatogramListMzMLb {
     fn size(&self) -> usize {
         self.inner.size()
     }
-    fn chromatogram_identity(&self, index: usize) -> msc_model::Result<&ChromatogramIdentity> {
+    fn chromatogram_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&ChromatogramIdentity> {
         self.inner.chromatogram_identity(index)
     }
     fn find(&self, id: &str) -> usize {
@@ -406,7 +422,7 @@ impl ChromatogramList for ChromatogramListMzMLb {
         &self,
         index: usize,
         _get_binary_data: bool,
-    ) -> msc_model::Result<ChromatogramPtr> {
+    ) -> rawbridge_msdata::model::Result<ChromatogramPtr> {
         let mut c = (*self.inner.chromatogram(index, true)?).clone();
         let offset = self
             .inner
@@ -460,19 +476,21 @@ pub fn read_mzmlb(path: &Path, common_metadata: bool) -> IoResult<MSData> {
     let path_str = path.to_string_lossy().into_owned();
     let conn = ConnectionMzMLb::open(&path_str, false)?;
     let (tmp, xml) = extract_xml(&conn)?;
-    // the root element decides indexed or not, as in pwiz (msc-mzml checks it the same way)
+    // the root element decides indexed or not, as in pwiz (rawbridge_formats::mzml checks it the same way)
     {
         let mut head = Vec::with_capacity(512);
         (&xml).take(512).read_to_end(&mut head)?;
-        if msc_mzml::read::xml_root_element(&head).is_none() {
+        if crate::mzml::read::xml_root_element(&head).is_none() {
             return Err(IoError::Malformed(
                 "[Reader_mzMLb::read] the mzML dataset is not mzML".into(),
             ));
         }
     }
-    let mut msd = msc_mzml::read::read_mzml(tmp.path())?;
+    let mut msd = crate::mzml::read::read_mzml(tmp.path())?;
     let dp = if common_metadata {
-        Some(msc_mzml::read::fill_in_common_metadata(&path_str, &mut msd))
+        Some(crate::mzml::read::fill_in_common_metadata(
+            &path_str, &mut msd,
+        ))
     } else {
         None
     };

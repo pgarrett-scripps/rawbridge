@@ -1,7 +1,7 @@
 //! Per-run spectrum statistics, accumulated from the spectra the writer pulls.
 
-use msc_model::cv::{cv_is_a, try_cv_term_info};
-use msc_model::{
+use rawbridge_msdata::model::cv::{cv_is_a, try_cv_term_info};
+use rawbridge_msdata::model::{
     CVID, MS_centroid_spectrum, MS_ion_mobility_array, MS_ion_mobility_attribute, MS_ms_level,
     MS_profile_spectrum, MS_scan_start_time, Spectrum,
 };
@@ -270,7 +270,7 @@ pub struct StatsJson {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use msc_model::{
+    use rawbridge_msdata::model::{
         BinaryDataArray, CVParam, MS_inverse_reduced_ion_mobility,
         MS_mean_inverse_reduced_ion_mobility_array, MS_number_of_detector_counts, Scan, UO_minute,
         UO_second,

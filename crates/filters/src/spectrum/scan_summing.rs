@@ -15,8 +15,8 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, IterationListener, SpectrumFilterEntry};
 use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::append_processing_method;
-use msc_model::lexical::lexical_cast_string;
-use msc_model::{
+use rawbridge_msdata::model::lexical::lexical_cast_string;
+use rawbridge_msdata::model::{
     CVID_Unknown, DetailLevel, LexicalCast, MS_inverse_reduced_ion_mobility, MS_ms_level,
     MS_scan_start_time, MS_scan_window_lower_limit, MS_scan_window_upper_limit,
     MS_selected_ion_m_z, RealConvertPolicy, Spectrum, SpectrumIdentity, SpectrumList,
@@ -371,12 +371,12 @@ impl SpectrumListScanSummer {
         let s: &mut Spectrum = Arc::make_mut(summed);
         let arrays = &s.binary_data_array_ptrs;
         let mz_index = arrays.iter().position(|a| {
-            a.has_cv_param(msc_model::MS_m_z_array)
-                || a.has_cv_param(msc_model::MS_wavelength_array)
+            a.has_cv_param(rawbridge_msdata::model::MS_m_z_array)
+                || a.has_cv_param(rawbridge_msdata::model::MS_wavelength_array)
         });
         let intensity_index = arrays
             .iter()
-            .position(|a| a.has_cv_param(msc_model::MS_intensity_array));
+            .position(|a| a.has_cv_param(rawbridge_msdata::model::MS_intensity_array));
         let (Some(mz_index), Some(intensity_index)) = (mz_index, intensity_index) else {
             return Err(FilterError::runtime(
                 "spectrum has no m/z or intensity array",
@@ -433,18 +433,25 @@ impl SpectrumList for SpectrumListScanSummer {
         self.index_map.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.spectrum_identities.get(index).ok_or_else(|| {
-            msc_model::Error::runtime(format!(
+            rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumList_ScanSummer::spectrumIdentity()] index {index} out of range"
             ))
         })
     }
 
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         // pwiz spectrum(index, DetailLevel) ignores the detail level: always full data
         let Some(&summed_scan_index) = self.index_map.get(index) else {
-            return Err(msc_model::Error::runtime(format!(
+            return Err(rawbridge_msdata::model::Error::runtime(format!(
                 "[SpectrumList_ScanSummer::spectrum()] index {index} out of range"
             )));
         };
@@ -453,7 +460,7 @@ impl SpectrumList for SpectrumListScanSummer {
         let ms_level = summed.cv_param(MS_ms_level).value_as::<i32>()?;
         if ms_level > 1 || self.sum_ms1 {
             self.sum(index, ms_level, &mut summed).map_err(|e| {
-                msc_model::Error::runtime(format!(
+                rawbridge_msdata::model::Error::runtime(format!(
                     "[SpectrumList_ScanSummer::spectrum()] Error summing precursor sub-scans: {}",
                     e.what()
                 ))
@@ -468,7 +475,7 @@ impl SpectrumList for SpectrumListScanSummer {
         &self,
         index: usize,
         _detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum(index, true)
     }
 

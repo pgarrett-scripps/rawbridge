@@ -15,12 +15,12 @@
 //! original for every later call; identities handed out before stay valid (both
 //! indexes are kept).
 
-use crate::read::handlers::{BinaryDataFlag, HChromatogram, HSpectrum, resolve_spectrum};
-use crate::read::index::Index;
-use crate::read::sax::{XmlReader, parse};
-use crate::read::source::Source;
-use msc_model::references::Resolve;
-use msc_model::*;
+use crate::mzml::read::handlers::{BinaryDataFlag, HChromatogram, HSpectrum, resolve_spectrum};
+use crate::mzml::read::index::Index;
+use crate::mzml::read::sax::{XmlReader, parse};
+use crate::mzml::read::source::Source;
+use rawbridge_msdata::model::references::Resolve;
+use rawbridge_msdata::model::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// State shared by the spectrum and chromatogram lists of one file.

@@ -2,11 +2,11 @@
 //! values taken from the oracle's conversion of the same files.
 //!
 //! The RAW files are not in the repository, so these tests are ignored by default; run them
-//! with `cargo test -p rawbridge-msc-reader-thermo -- --ignored`. A missing fixture then fails the test.
+//! with `cargo test -p rawbridge --features thermo-msconvert --test thermo_pwiz_fixtures -- --ignored`. A missing fixture then fails the test.
 
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_thermo::ReaderThermo;
+use rawbridge::adapters::thermo::ReaderThermo;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> String {

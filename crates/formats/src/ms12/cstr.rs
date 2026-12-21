@@ -3,8 +3,8 @@
 //! `std::string` search helpers with C++ semantics (`npos`, `substr` bounds), so the ported
 //! line parsing reads like pwiz's and fails where pwiz throws.
 
-use msc_io::{Error, Result};
-use msc_model::LexicalCast;
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::LexicalCast;
 
 /// `std::string::npos`.
 pub(crate) const NPOS: usize = usize::MAX;

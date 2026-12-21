@@ -3,7 +3,7 @@
 //! tests/data/numpress_vectors.txt was produced by compiling pwiz's own
 //! pwiz/data/msdata/MSNumpress.cpp (ed8dc8a, Apache-2.0) with tests/oracle/numpress_oracle.cpp.
 
-use msc_numcodec::numpress;
+use rawbridge_msdata::numcodec::numpress;
 
 fn parse_doubles(s: &str) -> Vec<f64> {
     if s == "-" {

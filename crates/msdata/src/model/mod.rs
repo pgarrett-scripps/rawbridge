@@ -10,7 +10,7 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `pwiz/data/common/cv.hpp` | [`msc_cv`] (re-exported: `MS_ms_level`, `cv_term_info`, ...) |
+//! | `pwiz/data/common/cv.hpp` | [`rawbridge_cv`] (re-exported: `MS_ms_level`, `cv_term_info`, ...) |
 //! | `pwiz/data/common/ParamTypes.hpp` | [`params`]: [`CVParam`], [`UserParam`], [`ParamContainer`], [`ParamGroup`] |
 //! | `pwiz/data/msdata/MSData.hpp` | [`msdata`]: [`MSData`], [`Run`], [`Spectrum`], [`Chromatogram`], ... |
 //! | `SpectrumList`, `ChromatogramList` (+ `Simple`, `Base`, `Wrapper`) | [`lists`] |
@@ -101,16 +101,16 @@ pub mod workers;
 pub use error::{Error, Result};
 pub use lexical::{LexicalCast, RealConvertPolicy, to_string_f32, to_string_f64};
 pub use lists::*;
-pub use msc_cv as cv;
-pub use msc_cv::*;
 pub use msdata::*;
 pub use params::*;
+pub use rawbridge_cv as cv;
+pub use rawbridge_cv::*;
 pub use references::{Referents, Resolve, resolve_msdata};
 pub use spectrum_info::{PrecursorInfo, SpectrumInfo};
 
 /// `pwiz::msdata::Version::str()` of the reference build: the version readers record in the
-/// pwiz software element and writers print. Re-exported as `msc_mzml::write::PWIZ_VERSION`
-/// and `msc_mgf::PWIZ_VERSION`.
+/// pwiz software element and writers print. Re-exported as `rawbridge_formats::mzml::write::PWIZ_VERSION`
+/// and `rawbridge_formats::mgf::PWIZ_VERSION`.
 pub const PWIZ_VERSION: &str = "3.0.26121";
 
 #[cfg(test)]

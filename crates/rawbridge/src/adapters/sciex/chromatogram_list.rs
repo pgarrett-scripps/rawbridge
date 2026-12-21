@@ -1,14 +1,14 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/ABI/ChromatogramList_ABI.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. The vendor-API answers (getTIC, getBPC, getSRM, getSIC,
-// getADCTrace) come from crate::wiff.
+// getADCTrace) come from crate::adapters::sciex::wiff.
 
 //! `ChromatogramList_ABI`.
 
-use crate::detail::{Polarity, translate_polarity};
-use crate::wiff::{Layout, Sample, WiffFile};
-use msc_io::ReaderConfig;
-use msc_model::lexical::{format_g_msvc, lexical_cast_string};
-use msc_model::*;
+use crate::adapters::sciex::detail::{Polarity, translate_polarity};
+use crate::adapters::sciex::wiff::{Layout, Sample, WiffFile};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 struct IndexEntry {
@@ -124,11 +124,11 @@ impl ChromatogramListABI {
     /// time. MRM cycles store no base peak; the BPC is the largest transition value of the cycle
     /// (observed on both fixtures). Experiments other than MS are left out with
     /// globalChromatogramsAreMs1Only (pwiz reference PressureTrace1-...-globalChromatogramsAreMs1Only).
-    fn global(&self, bpc: bool) -> msc_io::Result<(Vec<f64>, Vec<f64>, Vec<i64>)> {
+    fn global(&self, bpc: bool) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>, Vec<i64>)> {
         let s = self.sample();
         if let Some(swath) = &self.wiff.swath {
             if self.config.global_chromatograms_are_ms1_only {
-                return Err(msc_io::Error::Unsupported(
+                return Err(rawbridge_msdata::io::Error::Unsupported(
                     "[ChromatogramList_ABI] globalChromatogramsAreMs1Only on SWATH data is not verified".into(),
                 ));
             }
@@ -180,7 +180,7 @@ impl ChromatogramListABI {
     }
 
     /// `getSIC(transition, ignoreScheduledLimits=true)`.
-    fn sic(&self, transition: usize) -> msc_io::Result<(Vec<f64>, Vec<f64>)> {
+    fn sic(&self, transition: usize) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
         let s = self.sample();
         let rows = self.wiff.rows(s)?;
         let all: Vec<(f64, f64)> = s
@@ -197,7 +197,7 @@ impl ChromatogramListABI {
             // value (pwiz-sciex-enolase-srm: 60 transitions, 2 of the second kind).
             Layout::MassRange => {
                 let Some(first) = all.iter().position(|p| p.1 != 0.0) else {
-                    return Err(msc_io::Error::Unsupported(format!(
+                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                         "[ChromatogramList_ABI] sample {} transition {transition}: an all-zero SRM chromatogram in the MassRange layout is not verified",
                         s.number
                     )));
@@ -213,9 +213,13 @@ impl ChromatogramListABI {
         Ok(kept.iter().copied().unzip())
     }
 
-    fn build(&self, index: usize, detail_level: DetailLevel) -> msc_io::Result<Chromatogram> {
+    fn build(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> rawbridge_msdata::io::Result<Chromatogram> {
         let ie = self.index.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!(
+            rawbridge_msdata::io::Error::Malformed(format!(
                 "[ChromatogramList_ABI::chromatogram()] Bad index: {index}"
             ))
         })?;
@@ -225,7 +229,7 @@ impl ChromatogramListABI {
         };
         result.set_cv(ie.chromatogram_type);
         let get_binary_data = detail_level == DetailLevel::FullData;
-        let model = |e: msc_model::Error| msc_io::Error::Model(e);
+        let model = |e: rawbridge_msdata::model::Error| rawbridge_msdata::io::Error::Model(e);
 
         match ie.chromatogram_type {
             t if t == MS_TIC_chromatogram || t == MS_basepeak_chromatogram => {
@@ -328,7 +332,7 @@ impl ChromatogramListABI {
                 }
             }
             other => {
-                return Err(msc_io::Error::Malformed(format!(
+                return Err(rawbridge_msdata::io::Error::Malformed(format!(
                     "[ChromatogramList_ABI] unexpected chromatogram type {other:?}"
                 )));
             }

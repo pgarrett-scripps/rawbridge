@@ -5,7 +5,7 @@
 use super::*;
 use crate::factory::wrap;
 use crate::tests::tiny;
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 const FULL_X: &str = include_str!("full_spectrum_x.txt");
 const FULL_Y: &str = include_str!("full_spectrum_y.txt");

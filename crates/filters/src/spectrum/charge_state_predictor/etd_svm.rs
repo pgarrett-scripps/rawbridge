@@ -9,7 +9,7 @@
 
 use super::inflate::{base64_decode, zlib_decompress};
 use super::libsvm::{SvmModel, SvmNode};
-use msc_model::MZIntensityPair;
+use rawbridge_msdata::model::MZIntensityPair;
 use std::sync::OnceLock;
 
 /// pwiz `chemistry::Proton`.

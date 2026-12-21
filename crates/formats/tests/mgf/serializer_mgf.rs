@@ -1,10 +1,10 @@
 // Ported from ProteoWizard pwiz/data/msdata/Serializer_MGF_Test.cpp at ed8dc8a (Apache-2.0). See NOTICE.
 
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::{Format, NoProgress, WriteConfig, Writer};
-use msc_mgf::{MgfWriter, read_mgf_stream, write_mgf, write_mgf_with_log};
-use msc_model::cv::*;
-use msc_model::*;
+use rawbridge_formats::mgf::{MgfWriter, read_mgf_stream, write_mgf, write_mgf_with_log};
+use rawbridge_msdata::io::{Format, NoProgress, WriteConfig, Writer};
+use rawbridge_msdata::model::cv::*;
+use rawbridge_msdata::model::*;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -253,12 +253,15 @@ fn continue_on_error_skips_bad_spectra() {
         fn size(&self) -> usize {
             self.0.size()
         }
-        fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+        fn spectrum_identity(
+            &self,
+            index: usize,
+        ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
             self.0.spectrum_identity(index)
         }
-        fn spectrum(&self, index: usize, b: bool) -> msc_model::Result<SpectrumPtr> {
+        fn spectrum(&self, index: usize, b: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
             if index == 1 {
-                Err(msc_model::Error::runtime("boom"))
+                Err(rawbridge_msdata::model::Error::runtime("boom"))
             } else {
                 self.0.spectrum(index, b)
             }

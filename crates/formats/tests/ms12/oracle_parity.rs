@@ -6,12 +6,12 @@
 //!   the zlib streams compared decompressed (their compressed bytes are reported, not
 //!   required: zlib-rs and pwiz's C zlib may choose different deflate blocks).
 //!
-//! Needs the S1 mzML reader: `cargo test -p rawbridge-msc-ms12 --features oracle-parity`.
+//! Needs the S1 mzML reader: `cargo test -p rawbridge-formats --features oracle-parity --test ms12_oracle_parity`.
 //! Skips when the oracle cache is absent; `MSC_ORACLE_DIR` overrides its location.
 #![cfg(feature = "oracle-parity")]
 
-use msc_io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
-use msc_ms12::{MSnHeader, MSnType, MSnWriter};
+use rawbridge_formats::ms12::{MSnHeader, MSnType, MSnWriter};
+use rawbridge_msdata::io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
 use std::path::{Path, PathBuf};
 
 struct Cell {
@@ -130,7 +130,7 @@ fn inflate(b: &[u8]) -> Vec<u8> {
 
 #[test]
 fn writers_match_oracle() {
-    let reader = msc_mzml::read::ReaderMzML;
+    let reader = rawbridge_formats::mzml::read::ReaderMzML;
     let mut failures = Vec::new();
     let (mut ok, mut zlib_identical, mut zlib_streams) = (0, 0, 0);
     let cells = cells();

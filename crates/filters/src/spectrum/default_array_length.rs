@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::{Predicate, SpectrumListFilter, Tribool};
-use msc_model::{Spectrum, SpectrumIdentity, SpectrumListPtr};
+use rawbridge_msdata::model::{Spectrum, SpectrumIdentity, SpectrumListPtr};
 
 /// pwiz `SpectrumList_FilterPredicate_DefaultArrayLengthSet`.
 pub struct DefaultArrayLengthSetPredicate {
@@ -66,7 +66,7 @@ mod tests {
     // Ported from SpectrumListFactoryTest.cpp testWrapDefaultArrayLength.
     use crate::factory::wrap;
     use crate::tests::tiny;
-    use msc_model::SpectrumListPtr;
+    use rawbridge_msdata::model::SpectrumListPtr;
 
     fn run(f: &str) -> SpectrumListPtr {
         let mut msd = tiny();

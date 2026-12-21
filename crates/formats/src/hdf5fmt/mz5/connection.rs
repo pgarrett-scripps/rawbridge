@@ -14,10 +14,10 @@ use super::types::FileInformationMZ5;
 #[cfg(feature = "hdf5-c-write")]
 use super::types::Types;
 #[cfg(feature = "hdf5-c-write")]
-use crate::h5::{self, Dataset, DatasetCreate, File};
-use crate::pure::{H5Dataset, H5File, Value};
-use msc_io::{Error, Result, WriteConfig};
-use msc_numcodec::{Compression, Precision};
+use crate::hdf5fmt::h5::{self, Dataset, DatasetCreate, File};
+use crate::hdf5fmt::pure::{H5Dataset, H5File, Value};
+use rawbridge_msdata::io::{Error, Result, WriteConfig};
+use rawbridge_msdata::numcodec::{Compression, Precision};
 use std::collections::BTreeMap;
 #[cfg(feature = "hdf5-c-write")]
 use std::ffi::c_void;
@@ -180,9 +180,9 @@ impl Configuration {
         };
         let zlib = bde.compression == Compression::Zlib;
         Configuration {
-            mz_double: prec(msc_numcodec::accession::M_Z_ARRAY),
-            intensity_double: prec(msc_numcodec::accession::INTENSITY_ARRAY),
-            time_double: prec(msc_numcodec::accession::TIME_ARRAY),
+            mz_double: prec(rawbridge_msdata::numcodec::accession::M_Z_ARRAY),
+            intensity_double: prec(rawbridge_msdata::numcodec::accession::INTENSITY_ARRAY),
+            time_double: prec(rawbridge_msdata::numcodec::accession::TIME_ARRAY),
             deflate_level: if zlib { 1 } else { 0 },
             translating: true,
         }

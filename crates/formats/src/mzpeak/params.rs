@@ -10,8 +10,10 @@
 //!   container of the row, when that differs from "promoted first, in column order, then the
 //!   `parameters` list".
 
-use msc_cv::{CVID, CVID_Unknown, cv_is_a, cv_term_info, cv_term_info_by_id, try_cv_term_info};
-use msc_model::{CVParam, ParamContainer, UserParam};
+use rawbridge_cv::{
+    CVID, CVID_Unknown, cv_is_a, cv_term_info, cv_term_info_by_id, try_cv_term_info,
+};
+use rawbridge_msdata::model::{CVParam, ParamContainer, UserParam};
 use serde_json::{Map, Value, json};
 
 /// A parameter value: one of the four typed slots, or null.
@@ -191,7 +193,7 @@ pub struct TypeCursor {
     pos: usize,
     refs: Vec<String>,
     rpos: usize,
-    groups: Vec<msc_model::ParamGroupPtr>,
+    groups: Vec<rawbridge_msdata::model::ParamGroupPtr>,
 }
 
 impl TypeCursor {
@@ -199,7 +201,7 @@ impl TypeCursor {
     pub fn new(
         types: Option<Vec<String>>,
         refs: Option<Vec<String>>,
-        groups: &[msc_model::ParamGroupPtr],
+        groups: &[rawbridge_msdata::model::ParamGroupPtr],
     ) -> Self {
         TypeCursor {
             types: types.unwrap_or_default(),
@@ -445,7 +447,10 @@ fn json_param(v: &Value) -> (MzParam, String) {
 }
 
 /// Reads a container written by [`container_json`]; `groups` resolves param group ids.
-pub fn json_container(obj: &Value, groups: &[msc_model::ParamGroupPtr]) -> ParamContainer {
+pub fn json_container(
+    obj: &Value,
+    groups: &[rawbridge_msdata::model::ParamGroupPtr],
+) -> ParamContainer {
     let mut pc = ParamContainer::default();
     let mut skip = 0usize;
     if let Some(refs) = obj.get("opt_param_group_refs").and_then(Value::as_array) {
@@ -525,11 +530,17 @@ pub enum PromoValue {
 /// Ion mobility terms that may be promoted, with the unit each must carry.
 pub const ION_MOBILITY_TERMS: &[(CVID, CVID)] = &[
     (
-        msc_cv::MS_inverse_reduced_ion_mobility,
-        msc_cv::MS_volt_second_per_square_centimeter,
+        rawbridge_cv::MS_inverse_reduced_ion_mobility,
+        rawbridge_cv::MS_volt_second_per_square_centimeter,
     ),
-    (msc_cv::MS_ion_mobility_drift_time, msc_cv::UO_millisecond),
-    (msc_cv::MS_FAIMS_compensation_voltage, msc_cv::UO_volt),
+    (
+        rawbridge_cv::MS_ion_mobility_drift_time,
+        rawbridge_cv::UO_millisecond,
+    ),
+    (
+        rawbridge_cv::MS_FAIMS_compensation_voltage,
+        rawbridge_cv::UO_volt,
+    ),
 ];
 
 fn unit_variant(units: &[(CVID, f64)], u: CVID) -> Option<(usize, f64)> {
@@ -578,9 +589,9 @@ fn try_promote(p: &CVParam, spec: &Promo) -> Option<(PromoValue, usize)> {
             if !p.value.is_empty() || p.units != CVID_Unknown {
                 return None;
             }
-            if p.cvid == msc_cv::MS_positive_scan {
+            if p.cvid == rawbridge_cv::MS_positive_scan {
                 Some((PromoValue::Int(1), 0))
-            } else if p.cvid == msc_cv::MS_negative_scan {
+            } else if p.cvid == rawbridge_cv::MS_negative_scan {
                 Some((PromoValue::Int(-1), 0))
             } else {
                 None
@@ -626,9 +637,9 @@ fn demote(spec: &Promo, value: &PromoValue, variant: usize) -> Option<CVParam> {
         },
         (Kind::Term, PromoValue::Str(s)) => CVParam::new(cvid_of(s)?),
         (Kind::Polarity, PromoValue::Int(i)) => CVParam::new(if *i < 0 {
-            msc_cv::MS_negative_scan
+            rawbridge_cv::MS_negative_scan
         } else {
-            msc_cv::MS_positive_scan
+            rawbridge_cv::MS_positive_scan
         }),
         (Kind::IonMobility, PromoValue::Im(f, cvid)) => {
             let unit = ION_MOBILITY_TERMS
@@ -790,7 +801,7 @@ pub fn term_name(cvid: CVID) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use msc_cv::*;
+    use rawbridge_cv::*;
 
     const SPECS: &[Promo] = &[
         Promo {

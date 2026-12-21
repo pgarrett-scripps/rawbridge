@@ -3,12 +3,12 @@
 
 //! `Reader_MS1` and `Reader_MS2`.
 
-use crate::serializer::SerializerMSn;
-use crate::spectrum_list::{ByteSource, SpectrumListMSn};
-use crate::{MSnType, has_extension};
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::*;
-use msc_mzml::write::{PWIZ_VERSION, get_software_pwiz};
+use crate::ms12::serializer::SerializerMSn;
+use crate::ms12::spectrum_list::{ByteSource, SpectrumListMSn};
+use crate::ms12::{MSnType, has_extension};
+use crate::mzml::write::{PWIZ_VERSION, get_software_pwiz};
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::*;
 use std::io::{BufReader, Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;

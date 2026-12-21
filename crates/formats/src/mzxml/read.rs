@@ -9,22 +9,22 @@
 //! `<scan>`, `<index>` or `<sha1>`; then the scan index is read from `<indexOffset>` (or
 //! built by scanning the document), every indexed offset is checked to point at a `<scan>`
 //! (which also fills in the file content), and the spectra are served lazily by
-//! [`crate::SpectrumListMzXML`].
+//! [`crate::mzxml::SpectrumListMzXML`].
 //!
 //! pwiz builds the header by mutating shared pointers (software registered while parsing is
 //! later renamed in place). Here the header is built in a [`HeaderBuilder`] that refers to
 //! software by index, and turned into `Arc`s once complete.
 
-use crate::common::{
+use crate::mzxml::common::{
     cv_translator, filename, longest_common_prefix, parent_path,
     translate_parent_filename_to_source_file_type, translate_source_file_type_to_native_id_format,
     translate_source_file_type_to_run_id,
 };
-use crate::list::SpectrumListMzXML;
-use crate::sax::{Ev, Source, Tag, Walker, xml_root_element};
-use msc_cv::*;
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::{
+use crate::mzxml::list::SpectrumListMzXML;
+use crate::mzxml::sax::{Ev, Source, Tag, Walker, xml_root_element};
+use rawbridge_cv::*;
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::{
     Component, ComponentType, DataProcessing, DataProcessingPtr, InstrumentConfiguration, MSData,
     ParamContainer, ProcessingMethod, Software, SourceFile, SpectrumIdentity, SpectrumListPtr,
     UserParam, default_cv_list,
@@ -375,7 +375,7 @@ fn ms_instrument_end(ic: &mut InstrumentConfiguration, f: &mut InstrumentFields)
             CVID_Unknown,
         ));
     }
-    if crate::common::instrument_model(ic) == "LTQ Orbitrap XL" && f.analyzer == "FTMS" {
+    if crate::mzxml::common::instrument_model(ic) == "LTQ Orbitrap XL" && f.analyzer == "FTMS" {
         f.analyzer = "orbitrap".into(); // pwiz hack to set the LTQ Orbitrap XL analyzer
     }
     legacy_set(
@@ -617,7 +617,7 @@ fn serializer_read_parts(src: &Source, indexed: bool) -> Result<(MSData, Vec<Spe
     let mut b = HeaderBuilder::default();
     let has_centroid_dp = parse_header(src, &mut b)?;
     let native_id_format = native_id_format_of(&b.source_files);
-    let index = crate::list::build_index(src, native_id_format, indexed)?;
+    let index = crate::mzxml::list::build_index(src, native_id_format, indexed)?;
     let fc = scan_file_content(src, &index, has_centroid_dp)?;
     Ok((b.build(fc), index))
 }
@@ -649,8 +649,10 @@ pub fn fill_in_common_metadata(filename: &str, msd: &mut MSData) -> DataProcessi
             format!("file:///{}", complete.to_string_lossy()),
         )));
     msd.cvs = default_cv_list();
-    let software =
-        msc_mzml::write::get_software_pwiz(&mut msd.software_ptrs, msc_mzml::write::PWIZ_VERSION);
+    let software = crate::mzml::write::get_software_pwiz(
+        &mut msd.software_ptrs,
+        crate::mzml::write::PWIZ_VERSION,
+    );
 
     let mut dp = DataProcessing::new("pwiz_Reader_conversion");
     let mut pm = ProcessingMethod {

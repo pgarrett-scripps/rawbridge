@@ -5,11 +5,11 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Serializer_mzXML::write` | [`MzXMLWriter`] ([`msc_io::Writer`], [`msc_io::Format::MzXML`]), [`write_mzxml`] |
+//! | `Serializer_mzXML::write` | [`MzXMLWriter`] ([`rawbridge_msdata::io::Writer`], [`rawbridge_msdata::io::Format::MzXML`]), [`write_mzxml`] |
 //! | `Serializer_mzXML::Config` | [`SerializerConfig`] |
 //! | `Serializer_mzXML::read` | [`serializer_read`] |
 //! | `SpectrumList_mzXML` | [`SpectrumListMzXML`] |
-//! | `Reader_mzXML` | [`MzXMLReader`] ([`msc_io::Reader`]), [`read_mzxml`] |
+//! | `Reader_mzXML` | [`MzXMLReader`] ([`rawbridge_msdata::io::Reader`]), [`read_mzxml`] |
 //!
 //! Known differences from pwiz are listed in `docs/differences/mzxml.md`.
 

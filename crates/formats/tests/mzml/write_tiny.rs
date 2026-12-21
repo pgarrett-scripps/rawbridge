@@ -1,17 +1,19 @@
 // Ported from ProteoWizard pwiz/data/msdata/IOTest.cpp and Serializer_mzML_Test.cpp
 // (write-side cases) at ed8dc8a (Apache-2.0). See NOTICE.
 
-use msc_io::{NoProgress, Progress, WriteConfig, Writer};
-use msc_model::cv::*;
-use msc_model::examples::initialize_tiny;
-use msc_model::*;
-use msc_mzml::write::io::{ListWriteOptions, write_chromatogram_list, write_spectrum_list};
-use msc_mzml::write::xml::{XmlWriter, XmlWriterConfig, encode_xml_id};
-use msc_mzml::write::{
+use rawbridge_formats::mzml::write::io::{
+    ListWriteOptions, write_chromatogram_list, write_spectrum_list,
+};
+use rawbridge_formats::mzml::write::xml::{XmlWriter, XmlWriterConfig, encode_xml_id};
+use rawbridge_formats::mzml::write::{
     MzMLWriter, PWIZ_VERSION, SerializerConfig, get_software_pwiz, strip_software_version,
     write_mzml, write_mzml_with_log,
 };
-use msc_numcodec::{Compression, Numpress, Precision, accession};
+use rawbridge_msdata::io::{NoProgress, Progress, WriteConfig, Writer};
+use rawbridge_msdata::model::cv::*;
+use rawbridge_msdata::model::examples::initialize_tiny;
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{Compression, Numpress, Precision, accession};
 use sha1::{Digest, Sha1};
 use std::sync::Arc;
 
@@ -135,7 +137,7 @@ fn writer_trait_matches_serializer() {
         write(&msd, &SerializerConfig::default())
     );
     let cfg = WriteConfig {
-        format: msc_io::Format::MzXML,
+        format: rawbridge_msdata::io::Format::MzXML,
         ..WriteConfig::default()
     };
     assert!(
@@ -202,7 +204,7 @@ fn encoding_configs() {
 fn big_endian_is_forced_little() {
     let msd = tiny();
     let mut config = SerializerConfig::default();
-    config.binary_encoder.byte_order = msc_numcodec::ByteOrder::BigEndian;
+    config.binary_encoder.byte_order = rawbridge_msdata::numcodec::ByteOrder::BigEndian;
     // pwiz forces little-endian for mzML
     check_index(&write(&msd, &config));
 }
@@ -242,7 +244,7 @@ fn spectrum_list_with_positions() {
         &mut w,
         &list,
         &dummy,
-        &msc_numcodec::Config::default(),
+        &rawbridge_msdata::numcodec::Config::default(),
         Some(&mut positions),
         &mut opts,
     )
@@ -276,7 +278,7 @@ fn chromatogram_list_with_positions() {
     write_chromatogram_list(
         &mut w,
         &list,
-        &msc_numcodec::Config::default(),
+        &rawbridge_msdata::numcodec::Config::default(),
         Some(&mut positions),
         &mut opts,
     )
@@ -333,7 +335,7 @@ fn spectrum_list_write_progress() {
             &mut w,
             &list,
             &dummy,
-            &msc_numcodec::Config::default(),
+            &rawbridge_msdata::numcodec::Config::default(),
             None,
             &mut opts,
         )
@@ -348,12 +350,19 @@ impl SpectrumList for SpectrumListError {
     fn size(&self) -> usize {
         self.0.size()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.0.spectrum_identity(index)
     }
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         if index == 1 {
-            return Err(msc_model::Error::Runtime(
+            return Err(rawbridge_msdata::model::Error::Runtime(
                 "the index you are asking for is not available, please try again later".into(),
             ));
         }

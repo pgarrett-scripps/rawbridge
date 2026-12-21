@@ -7,11 +7,11 @@
 
 //! Chromatogram list over a Thermo RAW file.
 
-use crate::detail::{ScanType, translate_polarity};
-use crate::raw::RawFile;
-use msc_io::ReaderConfig;
-use msc_model::lexical::format_g_msvc;
-use msc_model::*;
+use crate::adapters::thermo::detail::{ScanType, translate_polarity};
+use crate::adapters::thermo::raw::RawFile;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::format_g_msvc;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -44,7 +44,10 @@ fn runtime(msg: impl Into<String>) -> Error {
 }
 
 impl ChromatogramListThermo {
-    pub(crate) fn new(raw: Arc<RawFile>, config: &ReaderConfig) -> msc_io::Result<Self> {
+    pub(crate) fn new(
+        raw: Arc<RawFile>,
+        config: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = ChromatogramListThermo {
             base: ChromatogramListBase::default(),
             raw,
@@ -79,7 +82,7 @@ impl ChromatogramListThermo {
     }
 
     /// pwiz `createIndex` for the MS controller.
-    fn create_index(&mut self, config: &ReaderConfig) -> msc_io::Result<()> {
+    fn create_index(&mut self, config: &ReaderConfig) -> rawbridge_msdata::io::Result<()> {
         let raw = self.raw.clone();
         // skip this controller if it has no spectra
         if raw.raw.num_scans == 0 {
@@ -104,7 +107,7 @@ impl ChromatogramListThermo {
                     if config.srm_as_spectra {
                         continue;
                     }
-                    return Err(msc_io::Error::Unsupported(format!(
+                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                         "[ChromatogramList_Thermo] scan {scan}: SRM chromatograms are not supported"
                     )));
                 }
@@ -120,14 +123,14 @@ impl ChromatogramListThermo {
                     // filters share 487.2791-489.2791 and each gets a chromatogram of the
                     // scans of both). Negative polarity is unverified.
                     if info.ms_order != 1 {
-                        return Err(msc_io::Error::Unsupported(format!(
+                        return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                             "[ChromatogramList_Thermo] scan {scan}: SIM chromatograms of MS{} scans are not supported (only MS1 SIM is verified)",
                             info.ms_order
                         )));
                     }
                     let polarity_type = translate_polarity(info.polarity_type());
                     if polarity_type != MS_positive_scan {
-                        return Err(msc_io::Error::Unsupported(format!(
+                        return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                             "[ChromatogramList_Thermo] scan {scan}: SIM chromatograms of non-positive scans are not supported (only positive SIM is verified)"
                         )));
                     }
@@ -164,9 +167,11 @@ impl ChromatogramListThermo {
         for (i, entry) in raw.raw.scan_index.iter().enumerate() {
             let scan = raw.first_scan() + i as u32;
             let event = &raw.raw.scan_events[i];
-            let ms_order = crate::raw::ms_order(event, scan).map_err(|e| runtime(e.to_string()))?;
+            let ms_order = crate::adapters::thermo::raw::ms_order(event, scan)
+                .map_err(|e| runtime(e.to_string()))?;
             if ms1_only {
-                let st = crate::raw::scan_type(event, scan).map_err(|e| runtime(e.to_string()))?;
+                let st = crate::adapters::thermo::raw::scan_type(event, scan)
+                    .map_err(|e| runtime(e.to_string()))?;
                 if ms_order != 1 || st != ScanType::Full {
                     continue;
                 }
@@ -184,13 +189,13 @@ impl ChromatogramListThermo {
     /// the range (pwiz `getChromatogramData(Type_MassRange, ...)`; each point equals the
     /// oracle's for LTQ Velos and PXD066444, read with sage-plus-raw 0.3.0's multi-range SIM
     /// peak lists).
-    fn sim(&self, low: f64, high: f64) -> msc_io::Result<(Vec<f64>, Vec<f64>)> {
+    fn sim(&self, low: f64, high: f64) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
         let raw = &*self.raw;
         let precision = raw.filter_mass_precision;
         let range = |lo: f64, hi: f64| {
             (
-                crate::filter::fixed(lo, precision),
-                crate::filter::fixed(hi, precision),
+                crate::adapters::thermo::filter::fixed(lo, precision),
+                crate::adapters::thermo::filter::fixed(hi, precision),
             )
         };
         let wanted = range(low, high);
@@ -209,7 +214,9 @@ impl ChromatogramListThermo {
             }
             let packet = raw.with_source(|src| {
                 raw.raw.read_scan(src, scan).map_err(|e| {
-                    msc_io::Error::Unsupported(format!("[Reader_Thermo] scan {scan}: {e}"))
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[Reader_Thermo] scan {scan}: {e}"
+                    ))
                 })
             })?;
             let sum: f64 = packet
@@ -328,8 +335,12 @@ impl ChromatogramList for ChromatogramListThermo {
 }
 
 /// `value` rounded as the filter string prints it.
-fn round_to(value: f64, precision: usize) -> msc_io::Result<f64> {
-    crate::filter::fixed(value, precision)
+fn round_to(value: f64, precision: usize) -> rawbridge_msdata::io::Result<f64> {
+    crate::adapters::thermo::filter::fixed(value, precision)
         .parse()
-        .map_err(|_| msc_io::Error::Unsupported(format!("unprintable scan range bound {value}")))
+        .map_err(|_| {
+            rawbridge_msdata::io::Error::Unsupported(format!(
+                "unprintable scan range bound {value}"
+            ))
+        })
 }

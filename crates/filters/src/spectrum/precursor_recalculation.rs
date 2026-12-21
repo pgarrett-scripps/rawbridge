@@ -27,8 +27,8 @@ use crate::peak_filter::append_processing_method;
 use cache::{MsDataCache, target_mass_analyzer_type};
 use ft_detector::{CalibrationParameters, DetectError, PeakFamily, PeakFamilyDetectorFt};
 use math::lower_bound;
-use msc_model::lexical::lexical_cast_string;
-use msc_model::{
+use rawbridge_msdata::model::lexical::lexical_cast_string;
+use rawbridge_msdata::model::{
     CVID, MS_FT_ICR, MS_charge_state, MS_orbitrap, MS_peak_intensity, MS_selected_ion_m_z,
     MZIntensityPair, SelectedIon, Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr,
     SpectrumListWrapper, SpectrumPtr, UserParam, cv_term_info,
@@ -135,7 +135,7 @@ pub struct SpectrumListPrecursorRecalculator {
 impl SpectrumListPrecursorRecalculator {
     /// pwiz `SpectrumList_PrecursorRecalculator(msd)`: wraps `inner`
     /// (pwiz `msd.run.spectrumListPtr`) using `msd`'s instrument configurations.
-    pub fn new(msd: &msc_model::MSData, inner: SpectrumListPtr) -> Result<Self> {
+    pub fn new(msd: &rawbridge_msdata::model::MSData, inner: SpectrumListPtr) -> Result<Self> {
         let cache = MsDataCache::new(inner.clone(), 1);
         let target = target_mass_analyzer_type(msd, &[MS_FT_ICR, MS_orbitrap]);
         if target != MS_FT_ICR && target != MS_orbitrap {
@@ -151,7 +151,7 @@ impl SpectrumListPrecursorRecalculator {
                 "precursor recalculation",
                 "msPrefix defaults",
                 "",
-                msc_model::CVID_Unknown,
+                rawbridge_msdata::model::CVID_Unknown,
             ));
         });
         Ok(SpectrumListPrecursorRecalculator {
@@ -164,7 +164,7 @@ impl SpectrumListPrecursorRecalculator {
 }
 
 /// pwiz anonymous `getInitialEstimate`.
-fn get_initial_estimate(spectrum: &Spectrum) -> msc_model::Result<PrecursorInfo> {
+fn get_initial_estimate(spectrum: &Spectrum) -> rawbridge_msdata::model::Result<PrecursorInfo> {
     let mut result = PrecursorInfo::default();
     let Some(precursor) = spectrum.precursors.first() else {
         return Ok(result);
@@ -201,7 +201,7 @@ fn encode_precursor_info(spectrum: &mut Spectrum, precursor_infos: &[PrecursorIn
             "msprefix score",
             lexical_cast_string(&info.score),
             "xsd:float",
-            msc_model::CVID_Unknown,
+            rawbridge_msdata::model::CVID_Unknown,
         ));
         precursor.selected_ions.push(selected_ion);
     }
@@ -212,11 +212,18 @@ impl SpectrumList for SpectrumListPrecursorRecalculator {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let original_spectrum = self.base.inner.spectrum(index, get_binary_data)?;
 
         // find parent MS1 of the target analyzer type
@@ -257,7 +264,7 @@ impl SpectrumList for SpectrumListPrecursorRecalculator {
                 return Ok(original_spectrum);
             }
             Err(DetectError::Unsupported(what)) => {
-                return Err(msc_model::Error::runtime(format!(
+                return Err(rawbridge_msdata::model::Error::runtime(format!(
                     "[SpectrumList_PrecursorRecalculator] unsupported input in spectrum index {} ({}): {what}",
                     original_spectrum.identity.index, original_spectrum.identity.id
                 )));

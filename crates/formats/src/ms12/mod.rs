@@ -66,23 +66,23 @@ impl MSnType {
     }
 
     /// The msconvert output format, if msconvert can write this type.
-    pub fn format(self) -> Option<msc_io::Format> {
+    pub fn format(self) -> Option<rawbridge_msdata::io::Format> {
         match self {
-            MSnType::Ms1 => Some(msc_io::Format::Ms1),
-            MSnType::Cms1 => Some(msc_io::Format::Cms1),
-            MSnType::Ms2 => Some(msc_io::Format::Ms2),
-            MSnType::Cms2 => Some(msc_io::Format::Cms2),
+            MSnType::Ms1 => Some(rawbridge_msdata::io::Format::Ms1),
+            MSnType::Cms1 => Some(rawbridge_msdata::io::Format::Cms1),
+            MSnType::Ms2 => Some(rawbridge_msdata::io::Format::Ms2),
+            MSnType::Cms2 => Some(rawbridge_msdata::io::Format::Cms2),
             _ => None,
         }
     }
 
     /// The type for an msconvert output format.
-    pub fn from_format(format: msc_io::Format) -> Option<MSnType> {
+    pub fn from_format(format: rawbridge_msdata::io::Format) -> Option<MSnType> {
         match format {
-            msc_io::Format::Ms1 => Some(MSnType::Ms1),
-            msc_io::Format::Cms1 => Some(MSnType::Cms1),
-            msc_io::Format::Ms2 => Some(MSnType::Ms2),
-            msc_io::Format::Cms2 => Some(MSnType::Cms2),
+            rawbridge_msdata::io::Format::Ms1 => Some(MSnType::Ms1),
+            rawbridge_msdata::io::Format::Cms1 => Some(MSnType::Cms1),
+            rawbridge_msdata::io::Format::Ms2 => Some(MSnType::Ms2),
+            rawbridge_msdata::io::Format::Cms2 => Some(MSnType::Cms2),
             _ => None,
         }
     }

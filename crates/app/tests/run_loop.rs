@@ -4,7 +4,7 @@
 //! Same normalisations as `oracle_contract.rs` (Wine warning line dropped, `\` in
 //! `writing output file:` read as `/`, `/tmp/` redirected).
 
-use msc_cli::{
+use rawbridge_cli::cli::{
     Config, Console, ConvertError, Engine, output_filename, parse_args_in, run_with_console,
 };
 use std::ffi::OsString;
@@ -61,7 +61,7 @@ impl Engine for Scripted {
                 console.status(&format!("\nwriting output file: {out}\n"));
                 let base = &self.0;
                 let (i, o) = (base.join(input), base.join(&out));
-                if msc_cli::output_is_input(i.to_str().unwrap(), o.to_str().unwrap()) {
+                if rawbridge_cli::cli::output_is_input(i.to_str().unwrap(), o.to_str().unwrap()) {
                     return Err(ConvertError::User(
                         "[msconvert] Output filepath is the same as input filepath".into(),
                     ));
@@ -83,7 +83,7 @@ impl Engine for Scripted {
 
 fn expected(name: &str, ext: &str, tmp: &str) -> String {
     let raw = std::fs::read(format!("{ORACLE}/captured/{name}.{ext}")).unwrap();
-    let text = String::from_utf8_lossy(&raw).replace("\r\n", msc_cli::CONSOLE_EOL);
+    let text = String::from_utf8_lossy(&raw).replace("\r\n", rawbridge_cli::cli::CONSOLE_EOL);
     // Fold the oracle's `\` in output paths to `/` before substituting the scratch prefix,
     // so a Windows scratch path keeps its own separators.
     text.split_inclusive('\n')
@@ -220,11 +220,11 @@ fn unwired_engine_fails_each_file() {
         ..Config::default()
     };
     let (mut console, out, err) = Console::capture(true);
-    let code = run_with_console(&config, &msc_cli::UnwiredEngine, &mut console);
+    let code = run_with_console(&config, &rawbridge_cli::cli::UnwiredEngine, &mut console);
     assert_eq!(code, 2);
     assert_eq!(out.text(), "");
     assert!(err.text().contains(
-        &"processing file: x.raw\nconversion engine not wired (S1)\nError processing file x.raw\n\n".replace('\n', msc_cli::CONSOLE_EOL)
+        &"processing file: x.raw\nconversion engine not wired (S1)\nError processing file x.raw\n\n".replace('\n', rawbridge_cli::cli::CONSOLE_EOL)
     ));
     let merged = Config {
         merge: true,
@@ -232,13 +232,13 @@ fn unwired_engine_fails_each_file() {
     };
     let (mut console, _, err) = Console::capture(true);
     assert_eq!(
-        run_with_console(&merged, &msc_cli::UnwiredEngine, &mut console),
+        run_with_console(&merged, &rawbridge_cli::cli::UnwiredEngine, &mut console),
         2
     );
     assert!(
         err.text().contains(
             &"Error reading file y.raw:\nconversion engine not wired (S1)\n"
-                .replace('\n', msc_cli::CONSOLE_EOL)
+                .replace('\n', rawbridge_cli::cli::CONSOLE_EOL)
         )
     );
 }
@@ -278,7 +278,7 @@ fn merge_error_counts_every_input_without_report_block() {
     let err = err.text();
     assert!(err.ends_with(&format!(
         "Error merging files: merge threw{}",
-        msc_cli::CONSOLE_EOL
+        rawbridge_cli::cli::CONSOLE_EOL
     )));
     assert!(!err.contains("Please report"));
 }
@@ -296,7 +296,7 @@ fn exit_code_is_clamped_to_255() {
 
 #[test]
 fn worker_thread_rules() {
-    use msc_cli::{use_worker_threads, use_worker_threads_for_merge};
+    use rawbridge_cli::cli::{use_worker_threads, use_worker_threads_for_merge};
     let with = |st| Config {
         single_threaded: st,
         ..Config::default()

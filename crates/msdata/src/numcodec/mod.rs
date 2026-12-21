@@ -12,7 +12,7 @@
 //! Typical use:
 //!
 //! ```
-//! use msc_numcodec::{accession, builtin_term_class, decode, encode, Compression, Config, Format};
+//! use rawbridge_msdata::numcodec::{accession, builtin_term_class, decode, encode, Compression, Config, Format};
 //!
 //! let config = Config { compression: Compression::Zlib, ..Config::default() };
 //! let mz = [100.0, 200.5, 300.25];

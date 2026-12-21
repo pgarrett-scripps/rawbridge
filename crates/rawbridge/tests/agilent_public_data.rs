@@ -8,10 +8,12 @@
 //
 // See docs/differences/reader-agilent.md ("Public data") for sources and SHA-256 sums.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_agilent::ReaderAgilent;
+use rawbridge::adapters::agilent::ReaderAgilent;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::PathBuf;
 
 fn root() -> Option<PathBuf> {
@@ -54,7 +56,7 @@ fn assert_matches_oracle(accession: &str, path: &str) {
     let ours = ReaderAgilent
         .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
         .unwrap_or_else(|e| panic!("{accession} {name}: {e}"));
-    let theirs = msc_mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
 
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
     diff_spectrum_list(

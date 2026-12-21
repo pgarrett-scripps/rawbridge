@@ -20,7 +20,7 @@ use hdf5_pure::{
     FileAccessProperties, FileBuilder, FileLocking, Layout, MaxExtent, SyncPolicy,
     VariableLengthType,
 };
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex};

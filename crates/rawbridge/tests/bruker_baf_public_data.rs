@@ -1,13 +1,15 @@
 // Oracle tests on public Bruker Q-TOF BAF acquisitions (maXis, impact II, compact), each compared
 // with msconvert 3.0.26121 (ed8dc8a) output of the same directory. The data are not committed
-// (hundreds of MB each); `crates/reader-bruker-baf/tests/public/fixtures.json` names the
+// (hundreds of MB each); `crates/rawbridge/tests/bruker_baf_public/fixtures.json` names the
 // deposit, file, licence and SHA-256 of each, and `scripts/fetch_baf_public.py` fetches them.
 // A missing directory or oracle output skips its case (printed on stderr).
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_msdata, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_bruker_baf::ReaderBrukerBaf;
+use rawbridge::adapters::bruker_baf::ReaderBrukerBaf;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -93,7 +95,7 @@ fn with_oracle_locations(ours: &mut MSData, theirs: &MSData) {
 /// spectrum and both chromatograms) equals the oracle's.
 fn assert_document_matches(d: &Path, reference: &Path) {
     let mut ours = read(d);
-    let theirs = msc_mzml::read::read_mzml(reference).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     with_oracle_locations(&mut ours, &theirs);
     let report = diff_msdata(&ours, &theirs, &diff_config()).unwrap();
     assert!(
@@ -152,7 +154,7 @@ fn impact_ii_dda_first_500_match_oracle() {
         return;
     }
     let ours = read(&d);
-    let theirs = msc_mzml::read::read_mzml(&reference).expect("read oracle");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     assert_eq!(b.size(), 500);

@@ -6,7 +6,7 @@
 //! msconvert conversion driver (owner: S1-convert).
 //!
 //! [`Converter`] holds the reader registry (pwiz identification order), the writer registry and
-//! the filter factory, and implements [`msc_cli::Engine`]: `processFile` per input
+//! the filter factory, and implements [`crate::cli::Engine`]: `processFile` per input
 //! ([`Converter::process_file`]) and `mergeFiles` ([`Converter::merge`]).
 //!
 //! | pwiz | here |
@@ -25,15 +25,15 @@ pub mod merger;
 pub mod output;
 pub mod progress;
 
-use msc_cli::{Config, Console, ConvertError, Engine};
-use msc_io::{Error, NoProgress, Progress, ReaderList, Writer};
-use msc_model::{MS_command_line_parameters, MSData};
+use crate::cli::{Config, Console, ConvertError, Engine};
 use progress::{Feedback, Period};
+use rawbridge_msdata::io::{Error, NoProgress, Progress, ReaderList, Writer};
+use rawbridge_msdata::model::{MS_command_line_parameters, MSData};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The spectrum and chromatogram filter factories (`SpectrumListFactory::wrap(msd, wrapper)`,
-/// `ChromatogramListFactory::wrap(msd, wrapper)`), one filter string per call. msc-filters
+/// `ChromatogramListFactory::wrap(msd, wrapper)`), one filter string per call. rawbridge-filters
 /// implements this; the driver adds pwiz's error aggregation over the filter list.
 ///
 /// A filter replaces `msd.run.spectrum_list_ptr` (or the chromatogram list) with its wrapper.
@@ -45,14 +45,14 @@ pub trait FilterFactory: Send + Sync {
         msd: &mut MSData,
         filter: &str,
         warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()>;
+    ) -> rawbridge_msdata::io::Result<()>;
     /// `ChromatogramListFactory::wrap(msd, wrapper, ilr)`.
     fn wrap_chromatogram_list(
         &self,
         msd: &mut MSData,
         filter: &str,
         warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()>;
+    ) -> rawbridge_msdata::io::Result<()>;
 }
 
 /// Observes a conversion without changing it (the `--report` extra, not in pwiz). Every method
@@ -80,7 +80,7 @@ pub trait ConvertObserver: Send + Sync {
     }
 }
 
-/// Placeholder until msc-filters is wired: every filter fails closed (the run fails).
+/// Placeholder until rawbridge-filters is wired: every filter fails closed (the run fails).
 pub struct UnwiredFilters;
 
 impl FilterFactory for UnwiredFilters {
@@ -89,7 +89,7 @@ impl FilterFactory for UnwiredFilters {
         msd: &mut MSData,
         filter: &str,
         _: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         if msd.run.spectrum_list_ptr.is_none() {
             return Ok(());
         }
@@ -102,7 +102,7 @@ impl FilterFactory for UnwiredFilters {
         msd: &mut MSData,
         filter: &str,
         _: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         if msd.run.chromatogram_list_ptr.is_none() {
             return Ok(());
         }
@@ -125,9 +125,9 @@ pub struct Converter {
 }
 
 /// `read_file_header(filepath, 512)` with pwiz's messages.
-pub fn read_file_header(path: &str) -> msc_io::Result<Vec<u8>> {
+pub fn read_file_header(path: &str) -> rawbridge_msdata::io::Result<Vec<u8>> {
     let p = std::path::Path::new(path);
-    if p.is_dir() || msc_cli::parse::is_http(path) {
+    if p.is_dir() || crate::cli::parse::is_http(path) {
         return Ok(Vec::new());
     }
     if !p.exists() {
@@ -135,7 +135,7 @@ pub fn read_file_header(path: &str) -> msc_io::Result<Vec<u8>> {
             "[read_file_header()] Unable to open file {path} (file does not exist)"
         )));
     }
-    msc_io::read_head(path, 512).map_err(|e| {
+    rawbridge_msdata::io::read_head(path, 512).map_err(|e| {
         Error::Malformed(format!(
             "[read_file_header()] Unable to open file {path} ({e})"
         ))
@@ -227,7 +227,7 @@ pub fn worker_thread_count(config: &Config) -> usize {
     }
     config
         .threads
-        .unwrap_or_else(msc_model::workers::default_thread_count)
+        .unwrap_or_else(rawbridge_msdata::model::workers::default_thread_count)
 }
 
 /// pwiz `SpectrumWorkerThreads::Impl` constructor, which every spectrum writer except `--text`
@@ -238,10 +238,10 @@ pub fn worker_thread_count(config: &Config) -> usize {
 /// spectra come from the writer's own loop and get no prefix.
 fn worker_threads_ctor_probe(
     msd: &MSData,
-    wc: &msc_io::WriteConfig,
+    wc: &rawbridge_msdata::io::WriteConfig,
     console: &mut Console,
-) -> msc_io::Result<()> {
-    if wc.format == msc_io::Format::Text {
+) -> rawbridge_msdata::io::Result<()> {
+    if wc.format == rawbridge_msdata::io::Format::Text {
         return Ok(());
     }
     let Some(list) = msd.run.spectrum_list_ptr.as_ref() else {
@@ -285,7 +285,11 @@ impl Converter {
 
     /// `ReaderList::read(filename, results, config)`: identify (first reader in registry order
     /// whose `identify` accepts the input), then read every run of the input.
-    pub fn read_runs(&self, input: &str, config: &Config) -> msc_io::Result<Vec<MSData>> {
+    pub fn read_runs(
+        &self,
+        input: &str,
+        config: &Config,
+    ) -> rawbridge_msdata::io::Result<Vec<MSData>> {
         let head = read_file_header(input)?;
         let reader = self
             .readers
@@ -310,7 +314,7 @@ impl Converter {
         msd: &mut MSData,
         config: &Config,
         warn: &mut dyn FnMut(&str),
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         let mut user = String::new();
         let mut other = String::new();
         for f in &config.filters {
@@ -349,7 +353,7 @@ impl Converter {
         progress_period: Option<Period>,
         stdout_progress: bool,
         console: &mut Console,
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         let mut wc = config.write_config.clone();
         wc.use_worker_threads = use_worker_threads;
         wc.worker_threads = worker_thread_count(config);
@@ -390,7 +394,7 @@ impl Converter {
         msd: &mut MSData,
         config: &Config,
         console: &mut Console,
-    ) -> msc_io::Result<Option<PathBuf>> {
+    ) -> rawbridge_msdata::io::Result<Option<PathBuf>> {
         if !config.contact_filename.is_empty() {
             edits::add_contact_info(msd, &config.contact_filename, &mut |s| console.stderr(s))?;
         }
@@ -405,8 +409,8 @@ impl Converter {
                 .set_value(MS_command_line_parameters, &config.command_line_parameters);
         }
 
-        let threads = msc_cli::use_worker_threads(config, wrapper_benefits(msd));
-        let output_filename = msc_cli::output_filename(config, input, &msd.run.id);
+        let threads = crate::cli::use_worker_threads(config, wrapper_benefits(msd));
+        let output_filename = crate::cli::output_filename(config, input, &msd.run.id);
         console.status(&format!("\nwriting output file: {output_filename}\n"));
 
         if config.strip_location_from_source_files {
@@ -434,7 +438,7 @@ impl Converter {
             }
             return Ok(None);
         }
-        if msc_cli::output_is_input(input, &output_filename) {
+        if crate::cli::output_is_input(input, &output_filename) {
             return Err(Error::User(
                 "[msconvert] Output filepath is the same as input filepath".to_string(),
             ));
@@ -526,7 +530,7 @@ impl Converter {
         runs: Vec<MSData>,
         config: &Config,
         console: &mut Console,
-    ) -> msc_io::Result<()> {
+    ) -> rawbridge_msdata::io::Result<()> {
         let mut msd = merger::merge(runs)?;
         if !config.contact_filename.is_empty() {
             edits::add_contact_info(&mut msd, &config.contact_filename, &mut |s| {
@@ -537,8 +541,8 @@ impl Converter {
         console.status("calculating source file checksums\n");
         edits::calculate_sha1_checksums(&mut msd)?;
 
-        let threads = msc_cli::use_worker_threads_for_merge(config);
-        let output_filename = msc_cli::output_filename(config, "merged-spectra", &msd.run.id);
+        let threads = crate::cli::use_worker_threads_for_merge(config);
+        let output_filename = crate::cli::output_filename(config, "merged-spectra", &msd.run.id);
         console.status(&format!("\nwriting output file: {output_filename}\n"));
         if config.strip_location_from_source_files {
             edits::strip_source_file_location(&mut msd);

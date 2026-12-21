@@ -17,7 +17,7 @@
 use crate::error::{FilterError, Result};
 use crate::msvc_sort::msvc_sort;
 use crate::spectrum_list_filter::{Tribool, next_level};
-use msc_model::{
+use rawbridge_msdata::model::{
     DetailLevel, Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper,
     SpectrumPtr,
 };
@@ -161,17 +161,24 @@ impl SpectrumList for SpectrumListSorter {
         self.index_map.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.spectrum_identities.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[SpectrumList_Sorter] index {index} out of range"
             ))
         })
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let original_index = *self.index_map.get(index).ok_or_else(|| {
-            msc_model::Error::OutOfRange(format!(
+            rawbridge_msdata::model::Error::OutOfRange(format!(
                 "[SpectrumList_Sorter] index {index} out of range"
             ))
         })?;

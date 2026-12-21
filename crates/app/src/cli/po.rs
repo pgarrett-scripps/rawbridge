@@ -20,7 +20,7 @@
 //! (`--singleThreaded`) accepts any text: 0/false/no/off is false, 1/true/yes/on is true,
 //! anything else indeterminate.
 
-use crate::options::{ConstValue, OPTIONS, OptSpec, ValueType};
+use crate::cli::options::{ConstValue, OPTIONS, OptSpec, ValueType};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// A stored option value (the `boost::any` inside a `variable_value`).
@@ -520,7 +520,7 @@ impl VariablesMap {
             if opt.key.is_empty() || self.finals.contains(&opt.key) {
                 continue;
             }
-            let spec = crate::options::by_long(&opt.key).expect("canonical option names only");
+            let spec = crate::cli::options::by_long(&opt.key).expect("canonical option names only");
             let entry = self.values.entry(opt.key.clone()).or_insert(VarValue {
                 value: None,
                 defaulted: false,

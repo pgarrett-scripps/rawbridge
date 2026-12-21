@@ -6,7 +6,7 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Reader_mzML` (identify, read) | [`ReaderMzML`] (`msc_io::Reader`, type `"mzML"`) |
+//! | `Reader_mzML` (identify, read) | [`ReaderMzML`] (`rawbridge_msdata::io::Reader`, type `"mzML"`) |
 //! | `Serializer_mzML::read` | [`read_mzml`] |
 //! | `fillInCommonMetadata` | [`fill_in_common_metadata`] |
 //! | `SpectrumList_mzML`, `ChromatogramList_mzML` | [`SpectrumListMzML`], [`ChromatogramListMzML`] |
@@ -29,13 +29,13 @@ mod source;
 pub use lists::{ChromatogramListMzML, SpectrumListMzML};
 pub use sax::xml_root_element;
 
-use crate::write::{PWIZ_VERSION, get_software_pwiz};
+use crate::mzml::write::{PWIZ_VERSION, get_software_pwiz};
 use handlers::{HIndexedMzML, HMSData};
 use index::Index;
 use lists::Shared;
-use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
-use msc_model::cv::MS_Conversion_to_mzML;
-use msc_model::*;
+use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
+use rawbridge_msdata::model::cv::MS_Conversion_to_mzML;
+use rawbridge_msdata::model::*;
 use sax::{XmlReader, parse};
 use source::{GZIP_MAGIC, Source, decompressed_head};
 use std::path::Path;

@@ -6,10 +6,10 @@
 //! `getDefaultNativeIDFormat`, `translateScanNumberToNativeID`,
 //! `translateNativeIDToScanNumber`, `abbreviate`).
 
-use crate::error::{Error, Result};
-use crate::lexical::LexicalCast;
-use crate::msdata::MSData;
-use msc_cv::{
+use crate::model::error::{Error, Result};
+use crate::model::lexical::LexicalCast;
+use crate::model::msdata::MSData;
+use rawbridge_cv::{
     CVID, CVID_Unknown, MS_Agilent_MassHunter_nativeID_format,
     MS_Bruker_Agilent_YEP_nativeID_format, MS_Bruker_BAF_nativeID_format,
     MS_Bruker_TSF_nativeID_format, MS_Thermo_nativeID_format,

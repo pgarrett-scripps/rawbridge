@@ -1,13 +1,13 @@
 //! Writer and reader behaviour beyond pwiz's own unit tests: the branches of
 //! Serializer_mzXML.cpp and SpectrumList_mzXML.cpp that the oracle corpus does not reach.
 
-use msc_io::{NoProgress, Reader, WriteConfig, Writer};
-use msc_model::examples::initialize_tiny;
-use msc_model::*;
-use msc_mzxml::{
+use rawbridge_formats::mzxml::{
     MzXMLReader, MzXMLWriter, SerializerConfig, Source, read_mzxml, read_mzxml_source,
     serializer_read, write_mzxml,
 };
+use rawbridge_msdata::io::{NoProgress, Reader, WriteConfig, Writer};
+use rawbridge_msdata::model::examples::initialize_tiny;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 fn write_with(msd: &MSData, config: &SerializerConfig) -> String {
@@ -218,11 +218,11 @@ fn encodings() {
         vec![spectrum("scan=1", 0, 1, &[(100.5, 7.0), (200.25, 9.0)])],
     );
     let mut config = SerializerConfig::default();
-    config.binary_encoder.precision = msc_numcodec::Precision::Bits32;
+    config.binary_encoder.precision = rawbridge_msdata::numcodec::Precision::Bits32;
     let text = write_with(&msd, &config);
     assert!(text.contains("compressionType=\"none\"\n             compressedLen=\"0\"\n             precision=\"32\"\n             byteOrder=\"network\"\n             contentType=\"m/z-int\">"));
     // big-endian floats 100.5, 7, 200.25, 9
-    let b64 = msc_numcodec::base64::encode(
+    let b64 = rawbridge_msdata::numcodec::base64::encode(
         &[100.5f32, 7.0, 200.25, 9.0]
             .iter()
             .flat_map(|f| f.to_be_bytes())
@@ -230,16 +230,16 @@ fn encodings() {
     );
     assert!(text.contains(&format!(">{b64}</peaks>")));
 
-    config.binary_encoder.precision = msc_numcodec::Precision::Bits64;
-    config.binary_encoder.compression = msc_numcodec::Compression::Zlib;
+    config.binary_encoder.precision = rawbridge_msdata::numcodec::Precision::Bits64;
+    config.binary_encoder.compression = rawbridge_msdata::numcodec::Compression::Zlib;
     // per-array overrides and numpress overrides do not apply to mzXML
     config.binary_encoder.precision_overrides.insert(
-        msc_numcodec::accession::INTENSITY_ARRAY.into(),
-        msc_numcodec::Precision::Bits32,
+        rawbridge_msdata::numcodec::accession::INTENSITY_ARRAY.into(),
+        rawbridge_msdata::numcodec::Precision::Bits32,
     );
     config.binary_encoder.numpress_overrides.insert(
-        msc_numcodec::accession::M_Z_ARRAY.into(),
-        msc_numcodec::Numpress::Linear,
+        rawbridge_msdata::numcodec::accession::M_Z_ARRAY.into(),
+        rawbridge_msdata::numcodec::Numpress::Linear,
     );
     let text = write_with(&msd, &config);
     assert!(text.contains("compressionType=\"zlib\""));
@@ -266,18 +266,21 @@ fn encodings() {
 fn unrepresentable_encodings_fail_closed() {
     let msd = msd_with(None, vec![spectrum("scan=1", 0, 1, &[(1.0, 2.0)])]);
     for c in [
-        msc_numcodec::Compression::Zstd,
-        msc_numcodec::Compression::ByteShuffleZstd,
-        msc_numcodec::Compression::DictZstd,
+        rawbridge_msdata::numcodec::Compression::Zstd,
+        rawbridge_msdata::numcodec::Compression::ByteShuffleZstd,
+        rawbridge_msdata::numcodec::Compression::DictZstd,
     ] {
         let mut config = SerializerConfig::default();
         config.binary_encoder.compression = c;
         let mut out = Vec::new();
         let e = write_mzxml(&msd, &mut out, &config, &mut NoProgress).unwrap_err();
-        assert!(matches!(e, msc_io::Error::Unsupported(_)), "{e}");
+        assert!(
+            matches!(e, rawbridge_msdata::io::Error::Unsupported(_)),
+            "{e}"
+        );
     }
     let mut config = SerializerConfig::default();
-    config.binary_encoder.numpress = msc_numcodec::Numpress::Linear;
+    config.binary_encoder.numpress = rawbridge_msdata::numcodec::Numpress::Linear;
     let mut out = Vec::new();
     assert!(write_mzxml(&msd, &mut out, &config, &mut NoProgress).is_err());
 
@@ -289,7 +292,7 @@ fn unrepresentable_encodings_fail_closed() {
             .write(&msd, &mut out, &wc, &mut NoProgress)
             .is_err()
     );
-    assert_eq!(MzXMLWriter.format(), msc_io::Format::MzXML);
+    assert_eq!(MzXMLWriter.format(), rawbridge_msdata::io::Format::MzXML);
 }
 
 #[test]
@@ -367,7 +370,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 fn reader_unindexed_document() {
     let path = scratch("run7.mzXML");
     std::fs::write(&path, DOC).unwrap();
-    let head = msc_io::read_head(path.to_str().unwrap(), 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(path.to_str().unwrap(), 512).unwrap();
     assert_eq!(
         MzXMLReader.identify(path.to_str().unwrap(), &head),
         Some("mzXML")

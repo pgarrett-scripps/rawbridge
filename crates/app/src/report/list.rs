@@ -1,7 +1,7 @@
 //! A transparent spectrum list that records [`RunStats`] as the writer pulls spectra.
 
-use crate::stats::{RunStats, SpectrumSummary};
-use msc_model::{
+use crate::report::stats::{RunStats, SpectrumSummary};
+use rawbridge_msdata::model::{
     DataProcessingPtr, DetailLevel, IndexList, Result, Spectrum, SpectrumIdentity, SpectrumList,
     SpectrumListIonMobility, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
 };
@@ -167,7 +167,7 @@ impl SpectrumList for StatsSpectrumList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use msc_model::{CVParam, MS_ms_level, SpectrumListSimple};
+    use rawbridge_msdata::model::{CVParam, MS_ms_level, SpectrumListSimple};
 
     fn list(n: usize) -> SpectrumListPtr {
         let mut l = SpectrumListSimple::default();

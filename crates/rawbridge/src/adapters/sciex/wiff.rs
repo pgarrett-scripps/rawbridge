@@ -10,11 +10,11 @@
 //! MRM cycle values and LC device (ADC) traces. Anything outside the verified acquisitions is
 //! refused when the file is opened.
 
-use crate::detail::InstrumentModel;
-use msc_io::{Error, Result};
+use crate::adapters::sciex::detail::InstrumentModel;
 use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32};
 use rawbridge_core::cfb::Cfb;
 use rawbridge_core::reader::Dataset;
+use rawbridge_msdata::io::{Error, Result};
 use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
     IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,

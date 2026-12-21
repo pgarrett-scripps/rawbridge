@@ -11,7 +11,7 @@ use crate::integer_set::IntegerSet;
 use crate::spectrum_list_filter::{
     Predicate, SpectrumListFilter, Tribool, is_mass_spectrum, ms_level,
 };
-use msc_model::{
+use rawbridge_msdata::model::{
     MS_charge_state, MS_possible_charge_state, Spectrum, SpectrumIdentity, SpectrumListPtr,
 };
 

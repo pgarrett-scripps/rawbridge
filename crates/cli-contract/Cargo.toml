@@ -1,0 +1,15 @@
+[package]
+name = "rawbridge-cli-contract"
+description = "Test-only: the msconvert command line with a stub engine (binary msc-cli-contract) and the oracle contract tests that run it. Kept out of rawbridge-cli so `cargo install rawbridge-cli` does not install the stub."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "msc-cli-contract"
+path = "src/main.rs"
+
+[dependencies]
+rawbridge-cli = { path = "../app" }

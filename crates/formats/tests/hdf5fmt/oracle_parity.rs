@@ -4,13 +4,13 @@
 //! `wine msconvert in/<fixture>.mzML <flags>`; `<cell>/back/` is the oracle reading its own
 //! output back to mzML). For each cell:
 //!
-//! 1. the same conversion is run through the msconvert driver (`msc-cli` + `msc-convert`)
+//! 1. the same conversion is run through the msconvert driver (`rawbridge_cli::cli` + `rawbridge_cli::convert`)
 //!    with this crate's writers; the output is kept under `.../oracle-hdf5/candidate/` for
 //!    the oracle cross-check;
 //! 2. oracle and candidate files are read with this crate's reader and compared with the
 //!    strict msc-diff (tier A);
 //! 3. this crate's reading of the oracle file is compared with the oracle's own reading of
-//!    it (`back/*.mzML`, read with msc-mzml);
+//!    it (`back/*.mzML`, read with rawbridge_formats::mzml);
 //! 4. if `.../oracle-hdf5/candidate-back/<fixture>/<cell>/` exists (the oracle reading the
 //!    candidate file, made by `scripts/candidate_back.sh` through ajs), it is compared with
 //!    `back/`: pwiz must read our file exactly as it reads its own.
@@ -25,12 +25,12 @@
 //! MS:1001885 command line (they encode paths), as `docs/clone/research/output-formats.md`
 //! prescribes. The test passes vacuously when no oracle cache exists.
 
-use msc_cli::{Console, parse_args, run_with_console};
-use msc_convert::Converter;
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::{ReaderConfig, ReaderList, Writer};
-use msc_model::cv::{MS_SHA_1, MS_command_line_parameters};
-use msc_model::*;
+use rawbridge_cli::cli::{Console, parse_args, run_with_console};
+use rawbridge_cli::convert::Converter;
+use rawbridge_msdata::io::{ReaderConfig, ReaderList, Writer};
+use rawbridge_msdata::model::cv::{MS_SHA_1, MS_command_line_parameters};
+use rawbridge_msdata::model::*;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -68,23 +68,23 @@ const CELLS: &[(&str, &str)] = &[
 
 fn readers() -> ReaderList {
     let mut l = ReaderList::new();
-    l.push(Box::new(msc_mzml::read::ReaderMzML));
-    l.push(Box::new(msc_hdf5fmt::ReaderMzMLb));
-    l.push(Box::new(msc_hdf5fmt::ReaderMz5));
+    l.push(Box::new(rawbridge_formats::mzml::read::ReaderMzML));
+    l.push(Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb));
+    l.push(Box::new(rawbridge_formats::hdf5fmt::ReaderMz5));
     l
 }
 
 fn writers() -> Vec<Box<dyn Writer>> {
     vec![
-        Box::new(msc_mzml::write::MzMLWriter),
-        Box::new(msc_hdf5fmt::MzMLbWriter),
-        Box::new(msc_hdf5fmt::Mz5Writer),
+        Box::new(rawbridge_formats::mzml::write::MzMLWriter),
+        Box::new(rawbridge_formats::hdf5fmt::MzMLbWriter),
+        Box::new(rawbridge_formats::hdf5fmt::Mz5Writer),
     ]
 }
 
 fn read_any(path: &Path) -> MSData {
     let p = path.to_str().unwrap();
-    let head = msc_io::read_head(p, 512).unwrap();
+    let head = rawbridge_msdata::io::read_head(p, 512).unwrap();
     let list = readers();
     let r = list
         .identify(p, &head)
@@ -113,7 +113,8 @@ fn normalize(msd: &mut MSData) {
 /// The `mzML` dataset of an mzMLb file with source file locations and the MS:1001885 value
 /// masked.
 fn embedded_xml(path: &Path) -> String {
-    let c = msc_hdf5fmt::mzmlb::ConnectionMzMLb::open(path.to_str().unwrap(), false).unwrap();
+    let c = rawbridge_formats::hdf5fmt::mzmlb::ConnectionMzMLb::open(path.to_str().unwrap(), false)
+        .unwrap();
     let mut buf = vec![0u8; c.mzml_size() as usize];
     c.read_mzml(0, &mut buf).unwrap();
     String::from_utf8(buf)
@@ -160,17 +161,17 @@ fn convert(input: &Path, flags: &str, outdir: &Path) -> i32 {
 /// The round-trip guard (see the module comment); returns a failure message.
 fn guard(path: &Path) -> Option<String> {
     let p = path.to_str().unwrap();
-    let pure = match msc_hdf5fmt::verify::read_pure(p) {
+    let pure = match rawbridge_formats::hdf5fmt::verify::read_pure(p) {
         Ok(d) => d,
         Err(e) => return Some(format!("hdf5-pure cannot read {p}: {e}")),
     };
     #[cfg(feature = "hdf5-c-write")]
     {
-        let c = match msc_hdf5fmt::verify::read_libhdf5(p) {
+        let c = match rawbridge_formats::hdf5fmt::verify::read_libhdf5(p) {
             Ok(d) => d,
             Err(e) => return Some(format!("libhdf5 cannot read {p}: {e}")),
         };
-        if let Some(d) = msc_hdf5fmt::verify::compare(&pure, &c) {
+        if let Some(d) = rawbridge_formats::hdf5fmt::verify::compare(&pure, &c) {
             return Some(format!("hdf5-pure and libhdf5 read {p} differently: {d}"));
         }
     }
@@ -225,7 +226,7 @@ fn oracle_cells_are_tier_a() {
                 normalize(&mut a);
                 if let Some(back) = find_output(&cdir.join("back"), "mzML") {
                     back_checked += 1;
-                    let mut c = msc_mzml::read::read_mzml(&back).unwrap();
+                    let mut c = rawbridge_formats::mzml::read::read_mzml(&back).unwrap();
                     normalize(&mut c);
                     if let Some(d) = diff_report(&c, &a) {
                         failures.push(format!(
@@ -273,7 +274,7 @@ fn oracle_cells_are_tier_a() {
             }
             if let Some(back) = find_output(&cdir.join("back"), "mzML") {
                 back_checked += 1;
-                let mut c = msc_mzml::read::read_mzml(&back).unwrap();
+                let mut c = rawbridge_formats::mzml::read::read_mzml(&back).unwrap();
                 normalize(&mut c);
                 if let Some(d) = diff_report(&c, &a) {
                     failures.push(format!(
@@ -289,7 +290,7 @@ fn oracle_cells_are_tier_a() {
                 }
                 if let Some(cand_back) = find_output(&cb, "mzML") {
                     cand_back_checked += 1;
-                    let mut e = msc_mzml::read::read_mzml(&cand_back).unwrap();
+                    let mut e = rawbridge_formats::mzml::read::read_mzml(&cand_back).unwrap();
                     normalize(&mut e);
                     if let Some(d) = diff_report(&c, &e) {
                         failures.push(format!(

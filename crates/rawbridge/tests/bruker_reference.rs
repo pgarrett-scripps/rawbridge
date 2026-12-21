@@ -5,10 +5,12 @@
 // the rest). Data come from the pwiz checkout and the extracted corpus tarball under
 // ~/.cache/msconvert-rs; a missing file skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_bruker::{ReaderBruker, SpectrumListBruker};
+use rawbridge::adapters::bruker::{ReaderBruker, SpectrumListBruker};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 fn home() -> PathBuf {
@@ -50,7 +52,7 @@ fn assert_spectra_match(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     let ours = ReaderBruker
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .expect("read .d");
-    let theirs = msc_mzml::read::read_mzml(reference).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
@@ -113,7 +115,7 @@ fn global_chromatograms_are_ms1_only() {
     let ours = ReaderBruker
         .read(d.to_str().unwrap(), &[], 0, &cfg)
         .unwrap();
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let (mut ab, mut ba) = (
         ChromatogramListSimple::default(),
         ChromatogramListSimple::default(),
@@ -180,7 +182,7 @@ fn tsf_profile_spectra() {
         let ours = ReaderBruker
             .read(d.to_str().unwrap(), &[], 0, &config())
             .unwrap();
-        let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
         let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
         let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
         assert_eq!(a.size(), b.size());
@@ -219,7 +221,7 @@ fn tsf_line_spectra() {
         let ours = ReaderBruker
             .read(d.to_str().unwrap(), &[], 0, &cfg)
             .unwrap();
-        let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
         let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
         let a = a.as_any().downcast_ref::<SpectrumListBruker>().unwrap();
         let centroided = SpectrumListSimple {

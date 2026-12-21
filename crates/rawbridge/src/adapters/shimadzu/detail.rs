@@ -3,7 +3,7 @@
 
 //! Instrument model lookup by LabSolutions system name (pwiz `detail::Shimadzu`).
 
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 /// pwiz `MatchType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ pub fn translate_as_instrument_model(system_name: &str) -> CVID {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use msc_cv::{cv_is_a, cv_term_info, cvids};
+    use rawbridge_cv::{cv_is_a, cv_term_info, cvids};
 
     // Reader_Shimadzu_Test.cpp: "test that all Shimidzu instruments have a mapping"
     #[test]

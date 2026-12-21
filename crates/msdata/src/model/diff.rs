@@ -5,8 +5,8 @@
 //! pwiz counterpart: `pwiz::data::diff_impl::diff(CVParam/UserParam/ParamContainer)`.
 //! Only "same or not" is computed here; the full msdiff report lives elsewhere.
 
-use crate::lexical::strtod;
-use crate::params::{CVParam, ParamContainer, ParamGroup, UserParam};
+use crate::model::lexical::strtod;
+use crate::model::params::{CVParam, ParamContainer, ParamGroup, UserParam};
 
 /// pwiz `BaseDiffConfig`.
 #[derive(Clone, Copy, Debug)]
@@ -58,7 +58,7 @@ pub fn floating_same(a: f64, b: f64, config: &BaseDiffConfig) -> bool {
 
 /// `lexical_cast<int>(str, success)` from pwiz optimized_lexical_cast (Windows 32-bit long).
 fn int_with_success(s: &str) -> Option<i32> {
-    use crate::lexical::LexicalCast;
+    use crate::model::lexical::LexicalCast;
     i32::lexical_cast(s).ok()
 }
 

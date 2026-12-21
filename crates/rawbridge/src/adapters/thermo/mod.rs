@@ -10,7 +10,7 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Reader_Thermo` | [`ReaderThermo`] (`msc_io::Reader`, type `"Thermo RAW"`) |
+//! | `Reader_Thermo` | [`ReaderThermo`] (`rawbridge_msdata::io::Reader`, type `"Thermo RAW"`) |
 //! | `SpectrumList_Thermo` | [`SpectrumListThermo`] |
 //! | `ChromatogramList_Thermo` | [`ChromatogramListThermo`] |
 //! | `Reader_Thermo_Detail` | [`detail`] |
@@ -30,13 +30,13 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListThermo;
 pub use spectrum_list::SpectrumListThermo;
 
-use crate::detail::{
+use crate::adapters::thermo::detail::{
     InstrumentModelType, MassAnalyzerType, ScanType, create_instrument_configurations_for_model,
     translate_as_inlet_type, translate_as_instrument_model, translate_as_ionization_type,
 };
-use crate::raw::{ControllerType, RawFile};
-use msc_io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
-use msc_model::*;
+use crate::adapters::thermo::raw::{ControllerType, RawFile};
+use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
+use rawbridge_msdata::model::*;
 use std::path::Path;
 use std::sync::Arc;
 

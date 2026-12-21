@@ -9,16 +9,18 @@
 // - PXD039066 timsTOF SCP ddaPASEF, frames 12033-12049 less 12034-12035 (same reason).
 //
 // The committed .tsv files are per-frame digests of the oracle's mzML
-// (tests/tools/oracle_digest.py); the slices were cut by tests/tools/slice_tdf.py. Sources,
+// (tests/bruker_tools/oracle_digest.py); the slices were cut by tests/bruker_tools/slice_tdf.py. Sources,
 // checksums and licence are in NOTICE.
 //
 // The strict comparisons further down need the full oracle output and the synthetic files
 // under ~/Data/public/rawbridge/tdf; a missing file skips.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_bruker::ReaderBruker;
+use rawbridge::adapters::bruker::ReaderBruker;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 const FIXTURES: &[&str] = &[
@@ -28,7 +30,7 @@ const FIXTURES: &[&str] = &[
 ];
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bruker_fixtures")
 }
 
 fn public() -> PathBuf {
@@ -153,7 +155,7 @@ fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     let ours = ReaderBruker
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .expect("read .d");
-    let theirs = msc_mzml::read::read_mzml(reference).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());

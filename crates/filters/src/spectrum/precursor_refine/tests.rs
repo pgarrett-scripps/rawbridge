@@ -10,7 +10,7 @@ use crate::error::FilterError;
 use crate::spectrum::precursor_recalculation::tests::{
     instrument_configuration, msdata_from_fixture, unit_assert_equal,
 };
-use msc_model::{MS_m_z, MS_radial_ejection_linear_ion_trap, MSData, Spectrum};
+use rawbridge_msdata::model::{MS_m_z, MS_radial_ejection_linear_ion_trap, MSData, Spectrum};
 
 fn verify_precursor_mz(spectrum: &Spectrum, precursor_mz: f64) {
     let selected_ion = &spectrum.precursors[0].selected_ions[0];

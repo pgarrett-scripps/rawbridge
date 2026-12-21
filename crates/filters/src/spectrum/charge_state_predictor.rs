@@ -15,7 +15,7 @@ use crate::args::{LocaleBool, parse_key_value_pair, trim};
 use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::msvc_sort::msvc_sort;
-use msc_model::{
+use rawbridge_msdata::model::{
     CVParam, MS_ETD, MS_MSn_spectrum, MS_charge_state, MS_dissociation_method, MS_ms_level,
     MS_possible_charge_state, MS_selected_ion_m_z, MS_spectrum_type, MZIntensityPair,
     SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
@@ -74,11 +74,18 @@ impl SpectrumList for SpectrumListChargeStateCalculator {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let mut s = self.base.inner.spectrum(index, true)?;
 
         // return non-MS/MS as-is
@@ -131,7 +138,7 @@ impl SpectrumList for SpectrumListChargeStateCalculator {
                         "old charge state",
                         p.value.clone(),
                         "",
-                        msc_model::CVID_Unknown,
+                        rawbridge_msdata::model::CVID_Unknown,
                     );
                     selected_ion.user_params.push(old);
                     selected_ion.cv_params.remove(i);
@@ -210,7 +217,7 @@ impl SpectrumList for SpectrumListChargeStateCalculator {
             if !self.make_ms2 && has_etd {
                 let predicted =
                     etd_svm::etd_predict_charge(precursor_mz, &mz_intensity_pairs, 0.98)
-                        .map_err(msc_model::Error::runtime)?;
+                        .map_err(rawbridge_msdata::model::Error::runtime)?;
                 if !predicted.is_empty() {
                     if predicted.len() == 1 {
                         cv_params.push(CVParam::with_value(MS_charge_state, predicted[0]));

@@ -4,10 +4,12 @@
 // beside it. The Q-TOF cases are reproduced here; the triple-quadrupole SRM file must fail
 // closed (docs/differences/reader-shimadzu.md). A missing file skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
+use rawbridge::adapters::shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -82,7 +84,7 @@ fn qtof_profile() {
         return;
     }
     let ours = read(QTOF, &ReaderConfig::default());
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     assert_spectra_equal(
         ours.run.spectrum_list_ptr.as_deref().unwrap(),
         theirs.run.spectrum_list_ptr.as_deref().unwrap(),
@@ -156,7 +158,7 @@ fn qtof_vendor_centroid() {
             .collect(),
         dp: None,
     };
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     assert_spectra_equal(
         &centroided,
         theirs.run.spectrum_list_ptr.as_deref().unwrap(),
@@ -190,7 +192,7 @@ fn qtof_global_chromatograms_are_ms1_only_fails_closed() {
     );
 
     let ours = read(QTOF, &ReaderConfig::default());
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let a = ours
         .run
         .chromatogram_list_ptr
@@ -228,7 +230,10 @@ fn srm_fails_closed() {
             .read(lcd.to_str().unwrap(), &[], 0, &cfg)
             .unwrap_err();
         let msg = e.to_string();
-        assert!(matches!(e, msc_io::Error::Unsupported(_)), "{msg}");
+        assert!(
+            matches!(e, rawbridge_msdata::io::Error::Unsupported(_)),
+            "{msg}"
+        );
         assert!(
             msg.contains("only LCMS-9030 Q-TOF data (QTFL RawData) is supported"),
             "{msg}"
@@ -303,7 +308,7 @@ fn qtof_vendor_centroid_oracle() {
             .collect(),
         dp: None,
     };
-    let theirs = msc_mzml::read::read_mzml(&reference).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let theirs_sl = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     assert_spectra_equal(&centroided, theirs_sl.as_ref(), "centroid vs oracle");
     // bit-identical m/z and intensities (the oracle writes 64-bit m/z)

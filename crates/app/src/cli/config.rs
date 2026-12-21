@@ -2,15 +2,15 @@
 // See NOTICE.
 //! The parsed msconvert configuration (`struct Config : public Reader::Config` with its
 //! `MSDataFile::WriteConfig`) and the console dump `go()` prints (`operator<<(ostream&, Config)`).
-//! `Format`, `WriteConfig` and `ReaderConfig` are msc-io's; the binary encoder config is
-//! `msc_numcodec::Config` (override maps keyed by array accession).
+//! `Format`, `WriteConfig` and `ReaderConfig` are rawbridge_msdata::io's; the binary encoder config is
+//! `rawbridge_msdata::numcodec::Config` (override maps keyed by array accession).
 
-use crate::integer_set::IntegerSet;
+use crate::cli::integer_set::IntegerSet;
 use std::fmt::Write as _;
 
-pub use msc_io::{Format, ReaderConfig, WriteConfig};
-pub use msc_numcodec::Config as BinaryEncoderConfig;
-pub use msc_numcodec::{Compression, Numpress, Precision, Prediction, accession};
+pub use rawbridge_msdata::io::{Format, ReaderConfig, WriteConfig};
+pub use rawbridge_msdata::numcodec::Config as BinaryEncoderConfig;
+pub use rawbridge_msdata::numcodec::{Compression, Numpress, Precision, Prediction, accession};
 
 /// msconvert's `Config` (msconvert.cpp:54-79).
 #[derive(Clone, Debug)]

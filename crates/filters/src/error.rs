@@ -49,8 +49,8 @@ impl fmt::Display for FilterError {
 
 impl std::error::Error for FilterError {}
 
-impl From<msc_model::Error> for FilterError {
-    fn from(e: msc_model::Error) -> Self {
+impl From<rawbridge_msdata::model::Error> for FilterError {
+    fn from(e: rawbridge_msdata::model::Error) -> Self {
         FilterError::Runtime(e.what().to_string())
     }
 }

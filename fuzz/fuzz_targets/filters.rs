@@ -1,7 +1,7 @@
 #![no_main]
-//! Fuzzes the `--filter` string parser (msc-filters factory) on the tiny example run.
+//! Fuzzes the `--filter` string parser (rawbridge-filters factory) on the tiny example run.
 use libfuzzer_sys::fuzz_target;
-use msc_model::{MSData, examples};
+use rawbridge_msdata::model::{MSData, examples};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() > 65536 {
@@ -12,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut msd = MSData::new();
     examples::initialize_tiny(&mut msd);
-    if msc_filters::wrap(&mut msd, text).is_ok()
+    if rawbridge_filters::wrap(&mut msd, text).is_ok()
         && let Some(list) = msd.run.spectrum_list_ptr.clone()
     {
         for i in 0..list.size().min(16) {

@@ -3,23 +3,23 @@
 //! memory and written at the end, then everything is packed into a stored ZIP on the output
 //! stream with `mzpeak_index.json` last.
 
-use crate::arrowx::Col;
-use crate::params::*;
-use crate::tables;
-use crate::zip::ZipOut;
-use crate::{SPEC_VERSION, meta};
+use crate::mzpeak::arrowx::Col;
+use crate::mzpeak::params::*;
+use crate::mzpeak::tables;
+use crate::mzpeak::zip::ZipOut;
+use crate::mzpeak::{SPEC_VERSION, meta};
 use arrow_array::{ArrayRef, Float32Array, Float64Array, RecordBatch, StructArray, UInt64Array};
 use arrow_buffer::NullBuffer;
 use arrow_schema::{DataType, Field, Fields, Schema};
-use msc_cv::*;
-use msc_io::{Error, Progress, Result, WriteConfig};
-use msc_model::*;
-use msc_numcodec::Precision;
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, Encoding, ZstdLevel};
 use parquet::file::metadata::KeyValue;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 use parquet::schema::types::ColumnPath;
+use rawbridge_cv::*;
+use rawbridge_msdata::io::{Error, Progress, Result, WriteConfig};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::Precision;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 use std::fs::File;
@@ -1228,13 +1228,13 @@ pub fn write_mzpeak(
     if let Some(list) = &msd.run.spectrum_list_ptr {
         let size = list.size();
         // spectra are read ahead on worker threads and consumed strictly in index order, so the
-        // archive is the same for every thread count (msc_model::workers)
+        // archive is the same for every thread count (rawbridge_msdata::model::workers)
         let threads = if config.use_worker_threads {
             config.worker_threads.max(1)
         } else {
             1
         };
-        msc_model::workers::with_spectra(
+        rawbridge_msdata::model::workers::with_spectra(
             list.as_ref(),
             threads,
             |s| s,

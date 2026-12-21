@@ -3,11 +3,11 @@
 
 //! Write/read round trips of the tiny example document, compared with the pwiz Diff port.
 
-use crate::{mz5, mzmlb, verify};
+use crate::hdf5fmt::{mz5, mzmlb, verify};
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::{Format, NoProgress, WriteConfig};
-use msc_model::*;
-use msc_numcodec::{Compression, Numpress, Precision, Prediction};
+use rawbridge_msdata::io::{Format, NoProgress, WriteConfig};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{Compression, Numpress, Precision, Prediction};
 use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
@@ -150,10 +150,10 @@ fn mz5_thread_safety() {
 
 /// `tests/data/tiny.mz5`: the tiny example written by this crate's mz5 writer (libhdf5,
 /// default configuration), so the default build (no C library) tests mz5 reading too.
-/// Regenerate with `cargo test -p rawbridge-msc-hdf5fmt --features hdf5-c-write --
+/// Regenerate with `cargo test -p rawbridge-formats --features hdf5-c-write --
 /// --ignored regenerate_tiny_mz5`.
 fn tiny_mz5() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/tiny.mz5")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/hdf5fmt/data/tiny.mz5")
 }
 
 #[cfg(feature = "hdf5-c-write")]
@@ -248,7 +248,7 @@ fn mzmlb_write_read_tiny() {
 
 #[test]
 fn readers_identify_by_content() {
-    use msc_io::Reader;
+    use rawbridge_msdata::io::Reader;
     let msd = tiny();
     let a = scratch("ident.mzMLb");
     let b = tiny_mz5();
@@ -260,10 +260,10 @@ fn readers_identify_by_content() {
     )
     .unwrap();
     let (ha, hb) = (
-        msc_io::read_head(a.to_str().unwrap(), 512).unwrap(),
-        msc_io::read_head(b.to_str().unwrap(), 512).unwrap(),
+        rawbridge_msdata::io::read_head(a.to_str().unwrap(), 512).unwrap(),
+        rawbridge_msdata::io::read_head(b.to_str().unwrap(), 512).unwrap(),
     );
-    let (rb, r5) = (crate::ReaderMzMLb, crate::ReaderMz5);
+    let (rb, r5) = (crate::hdf5fmt::ReaderMzMLb, crate::hdf5fmt::ReaderMz5);
     assert_eq!(rb.identify(a.to_str().unwrap(), &ha), Some("mzMLb"));
     assert_eq!(rb.identify(b.to_str().unwrap(), &hb), None);
     assert_eq!(r5.identify(b.to_str().unwrap(), &hb), Some("MZ5"));
@@ -280,7 +280,7 @@ fn guard_reads_mz5_vlen_members() {
     let run = &dump.datasets["Run"].values[0];
     assert!(matches!(
         run.member("id"),
-        Some(crate::pure::Value::VStr(_))
+        Some(crate::hdf5fmt::pure::Value::VStr(_))
     ));
 }
 
@@ -368,7 +368,7 @@ fn mzmlb_layout() {
     let mzml = &dump.datasets["mzML"];
     assert_eq!(
         mzml.attributes.get("version"),
-        Some(&crate::pure::Value::Str(b"mzMLb 1.0".to_vec()))
+        Some(&crate::hdf5fmt::pure::Value::Str(b"mzMLb 1.0".to_vec()))
     );
     assert!(mzml.values.len() > 64 * 10, "several chunks of XML");
     let f = hdf5_pure::File::open(&path).unwrap();
@@ -389,12 +389,12 @@ fn mzmlb_layout() {
 /// `tests/data/make_blosc_mzmlb.py`.
 #[test]
 fn mzmlb_reads_blosc_arrays() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/blosc.mzMLb");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/hdf5fmt/data/blosc.mzMLb");
     // the stored chunk, decoded independently of the reader
     let f = hdf5_pure::File::open(&path).unwrap();
     let ds = f.dataset("spectrum_MS_1000515_blosc").unwrap();
     let filters: Vec<u16> = ds.filters().unwrap().into_iter().map(|f| f.get()).collect();
-    assert_eq!(filters, vec![crate::pure::FILTER_BLOSC]);
+    assert_eq!(filters, vec![crate::hdf5fmt::pure::FILTER_BLOSC]);
     let c = &ds.chunks().unwrap()[0];
     let bytes = std::fs::read(&path).unwrap();
     let stored = &bytes[c.address as usize..(c.address + c.storage_size) as usize];

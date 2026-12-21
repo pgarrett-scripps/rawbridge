@@ -10,7 +10,6 @@
 //! The catalog of one `analysis.baf` and the gates that keep output inside what an oracle
 //! fixture verified.
 
-use msc_io::{Error, Result};
 use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker::baf::baf::dataset::BafDataset;
 use rawbridge_bruker::baf::baf::records::{
@@ -19,6 +18,7 @@ use rawbridge_bruker::baf::baf::records::{
 };
 use rawbridge_bruker::baf::baf::spectrum::{parse_spectrum, variable};
 use rawbridge_bruker::baf::common::source::Input;
+use rawbridge_msdata::io::{Error, Result};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -1,5 +1,5 @@
 """Writes blosc.mzMLb: an mzMLb file whose intensity array is a Blosc-compressed dataset
-(HDF5 filter 32001), for the Blosc read path of msc-hdf5fmt.
+(HDF5 filter 32001), for the Blosc read path of rawbridge_formats::hdf5fmt.
 
 No Blosc encoder is needed (none is installed here, and hdf5plugin is not available offline):
 the one chunk is blosc-decode 0.3.0's c-blosc reference chunk

@@ -6,10 +6,12 @@
 //! Values are kept as text exactly like pwiz; typed access goes through
 //! [`CVParam::value_as`] with pwiz's `lexical_cast` rules.
 
-use crate::diff;
-use crate::error::Result;
-use crate::lexical::{CvParamValue, LexicalCast, RealConvertPolicy, SetValue, to_string_f64};
-use msc_cv::{
+use crate::model::diff;
+use crate::model::error::Result;
+use crate::model::lexical::{
+    CvParamValue, LexicalCast, RealConvertPolicy, SetValue, to_string_f64,
+};
+use rawbridge_cv::{
     CVID, CVID_Unknown, MS_minute_OBSOLETE, MS_second_OBSOLETE, UO_hour, UO_microsecond,
     UO_millisecond, UO_minute, UO_nanosecond, UO_picosecond, UO_second, cv_is_a, cv_term_info,
 };
@@ -452,7 +454,7 @@ impl PartialEq for ParamGroup {
 macro_rules! impl_param_container {
     ($($t:ty),* $(,)?) => {$(
         impl ::std::ops::Deref for $t {
-            type Target = $crate::params::ParamContainer;
+            type Target = $crate::model::params::ParamContainer;
             fn deref(&self) -> &Self::Target {
                 &self.params
             }

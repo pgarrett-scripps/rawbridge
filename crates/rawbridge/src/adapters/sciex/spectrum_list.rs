@@ -1,14 +1,16 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/ABI/SpectrumList_ABI.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. Only the MRM path (`srmAsSpectra`) and the SWATH TOF path of the
-// verified acquisitions are reachable: crate::wiff refuses every other experiment type when the
+// verified acquisitions are reachable: crate::adapters::sciex::wiff refuses every other experiment type when the
 // file is opened.
 
 //! `SpectrumList_ABI`.
 
-use crate::detail::{ExperimentType, Polarity, translate_as_spectrum_type, translate_polarity};
-use crate::wiff::{Sample, WiffFile};
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::sciex::detail::{
+    ExperimentType, Polarity, translate_as_spectrum_type, translate_polarity,
+};
+use crate::adapters::sciex::wiff::{Sample, WiffFile};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 struct IndexEntry {
@@ -35,7 +37,7 @@ impl SpectrumListABI {
         wiff: Arc<WiffFile>,
         sample: usize,
         config: ReaderConfig,
-    ) -> msc_io::Result<Self> {
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = SpectrumListABI {
             wiff,
             sample,
@@ -66,7 +68,7 @@ impl SpectrumListABI {
     /// pwiz `createIndex`. The only experiment is MRM, so spectra exist only with
     /// `srmAsSpectra`: one per cycle whose base peak (the largest transition value) is above
     /// zero and which has a non-zero value, ordered by time (a stable multimap).
-    fn create_index(&mut self) -> msc_io::Result<()> {
+    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         if self.wiff.swath.is_some() {
             self.create_swath_index();
             return Ok(());
@@ -153,9 +155,11 @@ impl SpectrumListABI {
         index: usize,
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
-    ) -> msc_io::Result<Spectrum> {
+    ) -> rawbridge_msdata::io::Result<Spectrum> {
         let ie = self.index.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!("[SpectrumList_ABI::spectrum()] Bad index: {index}"))
+            rawbridge_msdata::io::Error::Malformed(format!(
+                "[SpectrumList_ABI::spectrum()] Bad index: {index}"
+            ))
         })?;
         let swath = self.wiff.swath.as_ref().expect("a SWATH file");
         let exp = &swath.experiments[ie.record % swath.experiments.len()];
@@ -184,7 +188,7 @@ impl SpectrumListABI {
         result.set_cv(translate_as_spectrum_type(experiment_type));
         result.set_cv(translate_polarity(Polarity::Positive));
         if ms_levels_to_centroid(ms_level) {
-            return Err(msc_io::Error::Unsupported(
+            return Err(rawbridge_msdata::io::Error::Unsupported(
                 "[SpectrumList_ABI] vendor centroiding of SWATH TOF spectra is not verified".into(),
             ));
         }
@@ -239,7 +243,7 @@ impl SpectrumListABI {
         if detail_level == DetailLevel::FullData {
             result
                 .set_mz_intensity_arrays(&tof.mz, &tof.intensity, MS_number_of_detector_counts)
-                .map_err(msc_io::Error::Model)?;
+                .map_err(rawbridge_msdata::io::Error::Model)?;
         }
         result.default_array_length = tof.mz.len();
         Ok(result)
@@ -264,12 +268,14 @@ impl SpectrumListABI {
         index: usize,
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
-    ) -> msc_io::Result<Spectrum> {
+    ) -> rawbridge_msdata::io::Result<Spectrum> {
         if self.wiff.swath.is_some() {
             return self.build_swath(index, detail_level, ms_levels_to_centroid);
         }
         let ie = self.index.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!("[SpectrumList_ABI::spectrum()] Bad index: {index}"))
+            rawbridge_msdata::io::Error::Malformed(format!(
+                "[SpectrumList_ABI::spectrum()] Bad index: {index}"
+            ))
         })?;
         let sample = self.sample();
         let rows = self.wiff.rows(sample)?;
@@ -305,7 +311,7 @@ impl SpectrumListABI {
 
         let do_centroid = ms_levels_to_centroid(ms_level);
         if do_centroid {
-            return Err(msc_io::Error::Unsupported(
+            return Err(rawbridge_msdata::io::Error::Unsupported(
                 "[SpectrumList_ABI] vendor centroiding of SRM spectra is not verified".into(),
             ));
         }
@@ -339,7 +345,7 @@ impl SpectrumListABI {
             let intensity: Vec<f64> = row.iter().map(|&v| f64::from(v)).collect();
             result
                 .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
-                .map_err(msc_io::Error::Model)?;
+                .map_err(rawbridge_msdata::io::Error::Model)?;
         }
         result.default_array_length = row.len();
         Ok(result)

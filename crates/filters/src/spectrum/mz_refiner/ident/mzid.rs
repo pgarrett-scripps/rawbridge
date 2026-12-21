@@ -10,7 +10,7 @@ use super::SpectrumIdentificationResult;
 use super::xml::{Event, Reader, attr};
 use super::{IdentData, Modification, Peptide, SpectrumIdentificationItem};
 use crate::error::{FilterError, Result};
-use msc_model::{CVParam, LexicalCast, UserParam, cv_term_info_by_id};
+use rawbridge_msdata::model::{CVParam, LexicalCast, UserParam, cv_term_info_by_id};
 use std::collections::HashMap;
 use std::sync::Arc;
 

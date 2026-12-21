@@ -10,7 +10,7 @@ use super::helpers::{
     precursor_upper_offset, string_to_float_less,
 };
 use crate::msvc_sort::msvc_sort;
-use msc_model::{Error, MS_ms_level, Precursor, Result, Spectrum, SpectrumList};
+use rawbridge_msdata::model::{Error, MS_ms_level, Precursor, Result, Spectrum, SpectrumList};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// pwiz `MZHash`.

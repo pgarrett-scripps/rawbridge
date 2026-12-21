@@ -7,9 +7,9 @@
 //! `<spectrum>` and `<chromatogram>` start tags when that fails.
 //! [`Index::scan`] is the scan alone (pwiz `recreate()` after a bad offset).
 
-use crate::read::sax::{Handler, Status, Tag, XmlReader, delegate, parse};
-use crate::read::source::Source;
-use msc_model::{ChromatogramIdentity, Error, IndexList, Result, SpectrumIdentity};
+use crate::mzml::read::sax::{Handler, Status, Tag, XmlReader, delegate, parse};
+use crate::mzml::read::source::Source;
+use rawbridge_msdata::model::{ChromatogramIdentity, Error, IndexList, Result, SpectrumIdentity};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::sync::OnceLock;

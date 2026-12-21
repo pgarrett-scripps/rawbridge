@@ -3,9 +3,9 @@
 // The files in tests/data are the test strings of SpectrumList_MSn_Test.cpp.
 
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::NoProgress;
-use msc_model::*;
-use msc_ms12::{MSnType, SerializerMSn, SpectrumListMSn};
+use rawbridge_formats::ms12::{MSnType, SerializerMSn, SpectrumListMSn};
+use rawbridge_msdata::io::NoProgress;
+use rawbridge_msdata::model::*;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ const TEST_CMS2_V3: &str = include_str!("data/testCMS2_v3.b64");
 
 /// The test's base64 decoding: `textToBinarySize(n) + 1` bytes, zero-padded.
 fn binary(b64: &str) -> Vec<u8> {
-    let mut v = msc_numcodec::base64::decode(b64.as_bytes()).expect("base64");
+    let mut v = rawbridge_msdata::numcodec::base64::decode(b64.as_bytes()).expect("base64");
     let size = b64.len() * 3 / 4 + 1;
     if v.len() < size {
         v.resize(size, 0);

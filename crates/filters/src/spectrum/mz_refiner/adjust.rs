@@ -6,7 +6,7 @@
 //! (median ppm error) and two binned dependent shifts (scan time, m/z).
 
 use crate::msvc_sort::msvc_sort;
-use msc_model::lexical::{format_g_msvc, lexical_cast_string};
+use rawbridge_msdata::model::lexical::{format_g_msvc, lexical_cast_string};
 
 /// pwiz `ShiftData`: one measurement error data point.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -10,10 +10,10 @@
 //! scan without `precursorScanNum` gets the nearest preceding scan of MS level n-1 as its
 //! precursor.
 
-use crate::sax::{Ev, Source, Tag, Walker, text_utf8};
-use msc_cv::*;
-use msc_io::{Error, Result};
-use msc_model::{
+use crate::mzxml::sax::{Ev, Source, Tag, Walker, text_utf8};
+use rawbridge_cv::*;
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::{
     DataProcessingPtr, DetailLevel, InstrumentConfiguration, MSData, MZIntensityPair, Precursor,
     Referents, Resolve, Scan, ScanWindow, SelectedIon, Spectrum, SpectrumIdentity, SpectrumList,
     SpectrumListBase, SpectrumPtr, UserParam, id,
@@ -25,8 +25,8 @@ fn malformed(msg: impl Into<String>) -> Error {
     Error::Malformed(msg.into())
 }
 
-fn model_err(e: Error) -> msc_model::Error {
-    msc_model::Error::Runtime(e.to_string())
+fn model_err(e: Error) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::Runtime(e.to_string())
 }
 
 /// What spectra need from the `MSData` (pwiz holds `const MSData&`).
@@ -196,9 +196,12 @@ impl SpectrumList for SpectrumListMzXML {
         self.index.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.index.get(index).ok_or_else(|| {
-            msc_model::Error::Runtime(
+            rawbridge_msdata::model::Error::Runtime(
                 "[SpectrumList_mzXML::spectrumIdentity()] Index out of bounds.".into(),
             )
         })
@@ -211,7 +214,11 @@ impl SpectrumList for SpectrumListMzXML {
         }
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let detail = if get_binary_data {
             DetailLevel::FullData
         } else {
@@ -226,7 +233,7 @@ impl SpectrumList for SpectrumListMzXML {
         &self,
         index: usize,
         detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.read_spectrum(index, detail_level == DetailLevel::FullData, detail_level)
             .map(Arc::new)
             .map_err(model_err)
@@ -695,11 +702,15 @@ fn parse_precursor(
                 let si = p.selected_ions.last_mut().expect("selected ion pushed");
                 si.cv_params.insert(
                     0,
-                    msc_model::CVParam::with_units(MS_selected_ion_m_z, mz, MS_m_z),
+                    rawbridge_msdata::model::CVParam::with_units(MS_selected_ion_m_z, mz, MS_m_z),
                 );
                 p.isolation_window.cv_params.insert(
                     0,
-                    msc_model::CVParam::with_units(MS_isolation_window_target_m_z, mz, MS_m_z),
+                    rawbridge_msdata::model::CVParam::with_units(
+                        MS_isolation_window_target_m_z,
+                        mz,
+                        MS_m_z,
+                    ),
                 );
             }
             Ev::End(_) => {
@@ -803,7 +814,7 @@ fn precursor_start(t: &Tag, s: &mut Spectrum, native_id_format: CVID) -> Result<
 
 /// `boost::lexical_cast<double>(s)`: the whole string must be a number.
 fn lexical_f64(s: &str) -> Result<f64> {
-    let (v, n) = msc_model::lexical::strtod(s);
+    let (v, n) = rawbridge_msdata::model::lexical::strtod(s);
     if n == 0 || n != s.len() {
         return Err(malformed(format!(
             "bad lexical cast: \"{s}\" is not a number"
@@ -814,10 +825,10 @@ fn lexical_f64(s: &str) -> Result<f64> {
 
 /// pwiz `HandlerPeaks`, delegated the `<peaks>` element `t`.
 fn parse_peaks(w: &mut Walker, t: &Tag, s: &mut Spectrum, peaks_count: u32) -> Result<()> {
-    let mut config = msc_numcodec::Config::default();
+    let mut config = rawbridge_msdata::numcodec::Config::default();
     match t.string("precision")?.as_str() {
-        "32" => config.precision = msc_numcodec::Precision::Bits32,
-        "64" => config.precision = msc_numcodec::Precision::Bits64,
+        "32" => config.precision = rawbridge_msdata::numcodec::Precision::Bits32,
+        "64" => config.precision = rawbridge_msdata::numcodec::Precision::Bits64,
         _ => {
             return Err(malformed(
                 "[SpectrumList_mzXML::HandlerPeaks] Invalid precision.",
@@ -827,8 +838,8 @@ fn parse_peaks(w: &mut Walker, t: &Tag, s: &mut Spectrum, peaks_count: u32) -> R
     let compression_type = t.string("compressionType")?;
     if !compression_type.is_empty() {
         config.compression = match compression_type.as_str() {
-            "zlib" => msc_numcodec::Compression::Zlib,
-            "none" => msc_numcodec::Compression::None,
+            "zlib" => rawbridge_msdata::numcodec::Compression::Zlib,
+            "none" => rawbridge_msdata::numcodec::Compression::None,
             _ => {
                 return Err(malformed(
                     "[SpectrumList_mzXML::HandlerPeaks] Invalid compression type.",
@@ -839,7 +850,7 @@ fn parse_peaks(w: &mut Walker, t: &Tag, s: &mut Spectrum, peaks_count: u32) -> R
     let byte_order = t.string("byteOrder")?;
     if byte_order == "network" || byte_order.is_empty() {
         // may be empty for older mzXML
-        config.byte_order = msc_numcodec::ByteOrder::BigEndian;
+        config.byte_order = rawbridge_msdata::numcodec::ByteOrder::BigEndian;
     } else {
         return Err(malformed(
             "[SpectrumList_mzXML::HandlerPeaks] Invalid byte order.",
@@ -866,10 +877,10 @@ fn parse_peaks(w: &mut Walker, t: &Tag, s: &mut Spectrum, peaks_count: u32) -> R
                     s.set_mz_intensity_arrays(&[], &[], MS_number_of_detector_counts)?;
                     continue;
                 }
-                let decoded = msc_numcodec::Encoder::new(config.clone())
+                let decoded = rawbridge_msdata::numcodec::Encoder::new(config.clone())
                     .decode(&text, Some(peaks_count as usize * 2))
                     .map_err(|e| match e {
-                        msc_numcodec::Error::Malformed(_) => {
+                        rawbridge_msdata::numcodec::Error::Malformed(_) => {
                             malformed("[SpectrumList_mzXML::HandlerPeaks] Invalid peak count.")
                         }
                         other => other.into(),

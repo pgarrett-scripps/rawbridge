@@ -11,12 +11,7 @@
 
 //! `MassHunterData`: the vendor-API view of a MassHunter `.d` directory.
 
-use crate::detail::*;
-use msc_io::{Error, Result};
-use msc_model::{
-    CVID, MS_absorption_chromatogram, MS_flow_rate_chromatogram, MS_pressure_chromatogram,
-    UO_absorbance_unit, UO_microliters_per_minute, UO_pascal,
-};
+use crate::adapters::agilent::detail::*;
 use rawbridge_agilent::AgilentDataset;
 use rawbridge_agilent::dataset::{Device, devices, tag_text};
 use rawbridge_agilent::layout::{
@@ -25,6 +20,11 @@ use rawbridge_agilent::layout::{
     signal_directory,
 };
 use rawbridge_core::reader::{Dataset, SpectrumView};
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::{
+    CVID, MS_absorption_chromatogram, MS_flow_rate_chromatogram, MS_pressure_chromatogram,
+    UO_absorbance_unit, UO_microliters_per_minute, UO_pascal,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -37,8 +37,8 @@ fn unsupported(msg: impl Into<String>) -> Error {
     Error::Unsupported(format!("[Reader_Agilent] {}", msg.into()))
 }
 
-fn runtime(msg: impl Into<String>) -> msc_model::Error {
-    msc_model::Error::runtime(msg.into())
+fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
 /// A file or directory of `dir` by name, matched case-insensitively (Windows semantics).
@@ -406,7 +406,7 @@ impl MassHunterData {
     }
 
     /// The stored point list (or time-of-flight centroids) of row `i`, in m/z order.
-    pub fn peaks(&self, i: usize) -> msc_model::Result<(Vec<f64>, Vec<f32>)> {
+    pub fn peaks(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
         let mut ds = self.ds.lock().expect("dataset lock");
         let sp = ds
             .read_spectrum_view(0, i as u64, SpectrumView::Centroid)
@@ -425,7 +425,7 @@ impl MassHunterData {
     /// zero-intensity bin past the last stored one. On 3T3-L1_LD.d the oracle's scan window is
     /// m/z(bin 0) to m/z(bin n) for n stored bins (equal to the block's MaxX), and a scan whose last
     /// stored bin is non-zero ends with that extra zero point.
-    pub fn tof_profile(&self, i: usize) -> msc_model::Result<(Vec<f64>, Vec<f32>)> {
+    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
         let r = &self.rows[i].rec;
         let blk = r
             .blocks
@@ -476,7 +476,7 @@ impl MassHunterData {
 
     /// The MSPeak.bin centroids of a Q-TOF row (`getPeakSpectrumByRow`); empty when the record's
     /// centroid block holds no points.
-    pub fn tof_centroids(&self, i: usize) -> msc_model::Result<(Vec<f64>, Vec<f32>)> {
+    pub fn tof_centroids(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
         let empty = self.rows[i]
             .rec
             .blocks
@@ -490,7 +490,7 @@ impl MassHunterData {
     }
 
     /// The whole quadrupole profile of row `i` (every bin, zeros included).
-    pub fn quad_profile(&self, i: usize) -> msc_model::Result<(Vec<f64>, Vec<f32>)> {
+    pub fn quad_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
         let row = &self.rows[i];
         let r = &row.rec;
         let blk = r
@@ -532,7 +532,10 @@ impl MassHunterData {
     }
 
     /// `getNonMsSpectrum(row)`: (retention time in minutes, wavelengths, values).
-    pub fn non_ms_spectrum(&self, row: usize) -> msc_model::Result<(f64, Vec<f64>, Vec<f32>)> {
+    pub fn non_ms_spectrum(
+        &self,
+        row: usize,
+    ) -> rawbridge_msdata::model::Result<(f64, Vec<f64>, Vec<f32>)> {
         let d = self
             .dad
             .as_ref()
@@ -566,7 +569,7 @@ fn decimal7(v: f32) -> f64 {
         .unwrap_or(f64::from(v))
 }
 
-fn read_block(path: &Path, offset: i64, len: i64) -> msc_model::Result<Vec<u8>> {
+fn read_block(path: &Path, offset: i64, len: i64) -> rawbridge_msdata::model::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let (Ok(off), Ok(n)) = (u64::try_from(offset), usize::try_from(len)) else {
         return Err(runtime("[Reader_Agilent] negative block offset or length"));
@@ -1189,7 +1192,7 @@ mod tests {
             };
             let err = super::classify(
                 &r,
-                crate::detail::DeviceType::QuadrupoleTimeOfFlight,
+                crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
                 true,
                 true,
                 &mut Vec::new(),

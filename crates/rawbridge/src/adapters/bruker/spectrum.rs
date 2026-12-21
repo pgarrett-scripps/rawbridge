@@ -4,10 +4,10 @@
 //! Spectrum construction. The structure follows pwiz line by line; what pwiz asks the vendor
 //! `MSSpectrum` for comes from [`VendorSpectrum`], built from the TDF/TSF tables.
 
-use crate::spectrum_list::SpectrumListBruker;
-use crate::tims::{Backend, Isolation, one_over_k0_to_ccs};
-use msc_io::{Error, Result};
-use msc_model::*;
+use crate::adapters::bruker::spectrum_list::SpectrumListBruker;
+use crate::adapters::bruker::tims::{Backend, Isolation, one_over_k0_to_ccs};
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::*;
 
 /// What pwiz reads from the vendor `MSSpectrum` for one spectrum.
 struct VendorSpectrum {
@@ -295,7 +295,7 @@ fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpec
             } else {
                 let (pos, scan0) = t
                     .scan_at(index)
-                    .ok_or_else(|| crate::tims::bad_index(index))?;
+                    .ok_or_else(|| crate::adapters::bruker::tims::bad_index(index))?;
                 let iso = t.isolation_at(pos, scan0).cloned();
                 let k = t.one_over_k0(pos, f64::from(scan0))?;
                 (pos, scan0, iso, k)
@@ -383,7 +383,7 @@ fn line_data(
         Backend::Tdf(t) => {
             let (pos, scan0) = t
                 .scan_at(index)
-                .ok_or_else(|| crate::tims::bad_index(index))?;
+                .ok_or_else(|| crate::adapters::bruker::tims::bad_index(index))?;
             let d = t.decoded(pos)?;
             let (a, b) = (
                 d.scan_offsets[scan0 as usize],
@@ -412,7 +412,7 @@ fn line_size(list: &SpectrumListBruker, index: usize) -> Result<usize> {
         Backend::Tdf(t) => {
             let (pos, scan0) = t
                 .scan_at(index)
-                .ok_or_else(|| crate::tims::bad_index(index))?;
+                .ok_or_else(|| crate::adapters::bruker::tims::bad_index(index))?;
             let d = t.decoded(pos)?;
             Ok(d.scan_offsets[scan0 as usize + 1] - d.scan_offsets[scan0 as usize])
         }
@@ -447,7 +447,7 @@ fn combined_data(
         }
         let k = model
             .one_over_k0(f64::from(s))
-            .map_err(crate::tims::tdf_err)?;
+            .map_err(crate::adapters::bruker::tims::tdf_err)?;
         mz.extend_from_slice(&d.mz[a..b]);
         intensity.extend_from_slice(&d.intensity[a..b]);
         mobility.extend(std::iter::repeat_n(k, b - a));

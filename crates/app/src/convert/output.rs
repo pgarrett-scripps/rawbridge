@@ -4,8 +4,8 @@
 //! `MSDataFile::write`: writer dispatch by format, gzip, stdout, and (unlike pwiz) a
 //! temporary file renamed into place only after the writer succeeds.
 
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::MSData;
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::MSData;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,7 +123,7 @@ pub fn write_file(
     let gzip =
         config.gzipped && !matches!(config.format, Format::Mz5 | Format::MzMLb | Format::MzPeak);
     if config.format == Format::MzMLb
-        && config.binary_encoder.compression == msc_numcodec::Compression::Zlib
+        && config.binary_encoder.compression == rawbridge_msdata::numcodec::Compression::Zlib
         && config.mzmlb_compression_level == 0
     {
         config.mzmlb_compression_level = 4;

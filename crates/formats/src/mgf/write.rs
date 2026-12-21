@@ -3,10 +3,10 @@
 
 //! MGF writer. pwiz: `Serializer_MGF::write`.
 
-use crate::format::{nosci10, ostream_g10};
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::cv::*;
-use msc_model::{CVParam, MSData, Scan, SpectrumList, id};
+use crate::mgf::format::{nosci10, ostream_g10};
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::cv::*;
+use rawbridge_msdata::model::{CVParam, MSData, Scan, SpectrumList, id};
 use std::io::Write;
 
 /// The MGF writer. pwiz: `Serializer_MGF` as used by `MSDataFile::write` for `--mgf`.
@@ -81,7 +81,7 @@ pub fn write_mgf_with_log(
 }
 
 /// [`write_mgf_with_log`] reading spectra ahead on `threads` worker threads
-/// ([`msc_model::workers`]); the output does not depend on `threads`.
+/// ([`rawbridge_msdata::model::workers`]); the output does not depend on `threads`.
 pub fn write_mgf_threaded(
     msd: &MSData,
     os: &mut dyn Write,
@@ -110,7 +110,7 @@ pub fn write_mgf_threaded(
     let mut scans_written = 0usize;
     let end = sl.size();
     let mut buf = String::new();
-    msc_model::workers::with_spectra(
+    rawbridge_msdata::model::workers::with_spectra(
         sl,
         threads,
         |s| s,

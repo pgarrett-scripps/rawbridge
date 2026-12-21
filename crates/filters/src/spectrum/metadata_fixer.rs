@@ -7,8 +7,8 @@
 
 use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
-use msc_model::lexical::CvParamValue;
-use msc_model::{
+use rawbridge_msdata::model::lexical::CvParamValue;
+use rawbridge_msdata::model::{
     CVID, MS_TIC, MS_base_peak_intensity, MS_base_peak_m_z, MS_highest_observed_m_z,
     MS_lowest_observed_m_z, MS_m_z, MS_number_of_detector_counts, ParamContainer, SpectrumIdentity,
     SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
@@ -95,11 +95,18 @@ impl SpectrumList for SpectrumListMetadataFixer {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         // always get binary data
         let mut s = self.base.inner.spectrum(index, true)?;
         let (Some(mz), Some(intensity)) = (s.get_mz_array(), s.get_intensity_array()) else {
@@ -144,7 +151,7 @@ pub const ENTRY: Option<SpectrumFilterEntry> = Some(SpectrumFilterEntry { info: 
 mod tests {
     // Ported from pwiz/analysis/spectrum_processing/SpectrumList_MetadataFixerTest.cpp.
     use super::*;
-    use msc_model::*;
+    use rawbridge_msdata::model::*;
 
     fn parse(a: &str) -> Vec<f64> {
         a.split_whitespace().map(|t| t.parse().unwrap()).collect()

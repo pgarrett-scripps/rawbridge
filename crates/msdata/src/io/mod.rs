@@ -3,7 +3,7 @@
 
 //! Interfaces shared by readers, writers and the conversion driver.
 //!
-//! Owner: coordinator. This crate is small and frozen like `msc-model`; ask the
+//! Owner: coordinator. This crate is small and frozen like `rawbridge_msdata::model`; ask the
 //! coordinator for changes.
 //!
 //! | pwiz | here |
@@ -14,7 +14,7 @@
 //! | `Serializer_*::write` | [`Writer`] |
 //! | `IterationListenerRegistry` | [`Progress`] |
 
-use msc_model::MSData;
+use crate::model::MSData;
 use std::fmt;
 use std::io::Write;
 
@@ -30,9 +30,9 @@ pub enum Error {
     /// I/O failure.
     Io(std::io::Error),
     /// Error from the data model.
-    Model(msc_model::Error),
+    Model(crate::model::Error),
     /// Error from the binary array codec.
-    Codec(msc_numcodec::Error),
+    Codec(crate::numcodec::Error),
 }
 
 impl fmt::Display for Error {
@@ -53,13 +53,13 @@ impl From<std::io::Error> for Error {
         Error::Io(e)
     }
 }
-impl From<msc_model::Error> for Error {
-    fn from(e: msc_model::Error) -> Self {
+impl From<crate::model::Error> for Error {
+    fn from(e: crate::model::Error) -> Self {
         Error::Model(e)
     }
 }
-impl From<msc_numcodec::Error> for Error {
-    fn from(e: msc_numcodec::Error) -> Self {
+impl From<crate::numcodec::Error> for Error {
+    fn from(e: crate::numcodec::Error) -> Self {
         Error::Codec(e)
     }
 }
@@ -118,7 +118,7 @@ pub struct WriteConfig {
     /// Output format.
     pub format: Format,
     /// Binary array encoding (`BinaryDataEncoder::Config`).
-    pub binary_encoder: msc_numcodec::Config,
+    pub binary_encoder: crate::numcodec::Config,
     /// Write indexed mzML/mzXML.
     pub indexed: bool,
     /// gzip the whole output file.
@@ -140,7 +140,7 @@ impl Default for WriteConfig {
     fn default() -> Self {
         WriteConfig {
             format: Format::MzML,
-            binary_encoder: msc_numcodec::Config::default(),
+            binary_encoder: crate::numcodec::Config::default(),
             indexed: true,
             gzipped: false,
             use_worker_threads: true,

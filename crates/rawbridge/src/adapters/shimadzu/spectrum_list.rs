@@ -1,13 +1,13 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/SpectrumList_Shimadzu.cpp and
 // SpectrumList_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The vendor API calls of the original are mapped to `crate::lcd` (clean-room decoder).
+// The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder).
 
 //! Lazy spectrum list over a Shimadzu .lcd file.
 
-use crate::lcd::{LcdFile, Polarity};
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::shimadzu::lcd::{LcdFile, Polarity};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 

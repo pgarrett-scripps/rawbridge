@@ -2,7 +2,7 @@
 // ChromatogramListBaseTest.cpp, SpectrumListWrapperTest.cpp, SpectrumInfoTest.cpp and
 // pwiz/data/common/ParamTypesTest.cpp at ed8dc8a (Apache-2.0). See NOTICE.
 
-use crate::*;
+use crate::model::*;
 use std::sync::Arc;
 
 fn pg(id: &str) -> ParamGroupPtr {

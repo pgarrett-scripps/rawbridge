@@ -8,7 +8,7 @@
 
 //! `pwiz::msdata::detail::Agilent` translation tables.
 
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 /// MassHunter `DeviceType` of the mass spectrometer (Devices.xml `<Type>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +227,7 @@ pub fn translate_as_inlet_type(mode: IonizationMode) -> Option<CVID> {
 
 /// boost::spirit::karma `real_generator<double, nosci_policy>` with `precision() == 9` and
 /// fixed notation (ChromatogramList_Agilent::createIndex), following the generator as ported in
-/// msc-model's lexical module: fraction rounded half up, trailing zeros dropped, ".0" kept.
+/// rawbridge_msdata::model's lexical module: fraction rounded half up, trailing zeros dropped, ".0" kept.
 pub fn nosci9(value: f64) -> String {
     let mut out = String::new();
     let mut n = value;

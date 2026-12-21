@@ -238,7 +238,7 @@ const NOT_MZMLB_OR_MZ5: &str =
 /// HDF5 reader (feature `mzmlb`, pure Rust) the readers' own checks decide.
 #[cfg(feature = "mzmlb")]
 fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
-    use msc_io::Reader;
+    use rawbridge_msdata::io::Reader;
     let Some(text) = path.to_str() else {
         return Err(unknown(
             path,
@@ -247,13 +247,16 @@ fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
     };
     // The readers check the signature at offset 0; a user block moves it to 512, which the HDF5
     // library handles itself.
-    if msc_hdf5fmt::ReaderMzMLb
+    if rawbridge_formats::hdf5fmt::ReaderMzMLb
         .identify(text, &HDF5_MAGIC)
         .is_some()
     {
         return Ok(Format::MzMLb);
     }
-    if msc_hdf5fmt::ReaderMz5.identify(text, &HDF5_MAGIC).is_some() {
+    if rawbridge_formats::hdf5fmt::ReaderMz5
+        .identify(text, &HDF5_MAGIC)
+        .is_some()
+    {
         return Ok(Format::Mz5);
     }
     Err(unknown(path, NOT_MZMLB_OR_MZ5))
@@ -446,16 +449,17 @@ mod tests {
     #[cfg(feature = "mzmlb")]
     #[test]
     fn hdf5_datasets_decide_mzmlb_or_mz5() {
-        use msc_io::{NoProgress, WriteConfig};
+        use rawbridge_msdata::io::{NoProgress, WriteConfig};
         let dir = scratch_dir("hdf5-real");
-        let mut msd = msc_model::MSData::new();
-        msc_model::examples::initialize_tiny(&mut msd);
-        // mz5 written by libhdf5 (msc-hdf5fmt's committed fixture; writing mz5 needs the C
+        let mut msd = rawbridge_msdata::model::MSData::new();
+        rawbridge_msdata::model::examples::initialize_tiny(&mut msd);
+        // mz5 written by libhdf5 (rawbridge_formats::hdf5fmt's committed fixture; writing mz5 needs the C
         // library, which this crate does not build)
-        let mz5 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hdf5fmt/tests/data/tiny.mz5");
+        let mz5 =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/hdf5fmt/data/tiny.mz5");
         assert_eq!(detect(&mz5).unwrap(), Format::Mz5);
         let mzmlb = dir.join("x.mzMLb");
-        msc_hdf5fmt::mzmlb::write_mzmlb(
+        rawbridge_formats::hdf5fmt::mzmlb::write_mzmlb(
             &msd,
             mzmlb.to_str().unwrap(),
             &WriteConfig::default(),

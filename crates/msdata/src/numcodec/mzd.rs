@@ -41,7 +41,7 @@ pub fn compress(bytes: &[u8]) -> Result<Vec<u8>, ZstdError> {
 pub fn compress(_bytes: &[u8]) -> Result<Vec<u8>, ZstdError> {
     Err(err(
         "writing zstd-compressed arrays needs the C libzstd: rebuild with cargo feature \
-         `zstd-encode` of rawbridge-msc-numcodec",
+         `zstd-encode` of rawbridge-msdata",
     ))
 }
 

@@ -5,10 +5,10 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Serializer_MGF::write` | [`MgfWriter`] ([`msc_io::Writer`], [`msc_io::Format::Mgf`]), [`write_mgf`] |
+//! | `Serializer_MGF::write` | [`MgfWriter`] ([`rawbridge_msdata::io::Writer`], [`rawbridge_msdata::io::Format::Mgf`]), [`write_mgf`] |
 //! | `Serializer_MGF::read` | [`read_mgf_stream`] |
 //! | `SpectrumList_MGF` | [`SpectrumListMgf`] |
-//! | `Reader_MGF` ("Mascot Generic") | [`MgfReader`] ([`msc_io::Reader`]), [`read_mgf`] |
+//! | `Reader_MGF` ("Mascot Generic") | [`MgfReader`] ([`rawbridge_msdata::io::Reader`]), [`read_mgf`] |
 //! | `nosci10_policy`, `os << setprecision(10)` | [`format::nosci10`], [`format::ostream_g10`] |
 //!
 //! Deviations from pwiz are listed in `docs/differences/mgf.md`.

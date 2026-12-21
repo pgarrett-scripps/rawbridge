@@ -14,8 +14,8 @@
 
 #[cfg(feature = "hdf5-c-write")]
 use super::c_out::CWriter;
-use crate::pure::{H5Dataset, H5File, Kind, SpoolWriter, StreamProps};
-use msc_io::{Error, Result};
+use crate::hdf5fmt::pure::{H5Dataset, H5File, Kind, SpoolWriter, StreamProps};
+use rawbridge_msdata::io::{Error, Result};
 use std::collections::BTreeMap;
 
 /// Which library writes an mzMLb file.

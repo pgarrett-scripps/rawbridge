@@ -2,7 +2,7 @@
 # Captures msconvert 3.0.26121 (oracle) console behaviour for every case in cases.txt.
 # Host usage (run through ajs):
 #   ajs submit --cpu 1 --mem 2G -t 20m -T "msc-cli oracle capture" -d "..." -- \
-#     crates/cli-msconvert/tests/oracle/capture.sh ~/.cache/msconvert-rs/cli-scratch/result
+#     crates/app/tests/oracle/capture.sh ~/.cache/msconvert-rs/cli-scratch/result
 # then copy <name>.{stdout,stderr,code} (and non-empty .files/.cvparam) into captured/.
 # CASES=<file> selects another case table in this directory (default cases.txt);
 # HASH_OUTPUTS=1 also writes <name>.md5 of each output without argv-dependent lines.

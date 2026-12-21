@@ -14,8 +14,8 @@ use crate::msvc_sort::msvc_sort;
 use crate::mz_tolerance::{MzTolerance, MzUnits};
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
 use crate::spectrum::ms2_denoise::mz_intensity_indices;
-use msc_model::lexical::LexicalString;
-use msc_model::{
+use rawbridge_msdata::model::lexical::LexicalString;
+use rawbridge_msdata::model::{
     CVID_Unknown, MS_ETD, MS_MSn_spectrum, MS_charge_state, MS_data_filtering,
     MS_highest_observed_m_z, MS_m_z, MS_ms_level, MS_selected_ion_m_z, ProcessingMethod, Spectrum,
     SpectrumListPtr, UserParam,
@@ -205,7 +205,7 @@ fn upper_bound_tol(v: &[f64], value: f64, tol: &MzTolerance) -> usize {
 
 impl PrecursorMassFilter {
     /// pwiz `PrecursorMassFilter::Impl::filter`.
-    fn filter(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn filter(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let params = &self.params;
         let (mi, ii) = mz_intensity_indices(spectrum)?;
 
@@ -295,7 +295,7 @@ impl PrecursorMassFilter {
         if intensities.len() != mass_list.len() {
             restore(spectrum, mass_list, intensities);
             // pwiz would erase past the end of the shorter array
-            return Err(msc_model::Error::runtime(format!(
+            return Err(rawbridge_msdata::model::Error::runtime(format!(
                 "[PrecursorMassFilter] spectrum \"{}\": m/z and intensity arrays differ in length",
                 spectrum.id()
             )));
@@ -320,7 +320,7 @@ impl PrecursorMassFilter {
             } else if lower > upper {
                 restore(spectrum, mass_list, intensities);
                 // std::vector::erase with first > last is undefined behaviour
-                return Err(msc_model::Error::runtime(
+                return Err(rawbridge_msdata::model::Error::runtime(
                     "[PrecursorMassFilter] inverted removal window".to_string(),
                 ));
             }
@@ -343,7 +343,7 @@ impl PrecursorMassFilter {
 }
 
 impl SpectrumDataFilter for PrecursorMassFilter {
-    fn apply(&self, spectrum: &mut Spectrum) -> msc_model::Result<()> {
+    fn apply(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         if spectrum.default_array_length > 0
             && spectrum.cv_param(MS_ms_level).value_as::<i32>()? > 1
             && spectrum.has_cv_param(MS_MSn_spectrum)

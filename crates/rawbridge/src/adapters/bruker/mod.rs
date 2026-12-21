@@ -18,8 +18,8 @@ mod tims;
 pub use chromatogram_list::ChromatogramListBruker;
 pub use spectrum_list::SpectrumListBruker;
 
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::*;
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tims::{Backend, CompassData};

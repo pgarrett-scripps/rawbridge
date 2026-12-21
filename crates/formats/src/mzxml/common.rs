@@ -8,8 +8,8 @@
 //! `/` and `\` separate path components. This also gives the expected result for the
 //! forward-slash paths the clone's own readers produce.
 
-use msc_cv::*;
-use msc_model::{
+use rawbridge_cv::*;
+use rawbridge_msdata::model::{
     CVParam, InstrumentConfiguration, MSData, ParamContainer, Software, SoftwarePtr, SourceFile,
 };
 use std::sync::{Arc, OnceLock};
@@ -241,7 +241,9 @@ pub(crate) fn translate_parent_filename_to_source_file_type(name: &str) -> CVID 
 }
 
 /// pwiz `translateSourceFileTypeToNativeIdFormat`.
-pub(crate) fn translate_source_file_type_to_native_id_format(t: CVID) -> msc_io::Result<CVID> {
+pub(crate) fn translate_source_file_type_to_native_id_format(
+    t: CVID,
+) -> rawbridge_msdata::io::Result<CVID> {
     Ok(if t == MS_Thermo_RAW_format {
         MS_Thermo_nativeID_format
     } else if t == MS_Bruker_Agilent_YEP_format {
@@ -273,7 +275,7 @@ pub(crate) fn translate_source_file_type_to_native_id_format(t: CVID) -> msc_io:
         // assume the source file doesn't contain instrument data
         MS_no_nativeID_format
     } else {
-        return Err(msc_io::Error::Malformed(
+        return Err(rawbridge_msdata::io::Error::Malformed(
             "[Serializer_mzXML::translateSourceFileTypeToNativeIdFormat] unknown file type".into(),
         ));
     })
@@ -310,12 +312,14 @@ fn legacy_get(pc: &ParamContainer, cvid: CVID, user_param_name: &str) -> String 
 }
 
 /// pwiz `LegacyAdapter_Instrument::manufacturer()`.
-pub(crate) fn instrument_manufacturer(ic: &InstrumentConfiguration) -> msc_io::Result<String> {
+pub(crate) fn instrument_manufacturer(
+    ic: &InstrumentConfiguration,
+) -> rawbridge_msdata::io::Result<String> {
     let model = ic.cv_param_child(MS_instrument_model);
     if model.cvid != CVID_Unknown && model.cvid != MS_instrument_model {
         let info = cv_term_info(model.cvid);
         let Some(&parent) = info.parents_is_a.first() else {
-            return Err(msc_io::Error::Malformed(
+            return Err(rawbridge_msdata::io::Error::Malformed(
                 "[LegacyAdapter_Instrument::manufacturer()] Model has no parents.".into(),
             ));
         };

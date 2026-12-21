@@ -1,6 +1,6 @@
 // Ported from ProteoWizard pwiz/data/msdata/Serializer_MGF.cpp (nosci10_policy) at ed8dc8a (Apache-2.0). See NOTICE.
 // The fixed-notation real generator reproduces boost::spirit::karma::real_inserter (Boost Software
-// License 1.0) as already reimplemented in msc-model's `lexical` module (karma_real), specialised
+// License 1.0) as already reimplemented in rawbridge_msdata::model's `lexical` module (karma_real), specialised
 // here to the MGF writer's policy: fixed notation, at most 10 fractional digits.
 
 //! Number formatting used by the MGF writer.
@@ -14,9 +14,9 @@
 ///
 /// MSVC rounds an exact decimal tie half away from zero (`340.00390625` gives `340.0039063`),
 /// where Rust and glibc round half to even (`340.0039062`). Float32 m/z values widened to double
-/// hit such ties often, so this matters for byte parity. See [`msc_model::lexical::format_g_msvc`].
+/// hit such ties often, so this matters for byte parity. See [`rawbridge_msdata::model::lexical::format_g_msvc`].
 pub fn ostream_g10(v: f64) -> String {
-    msc_model::lexical::format_g_msvc(v, 10)
+    rawbridge_msdata::model::lexical::format_g_msvc(v, 10)
 }
 
 fn pow10(dim: u32) -> f64 {

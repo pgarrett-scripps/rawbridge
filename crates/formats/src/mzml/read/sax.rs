@@ -17,7 +17,7 @@
 //! input is an error (pwiz stops silently), attribute syntax is checked strictly,
 //! and names, values and text must be UTF-8.
 
-use msc_model::{Error, Result};
+use rawbridge_msdata::model::{Error, Result};
 use std::io::BufRead;
 
 /// pwiz whitespace set `" \n\r\t"`.

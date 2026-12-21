@@ -7,10 +7,10 @@
 //! Lines are bytes, as in pwiz; text that ends up in a cvParam (TITLE, SCANS, PEPMASS, ...)
 //! is converted to UTF-8 lossily (invalid bytes become U+FFFD).
 
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::cv::*;
-use msc_model::lexical::LexicalCast;
-use msc_model::{
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::cv::*;
+use rawbridge_msdata::model::lexical::LexicalCast;
+use rawbridge_msdata::model::{
     CVParam, ChromatogramListSimple, DataProcessing, IndexList, MSData, Precursor,
     ProcessingMethod, Scan, SelectedIon, Software, SoftwarePtr, SourceFile, Spectrum,
     SpectrumIdentity, SpectrumList, SpectrumListBase, SpectrumPtr, default_cv_list,
@@ -20,7 +20,7 @@ use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
 
 /// `pwiz::msdata::Version::str()` of the reference build.
-pub use msc_model::PWIZ_VERSION;
+pub use rawbridge_msdata::model::PWIZ_VERSION;
 
 /// Seekable byte source behind the lazy spectrum list (pwiz `shared_ptr<istream>`).
 pub trait ReadSeek: Read + Seek + Send {}
@@ -67,7 +67,7 @@ fn text(s: &[u8]) -> String {
 }
 
 /// `boost::lexical_cast<T>(std::string)` on raw bytes.
-fn lexical<T: LexicalCast>(s: &[u8]) -> msc_model::Result<T> {
+fn lexical<T: LexicalCast>(s: &[u8]) -> rawbridge_msdata::model::Result<T> {
     T::lexical_cast(&String::from_utf8_lossy(s))
 }
 
@@ -201,7 +201,10 @@ impl SpectrumListMgf {
     }
 
     /// Sets the list's data processing (pwiz `SpectrumListBase::setDataProcessingPtr`).
-    pub fn set_data_processing_ptr(&mut self, dp: Option<msc_model::DataProcessingPtr>) {
+    pub fn set_data_processing_ptr(
+        &mut self,
+        dp: Option<rawbridge_msdata::model::DataProcessingPtr>,
+    ) {
         self.base.set_data_processing_ptr(dp);
     }
 
@@ -359,7 +362,7 @@ impl SpectrumListMgf {
                         );
                         match parsed {
                             Ok(()) => {}
-                            Err(msc_model::Error::BadLexicalCast(_)) => {
+                            Err(rawbridge_msdata::model::Error::BadLexicalCast(_)) => {
                                 return Err(Error::Malformed(format!(
                                     "[SpectrumList_MGF::parseSpectrum] Error parsing line at offset {line_offset}: {}\n",
                                     text(line)
@@ -437,7 +440,7 @@ impl SpectrumListMgf {
         scan: &mut Scan,
         selected_ion: &mut SelectedIon,
         negative_polarity: &mut bool,
-    ) -> msc_model::Result<()> {
+    ) -> rawbridge_msdata::model::Result<()> {
         match name {
             b"TITLE" => {
                 let value = trim(value);
@@ -512,9 +515,14 @@ impl SpectrumList for SpectrumListMgf {
         self.index.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.index.get(index).ok_or_else(|| {
-            msc_model::Error::runtime("[SpectrumList_MGF::spectrumIdentity] Index out of bounds")
+            rawbridge_msdata::model::Error::runtime(
+                "[SpectrumList_MGF::spectrumIdentity] Index out of bounds",
+            )
         })
     }
 
@@ -532,12 +540,16 @@ impl SpectrumList for SpectrumListMgf {
             .unwrap_or_default()
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
-        let to_model = |e: Error| msc_model::Error::runtime(e.to_string());
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        let to_model = |e: Error| rawbridge_msdata::model::Error::runtime(e.to_string());
         let mut guard = self.is.lock().unwrap_or_else(|e| e.into_inner());
         // pwiz checks `index > size()` and then reads index_[index]; reject index == size too.
         let Some(identity) = self.index.get(index) else {
-            return Err(msc_model::Error::runtime(
+            return Err(rawbridge_msdata::model::Error::runtime(
                 "[SpectrumList_MGF::spectrum] Index out of bounds",
             ));
         };
@@ -546,7 +558,7 @@ impl SpectrumList for SpectrumListMgf {
         result.identity.source_file_position = identity.source_file_position;
 
         let seek_error = || {
-            msc_model::Error::runtime(
+            rawbridge_msdata::model::Error::runtime(
                 "[SpectrumList_MGF::spectrum] Error seeking to BEGIN IONS tag",
             )
         };
@@ -566,7 +578,7 @@ impl SpectrumList for SpectrumListMgf {
         Ok(Arc::new(result))
     }
 
-    fn data_processing_ptr(&self) -> Option<msc_model::DataProcessingPtr> {
+    fn data_processing_ptr(&self) -> Option<rawbridge_msdata::model::DataProcessingPtr> {
         self.base.data_processing_ptr()
     }
 
@@ -643,7 +655,7 @@ fn fill_in_common_metadata(
     chromatograms.dp = Some(dp);
     // the file-level ids can't be empty
     if msd.id.is_empty() || msd.run.id.is_empty() {
-        let base = crate::write::bfs_basename(filename).to_string();
+        let base = crate::mgf::write::bfs_basename(filename).to_string();
         msd.id = base.clone();
         msd.run.id = base;
     }

@@ -5,10 +5,12 @@
 // checks (docs/differences/reader-waters.md). Data come from the pwiz checkout under
 // ~/.cache/msconvert-rs; a missing file skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_waters::{ReaderWaters, SpectrumListWaters};
+use rawbridge::adapters::waters::{ReaderWaters, SpectrumListWaters};
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 fn data() -> PathBuf {
@@ -43,7 +45,7 @@ fn assert_matches(raw: &str, reference: &str, cfg: &ReaderConfig, range: Option<
     let ours = ReaderWaters
         .read(d.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{raw}: {e}"));
-    let theirs = msc_mzml::read::read_mzml(&r).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&r).expect("read reference");
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let take = |l: &dyn SpectrumList| SpectrumListSimple {

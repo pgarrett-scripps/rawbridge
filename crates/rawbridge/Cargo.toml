@@ -13,34 +13,36 @@ exclude = ["tests/", "compare-sage-plus/"]
 
 [features]
 # Lean default: the formats a search engine reads today. Thermo and timsTOF frames come straight
-# from the reader crates; everything else goes through msconvert-rs's parity-tested adapters.
+# from the reader crates; everything else goes through the parity-tested msconvert adapters
+# (module `adapters`, formerly the crates rawbridge-msc-reader-*).
 default = ["thermo", "bruker", "mzml", "mgf"]
 # Thermo .raw, read directly through rawbridge-thermo (no msconvert model).
 thermo = ["dep:rawbridge-thermo"]
-# Lets ThermoSettings.precursors = "msconvert" take precursors from msconvert-rs's Thermo
-# adapter (pwiz's precursor rules); peaks still come from rawbridge-thermo.
-thermo-msconvert = ["thermo", "msc", "dep:msc-reader-thermo"]
+# Lets ThermoSettings.precursors = "msconvert" take precursors from the Thermo adapter
+# (adapters::thermo, pwiz's precursor rules); peaks still come from rawbridge-thermo.
+thermo-msconvert = ["thermo", "msc"]
 # Bruker timsTOF frames (TDF/TSF) through rawbridge-bruker (feature `tdf`) only: the frame-level API, no
 # spectra view. Lean.
 bruker-frames = ["dep:rawbridge-bruker"]
 # Bruker .d: the frame-level API plus the spectra view (TDF, TSF, BAF) via the msconvert adapters.
-bruker = ["bruker-frames", "msc", "dep:msc-reader-bruker", "dep:msc-reader-bruker-baf"]
+bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "dep:sha1", "dep:sha2", "dep:serde_json"]
 # ProteoScape miniTDF spectra (Parquet) in the frame-level module: rawbridge::bruker::MiniTdfReader.
 bruker-minitdf = ["bruker-frames", "rawbridge-bruker/minitdf"]
-waters = ["msc", "dep:msc-reader-waters"]
-sciex = ["msc", "dep:msc-reader-sciex"]
-agilent = ["msc", "dep:msc-reader-agilent"]
-shimadzu = ["msc", "dep:msc-reader-shimadzu"]
-mzml = ["msc", "dep:msc-mzml"]
-mgf = ["msc", "dep:msc-mgf"]
+waters = ["msc", "dep:rawbridge-waters"]
+sciex = ["msc", "dep:rawbridge-sciex", "dep:rawbridge-core", "dep:sha1", "dep:serde_json"]
+agilent = ["msc", "dep:rawbridge-agilent", "dep:rawbridge-core"]
+shimadzu = ["msc", "dep:rawbridge-shimadzu"]
+mzml = ["msc", "dep:rawbridge-formats", "rawbridge-formats/mzml"]
+mgf = ["msc", "dep:rawbridge-formats", "rawbridge-formats/mgf"]
 # mzMLb and mz5 reading (pure Rust: hdf5-pure, no C library).
-mzmlb = ["msc", "dep:msc-hdf5fmt"]
+mzmlb = ["msc", "dep:rawbridge-formats", "rawbridge-formats/hdf5fmt"]
 # Every format.
 all-formats = ["thermo", "thermo-msconvert", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu", "mzml", "mgf", "mzmlb"]
 # Run::par_spectra.
 rayon = ["dep:rayon"]
-# Internal: the msconvert-rs SpectrumList layer (msc-io, msc-model). Enabled by the features above.
-msc = ["dep:msc-io", "dep:msc-model", "dep:msc-filters"]
+# Internal: the msconvert SpectrumList layer (rawbridge-msdata, rawbridge-cv, rawbridge-filters).
+# Enabled by the features above.
+msc = ["dep:rawbridge-msdata", "dep:rawbridge-cv", "dep:rawbridge-filters"]
 
 [dependencies]
 serde = { workspace = true }
@@ -50,35 +52,95 @@ cfb = "0.16"
 rayon = { version = "1.10", optional = true }
 rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo", optional = true }
 rawbridge-bruker = { version = "0.1.0", path = "../rawbridge-bruker", optional = true, default-features = false, features = ["tdf"] }
-msc-io = { package = "rawbridge-msc-io", version = "0.1.0", path = "../io", optional = true }
-msc-model = { package = "rawbridge-msc-model", version = "0.1.0", path = "../model", optional = true }
-# msconvert's --filter peakPicking (Settings.peak_picking).
-msc-filters = { package = "rawbridge-msc-filters", version = "0.1.0", path = "../filters", optional = true }
-msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", version = "0.1.0", path = "../reader-thermo", optional = true }
-msc-reader-bruker = { package = "rawbridge-msc-reader-bruker", version = "0.1.0", path = "../reader-bruker", optional = true }
-msc-reader-bruker-baf = { package = "rawbridge-msc-reader-bruker-baf", version = "0.1.0", path = "../reader-bruker-baf", optional = true }
-msc-reader-waters = { package = "rawbridge-msc-reader-waters", version = "0.1.0", path = "../reader-waters", optional = true }
-msc-reader-sciex = { package = "rawbridge-msc-reader-sciex", version = "0.1.0", path = "../reader-sciex", optional = true }
-msc-reader-agilent = { package = "rawbridge-msc-reader-agilent", version = "0.1.0", path = "../reader-agilent", optional = true }
-msc-reader-shimadzu = { package = "rawbridge-msc-reader-shimadzu", version = "0.1.0", path = "../reader-shimadzu", optional = true }
-msc-mzml = { package = "rawbridge-msc-mzml", version = "0.1.0", path = "../mzml", optional = true }
-msc-mgf = { package = "rawbridge-msc-mgf", version = "0.1.0", path = "../mgf", optional = true }
-msc-hdf5fmt = { package = "rawbridge-msc-hdf5fmt", version = "0.1.0", path = "../hdf5fmt", optional = true }
+rawbridge-waters = { version = "0.1.0", path = "../rawbridge-waters", optional = true }
+rawbridge-sciex = { version = "0.1.0", path = "../rawbridge-sciex", optional = true }
+rawbridge-agilent = { version = "0.1.0", path = "../rawbridge-agilent", optional = true }
+rawbridge-shimadzu = { version = "0.1.0", path = "../rawbridge-shimadzu", optional = true }
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core", optional = true }
+rawbridge-cv = { version = "0.1.0", path = "../cv", optional = true }
+rawbridge-msdata = { version = "0.1.0", path = "../msdata", optional = true }
+# msconvert's --filter peakPicking (Settings.peak_picking); the Waters adapter's lock mass.
+rawbridge-filters = { version = "0.1.0", path = "../filters", optional = true }
+rawbridge-formats = { version = "0.1.0", path = "../formats", optional = true, default-features = false }
+# Adapters: bruker (sha1), bruker BAF (sha1, sha2, serde_json), sciex (sha1, serde_json).
+sha1 = { version = "0.11", optional = true }
+sha2 = { version = "0.11", optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
 # The msconvert conversion the equality tests compare against.
-msc-io = { package = "rawbridge-msc-io", path = "../io" }
-msc-model = { package = "rawbridge-msc-model", path = "../model" }
-msc-filters = { package = "rawbridge-msc-filters", path = "../filters" }
-msc-reader-thermo = { package = "rawbridge-msc-reader-thermo", path = "../reader-thermo" }
+rawbridge-msdata = { path = "../msdata" }
+rawbridge-filters = { path = "../filters" }
+# The adapters' tests write mzML and compare with msc-diff.
+rawbridge-formats = { path = "../formats", default-features = false, features = ["mzml"] }
+msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 # Typed Thermo error sources (tests downcast to rawbridge_thermo::Error).
 rawbridge-thermo = { path = "../rawbridge-thermo" }
+rawbridge-core = { path = "../rawbridge-core" }
 rayon = "1.10"
 
 [[example]]
 name = "par"
 required-features = ["rayon"]
+
+# The adapters' tests (formerly in the rawbridge-msc-reader-* crates), each behind its vendor feature.
+
+[[test]]
+name = "agilent_public_data"
+required-features = ["agilent"]
+
+[[test]]
+name = "agilent_qtof"
+required-features = ["agilent"]
+
+[[test]]
+name = "agilent_reference"
+required-features = ["agilent"]
+
+[[test]]
+name = "bruker_baf_public_data"
+required-features = ["bruker"]
+
+[[test]]
+name = "bruker_baf_reference"
+required-features = ["bruker"]
+
+[[test]]
+name = "bruker_public_slices"
+required-features = ["bruker"]
+
+[[test]]
+name = "bruker_reference"
+required-features = ["bruker"]
+
+[[test]]
+name = "sciex_reference"
+required-features = ["sciex"]
+
+[[test]]
+name = "sciex_swath"
+required-features = ["sciex"]
+
+[[test]]
+name = "shimadzu_dda"
+required-features = ["shimadzu"]
+
+[[test]]
+name = "shimadzu_reference"
+required-features = ["shimadzu"]
+
+[[test]]
+name = "thermo_public_data"
+required-features = ["thermo-msconvert"]
+
+[[test]]
+name = "thermo_pwiz_fixtures"
+required-features = ["thermo-msconvert"]
+
+[[test]]
+name = "waters_reference"
+required-features = ["waters"]
 
 [lints.rust]
 unsafe_code = "forbid"

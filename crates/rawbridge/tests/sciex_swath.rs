@@ -4,9 +4,11 @@
 // `index 32000-32299`, compared at parity tier A; see docs/differences/reader-sciex.md). The
 // file is not in the repository: the test is skipped when it is missing.
 
-use msc_io::{Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_sciex::ReaderABI;
+#![allow(missing_docs)]
+
+use rawbridge::adapters::sciex::ReaderABI;
+use rawbridge_msdata::io::{Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::PathBuf;
 
 /// The home directory (`HOME`, or `USERPROFILE` on Windows); `None` when neither is set.
@@ -104,7 +106,7 @@ fn swath_vendor_centroiding_fails_closed() {
     let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
     let abi = sl
         .as_any()
-        .downcast_ref::<msc_reader_sciex::SpectrumListABI>();
+        .downcast_ref::<rawbridge::adapters::sciex::SpectrumListABI>();
     if let Some(abi) = abi {
         assert!(
             abi.spectrum_centroided(0, DetailLevel::FullData, &|_| true)

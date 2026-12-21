@@ -8,10 +8,10 @@
 //! `window2 = s22scan.scanWindows.front()` slip is reproduced (scan=22 keeps
 //! an empty scan window).
 
-use crate::lists::{ChromatogramListSimple, SpectrumListSimple};
-use crate::msdata::*;
-use crate::params::{ParamGroup, UserParam};
-use msc_cv::*;
+use crate::model::lists::{ChromatogramListSimple, SpectrumListSimple};
+use crate::model::msdata::*;
+use crate::model::params::{ParamGroup, UserParam};
+use rawbridge_cv::*;
 use std::sync::Arc;
 
 fn array(

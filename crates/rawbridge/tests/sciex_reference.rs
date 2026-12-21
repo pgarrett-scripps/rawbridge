@@ -6,10 +6,12 @@
 // software and CV versions are ignored. Data come from the pwiz checkout under ~/.cache/msconvert-rs;
 // a missing file skips its case.
 
+#![allow(missing_docs)]
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
-use msc_io::{Error, Reader, ReaderConfig};
-use msc_model::*;
-use msc_reader_sciex::{ReaderABI, ReaderABIWiff2};
+use rawbridge::adapters::sciex::{ReaderABI, ReaderABIWiff2};
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 
 fn data() -> PathBuf {
@@ -48,7 +50,7 @@ fn assert_matches(
     let ours = ReaderABI
         .read(wiff.to_str().unwrap(), &[], run, cfg)
         .expect("read .wiff");
-    let theirs = msc_mzml::read::read_mzml(reference).expect("read reference");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read reference");
     assert_eq!(ours.run.id, theirs.run.id);
     assert_eq!(ours.run.start_time_stamp, theirs.run.start_time_stamp);
     assert_eq!(
@@ -189,7 +191,7 @@ fn vendor_centroiding_fails_closed() {
         .unwrap();
     let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
     let abi = sl
-        .downcast_ref::<msc_reader_sciex::SpectrumListABI>()
+        .downcast_ref::<rawbridge::adapters::sciex::SpectrumListABI>()
         .unwrap();
     assert!(
         abi.spectrum_centroided(0, DetailLevel::FullData, &|_| true)

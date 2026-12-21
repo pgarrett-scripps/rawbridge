@@ -8,7 +8,7 @@
 use crate::error::{FilterError, Result};
 use crate::istream::is_space;
 use crate::registry::{CHROMATOGRAM_FILTERS, SPECTRUM_FILTERS};
-use msc_model::{ChromatogramListPtr, MSData, SpectrumListPtr};
+use rawbridge_msdata::model::{ChromatogramListPtr, MSData, SpectrumListPtr};
 use std::sync::Arc;
 
 /// Answer of an [`IterationListener`]. pwiz: `IterationListener::Status`.

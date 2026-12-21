@@ -8,7 +8,7 @@
 //! `--intenDelta` and `--intenLinear`. Readers undo the prediction with [`unpredict`]
 //! whenever the array carries MS:1003089 or MS:1003090, in mzML or mzMLb.
 
-use crate::{Error, Precision, Prediction};
+use crate::numcodec::{Error, Precision, Prediction};
 
 /// Values to store in an mzMLb `_float` or `_double` dataset.
 #[derive(Debug, Clone, PartialEq)]

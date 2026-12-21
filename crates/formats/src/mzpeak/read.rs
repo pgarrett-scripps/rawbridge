@@ -2,21 +2,21 @@
 //! read eagerly, and point-layout signal data is decoded one row group at a time when a
 //! spectrum or chromatogram is requested.
 
-use crate::arrowx::*;
-use crate::meta;
-use crate::params::*;
-use crate::tables;
-use crate::zip::{FileSlice, list_members};
+use crate::mzpeak::arrowx::*;
+use crate::mzpeak::meta;
+use crate::mzpeak::params::*;
+use crate::mzpeak::tables;
+use crate::mzpeak::zip::{FileSlice, list_members};
 use arrow_array::cast::AsArray;
 use arrow_array::types::{Float32Type, Float64Type};
 use arrow_array::{Array, ArrayRef, RecordBatch};
 use arrow_schema::DataType;
-use msc_cv::*;
-use msc_io::{Error, Result};
-use msc_model::*;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
 };
+use rawbridge_cv::*;
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::*;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
@@ -600,14 +600,21 @@ impl SpectrumList for SpectrumListMzPeak {
     fn size(&self) -> usize {
         self.spectra.len()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.spectra.get(index).map(|s| &s.identity).ok_or_else(|| {
-            msc_model::Error::runtime("[SpectrumList_mzPeak::spectrum()] Bad index.")
+            rawbridge_msdata::model::Error::runtime("[SpectrumList_mzPeak::spectrum()] Bad index.")
         })
     }
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let t = self.spectra.get(index).ok_or_else(|| {
-            msc_model::Error::runtime("[SpectrumList_mzPeak::spectrum()] Bad index.")
+            rawbridge_msdata::model::Error::runtime("[SpectrumList_mzPeak::spectrum()] Bad index.")
         })?;
         let mut s = t.clone();
         if !get_binary_data {
@@ -617,11 +624,11 @@ impl SpectrumList for SpectrumListMzPeak {
         }
         if let Some(r) = self.points[index] {
             let src = if r.peaks { &self.peaks } else { &self.data };
-            let src = src
-                .as_ref()
-                .ok_or_else(|| msc_model::Error::runtime("[mzPeak] signal file missing"))?;
+            let src = src.as_ref().ok_or_else(|| {
+                rawbridge_msdata::model::Error::runtime("[mzPeak] signal file missing")
+            })?;
             let mut arrays = point_arrays(src, r, 1.0, CVID_Unknown)
-                .map_err(|e| msc_model::Error::runtime(e.to_string()))?;
+                .map_err(|e| rawbridge_msdata::model::Error::runtime(e.to_string()))?;
             arrays.append(&mut s.binary_data_array_ptrs);
             s.binary_data_array_ptrs = arrays;
         }
@@ -644,21 +651,28 @@ impl ChromatogramList for ChromatogramListMzPeak {
     fn size(&self) -> usize {
         self.chromatograms.len()
     }
-    fn chromatogram_identity(&self, index: usize) -> msc_model::Result<&ChromatogramIdentity> {
+    fn chromatogram_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&ChromatogramIdentity> {
         self.chromatograms
             .get(index)
             .map(|c| &c.identity)
             .ok_or_else(|| {
-                msc_model::Error::runtime("[ChromatogramList_mzPeak::chromatogram()] Bad index.")
+                rawbridge_msdata::model::Error::runtime(
+                    "[ChromatogramList_mzPeak::chromatogram()] Bad index.",
+                )
             })
     }
     fn chromatogram(
         &self,
         index: usize,
         get_binary_data: bool,
-    ) -> msc_model::Result<ChromatogramPtr> {
+    ) -> rawbridge_msdata::model::Result<ChromatogramPtr> {
         let t = self.chromatograms.get(index).ok_or_else(|| {
-            msc_model::Error::runtime("[ChromatogramList_mzPeak::chromatogram()] Bad index.")
+            rawbridge_msdata::model::Error::runtime(
+                "[ChromatogramList_mzPeak::chromatogram()] Bad index.",
+            )
         })?;
         let mut c = t.clone();
         if !get_binary_data {
@@ -667,10 +681,9 @@ impl ChromatogramList for ChromatogramListMzPeak {
             return Ok(Arc::new(c));
         }
         if let Some((r, unit)) = self.points[index] {
-            let src = self
-                .data
-                .as_ref()
-                .ok_or_else(|| msc_model::Error::runtime("[mzPeak] signal file missing"))?;
+            let src = self.data.as_ref().ok_or_else(|| {
+                rawbridge_msdata::model::Error::runtime("[mzPeak] signal file missing")
+            })?;
             let factor = if unit == UO_second { 1.0 / 60.0 } else { 1.0 };
             let unit = if unit == CVID_Unknown {
                 UO_minute
@@ -678,7 +691,7 @@ impl ChromatogramList for ChromatogramListMzPeak {
                 unit
             };
             let mut arrays = point_arrays(src, r, factor, unit)
-                .map_err(|e| msc_model::Error::runtime(e.to_string()))?;
+                .map_err(|e| rawbridge_msdata::model::Error::runtime(e.to_string()))?;
             arrays.append(&mut c.binary_data_array_ptrs);
             c.binary_data_array_ptrs = arrays;
         }

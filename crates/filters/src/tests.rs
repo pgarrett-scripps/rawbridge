@@ -6,7 +6,7 @@ use crate::factory::*;
 use crate::registry::{
     CHROMATOGRAM_FILTER_INFO, CHROMATOGRAM_FILTERS, SPECTRUM_FILTER_INFO, SPECTRUM_FILTERS,
 };
-use msc_model::*;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 /// `examples::initializeTiny`.

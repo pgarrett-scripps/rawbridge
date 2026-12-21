@@ -5,7 +5,7 @@
 
 use super::params::InstrumentParameter;
 use crate::error::{FilterError, Result};
-use msc_model::{MS_centroid_spectrum, MS_ms_level, MS_scan_start_time, Spectrum};
+use rawbridge_msdata::model::{MS_centroid_spectrum, MS_ms_level, MS_scan_start_time, Spectrum};
 use std::collections::BTreeMap;
 
 /// pwiz `XYZData` (x = retention time, y = m/z, z = intensity).

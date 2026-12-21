@@ -1,6 +1,6 @@
 // Ported from ProteoWizard pwiz/utility/minimxml/SAXParser.cpp and SAXParser.hpp at ed8dc8a
 // (Apache-2.0). See NOTICE. The tokenizer is adapted from the msconvert-rs mzML reader's port
-// of the same file (crates/mzml/src/read/sax.rs on clone/s1-mzml-read).
+// of the same file (crates/formats/src/mzml/read/sax.rs on clone/s1-mzml-read).
 
 //! Pull-style XML events with pwiz `SAXParser` semantics, plus the random-access byte
 //! source the mzXML reader parses from.
@@ -15,7 +15,7 @@
 //! Differences from pwiz, all fail-closed: attribute syntax is checked strictly, a tag left
 //! open at end of input is an error, and names and values must be UTF-8.
 
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
 
@@ -182,7 +182,7 @@ impl Tag {
     pub fn f64(&self, name: &str) -> Result<f64> {
         Ok(match self.get(name)? {
             None => 0.0,
-            Some(s) => msc_model::lexical::strtod(&s).0,
+            Some(s) => rawbridge_msdata::model::lexical::strtod(&s).0,
         })
     }
 

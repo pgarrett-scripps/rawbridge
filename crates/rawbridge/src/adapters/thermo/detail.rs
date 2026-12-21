@@ -6,7 +6,7 @@
 
 //! Vendor enum to CV translation tables and instrument configuration templates.
 
-use msc_model::*;
+use rawbridge_msdata::model::*;
 
 pub use rawbridge_thermo::pwiz::{
     ALL_MODELS, InstrumentModelType, MassAnalyzerType, is_ft_icr_family, is_lcq_family,

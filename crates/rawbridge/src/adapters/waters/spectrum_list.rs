@@ -1,17 +1,17 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Waters/SpectrumList_Waters.cpp and
 // SpectrumList_Waters.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The MassLynx API calls of the original are answered by `crate::raw`. Vendor centroiding,
+// The MassLynx API calls of the original are answered by `crate::adapters::waters::raw`. Vendor centroiding,
 // lockmass correction, the DDA processor and SONAR are not reconstructed and fail closed
 // (docs/differences/reader-waters.md).
 
 //! Lazy spectrum list over a Waters `.raw` directory.
 
-use crate::detail::{translate_function_type, translate_polarity};
-use crate::raw::RawData;
-use msc_io::ReaderConfig;
-use msc_model::lexical::SetValue;
-use msc_model::*;
+use crate::adapters::waters::detail::{translate_function_type, translate_polarity};
+use crate::adapters::waters::raw::RawData;
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::SetValue;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -47,12 +47,15 @@ fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
 
-fn io_err(e: msc_io::Error) -> Error {
+fn io_err(e: rawbridge_msdata::io::Error) -> Error {
     runtime(e.to_string())
 }
 
 impl SpectrumListWaters {
-    pub(crate) fn new(raw: Arc<RawData>, config: &ReaderConfig) -> msc_io::Result<Self> {
+    pub(crate) fn new(
+        raw: Arc<RawData>,
+        config: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut list = SpectrumListWaters {
             base: SpectrumListBase::default(),
             raw,
@@ -87,7 +90,7 @@ impl SpectrumListWaters {
     }
 
     /// pwiz `createIndex`.
-    fn create_index(&mut self) -> msc_io::Result<()> {
+    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         if self.config.dda_processing {
             return self.create_dda_index();
         }
@@ -110,13 +113,13 @@ impl SpectrumListWaters {
                 continue;
             }
             if spectrum_type == MS_SRM_spectrum {
-                return Err(crate::raw::unsupported(format!(
+                return Err(crate::adapters::waters::raw::unsupported(format!(
                     "[SpectrumList_Waters] function {}: --srmAsSpectra (MRM scans as spectra) is not supported",
                     f.number
                 )));
             }
             if f.continuum.is_none() {
-                return Err(crate::raw::unsupported(format!(
+                return Err(crate::adapters::waters::raw::unsupported(format!(
                     "[SpectrumList_Waters] function {}: whether its spectra are profile or centroid is unverified for this storage layout",
                     f.number
                 )));
@@ -191,7 +194,7 @@ impl SpectrumListWaters {
     ///
     /// Only the function types of these references are accepted (TOF MS and MS survey, TOF
     /// daughter MS/MS); anything else fails closed.
-    fn create_dda_index(&mut self) -> msc_io::Result<()> {
+    fn create_dda_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         let raw = self.raw.clone();
         // (retention time of the first scan, function, first scan, last scan)
         let mut groups: Vec<(f32, i32, usize, usize)> = Vec::new();
@@ -204,14 +207,14 @@ impl SpectrumListWaters {
                 0 | 18 => true,
                 16 => false,
                 code => {
-                    return Err(crate::raw::unsupported(format!(
+                    return Err(crate::adapters::waters::raw::unsupported(format!(
                         "[SpectrumList_Waters] --ddaProcessing: function {} has type code {code}; how the MassLynx DDA processor reports it is unverified",
                         f.number
                     )));
                 }
             };
             if f.continuum.is_none() || f.drift_bins > 0 {
-                return Err(crate::raw::unsupported(format!(
+                return Err(crate::adapters::waters::raw::unsupported(format!(
                     "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout or drift data",
                     f.number
                 )));
@@ -221,7 +224,7 @@ impl SpectrumListWaters {
             while first < n {
                 let mut last = first;
                 if !survey {
-                    let set_mass = |scan| -> msc_io::Result<Option<u32>> {
+                    let set_mass = |scan| -> rawbridge_msdata::io::Result<Option<u32>> {
                         Ok(raw.sts_set_mass(function, scan)?.map(f32::to_bits))
                     };
                     let key = set_mass(first)?;
@@ -722,7 +725,9 @@ impl SpectrumListIonMobility for SpectrumListWaters {
 /// both reference m/z at 0 pwiz removes any lockmass correction, which is the stored data;
 /// any other request fails closed because the MassLynx lockmass correction is not
 /// reconstructed.
-impl msc_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList for SpectrumListWaters {
+impl rawbridge_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList
+    for SpectrumListWaters
+{
     fn lockmass_spectrum(
         &self,
         index: usize,
@@ -730,7 +735,7 @@ impl msc_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList for Spe
         mz_positive_scans: f64,
         mz_negative_scans: f64,
         _tolerance: f64,
-        ms_levels_to_centroid: &msc_filters::IntegerSet,
+        ms_levels_to_centroid: &rawbridge_filters::IntegerSet,
     ) -> Result<SpectrumPtr> {
         if mz_positive_scans != 0.0 || mz_negative_scans != 0.0 {
             return Err(runtime(

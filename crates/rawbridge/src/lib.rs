@@ -33,6 +33,10 @@ mod spectrum;
 
 #[cfg(feature = "msc")]
 mod msc;
+// Public only for rawbridge-cli and the workspace tests; not part of the stable API.
+#[cfg(feature = "msc")]
+#[doc(hidden)]
+pub mod adapters;
 #[cfg(feature = "thermo")]
 mod thermo;
 
@@ -84,7 +88,7 @@ pub mod bruker {
 /// use. For tests that compare against msconvert in memory.
 #[cfg(feature = "msc")]
 #[doc(hidden)]
-pub fn spectrum_from_msconvert(s: &msc_model::Spectrum) -> Spectrum {
+pub fn spectrum_from_msconvert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     msc::convert(s)
 }
 

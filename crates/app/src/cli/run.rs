@@ -3,9 +3,9 @@
 //! msconvert's driver loop (`go`) around a pluggable conversion [`Engine`], and the console
 //! streams (`os_`, `cout`, `cerr`).
 
-use crate::config::Config;
-use crate::help;
-use crate::parse::{CliOutcome, OutcomeKind};
+use crate::cli::config::Config;
+use crate::cli::help;
+use crate::cli::parse::{CliOutcome, OutcomeKind};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -171,7 +171,7 @@ pub trait Engine {
     /// chromatogram filters, `calculating source file checksums`, MS:1001885 with
     /// [`Config::command_line_parameters`] on the first processing method of the first data
     /// processing, worker threads per [`use_worker_threads`], `\nwriting output file: <path>`
-    /// (see [`crate::output_filename`]; if [`crate::output_is_input`] then
+    /// (see [`crate::cli::output_filename`]; if [`crate::cli::output_is_input`] then
     /// `User("[msconvert] Output filepath is the same as input filepath")`), strip options,
     /// write. Per-run errors go to stderr as `Error writing run <n>:\n<what>`; afterwards it
     /// prints `\n` to the status stream and, if runs failed, returns

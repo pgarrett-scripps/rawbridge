@@ -361,7 +361,7 @@ fn failed_file_is_recorded_and_exit_code_kept() {
     assert_eq!(files[1]["status"], "ok");
     assert_eq!(
         files[1]["input"]["sha256"],
-        msc_report::sys::sha256_file(&s.0.join("in/BSA-FT-ETD.mzML")).unwrap()
+        rawbridge_cli::report::sys::sha256_file(&s.0.join("in/BSA-FT-ETD.mzML")).unwrap()
     );
     assert_eq!(report["totals"]["error"], 1);
     assert_eq!(report["totals"]["ok"], 1);

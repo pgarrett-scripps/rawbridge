@@ -3,7 +3,7 @@
 // The sample values are kept verbatim from BinaryDataEncoderTest.cpp.
 #![allow(clippy::excessive_precision)]
 
-use msc_numcodec::{ByteOrder, Compression, Config, Encoder, Numpress, Precision};
+use rawbridge_msdata::numcodec::{ByteOrder, Compression, Config, Encoder, Numpress, Precision};
 
 const SAMPLE_DATA: [f64; 40] = [
     200.00018816645022000000,
@@ -322,8 +322,8 @@ fn ruzstd_decodes_every_pwiz_zstd_payload_like_libzstd() {
         for p in [Bits64, Bits32] {
             let config = cfg(p, ByteOrder::LittleEndian, c);
             let payload = regression_test(&config, false);
-            let raw = msc_numcodec::base64::decode(payload.as_bytes()).unwrap();
-            let ruzstd = msc_numcodec::mzd::decompress(&raw, None).unwrap();
+            let raw = rawbridge_msdata::numcodec::base64::decode(payload.as_bytes()).unwrap();
+            let ruzstd = rawbridge_msdata::numcodec::mzd::decompress(&raw, None).unwrap();
             let libzstd = zstd::stream::decode_all(&raw[..]).unwrap();
             assert_eq!(ruzstd, libzstd, "{p:?} {c:?}");
             let values = Encoder::new(config.clone())
@@ -343,7 +343,7 @@ fn ruzstd_decodes_every_pwiz_zstd_payload_like_libzstd() {
 #[cfg(feature = "zstd-encode")]
 #[test]
 fn ruzstd_decodes_libzstd_round_trips_exactly() {
-    use msc_numcodec::mzd;
+    use rawbridge_msdata::numcodec::mzd;
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = move || {
         state ^= state << 13;

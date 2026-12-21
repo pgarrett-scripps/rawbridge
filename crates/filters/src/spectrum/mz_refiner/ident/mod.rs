@@ -15,7 +15,7 @@ pub(crate) mod xml;
 pub(crate) use pepxml::strip_charge_from_conventional_spectrum_id as pepxml_strip_charge;
 
 use crate::error::{FilterError, Result};
-use msc_model::{
+use rawbridge_msdata::model::{
     CVID, CVID_Unknown, CVParam, MS_Comet, MS_Comet_deltacn, MS_Comet_deltacnstar,
     MS_Comet_expectation_value, MS_Comet_sprank, MS_Comet_spscore, MS_Comet_xcorr, MS_MS_GF,
     MS_MS_GF_, MS_MS_GF_DeNovoScore, MS_MS_GF_EValue, MS_MS_GF_Energy, MS_MS_GF_PEP,

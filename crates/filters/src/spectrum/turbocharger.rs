@@ -27,7 +27,8 @@ use crate::integer_set::IntegerSet;
 use crate::istream::is_space;
 use crate::msvc_sort::msvc_sort;
 use crate::spectrum::peak_picking::{CwtPeakDetector, SpectrumListPeakPicker};
-use msc_model::{
+use msvc::{Rand, lower_bound, trunc_to_i32, upper_bound};
+use rawbridge_msdata::model::{
     BinaryDataArray, CVID_Unknown, CVParam, DetailLevel, LexicalCast, MS_MSn_spectrum,
     MS_centroid_spectrum, MS_charge_state, MS_intensity_array, MS_isolation_window_lower_offset,
     MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_m_z, MS_m_z_array,
@@ -36,7 +37,6 @@ use msc_model::{
     MS_spectrum_type, Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr,
     SpectrumListSimple, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
-use msvc::{Rand, lower_bound, trunc_to_i32, upper_bound};
 use std::sync::Arc;
 
 /// m/z and intensity arrays per parent scan.
@@ -85,13 +85,13 @@ const MAX_NUMBER_PEAKS: usize = 40;
 const MIN_NUMBER_PEAKS: usize = 2;
 const N_ISOTOPE_PEAK_POSSIBILITIES: usize = MAX_ISOTOPE_PEAKS - MIN_ISOTOPE_PEAKS + 1;
 
-fn runtime(msg: impl Into<String>) -> msc_model::Error {
-    msc_model::Error::runtime(msg.into())
+fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
 /// MSVC `rand() % n` with pwiz's int operands; `n == 0` is an integer
 /// division by zero in pwiz (a crash), so fail closed.
-fn rand_mod(rng: &mut Rand, n: usize, what: &str) -> msc_model::Result<usize> {
+fn rand_mod(rng: &mut Rand, n: usize, what: &str) -> rawbridge_msdata::model::Result<usize> {
     if n == 0 {
         return Err(runtime(format!(
             "[SpectrumList_chargeFromIsotope] integer division by zero: {what} is empty (pwiz crashes here)"
@@ -112,7 +112,11 @@ fn n_choose_k(n: i32, k: i32) -> i32 {
 }
 
 /// pwiz `getKLscore`.
-fn get_kl_score(chain: &IsotopeChain, mzs: &[f64], intensities: &[f64]) -> msc_model::Result<f64> {
+fn get_kl_score(
+    chain: &IsotopeChain,
+    mzs: &[f64],
+    intensities: &[f64],
+) -> rawbridge_msdata::model::Result<f64> {
     if mzs.len() != intensities.len() {
         return Err(runtime(
             "[SpectrumList_chargeFromIsotope, getKLscore] m/z and intensity vectors must be equal in size.",
@@ -217,7 +221,7 @@ fn reduce_by_min(mzs: &mut Vec<f64>, intensities: &mut Vec<f64>) {
 
 /// m/z and intensity data of a spectrum; pwiz dereferences the arrays
 /// unchecked, so a missing array fails closed.
-fn mz_intensity(s: &Spectrum, what: &str) -> msc_model::Result<(Vec<f64>, Vec<f64>)> {
+fn mz_intensity(s: &Spectrum, what: &str) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f64>)> {
     match (s.get_mz_array(), s.get_intensity_array()) {
         (Some(mz), Some(intensity)) => Ok((mz.data.clone(), intensity.data.clone())),
         _ => Err(runtime(format!(
@@ -311,7 +315,7 @@ impl SpectrumListChargeFromIsotope {
     }
 
     /// pwiz `getMS1RetentionTimes`.
-    fn get_ms1_retention_times(&mut self) -> msc_model::Result<()> {
+    fn get_ms1_retention_times(&mut self) -> rawbridge_msdata::model::Result<()> {
         let n_scans = self.inner().size();
         let mut times = Vec::with_capacity(n_scans);
         for i in 0..n_scans {
@@ -1074,11 +1078,18 @@ impl SpectrumList for SpectrumListChargeFromIsotope {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, _get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        _get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.process(index)
             .map_err(|e| runtime(e.what().to_string()))
     }

@@ -2,7 +2,7 @@
 //!
 //! For every cached oracle cell written with `--mzXML` from an mzML input
 //! (`~/.cache/msconvert-rs/oracle/<input sha>/<cell>/`), the input mzML is parsed into an
-//! `MSData` with a minimal test-only parser (copied from `crates/mzml/tests/write_oracle.rs`,
+//! `MSData` with a minimal test-only parser (copied from `crates/formats/tests/mzml/write_oracle.rs`,
 //! since the mzML reader is not merged yet), given the metadata pwiz's `Reader_mzML` adds
 //! (`fillInCommonMetadata`), and written with this crate's writer using msconvert's defaults
 //! (64-bit, zlib). The result must be byte-identical to the oracle, or identical after
@@ -18,11 +18,11 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use msc_io::{NoProgress, WriteConfig, Writer};
-use msc_model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
-use msc_model::*;
-use msc_mzxml::{MzXMLWriter, Source};
-use msc_numcodec::{
+use rawbridge_formats::mzxml::{MzXMLWriter, Source};
+use rawbridge_msdata::io::{NoProgress, WriteConfig, Writer};
+use rawbridge_msdata::model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{
     DecodedArray, Format, TermClass, builtin_term_class, config_from_terms, decode,
 };
 use roxmltree::Node;
@@ -40,7 +40,7 @@ struct Refs {
     ics: HashMap<String, InstrumentConfigurationPtr>,
     dps: HashMap<String, DataProcessingPtr>,
     samples: HashMap<String, SamplePtr>,
-    codec: msc_numcodec::Config,
+    codec: rawbridge_msdata::numcodec::Config,
     codec_set: bool,
 }
 
@@ -209,14 +209,18 @@ fn binary_array(n: Node, refs: &mut Refs, default_len: usize) -> R<Arr> {
     let (cfg, _) = config_from_terms(terms.clone(), Format::MzML, builtin_term_class)
         .map_err(|e| e.to_string())?;
     // record the declared encoding as a per-array override
-    let array_type = pc.cv_param_child(msc_model::cv::MS_binary_data_array).cvid;
+    let array_type = pc
+        .cv_param_child(rawbridge_msdata::model::cv::MS_binary_data_array)
+        .cvid;
     if !refs.codec_set {
         refs.codec.precision = cfg.precision;
         refs.codec.compression = cfg.compression;
         refs.codec_set = true;
     }
     if array_type != CVID_Unknown {
-        let acc = msc_model::cv::cv_term_info(array_type).id.to_string();
+        let acc = rawbridge_msdata::model::cv::cv_term_info(array_type)
+            .id
+            .to_string();
         refs.codec
             .precision_overrides
             .insert(acc.clone(), cfg.precision);
@@ -552,10 +556,13 @@ impl SpectrumList for SourceSpectrumList {
     fn size(&self) -> usize {
         self.spectra.len()
     }
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         Ok(&self.identities[index])
     }
-    fn spectrum(&self, index: usize, _: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(&self, index: usize, _: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         Ok(self.spectra[index].clone())
     }
     fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
@@ -643,7 +650,7 @@ fn mzxml_cells() -> Vec<Cell> {
 /// input source file, the ProteoWizard software and the `pwiz_Reader_conversion` data
 /// processing as the lists' default.
 fn as_reader_mzml(mut msd: MSData, input: &Path) -> MSData {
-    let dp = msc_mzxml::fill_in_common_metadata(&input.to_string_lossy(), &mut msd);
+    let dp = rawbridge_formats::mzxml::fill_in_common_metadata(&input.to_string_lossy(), &mut msd);
     // pwiz's mzML reader always has a spectrum list (empty without <spectrumList>)
     let sl = msd.run.spectrum_list_ptr.take().unwrap_or_else(|| {
         Arc::new(SourceSpectrumList {
@@ -680,11 +687,11 @@ fn as_reader_mzml(mut msd: MSData, input: &Path) -> MSData {
 /// msconvert's default write config for `--mzXML`: 64-bit, zlib, indexed.
 fn msconvert_mzxml_config() -> WriteConfig {
     let mut c = WriteConfig {
-        format: msc_io::Format::MzXML,
+        format: rawbridge_msdata::io::Format::MzXML,
         ..WriteConfig::default()
     };
-    c.binary_encoder = msc_numcodec::Config::msconvert_defaults();
-    c.binary_encoder.compression = msc_numcodec::Compression::Zlib;
+    c.binary_encoder = rawbridge_msdata::numcodec::Config::msconvert_defaults();
+    c.binary_encoder.compression = rawbridge_msdata::numcodec::Compression::Zlib;
     c
 }
 
@@ -743,19 +750,19 @@ fn all_peaks(text: &str) -> R<Vec<Vec<f64>>> {
     let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for p in doc.descendants().filter(|n| n.has_tag_name("peaks")) {
-        let mut c = msc_numcodec::Config::default();
-        c.byte_order = msc_numcodec::ByteOrder::BigEndian;
+        let mut c = rawbridge_msdata::numcodec::Config::default();
+        c.byte_order = rawbridge_msdata::numcodec::ByteOrder::BigEndian;
         c.precision = if p.attribute("precision") == Some("32") {
-            msc_numcodec::Precision::Bits32
+            rawbridge_msdata::numcodec::Precision::Bits32
         } else {
-            msc_numcodec::Precision::Bits64
+            rawbridge_msdata::numcodec::Precision::Bits64
         };
         if p.attribute("compressionType") == Some("zlib") {
-            c.compression = msc_numcodec::Compression::Zlib;
+            c.compression = rawbridge_msdata::numcodec::Compression::Zlib;
         }
         let t = p.text().unwrap_or("");
         out.push(
-            msc_numcodec::Encoder::new(c)
+            rawbridge_msdata::numcodec::Encoder::new(c)
                 .decode(t.as_bytes(), None)
                 .map_err(|e| e.to_string())?,
         );
@@ -1070,7 +1077,7 @@ fn compare_scan(
 
 fn check_reader_round_trip(cell: &Cell, masked: &mut Masked) -> R<usize> {
     let oracle = std::fs::read_to_string(&cell.output).map_err(|e| e.to_string())?;
-    let msd = msc_mzxml::read_mzxml(&cell.output.to_string_lossy(), 0)
+    let msd = rawbridge_formats::mzxml::read_mzxml(&cell.output.to_string_lossy(), 0)
         .map_err(|e| format!("read: {e}"))?;
     let ours = write(&msd)?;
     verify_index(&ours)?;

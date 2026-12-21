@@ -26,7 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle");
+const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/tests/oracle");
 const UNWIRED: &str = "conversion engine not wired (S1)";
 
 struct Case {
@@ -113,7 +113,7 @@ fn run_binary(scratch: &Scratch, args: &[String]) -> Run {
 fn normalise_expected(text: &[u8], tmp: &str) -> String {
     let text = String::from_utf8_lossy(text)
         .replace("/tmp/", tmp)
-        .replace("\r\n", msc_cli::CONSOLE_EOL);
+        .replace("\r\n", rawbridge_cli::cli::CONSOLE_EOL);
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\r', '\n']);
@@ -167,7 +167,8 @@ fn argv_contract_matches_oracle() {
         }
         let mut got = run_binary(&scratch, &case.args);
         // the msconvert-rs extras lines (not in pwiz) are the only difference allowed in help
-        let extras = msc_cli::help::EXTRAS.replace('\n', msc_cli::CONSOLE_EOL);
+        let extras =
+            rawbridge_cli::cli::help::EXTRAS.replace('\n', rawbridge_cli::cli::CONSOLE_EOL);
         got.stdout = got.stdout.replacen(&extras, "", 1);
         let exp_out = normalise_expected(&read(&case.name, "stdout"), &tmp);
         let exp_err = normalise_expected(&read(&case.name, "stderr"), &tmp);
@@ -221,7 +222,7 @@ fn argv_contract_matches_oracle() {
 }
 
 /// `msconvert --help 2>&1` is byte-identical to the reference help text (line ends native),
-/// once the msconvert-rs extras lines (`msc_cli::help::EXTRAS`, not in pwiz) are taken out.
+/// once the msconvert-rs extras lines (`rawbridge_cli::cli::help::EXTRAS`, not in pwiz) are taken out.
 #[test]
 fn help_is_byte_identical_to_reference() {
     let scratch = Scratch::new("help");
@@ -233,11 +234,11 @@ fn help_is_byte_identical_to_reference() {
     let reference =
         String::from_utf8(std::fs::read(format!("{ORACLE}/reference-help.txt")).unwrap())
             .unwrap()
-            .replace("\r\n", msc_cli::CONSOLE_EOL)
+            .replace("\r\n", rawbridge_cli::cli::CONSOLE_EOL)
             .into_bytes();
     let mut combined = out.stderr.clone();
     combined.extend_from_slice(&out.stdout);
-    let extras = msc_cli::help::EXTRAS.replace('\n', msc_cli::CONSOLE_EOL);
+    let extras = rawbridge_cli::cli::help::EXTRAS.replace('\n', rawbridge_cli::cli::CONSOLE_EOL);
     let combined = String::from_utf8(combined)
         .unwrap()
         .replacen(&extras, "", 1)
@@ -277,10 +278,10 @@ fn output_names_match_oracle() {
             .replace('\\', "/");
         let mut argv = vec![std::ffi::OsString::from("msconvert")];
         argv.extend(case.args.iter().map(std::ffi::OsString::from));
-        let cfg =
-            msc_cli::parse_args_in(&argv, &work).unwrap_or_else(|e| panic!("{}: {e:?}", case.name));
+        let cfg = rawbridge_cli::cli::parse_args_in(&argv, &work)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", case.name));
         let input = &cfg.filenames[0];
-        let ours = msc_cli::output_filename(&cfg, input, "source_cid_test_3scans");
+        let ours = rawbridge_cli::cli::output_filename(&cfg, input, "source_cid_test_3scans");
         if case.name == "tiny_outfile_illegal" {
             // Windows path rules: "a:" is a drive, so the oracle keeps only "b*c?".
             assert_eq!(oracle_path, "/tmp/out11/b_c_.mzML");
@@ -306,6 +307,6 @@ fn command_line_parameters_match_oracle() {
         .into_iter()
         .find(|c| c.name == "tiny_cmdline_param")
         .unwrap();
-    let ours = msc_cli::command_line_parameters(&case.args).replace('"', "&quot;");
+    let ours = rawbridge_cli::cli::command_line_parameters(&case.args).replace('"', "&quot;");
     assert!(cv.contains(&format!("value=\"{ours}\"")), "{cv} vs {ours}");
 }

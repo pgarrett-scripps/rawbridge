@@ -7,6 +7,7 @@
 //! second pass over the data. Format: `docs/report.schema.json`.
 
 pub mod list;
+#[allow(clippy::module_inception)] // was the crate rawbridge-msc-report's module `report`
 pub mod report;
 pub mod stats;
 pub mod sys;
@@ -14,7 +15,7 @@ pub mod tee;
 
 pub use report::{Recorder, Report, ReportOptions, ReportingEngine, SCHEMA, extract_args, version};
 
-use msc_cli::{Console, Engine, emit_outcome, parse_args};
+use crate::cli::{Console, Engine, emit_outcome, parse_args};
 use std::ffi::OsString;
 use std::io::Write;
 use std::sync::Arc;
@@ -80,7 +81,7 @@ pub fn run_reported(
             if !config.parse_notices.is_empty() {
                 Console::stdio(false).stdout(&config.parse_notices);
             }
-            (msc_cli::run(&config, &reporting), Some(config))
+            (crate::cli::run(&config, &reporting), Some(config))
         }
     };
     let report = reporting.finish(args, config.as_ref(), code);

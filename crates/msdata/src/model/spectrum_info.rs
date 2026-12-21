@@ -2,11 +2,11 @@
 
 //! Flattened summary of a spectrum. pwiz counterpart: `pwiz::msdata::SpectrumInfo`.
 
-use crate::error::Result;
-use crate::id;
-use crate::lexical::LexicalCast;
-use crate::msdata::{MZIntensityPair, Scan, Spectrum};
-use msc_cv::{
+use crate::model::error::Result;
+use crate::model::id;
+use crate::model::lexical::LexicalCast;
+use crate::model::msdata::{MZIntensityPair, Scan, Spectrum};
+use rawbridge_cv::{
     CVID, CVID_Unknown, MS_FT_ICR, MS_base_peak_intensity, MS_base_peak_m_z, MS_charge_state,
     MS_filter_string, MS_highest_observed_m_z, MS_ion_injection_time, MS_ion_trap,
     MS_lowest_observed_m_z, MS_mass_analyzer_type, MS_ms_level, MS_orbitrap, MS_peak_intensity,

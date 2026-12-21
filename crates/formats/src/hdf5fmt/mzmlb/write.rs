@@ -6,8 +6,8 @@
 
 //! mzMLb writer.
 //!
-//! The XML is pwiz's non-indexed mzML, produced with `msc-mzml`'s element writers
-//! (`msc_mzml::write::io`), except for what the mzMLb branch of pwiz's serializer changes:
+//! The XML is pwiz's non-indexed mzML, produced with `rawbridge_formats::mzml`'s element writers
+//! (`crate::mzml::write::io`), except for what the mzMLb branch of pwiz's serializer changes:
 //! no `<indexedmzML>` wrapper, index, or checksum; each `<binaryDataArray>` points into an
 //! HDF5 dataset (MS:1002841 external HDF5 dataset, MS:1002843 external array length,
 //! MS:1002842 external offset) with an empty `<binary/>`; non-primary arrays get
@@ -16,19 +16,19 @@
 //! `mzML_chromatogramIndex`, with the ids NUL-separated in `..._idRef`.
 
 use super::connection::{Backend, ConnectionMzMLb};
-use msc_io::{Error, Progress, Result, WriteConfig};
-use msc_model::cv::{
+use crate::mzml::write::io as mio;
+use crate::mzml::write::xml::{
+    Attributes, EmptyElementTag, XmlWriter, XmlWriterConfig, encode_xml_id,
+};
+use rawbridge_msdata::io::{Error, Progress, Result, WriteConfig};
+use rawbridge_msdata::model::cv::{
     CVID_Unknown, MS_binary_data_array, MS_external_HDF5_dataset, MS_external_array_length,
     MS_external_offset, MS_instrument_model, MS_intensity_array, MS_m_z_array, MS_time_array,
     cv_term_info, cv_term_info_by_id,
 };
-use msc_model::*;
-use msc_mzml::write::io as mio;
-use msc_mzml::write::xml::{
-    Attributes, EmptyElementTag, XmlWriter, XmlWriterConfig, encode_xml_id,
-};
-use msc_numcodec::mzmlb::{TypedArray, truncate_and_predict};
-use msc_numcodec::{Config as CodecConfig, Numpress};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::mzmlb::{TypedArray, truncate_and_predict};
+use rawbridge_msdata::numcodec::{Config as CodecConfig, Numpress};
 use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
@@ -101,10 +101,16 @@ fn write_binary_data_array(
         cv_term_info(array_cvid).id
     };
     let mut cfg = config.clone();
-    cfg.format = msc_numcodec::Format::MzMLb;
+    cfg.format = rawbridge_msdata::numcodec::Format::MzMLb;
     let (encoded, len) = match data {
-        Payload::Float(d) => (msc_numcodec::encode(d, &cfg, array_type)?, d.len()),
-        Payload::Integer(d) => (msc_numcodec::encode_integers(d, &cfg, array_type)?, d.len()),
+        Payload::Float(d) => (
+            rawbridge_msdata::numcodec::encode(d, &cfg, array_type)?,
+            d.len(),
+        ),
+        Payload::Integer(d) => (
+            rawbridge_msdata::numcodec::encode_integers(d, &cfg, array_type)?,
+            d.len(),
+        ),
     };
     let used = &encoded.config;
 
@@ -355,7 +361,7 @@ fn write_spectrum_list(
     w.start_element("spectrumList", &a, NOT_EMPTY)?;
     let mut skipped = 0usize;
     let threads = st.threads;
-    msc_model::workers::with_spectra(
+    rawbridge_msdata::model::workers::with_spectra(
         list,
         threads,
         |s| s,
@@ -615,7 +621,9 @@ pub fn write_mzmlb_with_backend(
     backend: Backend,
 ) -> Result<()> {
     let mut level = config.mzmlb_compression_level;
-    if config.binary_encoder.compression == msc_numcodec::Compression::Zlib && level == 0 {
+    if config.binary_encoder.compression == rawbridge_msdata::numcodec::Compression::Zlib
+        && level == 0
+    {
         level = 4;
     }
     let conn: Conn = Rc::new(RefCell::new(ConnectionMzMLb::create_with(
@@ -631,7 +639,7 @@ pub fn write_mzmlb_with_backend(
     };
 
     let mut bde = config.binary_encoder.clone();
-    bde.byte_order = msc_numcodec::ByteOrder::LittleEndian; // mzML always little endian
+    bde.byte_order = rawbridge_msdata::numcodec::ByteOrder::LittleEndian; // mzML always little endian
 
     let mut spectrum_positions = Vec::new();
     let mut chromatogram_positions = Vec::new();

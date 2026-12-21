@@ -2,12 +2,12 @@
 //! `parseCommandLine` (msconvert.cpp:215-825) and the argv handling of `main`
 //! (msconvert.cpp:1153-1211).
 
-use crate::config::{Compression, Config, Format, Numpress, Precision, Prediction, accession};
-use crate::help;
-use crate::integer_set::IntegerSet;
-use crate::options::{NUMPRESS_LINEAR_DEFAULT_TOLERANCE, NUMPRESS_SLOF_DEFAULT_TOLERANCE};
-use crate::pathmask::expand_pathmask;
-use crate::po::{self, Source, Value, VariablesMap};
+use crate::cli::config::{Compression, Config, Format, Numpress, Precision, Prediction, accession};
+use crate::cli::help;
+use crate::cli::integer_set::IntegerSet;
+use crate::cli::options::{NUMPRESS_LINEAR_DEFAULT_TOLERANCE, NUMPRESS_SLOF_DEFAULT_TOLERANCE};
+use crate::cli::pathmask::expand_pathmask;
+use crate::cli::po::{self, Source, Value, VariablesMap};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -28,7 +28,7 @@ pub enum OutcomeKind {
     InternalError,
 }
 
-/// A fully rendered early exit. Text uses `\n` line ends; [`crate::Console`] applies the
+/// A fully rendered early exit. Text uses `\n` line ends; [`crate::cli::Console`] applies the
 /// console line ending when writing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliOutcome {
@@ -274,7 +274,7 @@ fn utf8_args(argv: &[OsString]) -> Result<Vec<String>, CliOutcome> {
 
 /// `parseCommandLine` plus the parts of `main` before `go()`. `argv[0]` is the program name.
 ///
-/// On success the returned [`Config`] is ready for [`crate::run`]; text msconvert printed to
+/// On success the returned [`Config`] is ready for [`crate::cli::run`]; text msconvert printed to
 /// stdout while parsing (the configuration file notice) is in `Config::parse_notices`.
 /// Relative filemasks, `--filelist` and `-c` paths are resolved against the current directory.
 ///
@@ -518,7 +518,7 @@ pub fn parse_args_in(argv: &[OsString], base: &Path) -> Result<Config, CliOutcom
     }
 
     // precision defaults
-    let defaults = msc_numcodec::Config::msconvert_defaults();
+    let defaults = rawbridge_msdata::numcodec::Config::msconvert_defaults();
     bde.precision = defaults.precision;
     bde.precision_overrides.extend(defaults.precision_overrides);
 

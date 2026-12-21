@@ -8,9 +8,9 @@
 
 //! Function type and polarity translation.
 
-use crate::raw::unsupported;
-use msc_io::Result;
-use msc_model::*;
+use crate::adapters::waters::raw::unsupported;
+use rawbridge_msdata::io::Result;
+use rawbridge_msdata::model::*;
 
 /// pwiz `translateFunctionType`: (ms level, spectrum type) of a function type code.
 ///

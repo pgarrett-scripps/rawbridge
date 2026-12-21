@@ -2,11 +2,13 @@
 
 //! `SpectrumList_MSn`: a lazy spectrum list over an MS1/MS2 text or BMS/CMS binary file.
 
-use crate::cstr::{NPOS, find_first_not_of, find_first_of, find_last_of, lexical, substr};
-use crate::header::MSnHeader;
-use crate::{MSnType, PROTON, SIZE_CHARGE, SIZE_DOUBLE, SIZE_EZ, SIZE_FLOAT, SIZE_INT, SIZE_PEAK};
-use msc_io::{Error, Result};
-use msc_model::*;
+use crate::ms12::cstr::{NPOS, find_first_not_of, find_first_of, find_last_of, lexical, substr};
+use crate::ms12::header::MSnHeader;
+use crate::ms12::{
+    MSnType, PROTON, SIZE_CHARGE, SIZE_DOUBLE, SIZE_EZ, SIZE_FLOAT, SIZE_INT, SIZE_PEAK,
+};
+use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
@@ -750,9 +752,14 @@ impl SpectrumList for SpectrumListMSn {
         self.index.len()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.index.get(index).ok_or_else(|| {
-            msc_model::Error::runtime("[SpectrumList_MSn::spectrumIdentity] Index out of bounds")
+            rawbridge_msdata::model::Error::runtime(
+                "[SpectrumList_MSn::spectrumIdentity] Index out of bounds",
+            )
         })
     }
 
@@ -763,9 +770,13 @@ impl SpectrumList for SpectrumListMSn {
         }
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         if index >= self.index.len() {
-            return Err(msc_model::Error::runtime(
+            return Err(rawbridge_msdata::model::Error::runtime(
                 "[SpectrumList_MSn::spectrum] Index out of bounds",
             ));
         }
@@ -776,7 +787,7 @@ impl SpectrumList for SpectrumListMSn {
         } else {
             self.parse_spectrum_binary(&mut s, &mut **guard, get_binary_data)
         };
-        parsed.map_err(|e| msc_model::Error::runtime(e.to_string()))?;
+        parsed.map_err(|e| rawbridge_msdata::model::Error::runtime(e.to_string()))?;
         Ok(Arc::new(s))
     }
 

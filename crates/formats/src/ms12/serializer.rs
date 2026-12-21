@@ -2,12 +2,12 @@
 
 //! `Serializer_MSn`: MSData <-> MS1/CMS1/BMS1/MS2/CMS2/BMS2.
 
-use crate::header::{MSnHeader, ctime_now};
-use crate::spectrum_list::{ByteSource, SpectrumListMSn};
-use crate::{MSnType, PROTON, SIZE_DOUBLE, SIZE_FLOAT};
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::id;
-use msc_model::*;
+use crate::ms12::header::{MSnHeader, ctime_now};
+use crate::ms12::spectrum_list::{ByteSource, SpectrumListMSn};
+use crate::ms12::{MSnType, PROTON, SIZE_DOUBLE, SIZE_FLOAT};
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::id;
+use rawbridge_msdata::model::*;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ impl SerializerMSn {
         self
     }
 
-    /// Read spectra ahead on `threads` worker threads ([`msc_model::workers`]); the output
+    /// Read spectra ahead on `threads` worker threads ([`rawbridge_msdata::model::workers`]); the output
     /// does not depend on it.
     pub fn with_threads(mut self, threads: usize) -> Self {
         self.threads = threads;
@@ -80,7 +80,7 @@ impl SerializerMSn {
         };
         let end = sl.size();
         let threads = self.threads;
-        msc_model::workers::with_spectra(
+        rawbridge_msdata::model::workers::with_spectra(
             sl.as_ref(),
             threads,
             |s| s,
@@ -251,7 +251,7 @@ fn get_precursor_scan_time_in_minutes(sl: &dyn SpectrumList, p: &Precursor) -> R
 
 /// `os << setprecision(7) << double` (MSVC CRT: exact ties round away from zero).
 fn g7(v: f64) -> String {
-    msc_model::lexical::format_g_msvc(v, 7)
+    rawbridge_msdata::model::lexical::format_g_msvc(v, 7)
 }
 
 /// The first scan's start time in seconds, as pwiz reads it (`scanList.empty()` guards

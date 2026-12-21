@@ -7,7 +7,7 @@
 //! modifications written by mass in parentheses, e.g. `PEPM(15.994915)IDE`.
 
 use crate::error::{FilterError, Result};
-use msc_model::LexicalCast;
+use rawbridge_msdata::model::LexicalCast;
 
 /// pwiz `chemistry::Proton`.
 const PROTON: f64 = 1.00727646688;

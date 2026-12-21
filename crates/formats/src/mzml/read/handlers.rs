@@ -8,16 +8,16 @@
 //! which it delegates, and the exact attribute handling (references are created as
 //! id-only placeholders and resolved afterwards, as pwiz does).
 
-use crate::read::sax::{Handler, Status, Tag, XmlReader, delegate};
-use msc_model::cv::{
+use crate::mzml::read::sax::{Handler, Status, Tag, XmlReader, delegate};
+use rawbridge_msdata::model::cv::{
     CVID, CVID_Unknown, MS_binary_data_compression_type, MS_binary_data_type,
     MS_truncation__delta_prediction_and_zlib_compression,
     MS_truncation__linear_prediction_and_zlib_compression, cv_is_a, cv_term_info,
     cv_term_info_by_id,
 };
-use msc_model::references::{Resolve, resolve_refs};
-use msc_model::*;
-use msc_numcodec::{ArrayKind, DecodedArray, Format, TermClass};
+use rawbridge_msdata::model::references::{Resolve, resolve_refs};
+use rawbridge_msdata::model::*;
+use rawbridge_msdata::numcodec::{ArrayKind, DecodedArray, Format, TermClass};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::sync::Arc;
@@ -554,7 +554,7 @@ pub(crate) enum BinaryDataFlag {
     ReadBinaryData,
 }
 
-/// CV-backed term classifier for [`msc_numcodec::config_from_terms`]: children of
+/// CV-backed term classifier for [`rawbridge_msdata::numcodec::config_from_terms`]: children of
 /// MS:1000518 (binary data type) and MS:1000572 (binary data compression type).
 pub(crate) fn classify(accession: &str) -> TermClass {
     match cv_term_info_by_id(accession) {
@@ -651,7 +651,7 @@ impl<R: BufRead> Handler<R> for HBinaryDataArray<'_> {
                 }
                 let mut pc = std::mem::take(&mut self.pc);
                 self.terms = extract_encoding_terms(&mut pc);
-                let (_, kind) = msc_numcodec::config_from_terms(
+                let (_, kind) = rawbridge_msdata::numcodec::config_from_terms(
                     self.terms.iter().copied(),
                     Format::MzML,
                     classify,
@@ -685,7 +685,7 @@ impl<R: BufRead> Handler<R> for HBinaryDataArray<'_> {
                 "[IO::HandlerBinaryDataArray] At position {pos}: text outside <binary>."
             )));
         };
-        let decoded = msc_numcodec::decode(
+        let decoded = rawbridge_msdata::numcodec::decode(
             text,
             self.terms.iter().copied(),
             Format::MzML,

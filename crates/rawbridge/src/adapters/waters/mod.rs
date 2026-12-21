@@ -18,12 +18,12 @@ mod spectrum_list;
 pub use chromatogram_list::ChromatogramListWaters;
 pub use spectrum_list::SpectrumListWaters;
 
-use msc_filters::spectrum::lockmass_refiner::{
+use raw::RawData;
+use rawbridge_filters::spectrum::lockmass_refiner::{
     WatersLockmassSpectrumList, register_waters_lockmass_downcast,
 };
-use msc_io::{Error, Reader, ReaderConfig, Result};
-use msc_model::*;
-use raw::RawData;
+use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
+use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

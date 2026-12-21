@@ -5,10 +5,10 @@
 
 //! `ChromatogramList_Bruker` for TDF and TSF.
 
-use crate::tims::{Backend, CompassData, tdf_err};
-use msc_io::ReaderConfig;
-use msc_model::*;
+use crate::adapters::bruker::tims::{Backend, CompassData, tdf_err};
 use rawbridge_bruker::tdf::{MetadataDatabase, SqlValue};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::*;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -111,13 +111,16 @@ fn trace_unit_to_cvid(unit: i64) -> (CVID, bool) {
 ///   the oracle as the TraceUnit of the same number (timsTOF urine TSF, Ultra 2, SCP files).
 /// - Unit 0 (none): the vendor reader takes the unit from the description's `[unit]` suffix
 ///   (urine `Pressure - [psi]` gets UO pounds per square inch). Only `psi` is verified.
-pub(crate) fn resolve_trace_unit(code: i64, description: &str) -> msc_io::Result<i64> {
+pub(crate) fn resolve_trace_unit(
+    code: i64,
+    description: &str,
+) -> rawbridge_msdata::io::Result<i64> {
     const VERIFIED: [i64; 6] = [2, 3, 4, 5, 6, 7];
     if VERIFIED.contains(&code) {
         return Ok(code);
     }
     let unverified = |why: String| {
-        Err(msc_io::Error::Unsupported(format!(
+        Err(rawbridge_msdata::io::Error::Unsupported(format!(
             "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{description}\": {why}"
         )))
     };
@@ -145,7 +148,9 @@ pub(crate) fn resolve_trace_unit(code: i64, description: &str) -> msc_io::Result
 
 /// `readChromatographyDataSqlite`: TraceSources in Id order, each with its TraceChunks in row
 /// order (times: little-endian f64 seconds plus TimeOffset; intensities: little-endian f32).
-pub(crate) fn read_chromatography_data_sqlite(root: &Path) -> msc_io::Result<Vec<LcTrace>> {
+pub(crate) fn read_chromatography_data_sqlite(
+    root: &Path,
+) -> rawbridge_msdata::io::Result<Vec<LcTrace>> {
     let path = root.join("chromatography-data.sqlite");
     if !path.is_file() {
         return Ok(Vec::new());
@@ -186,7 +191,7 @@ pub(crate) fn read_chromatography_data_sqlite(root: &Path) -> msc_io::Result<Vec
                 .and_then(SqlValue::as_blob)
                 .unwrap_or(&[]);
             if t.len() % 8 != 0 || i.len() % 4 != 0 || t.len() / 8 != i.len() / 4 {
-                return Err(msc_io::Error::Malformed(format!(
+                return Err(rawbridge_msdata::io::Error::Malformed(format!(
                     "[ChromatogramList_Bruker] chromatography-data.sqlite trace {id} has a chunk with {} time bytes and {} intensity bytes",
                     t.len(),
                     i.len()
@@ -242,7 +247,7 @@ impl ChromatogramListBruker {
         data: Arc<CompassData>,
         config: ReaderConfig,
         root: &Path,
-    ) -> msc_io::Result<Self> {
+    ) -> rawbridge_msdata::io::Result<Self> {
         let mut index = Vec::new();
         let mut push = |id: String, t: CVID, trace: Option<usize>| {
             let n = index.len();
@@ -263,13 +268,13 @@ impl ChromatogramListBruker {
             let cvid = trace_type_to_cvid(t.trace_type, t.unit, &t.description);
             let (_, scaled) = trace_unit_to_cvid(t.unit);
             if cvid == CVID_Unknown {
-                return Err(msc_io::Error::Unsupported(format!(
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                     "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" has trace type {}, which has no chromatogram type",
                     t.description, t.trace_type
                 )));
             }
             if scaled && cvid != MS_TIC_chromatogram && cvid != MS_basepeak_chromatogram {
-                return Err(msc_io::Error::Unsupported(format!(
+                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
                     "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" uses trace unit {}, whose value scaling in the vendor reader is unverified",
                     t.description, t.unit
                 )));
@@ -290,7 +295,7 @@ impl ChromatogramListBruker {
     }
 
     /// `getTIC(ms1Only)` / `getBPC(ms1Only)`: (times, intensities).
-    fn global(&self, bpc: bool) -> msc_io::Result<(Vec<f64>, Vec<f64>)> {
+    fn global(&self, bpc: bool) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
         let ms1_only = self.config.global_chromatograms_are_ms1_only;
         let mut times = Vec::new();
         let mut values = Vec::new();
@@ -389,9 +394,13 @@ impl ChromatogramListBruker {
         Ok((times, values))
     }
 
-    fn build(&self, index: usize, detail_level: DetailLevel) -> msc_io::Result<Chromatogram> {
+    fn build(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+    ) -> rawbridge_msdata::io::Result<Chromatogram> {
         let ci = self.index.get(index).ok_or_else(|| {
-            msc_io::Error::Malformed(format!(
+            rawbridge_msdata::io::Error::Malformed(format!(
                 "[ChromatogramList_Bruker::chromatogram()] Bad index: {index}"
             ))
         })?;
@@ -411,7 +420,7 @@ impl ChromatogramListBruker {
                 let (unit, _) = trace_unit_to_cvid(trace.unit);
                 result
                     .set_time_intensity_arrays(&trace.times, &trace.intensities, UO_second, unit)
-                    .map_err(|e| msc_io::Error::Malformed(e.to_string()))?;
+                    .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
                 if !trace.description.is_empty() {
                     result.params.cv_params.push(CVParam::with_value(
                         MS_chromatogram_title,
@@ -436,7 +445,7 @@ impl ChromatogramListBruker {
                 UO_second,
                 MS_number_of_detector_counts,
             )
-            .map_err(|e| msc_io::Error::Malformed(e.to_string()))?;
+            .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
 
         let count = self.data.spectrum_count();
         let tdf = matches!(self.data.backend, Backend::Tdf(_));
@@ -444,7 +453,7 @@ impl ChromatogramListBruker {
             && !self.config.global_chromatograms_are_ms1_only
             && times.len() != count
         {
-            return Err(msc_io::Error::Malformed(format!(
+            return Err(rawbridge_msdata::io::Error::Malformed(format!(
                 "[ChromatogramList_Bruker] number of chromatogram times ({}) does not match spectrum count ({count})",
                 times.len()
             )));
@@ -459,7 +468,7 @@ impl ChromatogramListBruker {
         );
         levels.data = (0..times.len())
             .map(|i| self.data.ms_level(i).map(i64::from))
-            .collect::<msc_io::Result<Vec<i64>>>()?;
+            .collect::<rawbridge_msdata::io::Result<Vec<i64>>>()?;
         result.integer_data_array_ptrs.push(Arc::new(levels));
         Ok(result)
     }
@@ -545,7 +554,7 @@ mod tests {
             assert!(
                 matches!(
                     resolve_trace_unit(code, d),
-                    Err(msc_io::Error::Unsupported(_))
+                    Err(rawbridge_msdata::io::Error::Unsupported(_))
                 ),
                 "{code} {d}"
             );

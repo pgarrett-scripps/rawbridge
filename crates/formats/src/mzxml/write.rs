@@ -11,27 +11,27 @@
 //! apply to mzXML, as in pwiz. Zstd compressions and numpress cannot be represented in
 //! mzXML (pwiz would mislabel them as "none"), so they fail closed here.
 
-use crate::common::{
+use crate::mzml::write::xml::{
+    Attributes, EmptyElementTag, STYLE_ATTRIBUTES_ON_MULTIPLE_LINES, STYLE_INLINE_INNER, XmlWriter,
+    XmlWriterConfig,
+};
+use crate::mzxml::common::{
     canonical_software, instrument_analyzer, instrument_detector, instrument_ionisation,
     instrument_manufacturer, instrument_model, join, software_name, software_type,
     translate_source_file_type_to_run_id,
 };
-use msc_cv::*;
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::lexical::{RealConvertPolicy, format_g_msvc, to_string_f64};
-use msc_model::{
+use rawbridge_cv::*;
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::lexical::{RealConvertPolicy, format_g_msvc, to_string_f64};
+use rawbridge_msdata::model::{
     MSData, MZIntensityPair, ProcessingMethod, Scan, SoftwarePtr, Spectrum, SpectrumList,
     SpectrumListPtr, id,
-};
-use msc_mzml::write::xml::{
-    Attributes, EmptyElementTag, STYLE_ATTRIBUTES_ON_MULTIPLE_LINES, STYLE_INLINE_INNER, XmlWriter,
-    XmlWriterConfig,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// pwiz `map<InstrumentConfigurationPtr, int> instrumentIndexByPtr`: keyed by object identity.
-type InstrumentIndex = HashMap<*const msc_model::InstrumentConfiguration, i32>;
+type InstrumentIndex = HashMap<*const rawbridge_msdata::model::InstrumentConfiguration, i32>;
 
 const EMPTY: EmptyElementTag = EmptyElementTag::Empty;
 const NOT_EMPTY: EmptyElementTag = EmptyElementTag::NotEmpty;
@@ -41,7 +41,7 @@ const NOT_EMPTY: EmptyElementTag = EmptyElementTag::NotEmpty;
 pub struct SerializerConfig {
     /// Binary encoding. Only the global precision and compression are used; the byte order
     /// is forced to big-endian.
-    pub binary_encoder: msc_numcodec::Config,
+    pub binary_encoder: rawbridge_msdata::numcodec::Config,
     /// Write `<index>` and `<indexOffset>` (the `<sha1>` is always written).
     pub indexed: bool,
     /// pwiz `continueOnError`: skip spectra whose retrieval fails.
@@ -53,7 +53,7 @@ pub struct SerializerConfig {
 impl Default for SerializerConfig {
     fn default() -> Self {
         SerializerConfig {
-            binary_encoder: msc_numcodec::Config::default(),
+            binary_encoder: rawbridge_msdata::numcodec::Config::default(),
             indexed: true,
             continue_on_error: false,
             threads: 1,
@@ -112,8 +112,10 @@ pub fn write_mzxml(
 }
 
 /// The peaks encoder config pwiz uses: the global settings, big-endian, base64.
-fn peaks_encoder_config(config: &msc_numcodec::Config) -> Result<msc_numcodec::Config> {
-    use msc_numcodec::{Compression, Numpress};
+fn peaks_encoder_config(
+    config: &rawbridge_msdata::numcodec::Config,
+) -> Result<rawbridge_msdata::numcodec::Config> {
+    use rawbridge_msdata::numcodec::{Compression, Numpress};
     match config.compression {
         Compression::None | Compression::Zlib => {}
         other => {
@@ -129,8 +131,8 @@ fn peaks_encoder_config(config: &msc_numcodec::Config) -> Result<msc_numcodec::C
         ));
     }
     let mut c = config.clone();
-    c.byte_order = msc_numcodec::ByteOrder::BigEndian; // mzXML always big endian
-    c.format = msc_numcodec::Format::MzML; // base64 text
+    c.byte_order = rawbridge_msdata::numcodec::ByteOrder::BigEndian; // mzXML always big endian
+    c.format = rawbridge_msdata::numcodec::Format::MzML; // base64 text
     Ok(c)
 }
 
@@ -582,7 +584,7 @@ fn write_precursors(w: &mut XmlWriter, info: &[PrecursorInfo]) -> Result<()> {
 fn write_peaks(
     w: &mut XmlWriter,
     pairs: &[MZIntensityPair],
-    bde: &msc_numcodec::Config,
+    bde: &rawbridge_msdata::numcodec::Config,
 ) -> Result<()> {
     let mut a = Attributes::new();
     let (encoded, binary_byte_count) = if pairs.is_empty() {
@@ -590,17 +592,18 @@ fn write_peaks(
         (String::new(), 0usize)
     } else {
         let flat: Vec<f64> = pairs.iter().flat_map(|p| [p.mz, p.intensity]).collect();
-        let (payload, n, _used) = msc_numcodec::Encoder::new(bde.clone()).encode(&flat)?;
+        let (payload, n, _used) =
+            rawbridge_msdata::numcodec::Encoder::new(bde.clone()).encode(&flat)?;
         let text = String::from_utf8(payload)
             .map_err(|_| Error::Malformed("[Serializer_mzXML] base64 is not ASCII".into()))?;
         (text, n)
     };
 
     let precision = match bde.precision {
-        msc_numcodec::Precision::Bits32 => "32",
-        msc_numcodec::Precision::Bits64 => "64",
+        rawbridge_msdata::numcodec::Precision::Bits32 => "32",
+        rawbridge_msdata::numcodec::Precision::Bits64 => "64",
     };
-    if bde.compression == msc_numcodec::Compression::Zlib {
+    if bde.compression == rawbridge_msdata::numcodec::Compression::Zlib {
         a.add("compressionType", "zlib");
         a.add("compressedLen", binary_byte_count);
     } else {
@@ -623,7 +626,7 @@ fn write_scan(
     w: &mut XmlWriter,
     native_id_format: CVID,
     spectrum: &Spectrum,
-    bde: &msc_numcodec::Config,
+    bde: &rawbridge_msdata::numcodec::Config,
     instrument_index: &InstrumentIndex,
 ) -> Result<IndexEntry> {
     let offset = w.position_next();
@@ -766,7 +769,7 @@ fn write_scan(
 fn write_scans(
     w: &mut XmlWriter,
     msd: &MSData,
-    bde: &msc_numcodec::Config,
+    bde: &rawbridge_msdata::numcodec::Config,
     index: &mut Vec<IndexEntry>,
     progress: &mut dyn Progress,
     instrument_index: &InstrumentIndex,
@@ -781,7 +784,7 @@ fn write_scans(
     let default_native_id_format = id::get_default_native_id_format(msd);
     let size = sl.size();
 
-    msc_model::workers::with_spectra(
+    rawbridge_msdata::model::workers::with_spectra(
         sl.as_ref(),
         threads,
         |s| s,

@@ -2,7 +2,7 @@
 //! `Config::outputFilename` (msconvert.cpp:82-118) with POSIX `boost::filesystem` (v3) path
 //! semantics, and the same-file check of `processFile` (msconvert.cpp:1083-1087).
 
-use crate::config::Config;
+use crate::cli::config::Config;
 use std::path::Path;
 
 /// `path(s).filename()` (boost::filesystem v3, POSIX): the last component; `.` for a path that
@@ -83,7 +83,8 @@ pub fn output_filename(config: &Config, input_filename: &str, run_id: &str) -> S
         let ext = extension(&run_id).to_lowercase();
         // ".mzpeak" (an msconvert-rs extra) is stripped only when writing mzPeak, so pwiz's
         // names are unchanged for every pwiz format
-        let mzpeak = ext == ".mzpeak" && config.write_config.format == msc_io::Format::MzPeak;
+        let mzpeak =
+            ext == ".mzpeak" && config.write_config.format == rawbridge_msdata::io::Format::MzPeak;
         if KNOWN_EXTENSIONS.contains(&ext.as_str()) || mzpeak {
             run_id = basename(&run_id).to_string();
         }
@@ -109,7 +110,7 @@ pub fn output_filename(config: &Config, input_filename: &str, run_id: &str) -> S
 /// http inputs. If true, msconvert stops with the user error
 /// `[msconvert] Output filepath is the same as input filepath`.
 pub fn output_is_input(input_filename: &str, output_filename: &str) -> bool {
-    if crate::parse::is_http(input_filename) {
+    if crate::cli::parse::is_http(input_filename) {
         return false;
     }
     if input_filename == output_filename {

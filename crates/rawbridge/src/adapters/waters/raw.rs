@@ -4,11 +4,11 @@
 // `WatersRawDataset::raw_points` gives each scan's stored points. Everything else here is reconstructed from black-box study
 // of the pwiz corpus files and msconvert 3.0.26121 output; every rule names the fixture it was
 // verified on in docs/differences/reader-waters.md. Rules outside the verified conditions fail
-// closed with `msc_io::Error::Unsupported`.
+// closed with `rawbridge_msdata::io::Error::Unsupported`.
 
 //! The MassLynx data the Waters reader needs, read from the `.raw` directory.
 
-use msc_io::{Error, Result};
+use rawbridge_msdata::io::{Error, Result};
 use rawbridge_waters::drift::decode_drift_scan;
 use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, STAT_SET_MASS, parse_chroms};
 use rawbridge_waters::{
@@ -142,7 +142,7 @@ fn le_f32(b: &[u8], at: usize) -> f32 {
 
 /// The `%g` string a `_FUNCnnn.STS` value travels through.
 pub(crate) fn sts_stat_value(v: f32) -> f64 {
-    msc_model::lexical::format_g_msvc(f64::from(v), 6)
+    rawbridge_msdata::model::lexical::format_g_msvc(f64::from(v), 6)
         .parse()
         .unwrap_or(f64::from(v))
 }
@@ -151,7 +151,7 @@ pub(crate) fn sts_stat_value(v: f32) -> f64 {
 /// single-precision value with six decimals (base peak m/z 785.834961 for the stored
 /// 785.8349609375, MSe_Short.raw function 3).
 pub(crate) fn scan_stat_value(v: f32) -> f64 {
-    msc_model::lexical::format_f_msvc(f64::from(v), 6)
+    rawbridge_msdata::model::lexical::format_f_msvc(f64::from(v), 6)
         .parse()
         .unwrap_or(f64::from(v))
 }

@@ -4,8 +4,8 @@
 //!
 //! | pwiz | here |
 //! | --- | --- |
-//! | `Reader_mzMLb` | [`ReaderMzMLb`] (`msc_io::Reader`, type `"mzMLb"`) |
-//! | `Reader_mz5` | [`ReaderMz5`] (`msc_io::Reader`, type `"mz5"`) |
+//! | `Reader_mzMLb` | [`ReaderMzMLb`] (`rawbridge_msdata::io::Reader`, type `"mzMLb"`) |
+//! | `Reader_mz5` | [`ReaderMz5`] (`rawbridge_msdata::io::Reader`, type `"mz5"`) |
 //! | `MSDataFile::write`, `Format_mzMLb` | [`MzMLbWriter`], [`mzmlb::write_mzmlb`] |
 //! | `MSDataFile::write`, `Format_MZ5` (`Serializer_mz5::write`) | [`Mz5Writer`], [`mz5::write_mz5`] |
 //!
@@ -38,7 +38,7 @@
 //!
 //! HDF5 writes to a file, not a stream. [`write_to_path`] (and [`mzmlb::write_mzmlb`],
 //! [`mz5::write_mz5`]) write to a path, as pwiz's `MSDataFile::write` does. The
-//! [`msc_io::Writer`] implementations, whose interface is a stream, write to a temporary file
+//! [`rawbridge_msdata::io::Writer`] implementations, whose interface is a stream, write to a temporary file
 //! (in `$TMPDIR`) and copy it into the stream. The driver should prefer the path API (see the
 //! proposed `Writer::write_path` in `docs/differences/hdf5.md`).
 
@@ -53,8 +53,8 @@ pub mod verify;
 pub use mz5::ReaderMz5;
 pub use mzmlb::ReaderMzMLb;
 
-use msc_io::{Error, Format, Progress, Result, WriteConfig, Writer};
-use msc_model::MSData;
+use rawbridge_msdata::io::{Error, Format, Progress, Result, WriteConfig, Writer};
+use rawbridge_msdata::model::MSData;
 use std::io::Write;
 
 /// Writes `msd` to `path` in `config.format` (mzMLb or mz5), as pwiz's
@@ -73,7 +73,7 @@ pub fn write_to_path(
         #[cfg(not(feature = "hdf5-c-write"))]
         Format::Mz5 => Err(mz5_write_unavailable()),
         f => Err(Error::Unsupported(format!(
-            "[msc-hdf5fmt] cannot write format {f}"
+            "[hdf5fmt] cannot write format {f}"
         ))),
     }
 }

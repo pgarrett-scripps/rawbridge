@@ -15,19 +15,19 @@
 //! copy (as SpectrumList_DiaUmpire's spectra carry) is still written.
 
 use super::xml::{Attributes, EmptyElementTag, XmlWriter, encode_xml_id};
-use msc_io::{Error, Progress, Result};
-use msc_model::cv::{
+use rawbridge_msdata::io::{Error, Progress, Result};
+use rawbridge_msdata::model::cv::{
     CVID, CVID_Unknown, MS_binary_data_array, MS_instrument_model, MS_intensity_array,
     MS_m_z_array, MS_time_array, cv_term_info, cv_term_info_by_id, try_cv_term_info,
 };
-use msc_model::{
+use rawbridge_msdata::model::{
     BinaryDataArray, CV, CVParam, Chromatogram, ChromatogramList, Component, ComponentList,
     ComponentType, Contact, DataProcessing, FileContent, FileDescription, InstrumentConfiguration,
     IntegerDataArray, MSData, ParamContainer, ParamGroup, Precursor, ProcessingMethod, Product,
     Run, Sample, Scan, ScanList, ScanSettings, ScanWindow, Software, SourceFile, Spectrum,
     SpectrumList, Target, UserParam,
 };
-use msc_numcodec::{ArrayKind, Config as CodecConfig, EncodedArray};
+use rawbridge_msdata::numcodec::{ArrayKind, Config as CodecConfig, EncodedArray};
 use std::sync::Arc;
 
 const EMPTY: EmptyElementTag = EmptyElementTag::Empty;
@@ -488,10 +488,10 @@ pub fn write_binary_data_array(
     bda: &BinaryDataArray,
     config: &CodecConfig,
 ) -> Result<()> {
-    let encoded = msc_numcodec::encode(&bda.data, config, array_type(&bda.params))?;
+    let encoded = rawbridge_msdata::numcodec::encode(&bda.data, config, array_type(&bda.params))?;
     debug_assert_eq!(
         encoded.cv_terms,
-        msc_numcodec::cv_terms(&encoded.config, ArrayKind::Float)
+        rawbridge_msdata::numcodec::cv_terms(&encoded.config, ArrayKind::Float)
     );
     write_encoded_array(
         w,
@@ -508,7 +508,8 @@ pub fn write_integer_data_array(
     ida: &IntegerDataArray,
     config: &CodecConfig,
 ) -> Result<()> {
-    let encoded = msc_numcodec::encode_integers(&ida.data, config, array_type(&ida.params))?;
+    let encoded =
+        rawbridge_msdata::numcodec::encode_integers(&ida.data, config, array_type(&ida.params))?;
     write_encoded_array(
         w,
         &ida.params,
@@ -525,12 +526,13 @@ pub type PreEncoded = Vec<Result<EncodedArray>>;
 
 /// Encodes `s`'s arrays as the writer would, for [`write_spectrum_pre_encoded`].
 pub fn pre_encode(s: &Spectrum, config: &CodecConfig) -> PreEncoded {
-    let floats = s
-        .binary_data_array_ptrs
-        .iter()
-        .map(|b| msc_numcodec::encode(&b.data, config, array_type(&b.params)).map_err(Into::into));
+    let floats = s.binary_data_array_ptrs.iter().map(|b| {
+        rawbridge_msdata::numcodec::encode(&b.data, config, array_type(&b.params))
+            .map_err(Into::into)
+    });
     let integers = s.integer_data_array_ptrs.iter().map(|b| {
-        msc_numcodec::encode_integers(&b.data, config, array_type(&b.params)).map_err(Into::into)
+        rawbridge_msdata::numcodec::encode_integers(&b.data, config, array_type(&b.params))
+            .map_err(Into::into)
     });
     floats.chain(integers).collect()
 }
@@ -697,7 +699,7 @@ pub struct ListWriteOptions<'p> {
     /// Diagnostic sink for the per-item "Skipping spectrum ..." lines pwiz prints to
     /// `cerr` under `continueOnError`.
     pub log: &'p mut dyn FnMut(&str),
-    /// Worker threads spectra are read ahead with ([`msc_model::workers`]); 1 for none.
+    /// Worker threads spectra are read ahead with ([`rawbridge_msdata::model::workers`]); 1 for none.
     /// The output does not depend on it.
     pub threads: usize,
 }
@@ -721,7 +723,7 @@ pub fn write_spectrum_list(
     w.start_element("spectrumList", &a, NOT_EMPTY)?;
     let mut skipped = 0usize;
     let threads = opts.threads;
-    msc_model::workers::with_spectra(
+    rawbridge_msdata::model::workers::with_spectra(
         list,
         threads,
         // with worker threads, encode the binary arrays on the worker too (same bytes)

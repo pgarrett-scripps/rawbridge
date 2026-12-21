@@ -26,7 +26,7 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::istream::is_space;
 use crate::peak_filter::append_processing_method;
-use msc_model::{
+use rawbridge_msdata::model::{
     CVParam, DetailLevel, LexicalCast, MS_centroid_spectrum, MS_ms_level, MS_peak_picking,
     MS_profile_spectrum, MS_spectrum_representation, SpectrumIdentity, SpectrumList,
     SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
@@ -119,7 +119,11 @@ impl SpectrumListPeakPicker {
     }
 
     /// pwiz `spectrum(index, detailLevel)` source, mode 0.
-    fn fetch(&self, index: usize, _detail_level: DetailLevel) -> msc_model::Result<SpectrumPtr> {
+    fn fetch(
+        &self,
+        index: usize,
+        _detail_level: DetailLevel,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         // pwiz notes "you'd think this would be detailLevel instead of true but
         // that breaks SpectrumListFactoryTest"
         self.base.inner.spectrum(index, true)
@@ -131,8 +135,8 @@ impl SpectrumListPeakPicker {
     }
 }
 
-fn runtime(msg: impl Into<String>) -> msc_model::Error {
-    msc_model::Error::runtime(msg.into())
+fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
+    rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
 impl SpectrumList for SpectrumListPeakPicker {
@@ -140,11 +144,18 @@ impl SpectrumList for SpectrumListPeakPicker {
         self.base.inner.size()
     }
 
-    fn spectrum_identity(&self, index: usize) -> msc_model::Result<&SpectrumIdentity> {
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
     }
 
-    fn spectrum(&self, index: usize, get_binary_data: bool) -> msc_model::Result<SpectrumPtr> {
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         self.spectrum_with_detail(
             index,
             if get_binary_data {
@@ -159,7 +170,7 @@ impl SpectrumList for SpectrumListPeakPicker {
         &self,
         index: usize,
         mut detail_level: DetailLevel,
-    ) -> msc_model::Result<SpectrumPtr> {
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
         let min_detail = detail_from_u8(self.min_detail_level.load(Ordering::Relaxed));
         if min_detail > detail_level {
             detail_level = min_detail;
@@ -310,14 +321,14 @@ impl SpectrumList for SpectrumListPeakPicker {
         }
 
         let arrays = &spectrum.binary_data_array_ptrs;
-        let is_mz = |a: &msc_model::BinaryDataArray| {
-            a.has_cv_param(msc_model::MS_m_z_array)
-                || a.has_cv_param(msc_model::MS_wavelength_array)
+        let is_mz = |a: &rawbridge_msdata::model::BinaryDataArray| {
+            a.has_cv_param(rawbridge_msdata::model::MS_m_z_array)
+                || a.has_cv_param(rawbridge_msdata::model::MS_wavelength_array)
         };
         let mz_index = arrays.iter().position(|a| is_mz(a)).expect("checked");
         let int_index = arrays
             .iter()
-            .position(|a| a.has_cv_param(msc_model::MS_intensity_array))
+            .position(|a| a.has_cv_param(rawbridge_msdata::model::MS_intensity_array))
             .expect("checked");
         let mz_len = arrays[mz_index].data.len();
         if mz_len == 0 {

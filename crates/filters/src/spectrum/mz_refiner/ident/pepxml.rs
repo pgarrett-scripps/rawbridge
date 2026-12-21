@@ -13,8 +13,8 @@ use super::{
     pepxml_score_name_to_cvid,
 };
 use crate::error::{FilterError, Result};
-use msc_model::id::translate_scan_number_to_native_id;
-use msc_model::{
+use rawbridge_msdata::model::id::translate_scan_number_to_native_id;
+use rawbridge_msdata::model::{
     CVID, CVID_Unknown, CVParam, LexicalCast, MS_Comet, MS_MS_GF_, MS_Mascot, MS_MyriMatch,
     MS_OMSSA, MS_Pepitome, MS_Percolator, MS_Phenyx, MS_ProteinLynx_Global_Server,
     MS_ProteinPilot_Software, MS_Proteios, MS_ProteoWizard_software, MS_SEQUEST,

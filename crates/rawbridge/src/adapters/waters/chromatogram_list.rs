@@ -1,17 +1,17 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Waters/ChromatogramList_Waters.cpp and
 // ChromatogramList_Waters.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The MassLynx calls of the original are answered by `crate::raw`. SIR (SIM) functions have
+// The MassLynx calls of the original are answered by `crate::adapters::waters::raw`. SIR (SIM) functions have
 // no verified function type code and fail when the reader opens the file
 // (docs/differences/reader-waters.md).
 
 //! Chromatogram list over a Waters `.raw` directory.
 
-use crate::detail::{translate_function_type, translate_polarity};
-use crate::raw::{AnalogChannel, RawData};
-use msc_io::ReaderConfig;
-use msc_model::lexical::format_g_msvc;
-use msc_model::*;
+use crate::adapters::waters::detail::{translate_function_type, translate_polarity};
+use crate::adapters::waters::raw::{AnalogChannel, RawData};
+use rawbridge_msdata::io::ReaderConfig;
+use rawbridge_msdata::model::lexical::format_g_msvc;
+use rawbridge_msdata::model::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -42,7 +42,7 @@ fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
 
-fn io_err(e: msc_io::Error) -> Error {
+fn io_err(e: rawbridge_msdata::io::Error) -> Error {
     runtime(e.to_string())
 }
 
@@ -52,7 +52,10 @@ fn stream_float(v: f32) -> String {
 }
 
 impl ChromatogramListWaters {
-    pub(crate) fn new(raw: Arc<RawData>, config: &ReaderConfig) -> msc_io::Result<Self> {
+    pub(crate) fn new(
+        raw: Arc<RawData>,
+        config: &ReaderConfig,
+    ) -> rawbridge_msdata::io::Result<Self> {
         let analog = raw.analog_channels()?;
         let mut list = ChromatogramListWaters {
             base: ChromatogramListBase::default(),
@@ -88,7 +91,7 @@ impl ChromatogramListWaters {
     }
 
     /// pwiz `createIndex`.
-    fn create_index(&mut self) -> msc_io::Result<()> {
+    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         self.push("TIC".into(), -1, 0, 0.0, 0.0, MS_TIC_chromatogram);
 
         let raw = self.raw.clone();
@@ -137,7 +140,7 @@ impl ChromatogramListWaters {
     }
 
     /// The file-level TIC: (time, intensity, function number) of every scan, by time.
-    fn tic(&self) -> msc_io::Result<Vec<(f32, f32, i64)>> {
+    fn tic(&self) -> rawbridge_msdata::io::Result<Vec<(f32, f32, i64)>> {
         let raw = &*self.raw;
         let mut full_file_tic: Vec<(f32, f32, i64)> = Vec::new();
         for f in &raw.functions {

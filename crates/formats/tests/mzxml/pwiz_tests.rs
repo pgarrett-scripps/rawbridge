@@ -4,10 +4,12 @@
 //! pwiz's mzXML serializer and spectrum list tests.
 
 use msc_diff::{DiffConfig, diff_msdata};
-use msc_io::NoProgress;
-use msc_model::examples::initialize_tiny;
-use msc_model::*;
-use msc_mzxml::{SerializerConfig, Source, SpectrumListMzXML, serializer_read, write_mzxml};
+use rawbridge_formats::mzxml::{
+    SerializerConfig, Source, SpectrumListMzXML, serializer_read, write_mzxml,
+};
+use rawbridge_msdata::io::NoProgress;
+use rawbridge_msdata::model::examples::initialize_tiny;
+use rawbridge_msdata::model::*;
 use std::sync::Arc;
 
 fn write(msd: &MSData, config: &SerializerConfig) -> Vec<u8> {
@@ -55,11 +57,11 @@ fn serializer_write_read() {
     let mut config = SerializerConfig::default();
     assert_eq!(
         config.binary_encoder.precision,
-        msc_numcodec::Precision::Bits64
+        rawbridge_msdata::numcodec::Precision::Bits64
     );
     test_write_read(&msd, &config);
 
-    config.binary_encoder.precision = msc_numcodec::Precision::Bits32;
+    config.binary_encoder.precision = rawbridge_msdata::numcodec::Precision::Bits32;
     test_write_read(&msd, &config);
 
     config.indexed = false;
