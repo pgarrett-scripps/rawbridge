@@ -1177,6 +1177,11 @@ impl LcdFile {
                 // empty bins. The vendor reports only the first and last bin of a repeat.
                 let count = (v & 0xFF) as usize + 1;
                 let y = (v >> 8) & 0x7FFF;
+                if bin + count as u64 > end_bin - start_bin {
+                    return Err(malformed(format!(
+                        "scan {scan}: profile run past end bin {end_bin}"
+                    )));
+                }
                 if y != 0 {
                     raw_sum += u64::from(y) * count as u64;
                     let rep = (0..count).map(|j| (y, j == 0 || j + 1 == count));
@@ -1188,7 +1193,15 @@ impl LcdFile {
                 let count = count as u64;
                 bin += count;
             } else {
-                let mut vals = Vec::with_capacity(v as usize + 1);
+                // bound the file's run length by the tokens left and the bins left before
+                // allocating for it
+                let len = u64::from(v) + 1;
+                if len > ((pp.len() - i) / 3) as u64 || bin + len > end_bin - start_bin {
+                    return Err(malformed(format!(
+                        "scan {scan}: profile run of {len} bins past the payload or end bin {end_bin}"
+                    )));
+                }
+                let mut vals = Vec::with_capacity(len as usize);
                 for _ in 0..=v {
                     let y = token(i)?;
                     i += 3;
