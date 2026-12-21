@@ -1,11 +1,16 @@
-//! Acquisition access for timsTOF TDF and TSF data: the role pwiz's vendor-API `CompassData`
-//! (`TimsData` / `TsfData`) plays for `SpectrumList_Bruker` and `ChromatogramList_Bruker`.
+// Ported in part from ProteoWizard pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp and
+// TimsData.hpp at ed8dc8a (Apache-2.0). See NOTICE. The TimsDataImpl constructor's spectrum
+// enumeration (per-scan and whole-frame diaPASEF window groups, the DiagonalPASEF heuristic, the
+// PASEF isolation table choice, prm-PASEF rows, frames without isolation rows) and its TIC/BPC
+// rules are ported; what pwiz asks the Bruker timsdata SDK (frame decoding, calibration) is not.
+//! Acquisition access for timsTOF TDF and TSF data: the role pwiz's vendor-API `TimsData` /
+//! `TsfData` classes play for `SpectrumList_Bruker` and `ChromatogramList_Bruker`.
 //!
-//! pwiz gets this layer from Bruker's timsdata SDK. It is reimplemented here on the open
-//! sage-plus-tdf reader. Everything the SDK decides (which spectra exist, their native IDs,
-//! precursor and isolation metadata, TIC/BPC points, the combined ion-mobility arrays) was
-//! reconstructed from the TDF/TSF tables and from black-box study of msconvert 3.0.26121 output;
-//! no vendor binary or vendor API source was consulted. Each rule names the oracle evidence in
+//! pwiz gets the decoded data from Bruker's timsdata SDK; here it comes from the open
+//! sage-plus-tdf reader (rawbridge-bruker). Rules pwiz's own vendor_api code applies on top
+//! (listed above) are ported from it; everything the SDK itself decides was reconstructed from
+//! the TDF/TSF tables and from black-box study of msconvert 3.0.26121 output. No vendor binary,
+//! SDK header or vendor-authored source was consulted. Each rule names its oracle evidence in
 //! `docs/differences/reader-bruker.md`.
 
 use rawbridge_bruker::tdf::{

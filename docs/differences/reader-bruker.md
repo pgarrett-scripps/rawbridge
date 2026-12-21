@@ -4,8 +4,10 @@ Bruker timsTOF TDF and TSF input (`crates/rawbridge/src/adapters/bruker`, packag
 
 pwiz reads these formats through Bruker's timsdata SDK. The clone reads them with sage-plus-tdf 0.3.0 and
 reconstructs what the SDK reports from the TDF/TSF tables and from msconvert 3.0.26121 output (no vendor
-binary or vendor API source was consulted). The pwiz glue (`Reader_Bruker`, `SpectrumList_Bruker`,
-`ChromatogramList_Bruker`) is ported line by line.
+binary, SDK header or vendor-authored source was consulted). The pwiz glue (`Reader_Bruker`, `SpectrumList_Bruker`,
+`ChromatogramList_Bruker`) is ported line by line, and so are the spectrum enumeration and TIC/BPC rules of
+the TimsDataImpl constructor in pwiz's own `pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp` (with
+TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
 
 ## Reconstructed SDK behaviour (evidence)
 

@@ -1,7 +1,8 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/ChromatogramList_Bruker.cpp and the
 // trace mapping of Reader_Bruker_Detail.cpp (traceTypeToCVID, traceUnitToCVID) at ed8dc8a
-// (Apache-2.0). See NOTICE. The chromatography-data.sqlite reader and the TIC/BPC point lists
-// (vendor API in pwiz) are reconstructed from the files and oracle output.
+// (Apache-2.0). See NOTICE. The TIC/BPC point lists follow the TimsDataImpl constructor of
+// pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp at ed8dc8a (Apache-2.0); the
+// chromatography-data.sqlite reader is reconstructed from the files and oracle output.
 
 //! `ChromatogramList_Bruker` for TDF and TSF.
 
