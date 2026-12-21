@@ -6,6 +6,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -25,7 +28,7 @@ const SRM: &str = "20140312_六mix_column_1 (scheduled) 一个试";
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.exists());
     if !ok {
-        eprintln!("skipping: missing {paths:?}");
+        require_fixtures::skip(format!("missing {paths:?}"));
     }
     ok
 }
@@ -284,7 +287,9 @@ fn qtof_vendor_centroid_oracle() {
                 .is_ok_and(|m| m.contains("\"pwiz-shimadzu-qtof-neg::peakpick-vendor\""))
         })
     }) else {
-        eprintln!("skipping: no cached peakpick-vendor oracle output under {dir:?}");
+        require_fixtures::skip(format!(
+            "no cached peakpick-vendor oracle output under {dir:?}"
+        ));
         return;
     };
     let reference = out.join(format!("out/{QTOF}.mzML"));

@@ -15,6 +15,9 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge_formats::mzml::write::{SerializerConfig, write_mzml};
 use rawbridge_msdata::io::NoProgress;
 use rawbridge_msdata::model::cv::{CVID, CVID_Unknown, cv_term_info_by_id};
@@ -750,7 +753,9 @@ fn check(path: &Path) -> R<Outcome> {
 fn oracle_mzml_rewrite_parity() {
     let files = oracle_files();
     if files.is_empty() {
-        eprintln!("no oracle cache; skipping");
+        require_fixtures::skip(
+            "no mzML oracle output under MSC_ORACLE_DIR or ~/.cache/msconvert-rs/oracle",
+        );
         return;
     }
     let (mut identical, mut canonical, mut skipped) = (0, 0, 0);

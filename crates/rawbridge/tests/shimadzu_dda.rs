@@ -16,6 +16,8 @@
 //!   reader reports none, so the oracle's charge is removed before the diff;
 //! - TIC chromatogram: not produced for files with MS2 scans (the vendor rule is unknown).
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use msc_diff::{DiffConfig, diff_spectrum_list};
 use rawbridge::adapters::shimadzu::{ReaderShimadzu, SpectrumListShimadzu};
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -25,6 +27,12 @@ use std::sync::Arc;
 
 const POS: &str = "QC_2_1_DDA_pos_P2_pos_047";
 const NEG: &str = "QC_2_1_DDA_P2_neg_095";
+/// MetaboLights MTBLS14820 (CC0, LCMS-9030, negative DDA, 7463 scans, 3645 MS2): 57 scans
+/// carry header byte 0x25 = 1 next to the value width. The oracle needed
+/// `--ignoreUnknownInstrumentError` (system name `DESKTOP-5FQBARN-Instrument1`).
+/// Looked for in `$RAWBRIDGE_SHIMADZU_MTBLS14820`, else
+/// `~/Data/public/rawbridge/shimadzu/MTBLS14820`.
+const S3: &str = "Sibisi_Tugela_0hpi_S3";
 
 fn data() -> PathBuf {
     std::env::var_os("RAWBRIDGE_SHIMADZU_DATA")
@@ -35,10 +43,22 @@ fn data() -> PathBuf {
         })
 }
 
+fn data_of(name: &str) -> PathBuf {
+    if name != S3 {
+        return data();
+    }
+    std::env::var_os("RAWBRIDGE_SHIMADZU_MTBLS14820")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("Data/public/rawbridge/shimadzu/MTBLS14820")
+        })
+}
+
 fn present(paths: &[&Path]) -> bool {
     let ok = paths.iter().all(|p| p.exists());
     if !ok {
-        eprintln!("skipping: missing {paths:?}");
+        require_fixtures::skip(format!("missing {paths:?}"));
     }
     ok
 }
@@ -87,7 +107,7 @@ fn assert_spectra_equal(a: &dyn SpectrumList, b: &dyn SpectrumList, what: &str) 
 fn read(name: &str) -> MSData {
     ReaderShimadzu
         .read(
-            data().join(format!("{name}.lcd")).to_str().unwrap(),
+            data_of(name).join(format!("{name}.lcd")).to_str().unwrap(),
             &[],
             0,
             &ReaderConfig::default(),
@@ -96,8 +116,8 @@ fn read(name: &str) -> MSData {
 }
 
 fn profile(name: &str) {
-    let lcd = data().join(format!("{name}.lcd"));
-    let reference = data().join(format!("{name}.pwiz-3.0.26121.mzML"));
+    let lcd = data_of(name).join(format!("{name}.lcd"));
+    let reference = data_of(name).join(format!("{name}.pwiz-3.0.26121.mzML"));
     if !present(&[&lcd, &reference]) {
         return;
     }
@@ -114,7 +134,12 @@ fn profile(name: &str) {
         .filter(|s| s.cv_param(MS_ms_level).value_as::<i32>().unwrap() == 2)
         .inspect(|s| assert_eq!(s.precursors.len(), 1, "{}", s.identity.id))
         .count();
-    assert_eq!(ms2, if name == POS { 330 } else { 484 });
+    let want = match name {
+        POS => 330,
+        NEG => 484,
+        _ => 3645,
+    };
+    assert_eq!(ms2, want);
 
     assert_eq!(
         ours.file_description.file_content.cv_params,
@@ -165,6 +190,11 @@ fn dda_positive_profile() {
 #[test]
 fn dda_negative_profile() {
     profile(NEG);
+}
+
+#[test]
+fn dda_mtbls14820_profile() {
+    profile(S3);
 }
 
 #[test]

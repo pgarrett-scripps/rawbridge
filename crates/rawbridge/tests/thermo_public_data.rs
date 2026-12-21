@@ -14,10 +14,23 @@
 //! | PXD066444 | NB_Q_06_tSIM1.raw | 70977980 | e8282429df7fe6ade5b4e7c8bc6736cd3b31a353b5f7b29160f69f235fe96d4d |
 //! | PXD066683 | 240612_HA_64.raw | 275086761 | 1d6274ccd018fe4404792a7f2eac1aee0a969af3d482c84f3d59c92f7353bb42 |
 //! | PXD021708 | PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw | 627493928 | 851730f22b8bf412efe419f1bafde3b8f7456eed57f1b32b07e880101a549680 |
+//! | PXD022452 | 16-1103_Govorun_PGC_M_6_b_ORBI1968.raw | 271162861 | e0e59f289f57984fa85c6a8e45a9eccb82745ab0e9c9dd8168274a28619eca4d |
+//! | MSV000096510 | 20220301_OK_75_OK2_50_29_1_neg.raw | 36898341 | c4079f99ff6030e33ddb3fbc543e4d2efd3f63b97d663fc418e2c3d4220285e2 |
+//! | PXD015669 | QEHF1_09763_JB.raw | 41680407 | 30e7672320b7c2a1fda487aa6b397f2c32f3633f015415f487e3bb20b65d4f9a |
+//! | PXD067389 | 01_TK_THP-1_pool_ADPr_EThcD_mz400-900_CV-85.raw | 145580190 | e33b239cbc47a50df033ee7f4d698f518c5b6dfe3a12c3cdbf49c2fba0a4b757 |
+//! | PXD055586 | 01_TK_THP-1_ADPr_inSource_26V.raw | 448266207 | fe03b217f55b6eec58e9cf7114390a8cf5619b9f3368b658575a5f898c7b78ff |
+//! | MSV000098360 | 60010_SJ_co-culture_06_frac_f06_FAIMS_19May22_Merry_WBEH-2-04-02.raw | 1045768213 | f006005dc0111934c6bdad6bc990d8dd33187b9bd208bf7648e9f003a1774200 |
+//! | PXD072595 | 110724_Plasma_treated_sample_CalCurve_CalH_R02.raw | 12526356 | e63f7bfab01199e293461c46d97c1785d0ab863ad14f44892b79f3a13e328e01 |
+//! | PXD064022 | 122323_HbMu_MRM_Assay_Test_B3.raw | 22907117 | e80704c312c0f8c5d1ae94a7b02e949732ced9c205ece7452c6c876ca3b91572 |
+//! | PXD020246 | joh_wt2_3-1.RAW | 12236515 | 42b13530d08c483a218db6ea26868a799c31bb2c8b04cc0fa41c52d9237ef5d9 |
+//! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
+//! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
+//! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
-//! `.../2021/03/PXD021708/<file>`.
+//! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
+//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -235,4 +248,459 @@ fn pxd021708_ms3_without_sps_matches_oracle() {
         .map(|p| p.selected_ions[0].cv_param(MS_charge_state).value.clone())
         .collect();
     assert_eq!(charges, ["2", "2"]);
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd022452_wideband_matches_oracle() {
+    // LTQ Orbitrap Velos (RAW format 64), CID with wideband activation: the oracle writes the
+    // wideband token "w" right after the dependent-scan "d"
+    let path = public("PXD022452", "16-1103_Govorun_PGC_M_6_b_ORBI1968.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 28017);
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(s.default_array_length, 9325);
+    assert_eq!(filter(&s), "FTMS + p NSI Full ms [400.00-1800.00]");
+    let s = spectrum_by_scan(&msd, 20);
+    assert_eq!(s.default_array_length, 17);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI d w Full ms2 736.75@cid35.00 [190.00-1485.00]"
+    );
+}
+
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000096510_pda_and_cad_match_oracle() {
+    // Q Exactive Focus UHPLC-PDA (controller table [5, 4, 5, 0, 3]): the PDA controller (table
+    // type 3) gives 10801 absorption spectra after the 4780 MS spectra and the "PDA 1"
+    // chromatogram; the type-4 controller, labelled "CAD_1 pA", gives "CAD 1"
+    let path = public("MSV000096510", "20220301_OK_75_OK2_50_29_1_neg.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert!(
+        msd.file_description
+            .file_content
+            .has_cv_param(MS_EMR_spectrum)
+    );
+    let ic = msd.instrument_configuration_ptrs.last().unwrap();
+    assert_eq!(ic.id, "IC2");
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 15581);
+    // lock mass on (preamble byte 42 = 0) on most MS1 scans
+    assert_eq!(
+        filter(&spectrum_by_scan(&msd, 1)),
+        "FTMS - c ESI Full lock ms [100.0000-1500.0000]"
+    );
+    let s = sl.spectrum(4781, true).unwrap();
+    assert_eq!(s.identity.id, "controllerType=4 controllerNumber=1 scan=2");
+    assert!(s.has_cv_param(MS_EMR_spectrum));
+    assert_eq!(s.default_array_length, 310);
+    assert_eq!(
+        s.cv_param(MS_total_ion_current).value_as::<f64>().unwrap(),
+        7363.200055920061
+    );
+    assert_eq!(
+        s.cv_param(MS_highest_observed_wavelength)
+            .value_as::<f64>()
+            .unwrap(),
+        399.080387363181
+    );
+    let w = s.get_mz_array().unwrap();
+    let v = s.get_intensity_array().unwrap();
+    assert_eq!(w.data[1], 209.6151468846705);
+    assert_eq!(&v.data[..3], [219.0, 242.0, 240.0]);
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    let ids: Vec<String> = (0..cl.size())
+        .map(|i| cl.chromatogram(i, false).unwrap().identity.id.clone())
+        .collect();
+    assert_eq!(ids, ["TIC", "CAD 1", "PDA 1"]);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.default_array_length, 10616);
+    let t = c.get_time_array().unwrap();
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(t.data[0], 0.009250000000000001);
+    assert_eq!(f64::from(v.data[0] as f32), f64::from(-2.282801e-7_f32));
+    let c = cl.chromatogram(2, true).unwrap();
+    assert_eq!(c.default_array_length, 10801);
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(f64::from(v.data[1] as f32), 23.752_258_300_781_25);
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd015669_msx_full_ms1_matches_oracle() {
+    // Q Exactive HF: 23 multiplexed full MS1 scans ("Full msx ms") among plain full MS1
+    let path = public("PXD015669", "QEHF1_09763_JB.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 3247);
+    let s = spectrum_by_scan(&msd, 3217);
+    assert_eq!(s.default_array_length, 2634);
+    assert_eq!(filter(&s), "FTMS + p NSI Full msx ms [375.0000-1500.0000]");
+    assert!(s.precursors.is_empty());
+    // the two pump controllers (controller table type 2, axis labels "LoadingPump_Pressure
+    // bar" and "NC_Pump_Pressure bar"): repeated values dropped, bar to pascal
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 3);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.identity.id, "Pump Pressure 1");
+    assert!(c.has_cv_param(MS_pressure_chromatogram));
+    assert_eq!(c.default_array_length, 18506);
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(f64::from(v.data[0] as f32), 10_155_000.0);
+    let c = cl.chromatogram(2, true).unwrap();
+    assert_eq!(c.identity.id, "Pump Pressure 2");
+    assert_eq!(c.default_array_length, 29343);
+    let t = c.get_time_array().unwrap();
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(&t.data[..3], [0.0, 0.0075, 0.007_666_666_666_666_666]);
+    assert_eq!(f64::from(v.data[2] as f32), 63_585_000.0);
+    assert_eq!(f64::from(v.data[29342] as f32), 51_622_000.0);
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd067389_faims_ethcd_matches_oracle() {
+    // Orbitrap Fusion Lumos, FAIMS at one CV with EThcD MS2: "cv=" before "d", "sa" after it
+    let path = public(
+        "PXD067389",
+        "01_TK_THP-1_pool_ADPr_EThcD_mz400-900_CV-85.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 9823);
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(s.default_array_length, 448);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p NSI cv=-85.00 Full ms [197.0777-900.0000]"
+    );
+    let s = spectrum_by_scan(&msd, 29);
+    assert_eq!(s.default_array_length, 161);
+    assert_eq!(
+        filter(&s),
+        "FTMS + c NSI cv=-85.00 d sa Full ms2 715.6169@etd62.20 715.6169@hcd22.50 [110.0000-2000.0000]"
+    );
+}
+
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000100659_negative_sim_chromatograms_match_oracle() {
+    // Q Exactive negative-mode tSIM: one "- SIM SIC" chromatogram per range, sorted by filter
+    // string as RawFileReader lists filters (acquisition order differs), then the pump pressure
+    let path = public(
+        "MSV000100659",
+        "190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 0);
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    let ids: Vec<String> = (0..cl.size())
+        .map(|i| cl.chromatogram(i, false).unwrap().identity.id.clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "TIC",
+            "- SIM SIC 123.0247",
+            "- SIM SIC 137.0404",
+            "- SIM SIC 148.0663",
+            "- SIM SIC 153.0353",
+            "- SIM SIC 167.0146",
+            "- SIM SIC 189.0353",
+            "- SIM SIC 205.0302",
+            "- SIM SIC 224.0724",
+            "- SIM SIC 663.1019",
+            "Pump Pressure 1",
+        ]
+    );
+    let lens: Vec<usize> = (1..cl.size())
+        .map(|i| cl.chromatogram(i, true).unwrap().default_array_length)
+        .collect();
+    assert_eq!(lens, [122, 122, 122, 122, 123, 123, 123, 123, 122, 57097]);
+    let c = cl.chromatogram(1, true).unwrap();
+    let v = c.get_intensity_array().unwrap();
+    // oracle (32-bit): first, second and last points
+    assert_eq!(f64::from(v.data[0] as f32), 104_956.406_25);
+    assert_eq!(f64::from(v.data[1] as f32), 137_174.953_125);
+    assert_eq!(f64::from(v.data[121] as f32), 139_914.531_25);
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd029089_wideband_rapid_matches_oracle() {
+    // Orbitrap Elite, rapid ion-trap CID MS2 with wideband activation: "r d w"
+    let path = public("PXD029089", "ACE_0298_JP01.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 16343);
+    let s = spectrum_by_scan(&msd, 2);
+    assert_eq!(s.default_array_length, 73);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI r d w Full ms2 596.16@cid35.00 [150.00-1205.00]"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd081612_faims_rapid_ion_trap_matches_oracle() {
+    // Orbitrap Ascend, FAIMS -35/-50 V with rapid ion-trap HCD MS2: "cv=" comes before "r"
+    let path = public(
+        "PXD081612",
+        "25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 69914);
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(s.default_array_length, 18152);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p NSI cv=-35.00 Full ms [375.0000-1200.0000]"
+    );
+    let s = spectrum_by_scan(&msd, 3);
+    assert_eq!(s.default_array_length, 24);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI cv=-35.00 r d Full ms2 515.1442@hcd30.00 [113.0000-1041.0000]"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd055586_source_cid_matches_oracle() {
+    // Orbitrap Exploris 480 with in-source CID at 26 V on every scan: "sid=26.00" and the
+    // source offset voltage come from the scan event's source fragmentation value
+    let path = public("PXD055586", "01_TK_THP-1_ADPr_inSource_26V.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 14541);
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(s.default_array_length, 1882);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p NSI sid=26.00 Full ms [400.0000-1200.0000]"
+    );
+    let s = spectrum_by_scan(&msd, 6);
+    assert_eq!(s.default_array_length, 151);
+    assert_eq!(
+        filter(&s),
+        "FTMS + c NSI sid=26.00 d Full ms2 445.8123@hcd26.00 [110.0000-931.4972]"
+    );
+    let v = s.scan_list.scans[0].cv_param(MS_offset_voltage);
+    assert_eq!(v.value_as::<f64>().unwrap(), 26.0);
+}
+
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000098360_faims_turbo_and_rapid_match_oracle() {
+    // Orbitrap Fusion Lumos FAIMS with ion-trap MS2 at both turbo and rapid rates: "cv=" goes
+    // before "t" as before "r"
+    let path = public(
+        "MSV000098360",
+        "60010_SJ_co-culture_06_frac_f06_FAIMS_19May22_Merry_WBEH-2-04-02.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 121613);
+    let s = spectrum_by_scan(&msd, 24);
+    assert_eq!(s.default_array_length, 1);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI cv=-40.00 t d Full ms2 543.0909@hcd32.00 [103.0000-1097.0000]"
+    );
+    let s = spectrum_by_scan(&msd, 925);
+    assert_eq!(s.default_array_length, 13);
+    assert_eq!(
+        filter(&s),
+        "ITMS + c NSI cv=-60.00 r d Full ms2 440.2357@hcd32.00 [117.0000-1331.0000]"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_tsq_srm_chromatograms_match_oracle() {
+    // TSQ Altis SRM: no per-scan events, so each scan's event is a template from the table
+    // after the error log; one "SRM SIC q1,q3" chromatogram per Q3 range of each SRM filter,
+    // sorted, and the pump pressure of the third type-2 controller
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 0);
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 34);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.identity.id, "SRM SIC 431.923,357.25");
+    assert_eq!(c.default_array_length, 288);
+    let t = c.get_time_array().unwrap();
+    let v = c.get_intensity_array().unwrap();
+    assert_eq!(t.data[0], 13.500189200266668);
+    assert_eq!(f64::from(v.data[2] as f32), 104.443_099_975_585_94);
+    assert_eq!(
+        cl.chromatogram(33, false).unwrap().identity.id,
+        "Pump Pressure 3"
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_tsq_srm_as_spectra_match_oracle() {
+    // with srmAsSpectra: one SRM spectrum per scan, no analyzer token in the filter (byte 40 = 6)
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let config = ReaderConfig {
+        srm_as_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(sl.size(), 2010);
+    let s = sl.spectrum(0, true).unwrap();
+    assert!(s.has_cv_param(MS_SRM_spectrum));
+    assert_eq!(s.default_array_length, 4);
+    assert_eq!(
+        filter(&s),
+        "+ c ESI SRM ms2 546.593 [506.271-506.273, 706.351-706.353, 711.349-711.351, 973.509-973.511]"
+    );
+    let p = &s.precursors[0];
+    assert!(p.activation.has_cv_param(MS_collision_induced_dissociation));
+    assert!(
+        !p.isolation_window
+            .has_cv_param(MS_isolation_window_lower_offset)
+    );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd020246_tsq_quantum_raw63_srm_matches_oracle() {
+    // TSQ Quantum, RAW format 63: flat peak records, SRM filters listed with numbers
+    // compared as numbers (330.681 first, 1131.038 last), collision energies rounded from
+    // 15 significant digits ("@cid19.92")
+    let path = public("PXD020246", "joh_wt2_3-1.RAW");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 363);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.identity.id, "SRM SIC 330.681,276.155");
+    assert_eq!(c.default_array_length, 763);
+    assert_eq!(
+        cl.chromatogram(362, false).unwrap().identity.id,
+        "SRM SIC 1131.038,1419.722"
+    );
+    let config = ReaderConfig {
+        srm_as_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 35098);
+    let s = spectrum_by_scan(&msd, 30);
+    assert_eq!(
+        filter(&s),
+        "+ c NSI SRM ms2 488.261@cid19.92 [374.873-375.573, 461.905-462.605, 576.932-577.632, 763.012-763.712]"
+    );
+    // 7 of the 8-peak reading: the record's peak count is searched, not assumed
+    assert_eq!(spectrum_by_scan(&msd, 5968).default_array_length, 7);
+}
+
+/// Review finding 7: an SRM scan without Q3 ranges fails closed instead of being dropped from
+/// both lists. PXD072595 is changed in a copy: the template whose Q3 ranges start
+/// [506.271-506.273, ...] gets a range count of 0, its 64 range bytes are taken out and the
+/// rest of the template table moves up, padded at the table's end (the data after it is read
+/// by absolute address, so it must not move).
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd072595_srm_scan_without_q3_ranges_fails_closed() {
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    // the template table: 4 bytes after the (empty) error log, then u32 segment count and per
+    // segment u32 event count and that many format-66 events (136-byte preamble, 56-byte
+    // reactions, 16-byte Q3 ranges, two f64 lists, a 16-byte list and UTF-16 text)
+    let raw = rawbridge_thermo::RawFileReader::open_path(&path).unwrap();
+    assert_eq!(raw.version, 66);
+    let u32_at = |b: &[u8], p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
+    let mut p = raw.run_header.error_log_addr as usize + 4;
+    let segments = u32_at(&bytes, p);
+    p += 4;
+    for _ in 0..segments {
+        let events = u32_at(&bytes, p);
+        p += 4;
+        for _ in 0..events {
+            p += 136;
+            for item in [56, 16, 8, 8, 16, 2] {
+                p += 4 + u32_at(&bytes, p) * item;
+            }
+        }
+    }
+    let region_end = p;
+    // count 4, then the first range as f64 of f32 (506.271, 506.273): found by its bytes
+    let first: Vec<u8> = [506.271f32, 506.273f32]
+        .iter()
+        .flat_map(|v| f64::from(*v).to_le_bytes())
+        .collect();
+    let at = bytes
+        .windows(first.len())
+        .position(|w| w == first.as_slice())
+        .expect("range bytes");
+    assert!(at < region_end, "range found outside the template table");
+    let count_at = at - 4;
+    assert_eq!(bytes[count_at..at], 4u32.to_le_bytes());
+    bytes[count_at..at].copy_from_slice(&0u32.to_le_bytes());
+    bytes.copy_within(at + 64..region_end, at);
+    bytes[region_end - 64..region_end].fill(0);
+    let dir = std::env::temp_dir().join(format!("rb-srm-noranges-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mutated = dir.join("srm_no_ranges.raw");
+    std::fs::write(&mutated, &bytes).unwrap();
+    let mutated = mutated.to_string_lossy().into_owned();
+    for srm_as_spectra in [false, true] {
+        let config = ReaderConfig {
+            srm_as_spectra,
+            ..ReaderConfig::default()
+        };
+        // the error may come at open or while reading the lists
+        let outcome = ReaderThermo
+            .read(&mutated, &[], 0, &config)
+            .map_err(|e| e.to_string())
+            .and_then(|msd| {
+                let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+                for i in 0..sl.size() {
+                    sl.spectrum(i, false).map_err(|e| e.to_string())?;
+                }
+                let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+                for i in 0..cl.size() {
+                    cl.chromatogram(i, false).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            });
+        let err = outcome.expect_err("an SRM scan without Q3 ranges must fail closed");
+        assert!(
+            err.contains("without Q3 ranges"),
+            "srmAsSpectra={srm_as_spectra}: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

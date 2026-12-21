@@ -86,7 +86,15 @@ impl Reader for ReaderAgilent {
             )));
         }
         let data = Arc::new(MassHunterData::open(&rawpath)?);
-        let sl = SpectrumListAgilent::new(data.clone(), config.clone());
+        if data.ims.is_some()
+            && (config.accept_zero_length_spectra || config.ignore_zero_intensity_points)
+        {
+            // MIDAC's empty drift bins and zero-free frame data are unverified
+            return Err(Error::Unsupported(
+                "[Reader_Agilent] acceptZeroLengthSpectra and ignoreZeroIntensityPoints on ion-mobility data are not verified".into(),
+            ));
+        }
+        let sl = SpectrumListAgilent::new(data.clone(), config.clone())?;
         let cl = ChromatogramListAgilent::new(data.clone(), config.clone());
         fill_in_metadata(&rawpath, &data, sl, cl)
     }
@@ -194,7 +202,8 @@ fn fill_in_metadata(
     mass_hunter.set_cv(MS_MassHunter_Data_Acquisition);
     // MassHunterData::getVersion(): "8.0" on every oracle fixture (2006 triple-quadrupole and 2007
     // TOF acquisitions alike), i.e. the data-access library's version, not the acquisition's
-    mass_hunter.version = "8.0".into();
+    // (ion-mobility data: Contents.xml AcqSoftwareVersion, as MIDAC reports it)
+    mass_hunter.version = data.software_version.clone();
     let mass_hunter = Arc::new(mass_hunter);
     msd.software_ptrs.push(mass_hunter.clone());
 

@@ -10,6 +10,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::agilent::ReaderAgilent;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -35,8 +38,14 @@ fn diff_config() -> DiffConfig {
 
 /// Read `<accession>/<path>` and diff spectra and chromatograms against the oracle's `<name>.mzML`.
 fn assert_matches_oracle(accession: &str, path: &str) {
+    assert_matches_oracle_with(accession, path, "", &ReaderConfig::default());
+}
+
+/// As [`assert_matches_oracle`], with a reader configuration whose oracle output is under
+/// `oracle/<accession>/<subdir>`.
+fn assert_matches_oracle_with(accession: &str, path: &str, subdir: &str, config: &ReaderConfig) {
     let Some(root) = root() else {
-        eprintln!("skipped: no HOME");
+        require_fixtures::skip("no HOME");
         return;
     };
     let d = root.join(accession).join(path);
@@ -44,17 +53,18 @@ fn assert_matches_oracle(accession: &str, path: &str) {
     let oracle = root
         .join("oracle")
         .join(accession)
+        .join(subdir)
         .join(format!("{name}.mzML"));
     if !d.is_dir() || !oracle.is_file() {
-        eprintln!(
-            "skipped: {} or {} is missing",
+        require_fixtures::skip(format!(
+            "{} or {} is missing",
             d.display(),
             oracle.display()
-        );
+        ));
         return;
     }
     let ours = ReaderAgilent
-        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .read(d.to_str().unwrap(), &[], 0, config)
         .unwrap_or_else(|e| panic!("{accession} {name}: {e}"));
     let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
 
@@ -125,16 +135,54 @@ fn pxd073416_tof_profile() {
     assert_matches_oracle("PXD073416", "240725 BP42568-1.d");
 }
 
+/// G6545B Q-TOF, Targeted MS/MS by infusion (MetaboLights MTBLS1334).
+#[test]
+fn mtbls1334_qtof_targeted_msms() {
+    assert_matches_oracle("MTBLS1334", "STD_neg_MSMS_1min0069.d");
+}
+
+/// G6546A Q-TOF, Auto MS/MS (DDA) with DAD, HiP-ALS, IsoPump, BinPump and TCC (MTBLS8088).
+#[test]
+fn mtbls8088_6546_dda_with_lc_signals() {
+    assert_matches_oracle("MTBLS8088", "Me_27_UV_auto_POs_2.d");
+}
+
+/// G6546A Q-TOF, All Ions MS/MS (MS1 scans at several collision energies), LC signals (MTBLS8088).
+#[test]
+fn mtbls8088_6546_all_ions() {
+    assert_matches_oracle("MTBLS8088", "P_UV2_2_allions.d");
+}
+
+/// G6560A ion-mobility Q-TOF, drift scans and combined frames (MTBLS427).
+#[test]
+fn mtbls427_6560_drift_scans() {
+    assert_matches_oracle("MTBLS427", "20150813_1_pos_GC.d");
+}
+
+#[test]
+fn mtbls427_6560_combined() {
+    assert_matches_oracle_with(
+        "MTBLS427",
+        "20150813_1_pos_GC.d",
+        "combine",
+        &ReaderConfig {
+            combine_ion_mobility_spectra: true,
+            ..ReaderConfig::default()
+        },
+    );
+}
+
 /// Chip-cube acquisition (IonMode 512) without an MSPeak.bin: pwiz fails on it
 /// ("Could not find file ...MSPeak.bin"), so the reader must fail too, with a message.
 #[test]
 fn pxd031927_without_mspeak_fails_closed() {
     let Some(root) = root() else {
+        require_fixtures::skip("no HOME");
         return;
     };
     let d = root.join("PXD031927/SNT_Rat_1_2.d");
     if !d.is_dir() {
-        eprintln!("skipped: {} is missing", d.display());
+        require_fixtures::skip(format!("{} is missing", d.display()));
         return;
     }
     let err = ReaderAgilent

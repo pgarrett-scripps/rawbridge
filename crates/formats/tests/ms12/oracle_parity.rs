@@ -10,6 +10,9 @@
 //! Skips when the oracle cache is absent; `MSC_ORACLE_DIR` overrides its location.
 #![cfg(feature = "oracle-parity")]
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use rawbridge_formats::ms12::{MSnHeader, MSnType, MSnWriter};
 use rawbridge_msdata::io::{Format, NoProgress, Reader, ReaderConfig, WriteConfig, Writer};
 use std::path::{Path, PathBuf};
@@ -27,7 +30,9 @@ fn cells() -> Vec<Cell> {
             std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache/msconvert-rs/oracle"))
         });
     let Some(dir) = dir.filter(|d| d.is_dir()) else {
-        eprintln!("oracle cache not found; skipping");
+        require_fixtures::skip(
+            "oracle cache not found (MSC_ORACLE_DIR or ~/.cache/msconvert-rs/oracle)",
+        );
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -78,6 +83,12 @@ fn cells() -> Vec<Cell> {
                 });
             }
         }
+    }
+    if out.is_empty() {
+        require_fixtures::skip(format!(
+            "no --ms1/--cms1/--ms2/--cms2 oracle cell under {}",
+            dir.display()
+        ));
     }
     out.sort_by(|a, b| a.output.cmp(&b.output));
     out

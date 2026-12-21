@@ -22,6 +22,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::bruker::ReaderBruker;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -152,11 +155,11 @@ fn combined_spectra_match_the_oracle_digest() {
 
 fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     if !(d.exists() && reference.exists()) {
-        eprintln!(
-            "skipping: missing {} or {}",
+        require_fixtures::skip(format!(
+            "missing {} or {}",
             d.display(),
             reference.display()
-        );
+        ));
         return;
     }
     let ours = ReaderBruker
@@ -344,7 +347,7 @@ fn public_slices_match_the_oracle() {
 fn schema_4_fails_as_the_sdk_does() {
     let d = public().join("synthetic/EV1106_schema4.d");
     if !d.exists() {
-        eprintln!("skipping: missing {}", d.display());
+        require_fixtures::skip(d.display());
         return;
     }
     let err = ReaderBruker
@@ -379,7 +382,7 @@ fn unverified_or_oversized_runs_fail_closed() {
     ] {
         let d = public().join(name);
         if !d.exists() {
-            eprintln!("skipping: missing {}", d.display());
+            require_fixtures::skip(d.display());
             continue;
         }
         let err = ReaderBruker

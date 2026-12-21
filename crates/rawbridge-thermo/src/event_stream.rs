@@ -98,7 +98,11 @@ fn decode_event(
         .map(|b| f64_at(b, 0))
         .collect();
     let n = c.count(8)?;
-    c.take(n * 8)?;
+    let source_fragmentations = c
+        .take(n * 8)?
+        .chunks_exact(8)
+        .map(|b| f64_at(b, 0))
+        .collect();
     let n = c.count(16)?;
     c.take(n * 16)?;
     if text {
@@ -110,6 +114,7 @@ fn decode_event(
         reactions,
         fraction_collectors,
         coefficients,
+        source_fragmentations,
     })
 }
 
@@ -120,6 +125,42 @@ fn reaction_sizes(version: u32) -> &'static [usize] {
         65 => &[56, 48, 32],
         _ => &[56],
     }
+}
+
+/// Decode the scan event template table of a file without per-scan events (TSQ SRM, where the
+/// run header's trailer count is 0): `u32` segment count, then per segment a `u32` event count
+/// and that many events in the layout above. Each scan's event is then the template its scan
+/// index entry names (segment, event). Seen right after the error log in TSQ Altis files
+/// (PXD072595: one segment of 8 events, PXD064022: one of 52) and a format-63 TSQ Quantum
+/// file (PXD020246: one of 46), as the Finnigan format notes
+/// of the unfinnigan project describe. The table's end is not known, so every count must be
+/// plausible and every event must decode.
+pub(crate) fn decode_templates(bytes: &[u8], version: u32) -> Option<Vec<Vec<ScanEvent>>> {
+    let preamble_size = ScanEventPreamble::size_for_version(version);
+    let text = version >= 66;
+    'layout: for &reaction_size in reaction_sizes(version) {
+        let mut c = Cursor { bytes, pos: 0 };
+        let n_segments = c.count(4)?;
+        if n_segments == 0 {
+            return None;
+        }
+        let mut segments = Vec::with_capacity(n_segments);
+        for _ in 0..n_segments {
+            let Some(n) = c.count(preamble_size) else {
+                continue 'layout;
+            };
+            let mut events = Vec::with_capacity(n);
+            for _ in 0..n {
+                match decode_event(&mut c, preamble_size, reaction_size, text) {
+                    Some(e) => events.push(e),
+                    None => continue 'layout,
+                }
+            }
+            segments.push(events);
+        }
+        return Some(segments);
+    }
+    None
 }
 
 /// Decode `count` events from `stream`, which must be consumed exactly.

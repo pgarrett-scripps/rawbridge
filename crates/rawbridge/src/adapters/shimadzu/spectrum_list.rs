@@ -5,7 +5,8 @@
 
 //! Lazy spectrum list over a Shimadzu .lcd file.
 
-use crate::adapters::shimadzu::lcd::{LcdFile, Polarity};
+use crate::adapters::shimadzu::RawFile;
+use crate::adapters::shimadzu::lcd::Polarity;
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
@@ -21,7 +22,7 @@ struct IndexEntry {
 /// pwiz `SpectrumList_Shimadzu`.
 pub struct SpectrumListShimadzu {
     base: SpectrumListBase,
-    rawfile: Arc<LcdFile>,
+    rawfile: Arc<RawFile>,
     default_instrument_configuration: Option<InstrumentConfigurationPtr>,
     index: Vec<IndexEntry>,
     id_to_index: HashMap<String, usize>,
@@ -33,7 +34,7 @@ fn runtime(msg: impl Into<String>) -> Error {
 
 impl SpectrumListShimadzu {
     /// pwiz constructor plus `createIndex`.
-    pub(crate) fn new(rawfile: Arc<LcdFile>, _config: &ReaderConfig) -> Self {
+    pub(crate) fn new(rawfile: Arc<RawFile>, _config: &ReaderConfig) -> Self {
         let mut list = SpectrumListShimadzu {
             base: SpectrumListBase::default(),
             rawfile,

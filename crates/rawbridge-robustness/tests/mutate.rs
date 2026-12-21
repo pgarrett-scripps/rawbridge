@@ -20,6 +20,9 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -103,7 +106,7 @@ fn home() -> Option<PathBuf> {
 /// A pwiz vendor-reader fixture, from the pwiz checkout or the extracted fixture cache.
 fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     let Some(home) = home() else {
-        eprintln!("skipped: fixture {vendor}/{name}: no HOME or USERPROFILE");
+        require_fixtures::skip(format!("fixture {vendor}/{name}: no HOME or USERPROFILE"));
         return None;
     };
     let candidates = [
@@ -116,7 +119,9 @@ fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
     ];
     let found = candidates.into_iter().find(|p| p.exists());
     if found.is_none() {
-        eprintln!("skipped: fixture {vendor}/{name} is not under ~/.cache/msconvert-rs");
+        require_fixtures::skip(format!(
+            "fixture {vendor}/{name} is not under ~/.cache/msconvert-rs"
+        ));
     }
     found
 }
@@ -135,7 +140,7 @@ fn hdf5_fixture(kind: &str, name: &str, cell: &str, ext: &str) -> Option<PathBuf
             .find(|p| p.extension().is_some_and(|x| x == ext))
     });
     if found.is_none() {
-        eprintln!("skipped: no {ext} under {}", dir.display());
+        require_fixtures::skip(format!("no {ext} under {}", dir.display()));
     }
     found
 }
@@ -501,6 +506,55 @@ fn thermo_raw_isolation_offsets() {
     );
 }
 
+/// A public Thermo RAW file under ~/Data/public/rawbridge/thermo (fetched for Thermo round 2,
+/// SHA-256 in rawbridge's thermo_public_data.rs).
+fn public_thermo(dataset: &str, name: &str) -> Option<PathBuf> {
+    let path = home()?.join(format!("Data/public/rawbridge/thermo/{dataset}/{name}"));
+    if path.exists() {
+        Some(path)
+    } else {
+        require_fixtures::skip(format!(
+            "public Thermo file {dataset}/{name} is not on disk"
+        ));
+        None
+    }
+}
+
+/// TSQ Altis SRM (format 66): the scan event template table after the error log, SRM filters
+/// and chromatograms.
+#[test]
+fn thermo_raw_srm_tsq_altis() {
+    let name = "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw";
+    if let Some(source) = public_thermo("PXD072595", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
+/// TSQ Quantum SRM (format 63): flat peak records and the format-63 run header.
+#[test]
+fn thermo_raw_srm_tsq_quantum() {
+    let name = "joh_wt2_3-1.RAW";
+    if let Some(source) = public_thermo("PXD020246", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
+/// PDA and CAD controllers: the instrument block, the 72-byte controller scan index and the
+/// PDA spectrum packets.
+#[test]
+fn thermo_raw_pda_and_cad() {
+    let name = "20220301_OK_75_OK2_50_29_1_neg.raw";
+    if let Some(source) = public_thermo("MSV000096510", name) {
+        mutate_source("Thermo", name, &source, &[""], 120);
+    }
+}
+
+/// Source CID scans (read since Thermo round 2): the scan events' source fragmentation values.
+#[test]
+fn thermo_raw_source_cid() {
+    mutate("Thermo", "source_cid_test_3scans.raw", &[""], 160);
+}
+
 #[test]
 fn bruker_tdf() {
     mutate(
@@ -578,6 +632,23 @@ fn agilent_d() {
             "AcqData/MSMassCal.bin",
             "AcqData/DAD1.sd",
             "AcqData/TCC1.cg",
+        ],
+        160,
+    );
+}
+
+/// Agilent 6560 ion mobility: frames, frame methods, drift-bin records and their profiles.
+#[test]
+fn agilent_ims_d() {
+    mutate(
+        "Agilent",
+        "ImsSynthAllIons.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+            "AcqData/MSProfile.bin",
+            "AcqData/DefaultMassCal.xml",
         ],
         160,
     );
@@ -705,6 +776,21 @@ fn shimadzu_lcd_stream_headers() {
         &["/QTFL RawData/Centroid Data", "/QTFL RawData/Profile Data"],
         16,
     );
+}
+
+/// A single-quadrupole LCMS-2020 file (`Mass Raw Data`): public MetaboLights MTBLS1960
+/// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
+#[test]
+fn shimadzu_single_quad_lcd() {
+    let Some(p) = home().map(|h| h.join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd")) else {
+        require_fixtures::skip("Shimadzu MTBLS1960/st.lcd: no HOME or USERPROFILE");
+        return;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
+    mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
 }
 
 #[test]

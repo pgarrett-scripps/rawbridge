@@ -91,6 +91,10 @@ name = "agilent_public_data"
 required-features = ["agilent"]
 
 [[test]]
+name = "agilent_ims"
+required-features = ["agilent"]
+
+[[test]]
 name = "agilent_qtof"
 required-features = ["agilent"]
 
@@ -136,6 +140,10 @@ required-features = ["shimadzu"]
 
 [[test]]
 name = "shimadzu_reference"
+required-features = ["shimadzu"]
+
+[[test]]
+name = "shimadzu_round2"
 required-features = ["shimadzu"]
 
 [[test]]

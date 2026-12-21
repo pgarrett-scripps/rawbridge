@@ -1,7 +1,6 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Agilent/SpectrumList_Agilent.cpp and
-// SpectrumList_Agilent.hpp at ed8dc8a (Apache-2.0). See NOTICE. The ion-mobility paths are not
-// ported (ion-mobility data fails closed in crate::adapters::agilent::data); the vendor-API calls are answered by
-// crate::adapters::agilent::data.
+// SpectrumList_Agilent.hpp at ed8dc8a (Apache-2.0). See NOTICE. The vendor-API (MHDAC and, for
+// ion-mobility frames, MIDAC) calls are answered by crate::adapters::agilent::data.
 
 //! `SpectrumList_Agilent`.
 
@@ -20,6 +19,8 @@ struct IndexEntry {
     row_number: usize,
     /// unique but not contiguous, -1 for non-MS scan
     scan_id: i64,
+    /// ion-mobility frame index and, unless frames are combined, the drift scan's slot in it
+    ims: Option<(usize, Option<usize>)>,
 }
 
 /// pwiz `SpectrumList_Agilent`.
@@ -32,12 +33,26 @@ pub struct SpectrumListAgilent {
     id_to_index: HashMap<String, usize>,
 }
 
+/// The oracle's scanId of an ion-mobility drift scan: frame index * drift bins per frame +
+/// drift bin, an error rather than an overflow (the bin count comes from IMSFrameMeth.xml).
+fn ims_scan_id(frame_index: usize, drift_bins_per_frame: i64, drift_bin: i64) -> Result<i64> {
+    i64::try_from(frame_index)
+        .ok()
+        .and_then(|i| i.checked_mul(drift_bins_per_frame))
+        .and_then(|s| s.checked_add(drift_bin))
+        .ok_or_else(|| {
+            runtime(format!(
+                "[Reader_Agilent] frame {frame_index} drift bin {drift_bin}: scanId past i64 ({drift_bins_per_frame} drift bins per frame)"
+            ))
+        })
+}
+
 fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
 
 impl SpectrumListAgilent {
-    pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Self {
+    pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
         let mut list = SpectrumListAgilent {
             data,
             config,
@@ -46,8 +61,8 @@ impl SpectrumListAgilent {
             index: Vec::new(),
             id_to_index: HashMap::new(),
         };
-        list.create_index();
-        list
+        list.create_index()?;
+        Ok(list)
     }
 
     pub(crate) fn set_default_instrument_configuration(
@@ -61,9 +76,26 @@ impl SpectrumListAgilent {
         self.base.set_data_processing_ptr(Some(dp));
     }
 
-    /// pwiz `createIndex` (non-ion-mobility branch).
-    fn create_index(&mut self) {
+    /// pwiz `createIndex`.
+    fn create_index(&mut self) -> Result<()> {
         let data = self.data.clone();
+        if let Some(ims) = &data.ims {
+            // enumerate all drift scans (acceptZeroLengthSpectra fails closed in Reader::read)
+            for (i, frame) in ims.frames.iter().enumerate() {
+                if self.config.combine_ion_mobility_spectra {
+                    let scan_id = i as i64 + 1;
+                    self.push(format!("merged={scan_id} frame={scan_id}"), i, scan_id);
+                    self.index.last_mut().expect("pushed").ims = Some((i, None));
+                } else {
+                    for (slot, &(drift_bin, _)) in frame.scans.iter().enumerate() {
+                        let scan_id = ims_scan_id(i, ims.drift_bins_per_frame, drift_bin)?;
+                        self.push(format!("scanId={scan_id}"), i, scan_id);
+                        self.index.last_mut().expect("pushed").ims = Some((i, Some(slot)));
+                    }
+                }
+            }
+            return Ok(());
+        }
         let scan_types = data.scan_types;
         let enumerated = [
             MSScanType::Scan,
@@ -76,7 +108,7 @@ impl SpectrumListAgilent {
         .any(|t| scan_types & t.bit() != 0);
         // if any of these types are present, we enumerate each spectrum
         if !enumerated {
-            return;
+            return Ok(());
         }
         for (i, row) in data.rows.iter().enumerate() {
             // these spectra are chromatogram-centric
@@ -92,6 +124,7 @@ impl SpectrumListAgilent {
             let index = self.index.len();
             self.push(format!("merged={index} row={i}"), i, -1);
         }
+        Ok(())
     }
 
     fn push(&mut self, id: String, row_number: usize, scan_id: i64) {
@@ -106,6 +139,7 @@ impl SpectrumListAgilent {
             },
             row_number,
             scan_id,
+            ims: None,
         });
     }
 
@@ -132,6 +166,10 @@ impl SpectrumListAgilent {
             ..Default::default()
         };
 
+        if let Some((frame, slot)) = ie.ims {
+            self.ims_spectrum(&mut result, &mut scan, frame, slot, detail_level)?;
+            return finish(result, scan);
+        }
         if ie.scan_id < 0 {
             // non-MS spectrum
             self.non_ms_spectrum(&mut result, &mut scan, ie.row_number)?;
@@ -144,8 +182,8 @@ impl SpectrumListAgilent {
         let rec = &row.rec;
         let scan_type = row.scan_type;
         let device_type = data.device_type;
-        let ms_level = rec.ms_level;
-        let spectrum_type = translate_as_spectrum_type(scan_type);
+        let mut ms_level = rec.ms_level;
+        let mut spectrum_type = translate_as_spectrum_type(scan_type);
 
         result.set_cv(translate_as_polarity_type(row.polarity));
         result.set(MS_base_peak_m_z, rec.base_peak_mz, MS_m_z);
@@ -180,7 +218,8 @@ impl SpectrumListAgilent {
                 // data-dependent Q-TOF scans: the survey scan and the precursor charge
                 // (3T3-L1_LD.d; MassHunterData::open gates these fields to that case)
                 if device_type == DeviceType::QuadrupoleTimeOfFlight {
-                    if let Some(parent) = rec.parent_scan_id.filter(|&p| p > 0) {
+                    if let Some(parent) = rec.parent_scan_id.filter(|&p| p > 0 && p != rec.scan_id)
+                    {
                         precursor.spectrum_id = format!("scanId={parent}");
                     }
                     if let Some(z) = rec.charge_state.filter(|&z| z > 0) {
@@ -202,6 +241,22 @@ impl SpectrumListAgilent {
             result.precursors.push(precursor);
         }
 
+        // watching out for MS1 with nonzero collision energy - return as an MS2 with a huge window
+        // (Q-TOF All Ions; MassHunterData::open refuses it elsewhere)
+        let collision_energy = rec.collision_energy.unwrap_or(0.0);
+        let all_ions = ms_level == 1 && collision_energy > 0.0;
+        if all_ions {
+            ms_level = 2;
+            spectrum_type = MS_MSn_spectrum;
+            let mut precursor = Precursor::default();
+            precursor
+                .activation
+                .set_cv(translate_as_activation_type(device_type));
+            precursor
+                .activation
+                .set(MS_collision_energy, collision_energy, UO_electronvolt);
+            result.precursors.push(precursor);
+        }
         result.set_value(MS_ms_level, ms_level);
         result.set_cv(spectrum_type);
 
@@ -262,7 +317,7 @@ impl SpectrumListAgilent {
         }
         scan.scan_windows.push(window);
 
-        if is_neutral_loss {
+        if is_neutral_loss || all_ions {
             // claim a target window that encompasses all ions
             let precursor = result
                 .precursors
@@ -382,6 +437,174 @@ impl SpectrumListAgilent {
             result.set(MS_highest_observed_m_z, highest, MS_m_z);
         }
         finish(result, scan)
+    }
+
+    /// The ion-mobility branch of pwiz `spectrum`: a drift scan, or with
+    /// `combineIonMobilitySpectra` a whole frame with its raw ion mobility array.
+    fn ims_spectrum(
+        &self,
+        result: &mut Spectrum,
+        scan: &mut Scan,
+        frame_index: usize,
+        slot: Option<usize>,
+        detail_level: DetailLevel,
+    ) -> Result<()> {
+        let data = &*self.data;
+        let ims = data.ims.as_ref().expect("ion-mobility index");
+        let frame = &ims.frames[frame_index];
+        result.set_cv(translate_as_polarity_type(frame.polarity));
+        scan.set(MS_scan_start_time, frame.rt_min, UO_minute);
+        // MIDAC declares high-energy frames MS2; an all-ions scan (collision energy > 0) is
+        // reported as MS2 with a single precursor and a window over all ions
+        let all_ions = frame.collision_energy > 0.0;
+        if all_ions {
+            let mut precursor = Precursor::default();
+            // MIDAC's device type has no activation mapping: pwiz assumes CID (all three fixtures)
+            precursor.activation.set_cv(MS_CID);
+            precursor
+                .activation
+                .set(MS_collision_energy, frame.collision_energy, UO_electronvolt);
+            result.precursors.push(precursor);
+        }
+        result.set_value(MS_ms_level, frame.ms_level);
+        result.set_cv(if all_ions {
+            MS_MSn_spectrum
+        } else {
+            translate_as_spectrum_type(MSScanType::Scan)
+        });
+        if detail_level < DetailLevel::FullMetadata {
+            return Ok(());
+        }
+        let read_err = |e: Error| {
+            runtime(format!(
+                "[SpectrumList_Agilent::spectrum] frame {}: {}",
+                frame_index + 1,
+                e.what()
+            ))
+        };
+        let (window, arrays) = match slot {
+            None => {
+                result.set(
+                    MS_total_ion_current,
+                    frame.tic,
+                    MS_number_of_detector_counts,
+                );
+                scan.set(
+                    MS_ion_mobility_drift_time,
+                    frame.drift_mid_ms,
+                    UO_millisecond,
+                );
+                (frame.mz_range, None)
+            }
+            Some(slot) => {
+                let (_, record) = frame.scans[slot];
+                let (x, y, _, dt) = data.ims_scan(record).map_err(read_err)?;
+                // the window: MIDAC's whole array, from the grid's first bin to the last stored one
+                let window = (x[0], *x.last().expect("grid bin and stored bins"));
+                scan.set(MS_ion_mobility_drift_time, dt, UO_millisecond);
+                // accumulate(y, 0): an int accumulator
+                let tic = y.iter().fold(0i64, |acc, &v| (acc as f32 + v) as i64);
+                result.set(
+                    MS_total_ion_current,
+                    tic as f64,
+                    MS_number_of_detector_counts,
+                );
+                (window, Some((x, y)))
+            }
+        };
+        scan.scan_windows
+            .push(ScanWindow::new(window.0, window.1, MS_m_z));
+        if all_ions {
+            let precursor = result
+                .precursors
+                .last_mut()
+                .expect("precursor pushed above");
+            let width = (window.1 - window.0) * 0.5;
+            precursor.isolation_window.set(
+                MS_isolation_window_target_m_z,
+                window.0 + width,
+                MS_m_z,
+            );
+            precursor
+                .isolation_window
+                .set(MS_isolation_window_lower_offset, width, MS_m_z);
+            precursor
+                .isolation_window
+                .set(MS_isolation_window_upper_offset, width, MS_m_z);
+            let mut selected_ion = SelectedIon::default();
+            selected_ion.set(MS_selected_ion_m_z, window.0 + width, MS_m_z);
+            precursor.selected_ions.push(selected_ion);
+        }
+        result.set_cv(MS_profile_spectrum);
+        if detail_level != DetailLevel::FullData {
+            return Err(runtime(
+                "[SpectrumList_Agilent::spectrum] ion-mobility spectra below DetailLevel_FullData are not verified",
+            ));
+        }
+        let (mz, intensity, mobility) = match arrays {
+            // Agilent profile mode data returns all zero-intensity samples, so we filter out
+            // samples that aren't adjacent to a non-zero-intensity sample value
+            Some((x, y)) if x.len() >= 3 => {
+                let (mz, it) = trim_zero_runs(&x, &y);
+                (mz, it, None)
+            }
+            Some((x, y)) => (x, y.iter().map(|&v| f64::from(v)).collect::<Vec<_>>(), None),
+            None => {
+                // MIDAC getCombinedSpectrumData: every drift scan opens with its grid's first bin
+                // and closes with the bin past its grid's end, both at zero intensity
+                let (mut mz, mut it, mut mob) = (Vec::new(), Vec::new(), Vec::new());
+                for &(_, record) in &frame.scans {
+                    // MIDAC's drift-scan array, closed by a zero at the bin after the last
+                    // stored one
+                    let (x, y, end, dt) = data.ims_scan(record).map_err(read_err)?;
+                    mz.extend_from_slice(&x);
+                    it.extend(y.iter().map(|&v| f64::from(v)));
+                    mz.push(end);
+                    it.push(0.0);
+                    mob.resize(mz.len(), dt);
+                }
+                (mz, it, Some(mob))
+            }
+        };
+        result
+            .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
+            .map_err(read_err)?;
+        if let Some(mob) = mobility {
+            let mut arr = BinaryDataArray::default();
+            arr.set(MS_raw_ion_mobility_array, "", UO_millisecond);
+            arr.data = mob;
+            result.binary_data_array_ptrs.push(Arc::new(arr));
+        }
+        // SpectrumList_MetadataFixer::calculatePeakMetadata over the points of non-zero intensity
+        let (mut total, mut base_x, mut base_y) = (0.0f64, -1.0f64, -1.0f64);
+        let (mut lowest, mut highest) = (f64::MAX, f64::MIN_POSITIVE);
+        for (&x, &y) in mz.iter().zip(&intensity) {
+            if y == 0.0 {
+                continue;
+            }
+            highest = highest.max(x);
+            lowest = lowest.min(x);
+            total += y;
+            if base_y < y {
+                base_y = y;
+                base_x = x;
+            }
+        }
+        if !mz.is_empty() {
+            if base_y < 0.0 {
+                return Err(runtime(format!(
+                    "[SpectrumList_Agilent::spectrum] frame {}: an ion-mobility spectrum without a non-zero point is not verified",
+                    frame_index + 1
+                )));
+            }
+            result.set(MS_base_peak_intensity, base_y, MS_number_of_detector_counts);
+            result.set(MS_base_peak_m_z, base_x, MS_m_z);
+            result.set(MS_lowest_observed_m_z, lowest, MS_m_z);
+            result.set(MS_highest_observed_m_z, highest, MS_m_z);
+        }
+        result.set(MS_total_ion_current, total, MS_number_of_detector_counts);
+        result.default_array_length = mz.len();
+        Ok(())
     }
 
     /// pwiz `getNonMsSpectrum` (DAD spectra).
@@ -546,5 +769,13 @@ mod tests {
         assert_eq!(it, vec![0.0, 1.0, 0.0, 0.0, 2.0, 3.0, 0.0]);
         let (mz, _) = trim_zero_runs(&x[..3], &[0.0, 0.0, 0.0]);
         assert!(mz.is_empty());
+    }
+
+    /// A scanId past i64 is an error, not an overflow panic (MaxMsPerFrame is untrusted).
+    #[test]
+    fn ims_scan_id_overflow_is_an_error() {
+        assert_eq!(ims_scan_id(2, 354, 7).unwrap(), 715);
+        assert!(ims_scan_id(2, i64::MAX - 1, 0).is_err());
+        assert!(ims_scan_id(1, i64::MAX, 1).is_err());
     }
 }

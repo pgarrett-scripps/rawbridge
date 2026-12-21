@@ -11,6 +11,8 @@
 //! Skips (passes) when the oracle cache is absent. Set `MSC_ORACLE_DIR` to override
 //! `~/.cache/msconvert-rs/oracle`.
 
+#[path = "../../../../tests/support/require_fixtures.rs"]
+mod require_fixtures;
 use rawbridge_formats::ms12::{MSnType, ReaderMS1, SerializerMSn};
 use rawbridge_msdata::io::{NoProgress, Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -29,7 +31,9 @@ fn oracle_dir() -> Option<PathBuf> {
 /// (input sha, output path) for every successful MSn oracle output.
 fn oracle_outputs() -> Vec<(String, PathBuf)> {
     let Some(dir) = oracle_dir() else {
-        eprintln!("oracle cache not found; skipping");
+        require_fixtures::skip(
+            "oracle cache not found (MSC_ORACLE_DIR or ~/.cache/msconvert-rs/oracle)",
+        );
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -57,6 +61,12 @@ fn oracle_outputs() -> Vec<(String, PathBuf)> {
                 }
             }
         }
+    }
+    if out.is_empty() {
+        require_fixtures::skip(format!(
+            "no MS1/MS2/CMS1/CMS2 oracle output under {}",
+            dir.display()
+        ));
     }
     out.sort();
     out
