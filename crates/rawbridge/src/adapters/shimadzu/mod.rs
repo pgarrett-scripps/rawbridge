@@ -9,7 +9,8 @@
 //! decoder; OpenReadout refuses profile LC-MS), so [`lcd`] is a clean-room decoder written from
 //! observing the fixture's data streams next to the oracle's output. It accepts only what was
 //! verified: LCMS-9030 Q-TOF (`QTFL RawData`), MS1 and data-dependent MS/MS, either
-//! polarity. Every other .lcd fails with a precise reason. Rules and their provenance are in
+//! polarity; single-quadrupole scans (`Mass Raw Data`). Every other .lcd fails with a precise
+//! reason. Rules and their provenance are in
 //! `docs/differences/reader-shimadzu.md`.
 //!
 //! | pwiz | here |
@@ -46,9 +47,10 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListShimadzu;
 pub use spectrum_list::SpectrumListShimadzu;
 
-use crate::adapters::shimadzu::lcd::LcdFile;
+use crate::adapters::shimadzu::lcd::{LcdFile, Polarity, QtofSpectrum};
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
+use rawbridge_shimadzu::{LcdKind, QuadFile};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -93,13 +95,87 @@ impl Reader for ReaderShimadzu {
     }
 }
 
+/// The decoded file (pwiz `ShimadzuReader`): one of the verified data kinds.
+pub enum RawFile {
+    /// LCMS-9030 Q-TOF.
+    Qtof(LcdFile),
+    /// Single quadrupole (LCMS-2020).
+    Quad(QuadFile),
+}
+
+impl RawFile {
+    /// Opens `path` with the decoder for its data kind.
+    pub fn open(path: &Path) -> rawbridge_shimadzu::Result<Self> {
+        Ok(match rawbridge_shimadzu::kind(path)? {
+            LcdKind::SingleQuad => RawFile::Quad(QuadFile::open(path)?),
+            LcdKind::Qtof | LcdKind::Other => RawFile::Qtof(LcdFile::open(path)?),
+        })
+    }
+
+    /// pwiz `getSystemName`.
+    pub fn system_name(&self) -> &str {
+        match self {
+            RawFile::Qtof(f) => f.system_name(),
+            RawFile::Quad(f) => f.system_name(),
+        }
+    }
+
+    /// pwiz `getAnalysisDate`.
+    pub fn analysis_date(&self) -> Option<i64> {
+        match self {
+            RawFile::Qtof(f) => f.analysis_date(),
+            RawFile::Quad(f) => f.analysis_date(),
+        }
+    }
+
+    /// pwiz `getScanCount`.
+    pub fn scan_count(&self) -> usize {
+        match self {
+            RawFile::Qtof(f) => f.scan_count(),
+            RawFile::Quad(f) => f.scan_count(),
+        }
+    }
+
+    /// pwiz `getMSLevels`.
+    pub fn ms_levels(&self) -> Vec<i32> {
+        match self {
+            RawFile::Qtof(f) => f.ms_levels(),
+            RawFile::Quad(f) => f.ms_levels(),
+        }
+    }
+
+    /// pwiz `getSpectrumInfo(scan).msLevel`.
+    pub fn ms_level(&self, scan: usize) -> i32 {
+        match self {
+            RawFile::Qtof(f) => f.ms_level(scan),
+            RawFile::Quad(f) => f.ms_level(scan),
+        }
+    }
+
+    /// pwiz `getPolarity`.
+    pub fn polarity(&self, scan: usize) -> Polarity {
+        match self {
+            RawFile::Qtof(f) => f.polarity(scan),
+            RawFile::Quad(f) => f.polarity(scan),
+        }
+    }
+
+    /// pwiz `getSpectrum(scan)`.
+    pub fn spectrum(&self, scan: usize) -> rawbridge_shimadzu::Result<QtofSpectrum> {
+        match self {
+            RawFile::Qtof(f) => f.spectrum(scan),
+            RawFile::Quad(f) => f.spectrum(scan),
+        }
+    }
+}
+
 /// pwiz `Reader_Shimadzu::read`.
 pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     // instantiate RawFile, share ownership with SpectrumList_Shimadzu
-    let data_reader = Arc::new(LcdFile::open(Path::new(filename)).map_err(lcd::io_err)?);
+    let data_reader = Arc::new(RawFile::open(Path::new(filename)).map_err(lcd::io_err)?);
 
     // workaround for Shimadzu 8060RX SRM chromatogram bug: pwiz reopens the file with
-    // srmAsSpectra. 8060RX files are triple-quadrupole data, which LcdFile::open refuses.
+    // srmAsSpectra. 8060RX files are triple-quadrupole data, which RawFile::open refuses.
     let mut workaround_config = config.clone();
     if !config.srm_as_spectra && data_reader.system_name().contains("8060RX") {
         workaround_config.srm_as_spectra = true;
@@ -161,7 +237,7 @@ fn instrument_metadata_error(config: &ReaderConfig, msg: &str) -> IoResult<()> {
 /// pwiz `initializeInstrumentConfigurationPtrs`.
 fn initialize_instrument_configuration_ptrs(
     msd: &mut MSData,
-    rawfile: &LcdFile,
+    rawfile: &RawFile,
     instrument_software: &SoftwarePtr,
     config: &ReaderConfig,
 ) -> IoResult<()> {
@@ -189,7 +265,8 @@ fn initialize_instrument_configuration_ptrs(
     let component =
         |cvid: CVID, order: i32| Component::from_cvid(cvid, order).map_err(IoError::Model);
     ic.component_list.push(component(MS_ESI, 1)?);
-    // transitions present means SRM and QQQ; LcdFile only opens Q-TOF data, which has none
+    // transitions present means SRM and QQQ; RawFile only opens Q-TOF and single-quadrupole
+    // data, which have none. pwiz writes this Q-TOF template for single-quadrupole files too.
     ic.component_list.push(component(MS_quadrupole, 2)?);
     ic.component_list.push(component(MS_quadrupole, 3)?);
     ic.component_list.push(component(MS_TOF, 4)?);
@@ -204,7 +281,7 @@ fn initialize_instrument_configuration_ptrs(
 /// pwiz `fillInMetadata`.
 fn fill_in_metadata(
     rawpath: &str,
-    rawfile: &LcdFile,
+    rawfile: &RawFile,
     msd: &mut MSData,
     sl: &mut SpectrumListShimadzu,
     cl: &mut ChromatogramListShimadzu,
@@ -212,10 +289,9 @@ fn fill_in_metadata(
 ) -> IoResult<()> {
     msd.cvs = default_cv_list();
 
-    // no SRM transitions (Q-TOF data only), so the content follows the MS levels. The oracle
-    // writes only "MS1 spectrum" for the DDA runs, which also hold MS2 scans: the SDK's
-    // getMSLevels reports the survey level alone there. MSn is written only for a file with
-    // no MS1 scans, which was never observed.
+    // The oracle writes only "MS1 spectrum" for the DDA runs, which also hold MS2 scans: the
+    // SDK's getMSLevels reports the survey level alone there. MSn is written only for a file
+    // with no MS1 scans, which was never observed. No SRM transitions: SRM files are refused.
     let ms_levels = rawfile.ms_levels();
     let fc = &mut msd.file_description.file_content;
     if ms_levels.contains(&1) {

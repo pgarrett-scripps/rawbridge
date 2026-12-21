@@ -7,6 +7,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Shimadzu: single-quadrupole `.lcd` (LCMS-2020; branch `rb/shimadzu-round2`).**
+  rawbridge-shimadzu reads `Mass Raw Data` centroid scans (new `QuadFile`, chosen by
+  `rawbridge_shimadzu::kind`); every spectrum of MetaboLights MTBLS1960 `st.lcd` equals pwiz.
+  The vendor TIC (a smoothed per-cycle sum) is not reproduced: no TIC chromatogram, warning on
+  stderr, as for DDA files. See docs/differences/reader-shimadzu.md.
+
 - **SCIEX: IDA/DDA TOF and scheduled MRM (branch `rb/sciex-gaps`).** rawbridge-msc-reader-sciex
   reads data-dependent TOF `.wiff` files (TripleTOF 5600+ and 6600 under Analyst TF, ZenoTOF 7600
   under SCIEX OS) in either polarity, and scheduled MRM (sMRM, QTRAP 6500+), matching pwiz on
@@ -33,6 +39,29 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `ReaderConfig::allow_unverified_open_peak_picking` in rawbridge-msdata, which only the Waters
   refusal used. The `rawbridge` library's read report still notes the Waters drift-bin
   difference. See docs/differences/reader-waters.md.
+- **Waters round 2 (branch `rb/waters-round2`).** Each matches pwiz 3.0.26121 run on the file
+  (tests in `crates/rawbridge/tests/waters_reference.rs`, local fixtures), and each was refused
+  before:
+  - SIR functions (code 1) with one channel: one `SIM SIC` chromatogram per function; MS2
+    quadrupole functions (code 11), with the function's set mass as precursor (public
+    MetaboLights MTBLS209 QC10, Xevo TQ, CC0);
+  - `--srmAsSpectra` on MRM: one SRM spectrum per scan carrying scan 1's transition values, as
+    pwiz does, and no MRM chromatograms (160109_Mix1_calcurve_070, HDMRM_Short_noLM, QC10);
+  - `--ddaProcessing` on ion-mobility DDA (HDDDA_Short_noLM): the drift-summed scans.
+
+  Fixed: the index base peak m/z of functions stored as 6-byte values is scaled x256 before the
+  calibration, not after (QC10 function 10 was 16 m/z off pwiz). Still refused: SIR functions
+  with more than one channel, `--ddaProcessing` on SONAR, HDMSe and MSe (pwiz fails these too,
+  "Incorrect acquisition type"), `--reportSonarBins`. See docs/differences/reader-waters.md.
+- **Shimadzu: calibration table by instrument serial; scan header flag 0x25 (branch
+  `rb/shimadzu-round2`).** The LCMS-9030 TOF calibration is now the first table of the polarity,
+  or the third when `Tuning Results` names the serial `NotDecided` (only the pwiz fixture, a
+  DEBUG build). The old rule (third unless a mass correction is present) put MTBLS14820
+  (no mass correction) 2-3 ppm off pwiz; files already matched (the pwiz fixture, MTBLS13204)
+  are unchanged. Scan header byte 0x25 = 1 (57 scans of MTBLS14820) is accepted; the value
+  width is now the byte at 0x24. MTBLS14820 (negative DDA, 7463 scans) matches pwiz except the
+  TIC and 194 of 3645 precursor charges.
+
 - **Thermo: wideband activation scans read (branch `rb/raw-fixes`).** Scans with wideband
   activation (preamble byte 32 = 1) no longer fail closed: the filter string carries `w` after
   `d`, as pwiz writes it on PXD022452 (LTQ Orbitrap Velos, 25754 `d w` CID MS2, parity tier A).

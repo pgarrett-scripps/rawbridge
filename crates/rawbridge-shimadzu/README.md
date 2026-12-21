@@ -21,11 +21,13 @@ Supported, and verified bit for bit against ProteoWizard's reference output:
   and negative polarity, with or without a post-acquisition mass correction
 - profile and centroid spectra, MS2 precursor m/z, scan times, instrument name and run date
 - the TIC chromatogram of MS1-only files
+- LCMS-2020 single-quadrupole centroid scans (`Mass Raw Data` storage, `QuadFile`); no TIC chromatogram
 
 Fixtures: ProteoWizard's Shimadzu test data (MS1, negative) and two public DDA runs from
-MetaboLights MTBLS13204 (CC0, positive and negative), 26,327 scans in all. Precursor charge is
+MetaboLights MTBLS13204 (CC0, positive and negative), 26,327 scans in all; public runs from
+MTBLS14820 (LCMS-9030 DDA) and MTBLS1960 (LCMS-2020) are checked by the rawbridge tests. Precursor charge is
 not reported (see [docs/differences.md](docs/differences.md)). Everything else fails closed with
-`Error::Unsupported`: non-DDA MS2, IT-TOF, GC-MS and quadrupole (SRM) files, the TIC of files with
+`Error::Unsupported`: non-DDA MS2, IT-TOF, GC-MS and triple-quadrupole (SRM) files, the TIC of files with
 MS2 scans. Each decoding rule and the
 fixture it was observed on is in [docs/differences.md](docs/differences.md).
 

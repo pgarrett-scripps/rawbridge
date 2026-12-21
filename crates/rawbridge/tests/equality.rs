@@ -15,8 +15,12 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
+// Unused when no msconvert comparison test is compiled (one vendor feature without `mzml`).
+#[allow(unused_imports)]
 use rawbridge::{Settings, Spectrum};
-use std::path::{Path, PathBuf};
+#[allow(unused_imports)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// The home directory (`HOME`, or `USERPROFILE` on Windows); `None` when neither is set.
 fn home() -> Option<PathBuf> {
@@ -58,6 +62,17 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// msconvert-rs's conversion of `path` to mzML, with the reader config `settings` mean.
+#[cfg(all(
+    feature = "mzml",
+    any(
+        feature = "thermo-msconvert",
+        feature = "bruker",
+        feature = "waters",
+        feature = "sciex",
+        feature = "agilent",
+        feature = "shimadzu"
+    )
+))]
 fn msconvert_mzml(
     reader: &dyn rawbridge_msdata::io::Reader,
     path: &Path,
@@ -92,6 +107,17 @@ fn msconvert_mzml(
 
 /// The spectra of `direct` that differ from the one at the same index of `converted` (the
 /// fields of [`difference`] and the centroid flag).
+#[cfg(all(
+    feature = "mzml",
+    any(
+        feature = "thermo-msconvert",
+        feature = "bruker",
+        feature = "waters",
+        feature = "sciex",
+        feature = "agilent",
+        feature = "shimadzu"
+    )
+))]
 fn run_differences(direct: &rawbridge::Run, converted: &rawbridge::Run) -> Vec<String> {
     let path = direct.path().display();
     assert_eq!(direct.len(), converted.len(), "{path}: spectrum count");
@@ -112,6 +138,17 @@ fn run_differences(direct: &rawbridge::Run, converted: &rawbridge::Run) -> Vec<S
 }
 
 /// Every spectrum of `direct` equals the one at the same index of `converted`.
+#[cfg(all(
+    feature = "mzml",
+    any(
+        feature = "thermo-msconvert",
+        feature = "bruker",
+        feature = "waters",
+        feature = "sciex",
+        feature = "agilent",
+        feature = "shimadzu"
+    )
+))]
 fn assert_runs_equal(direct: &rawbridge::Run, converted: &rawbridge::Run, what: &str) {
     let differences = run_differences(direct, converted);
     assert!(
@@ -124,12 +161,51 @@ fn assert_runs_equal(direct: &rawbridge::Run, converted: &rawbridge::Run, what: 
     );
 }
 
+#[cfg(any(
+    feature = "thermo-msconvert",
+    all(
+        feature = "mzml",
+        any(
+            feature = "bruker",
+            feature = "waters",
+            feature = "sciex",
+            feature = "agilent",
+            feature = "shimadzu"
+        )
+    )
+))]
 const TOL: f64 = 1e-6;
 
+#[cfg(any(
+    feature = "thermo-msconvert",
+    all(
+        feature = "mzml",
+        any(
+            feature = "bruker",
+            feature = "waters",
+            feature = "sciex",
+            feature = "agilent",
+            feature = "shimadzu"
+        )
+    )
+))]
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-12 || (a - b).abs() / a.abs().max(b.abs()) <= TOL
 }
 
+#[cfg(any(
+    feature = "thermo-msconvert",
+    all(
+        feature = "mzml",
+        any(
+            feature = "bruker",
+            feature = "waters",
+            feature = "sciex",
+            feature = "agilent",
+            feature = "shimadzu"
+        )
+    )
+))]
 fn close_opt(a: Option<f64>, b: Option<f64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => close(a, b),
@@ -139,6 +215,19 @@ fn close_opt(a: Option<f64>, b: Option<f64>) -> bool {
 }
 
 /// The first difference between two spectra on the compared fields, if any.
+#[cfg(any(
+    feature = "thermo-msconvert",
+    all(
+        feature = "mzml",
+        any(
+            feature = "bruker",
+            feature = "waters",
+            feature = "sciex",
+            feature = "agilent",
+            feature = "shimadzu"
+        )
+    )
+))]
 fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
     if a.native_id != b.native_id {
         return Some(format!("native id {:?} vs {:?}", a.native_id, b.native_id));
@@ -222,6 +311,17 @@ fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
 }
 
 /// Open `path` and the msconvert-rs mzML of it through rawbridge and compare every spectrum.
+#[cfg(all(
+    feature = "mzml",
+    any(
+        feature = "thermo-msconvert",
+        feature = "bruker",
+        feature = "waters",
+        feature = "sciex",
+        feature = "agilent",
+        feature = "shimadzu"
+    )
+))]
 fn assert_equal(
     reader: &dyn rawbridge_msdata::io::Reader,
     path: &Path,
@@ -810,6 +910,7 @@ fn tdf_frames() {
 
 /// `peak_picking` on: msconvert's local maximum (`peakPicking false 1-`) or CWT
 /// (`peakPicking cwt msLevel=1-`) picker on top of the reader.
+#[cfg(feature = "agilent")]
 fn peak_picking(algorithm: rawbridge::PeakPickingAlgorithm) -> Settings {
     Settings {
         peak_picking: rawbridge::PeakPickingSettings {
@@ -930,6 +1031,7 @@ fn peak_picking_equals_msconvert() {
 /// A pwiz (msconvert 3.0.26121) output: an oracle cell cached by the parity harness
 /// (`~/.cache/msconvert-rs/oracle/<input sha256>/<cell>/out/<name>`), or a reference mzML in
 /// the pwiz checkout.
+#[cfg(all(feature = "waters", feature = "agilent", feature = "mzml"))]
 fn pwiz_output(relative: &str) -> Option<PathBuf> {
     let path = home()?.join(".cache/msconvert-rs").join(relative);
     if path.exists() {
@@ -1015,6 +1117,15 @@ fn peak_picking_equals_pwiz_oracle() {
 }
 
 /// The PSI-MS names of the analyzers a run reports ("none" for `None`), sorted.
+#[cfg(all(
+    feature = "thermo",
+    feature = "bruker",
+    feature = "waters",
+    feature = "sciex",
+    feature = "agilent",
+    feature = "shimadzu",
+    feature = "mzml"
+))]
 fn analyzer_names(run: &rawbridge::Run) -> Vec<String> {
     let mut names: Vec<String> = run
         .spectra()
@@ -1032,6 +1143,15 @@ fn analyzer_names(run: &rawbridge::Run) -> Vec<String> {
 /// Every spectrum of ProteoWizard's own reference mzML of a fixture (real msconvert output, a
 /// subset of the spectra) has the analyzer rawbridge reports for the spectrum with that native
 /// id. Returns how many were compared.
+#[cfg(all(
+    feature = "thermo",
+    feature = "bruker",
+    feature = "waters",
+    feature = "sciex",
+    feature = "agilent",
+    feature = "shimadzu",
+    feature = "mzml"
+))]
 fn assert_analyzer_matches_reference(run: &rawbridge::Run, reference: &Path) -> usize {
     let by_id: std::collections::HashMap<String, Option<rawbridge::MassAnalyzer>> = run
         .spectra()
