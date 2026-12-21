@@ -753,10 +753,18 @@ impl RawFileReader {
         // in a template table right after the error log (see `event_stream::decode_templates`).
         let scan_event_templates =
             if scan_events.is_empty() && version >= 64 && run_header.ntrailer == 0 {
+                // an empty error log still has its u32 preamble (PXD072595: the table starts
+                // 4 bytes after error_log_addr)
+                let start = if n_errors == 0 {
+                    after_error_log + 4
+                } else {
+                    after_error_log
+                };
                 let len = run_header
                     .scan_trailer_addr
-                    .saturating_sub(after_error_log)
+                    .saturating_sub(start)
                     .min(16 << 20);
+                r.seek_to(start)?;
                 let templates = if len > 0 && r.check_count(len, 1).is_ok() {
                     let bytes = r.read_bytes(len as usize)?;
                     crate::event_stream::decode_templates(&bytes, version).unwrap_or_default()

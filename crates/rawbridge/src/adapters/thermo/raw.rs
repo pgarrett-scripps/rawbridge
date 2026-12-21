@@ -264,7 +264,14 @@ impl RawFile {
 
     /// The analyzer of a scan as pwiz's vendor API reports it.
     pub fn mass_analyzer(&self, event: &ScanEvent) -> MassAnalyzerType {
-        rawbridge_thermo::pwiz::mass_analyzer_type(event.preamble.analyzer(), self.model)
+        // analyzer byte 6 (RawFileReader's "any"), on the SRM scans of TSQ Altis files: the
+        // oracle gives those scans the triple-quadrupole configuration (PXD072595,
+        // --srmAsSpectra), so it is read as the TQMS analyzer
+        let analyzer = match event.preamble.bytes.get(40) {
+            Some(6) => Some(rawbridge_thermo::Analyzer::TQMS),
+            _ => event.preamble.analyzer(),
+        };
+        rawbridge_thermo::pwiz::mass_analyzer_type(analyzer, self.model)
     }
 
     /// pwiz `getMassList(scan, "", Cutoff_None, 0, 0, centroid)`: the scan's peaks.
@@ -546,6 +553,10 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
         1 => (activation::CID, "cid"),
         9 => (activation::ETD, "etd"),
         11 => (activation::HCD, "hcd"),
+        // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
+        // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
+        // unknown activation; accepted on SRM scans only (see `build_precursors`)
+        12 => (activation::UNKNOWN, ""),
         w => {
             return Err(Error::Unsupported(format!(
                 "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD and 11 HCD are read)"
@@ -758,6 +769,27 @@ impl<'a> ScanInfo<'a> {
         }
         for (i, r) in reactions.iter().enumerate() {
             let (activation_type, activation_token) = reaction_activation(r.unknown_long1, scan)?;
+            if activation_type == activation::UNKNOWN {
+                // the SRM reaction word: only on SRM scans, where rawbridge-thermo has no
+                // activation of its own to cross-check
+                if self.scan_type != ScanType::Srm {
+                    return Err(Error::Unsupported(format!(
+                        "[Reader_Thermo] scan {scan}: reaction word {} is verified on SRM scans only",
+                        r.unknown_long1
+                    )));
+                }
+                self.precursors.push(PrecursorInfo {
+                    ms_level: i as i32 + 1,
+                    isolation_mz: r.precursor_mz,
+                    isolation_width: r.unknown_double,
+                    activation_type,
+                    activation_energy: r.energy,
+                    charge_state: 0,
+                    monoisotopic_mz: 0.0,
+                    activation_token,
+                });
+                continue;
+            }
             // cross-check with sage-plus-raw's own activation evidence
             let mine = if activation_type == activation::ETD {
                 rawbridge_thermo::Activation::ETD
@@ -879,6 +911,14 @@ impl<'a> ScanInfo<'a> {
             V::String(s) => s.trim().parse().ok(),
             other => other.as_f64(),
         }
+    }
+
+    /// pwiz `trailerExtraValueDouble(label)` for a label the trailer schema lacks: 0, as the
+    /// oracle writes "Ion Injection Time (ms):" and "Monoisotopic M/Z:" for the SRM scans of
+    /// PXD072595, whose three-field TSQ trailer has neither. None without a trailer.
+    pub fn trailer_double_or_zero(&self, label: &str) -> Option<f64> {
+        self.trailer.as_ref()?;
+        Some(self.trailer_double(label).unwrap_or(0.0))
     }
 
     /// pwiz `trailerExtraValueLong(label)`: 0 when absent.

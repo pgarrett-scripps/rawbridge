@@ -31,6 +31,8 @@ struct IndexEntry {
     q3_offset: f64,
     /// Non-MS chromatograms: the controller's position in the controller table.
     controller: Option<usize>,
+    /// SRM: center of the Q3 range (pwiz `q3`, `filterQ3`).
+    q3: f64,
 }
 
 /// pwiz `ChromatogramList_Thermo`.
@@ -81,6 +83,7 @@ impl ChromatogramListThermo {
             q1: 0.0,
             q3_offset: 0.0,
             controller: None,
+            q3: 0.0,
         });
         self.index.last_mut().expect("just pushed")
     }
@@ -111,16 +114,56 @@ impl ChromatogramListThermo {
         // whose SIM scans all have one polarity
         let mut sim_polarity = None;
         let mut last_sim_low = f64::NEG_INFINITY;
+        let mut last_srm_q1 = f64::NEG_INFINITY;
         for (filter, scan) in first_use {
             let info = raw.scan_info(scan)?;
             match info.scan_type {
                 ScanType::Srm => {
+                    // produce spectra rather than a chromatogram
                     if config.srm_as_spectra {
                         continue;
                     }
-                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[ChromatogramList_Thermo] scan {scan}: SRM chromatograms are not supported"
-                    )));
+                    // q1 and the Q3 ranges as the filter prints them, which is what pwiz
+                    // reparses (PXD072595: "SRM SIC 431.923,357.25")
+                    let precursor = info.precursors.first().ok_or_else(|| {
+                        rawbridge_msdata::io::Error::Unsupported(format!(
+                            "[ChromatogramList_Thermo] scan {scan}: SRM scan without a precursor"
+                        ))
+                    })?;
+                    let q1 = round_to(precursor.isolation_mz, raw.filter_mass_precision)?;
+                    // the TSQ Vantage oracle (PXD020246) lists 330.681 before 1008.046, so
+                    // RawFileReader's filter order is not plain string order: refused where
+                    // the two differ
+                    if q1 < last_srm_q1 {
+                        return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                            "[ChromatogramList_Thermo] scan {scan}: SRM filters whose string order differs from their precursor order are not supported"
+                        )));
+                    }
+                    last_srm_q1 = q1;
+                    let polarity_type = translate_polarity(info.polarity_type());
+                    let polarity = ChromatogramListBase::polarity_string_for_filter(polarity_type);
+                    for (lo, hi) in info.scan_ranges() {
+                        let (lo, hi) = (
+                            round_to(lo, raw.filter_mass_precision)?,
+                            round_to(hi, raw.filter_mass_precision)?,
+                        );
+                        let scan_range = hi - lo;
+                        if scan_range > crate::adapters::thermo::spectrum_list::MAX_SRM_SCAN_RANGE {
+                            continue; // too wide
+                        }
+                        let filter_q3 = (lo + hi) / 2.0;
+                        let id = format!(
+                            "{polarity}SRM SIC {},{}",
+                            format_g_msvc(q1, 10),
+                            format_g_msvc(filter_q3, 10)
+                        );
+                        let ci = self.add_chromatogram(id, MS_SRM_chromatogram);
+                        ci.q1 = q1;
+                        ci.q3 = filter_q3;
+                        ci.polarity_type = polarity_type;
+                        ci.q3_offset = scan_range / 2.0;
+                        ci.filter = filter.clone();
+                    }
                 }
                 ScanType::Sim => {
                     // produce spectra rather than a chromatogram (refused by
@@ -302,6 +345,63 @@ impl ChromatogramListThermo {
             l.push(ms_order as i64);
         }
         Ok((t, v, l))
+    }
+
+    /// The reaction energy of the first scan with SRM filter `filter` (pwiz
+    /// `getScanInfoFromFilterString(filter)->precursorActivationEnergy(0)`).
+    fn srm_energy(&self, filter: &str) -> Result<f64> {
+        let raw = &*self.raw;
+        for scan in raw.first_scan()..=raw.last_scan() {
+            let info = raw.scan_info(scan).map_err(|e| runtime(e.to_string()))?;
+            if info.filter().map_err(|e| runtime(e.to_string()))? == filter {
+                return Ok(info.precursors.first().map_or(0.0, |p| p.activation_energy));
+            }
+        }
+        Ok(0.0)
+    }
+
+    /// SRM chromatogram data: every SRM scan of the same polarity whose precursor and one of
+    /// whose Q3 ranges print as the chromatogram's (RawFileReader's partial filter
+    /// "<polarity>SRM ms2 <q1> [<q3 range>]"), with the summed intensity of its peaks inside
+    /// that range (pwiz `getChromatogramData(Type_MassRange, ...)`).
+    fn srm(&self, ci: &IndexEntry) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
+        let raw = &*self.raw;
+        let precision = raw.filter_mass_precision;
+        let fixed = |x: f64| crate::adapters::thermo::filter::fixed(x, precision);
+        let (low, high) = (ci.q3 - ci.q3_offset, ci.q3 + ci.q3_offset);
+        let wanted = (fixed(low), fixed(high));
+        let q1 = fixed(ci.q1);
+        let mut t = Vec::new();
+        let mut v = Vec::new();
+        for scan in raw.first_scan()..=raw.last_scan() {
+            let info = raw.scan_info(scan)?;
+            if info.scan_type != ScanType::Srm
+                || translate_polarity(info.polarity_type()) != ci.polarity_type
+                || info.precursors.first().map(|p| fixed(p.isolation_mz)) != Some(q1.clone())
+                || !info
+                    .scan_ranges()
+                    .iter()
+                    .any(|&(lo, hi)| (fixed(lo), fixed(hi)) == wanted)
+            {
+                continue;
+            }
+            let packet = raw.with_source(|src| {
+                raw.raw.read_scan(src, scan).map_err(|e| {
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[Reader_Thermo] scan {scan}: {e}"
+                    ))
+                })
+            })?;
+            let sum: f64 = packet
+                .peaks
+                .iter()
+                .filter(|p| p.mz >= low && p.mz <= high)
+                .map(|p| f64::from(p.intensity))
+                .sum();
+            t.push(raw.rt(scan)?);
+            v.push(sum);
+        }
+        Ok((t, v))
     }
 
     /// SIM chromatogram data: the time of every MS1 SIM scan with the scan range
@@ -487,6 +587,38 @@ impl ChromatogramList for ChromatogramListThermo {
                 result
                     .integer_data_array_ptrs
                     .push(Arc::new(ms_level_array));
+            } else {
+                result.default_array_length = t.len();
+            }
+        } else if ci.chromatogram_type == MS_SRM_chromatogram {
+            result
+                .precursor
+                .isolation_window
+                .set(MS_isolation_window_target_m_z, ci.q1, MS_m_z);
+            // the SRM reaction has no activation of its own: pwiz assumes CID, with the
+            // reaction's energy and no unit (PXD072595)
+            result
+                .precursor
+                .activation
+                .set_cv(MS_collision_induced_dissociation);
+            result
+                .precursor
+                .activation
+                .set_value(MS_collision_energy, self.srm_energy(&ci.filter)?);
+            let w = &mut result.product.isolation_window;
+            w.set(MS_isolation_window_target_m_z, ci.q3, MS_m_z);
+            w.set(MS_isolation_window_lower_offset, ci.q3_offset, MS_m_z);
+            w.set(MS_isolation_window_upper_offset, ci.q3_offset, MS_m_z);
+            if detail_level < DetailLevel::FullMetadata {
+                return Ok(Arc::new(result));
+            }
+            let (t, v) = self
+                .srm(ci)
+                .map_err(|e| wrap(Error::runtime(e.to_string())))?;
+            if get_binary_data {
+                result
+                    .set_time_intensity_arrays(&t, &v, UO_minute, MS_number_of_detector_counts)
+                    .map_err(wrap)?;
             } else {
                 result.default_array_length = t.len();
             }
