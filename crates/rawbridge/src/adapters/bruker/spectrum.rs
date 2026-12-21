@@ -100,8 +100,10 @@ pub(crate) fn build(
     }
 
     let mut precursor = Precursor::default();
-    // passEntireDiaPasefFrame is refused at read time, so it is always false here.
-    let is_pass_entire_dia_pasef_frame = false;
+    // Whole diaPASEF frames: no selected ion, no collision energy, and the isolation window
+    // is the group's whole m/z range (stored as the frame's one window by Tdf::open).
+    let is_pass_entire_dia_pasef_frame =
+        window_group > 0 && matches!(&data.backend, Backend::Tdf(t) if t.pass_entire);
     if ms_level > 1
         && let Some(iso) = &v.isolation
     {
@@ -216,18 +218,58 @@ pub(crate) fn build(
         if combine {
             result.set_cv(MS_centroid_spectrum);
             let mut mobility = Vec::new();
-            combined_data(list, index, &mut mz, &mut intensity, &mut mobility)?;
+            let mut isolation = (Vec::new(), Vec::new());
+            let whole = is_pass_entire_dia_pasef_frame && config.include_isolation_arrays;
+            combined_data(
+                list,
+                index,
+                &mut mz,
+                &mut intensity,
+                &mut mobility,
+                whole.then_some(&mut isolation),
+            )?;
+            if config.sort_and_jitter {
+                sort_and_jitter(
+                    &mut mz,
+                    &mut [
+                        &mut intensity,
+                        &mut mobility,
+                        &mut isolation.0,
+                        &mut isolation.1,
+                    ],
+                );
+            }
             result
                 .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
                 .map_err(|e| Error::Malformed(e.to_string()))?;
-            let mut array = BinaryDataArray::default();
-            let mut p = CVParam::new(MS_mean_inverse_reduced_ion_mobility_array);
-            p.units = MS_Vs_cm_2;
-            array.params.cv_params.push(p);
-            array.data = mobility;
-            result
-                .binary_data_array_ptrs
-                .push(std::sync::Arc::new(array));
+            let mut arrays = vec![(
+                MS_mean_inverse_reduced_ion_mobility_array,
+                MS_Vs_cm_2,
+                mobility,
+            )];
+            if whole {
+                // Each point has [m/z, intensity, 1/K0, isolation low, isolation high].
+                arrays.push((
+                    MS_scanning_quadrupole_position_lower_bound_m_z_array,
+                    MS_m_z,
+                    isolation.0,
+                ));
+                arrays.push((
+                    MS_scanning_quadrupole_position_upper_bound_m_z_array,
+                    MS_m_z,
+                    isolation.1,
+                ));
+            }
+            for (cv, units, data) in arrays {
+                let mut array = BinaryDataArray::default();
+                let mut p = CVParam::new(cv);
+                p.units = units;
+                array.params.cv_params.push(p);
+                array.data = data;
+                result
+                    .binary_data_array_ptrs
+                    .push(std::sync::Arc::new(array));
+            }
         } else {
             if !get_line_data {
                 if profile_data(list, index, &mut mz, &mut intensity)? {
@@ -293,10 +335,10 @@ fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpec
                 let k = t.one_over_k0(c.frame, scan)?;
                 (c.frame, c.begin, iso, k)
             } else {
-                let (pos, scan0) = t
-                    .scan_at(index)
+                let (pos, scan0, window) = t
+                    .scan_window_at(index)
                     .ok_or_else(|| crate::adapters::bruker::tims::bad_index(index))?;
-                let iso = t.isolation_at(pos, scan0).cloned();
+                let iso = t.isolation_at(pos, scan0, window).cloned();
                 let k = t.one_over_k0(pos, f64::from(scan0))?;
                 (pos, scan0, iso, k)
             };
@@ -425,14 +467,65 @@ fn line_size(list: &SpectrumListBruker, index: usize) -> Result<usize> {
     }
 }
 
-/// `getCombinedSpectrumData` without isolation arrays or sortAndJitter: the peaks of every scan
-/// in the range, scan by scan, each with its scan's 1/K0.
+/// `getCombinedSpectrumData` with sortAndJitter: `sort_together` orders the points by m/z with
+/// MSVC's (unstable) `std::sort` over their indices, so points with equal m/z keep the order
+/// pwiz's build gives them; then each run of equal m/z values is spread, the k-th repeat
+/// raised by `1e-8 * k`. Verified against pwiz's `-combineIMS` references
+/// (`tests/bruker_reference.rs`), which the pwiz test writes with sortAndJitter on.
+fn sort_and_jitter(mz: &mut Vec<f64>, others: &mut [&mut Vec<f64>]) {
+    let mut order: Vec<usize> = (0..mz.len()).collect();
+    {
+        let key: &[f64] = mz;
+        rawbridge_filters::msvc_sort::msvc_sort(&mut order, &mut |a: &usize, b: &usize| {
+            key[*a] < key[*b]
+        });
+    }
+    let permute = |v: &[f64]| -> Vec<f64> { order.iter().map(|&i| v[i]).collect() };
+    *mz = permute(mz);
+    for v in others.iter_mut().filter(|v| !v.is_empty()) {
+        **v = permute(v);
+    }
+    // add jitter to identical m/z values (which come from different mobility bins)
+    let mut i = 1;
+    while i < mz.len() {
+        if mz[i - 1] == mz[i] {
+            let start = i - 1;
+            while i < mz.len() && mz[start] == mz[i] {
+                mz[i] += 1e-8 * (i - start) as f64;
+                i += 1;
+            }
+            // pwiz's outer loop then steps past the first value after the run.
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Scans whose peaks a combined spectrum holds, in order: every scan of the range, or for a
+/// whole diaPASEF frame the active scans of its window group (`activeScansOnly`).
+fn combined_scans(t: &crate::adapters::bruker::tims::Tdf, index: usize) -> Vec<(u32, f64, f64)> {
+    let c = t.combined[index];
+    let f = &t.frames[c.frame as usize];
+    if t.pass_entire && f.ms_level > 1 && f.window_group > 0 {
+        t.active_scans[f.window_group as usize - 1]
+            .iter()
+            .map(|a| (a.scan, a.low, a.high))
+            .collect()
+    } else {
+        (c.begin..c.end).map(|s| (s, 0.0, 0.0)).collect()
+    }
+}
+
+/// `getCombinedSpectrumData`: the peaks of each scan in [`combined_scans`] order, each with its
+/// scan's 1/K0, and for whole diaPASEF frames its scan's isolation bounds when asked.
 fn combined_data(
     list: &SpectrumListBruker,
     index: usize,
     mz: &mut Vec<f64>,
     intensity: &mut Vec<f64>,
     mobility: &mut Vec<f64>,
+    mut isolation: Option<&mut (Vec<f64>, Vec<f64>)>,
 ) -> Result<()> {
     let Backend::Tdf(t) = &list.data.backend else {
         unreachable!()
@@ -440,7 +533,13 @@ fn combined_data(
     let c = t.combined[index];
     let d = t.decoded(c.frame)?;
     let model = t.mobility_model(c.frame)?;
-    for s in c.begin..c.end {
+    for (s, low, high) in combined_scans(t, index) {
+        if s >= c.end || s < c.begin {
+            return Err(Error::Malformed(format!(
+                "[Reader_Bruker] diaPASEF window scan {s} is outside the frame's scans {}..{}",
+                c.begin, c.end
+            )));
+        }
         let (a, b) = (d.scan_offsets[s as usize], d.scan_offsets[s as usize + 1]);
         if a == b {
             continue;
@@ -451,6 +550,10 @@ fn combined_data(
         mz.extend_from_slice(&d.mz[a..b]);
         intensity.extend_from_slice(&d.intensity[a..b]);
         mobility.extend(std::iter::repeat_n(k, b - a));
+        if let Some((lo, hi)) = isolation.as_deref_mut() {
+            lo.extend(std::iter::repeat_n(low, b - a));
+            hi.extend(std::iter::repeat_n(high, b - a));
+        }
     }
     Ok(())
 }
@@ -461,5 +564,9 @@ fn combined_size(list: &SpectrumListBruker, index: usize) -> Result<usize> {
     };
     let c = t.combined[index];
     let d = t.decoded(c.frame)?;
-    Ok(d.scan_offsets[c.end as usize] - d.scan_offsets[c.begin as usize])
+    Ok(combined_scans(t, index)
+        .iter()
+        .filter(|(s, _, _)| *s >= c.begin && *s < c.end)
+        .map(|(s, _, _)| d.scan_offsets[*s as usize + 1] - d.scan_offsets[*s as usize])
+        .sum())
 }

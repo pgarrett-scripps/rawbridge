@@ -7,6 +7,11 @@
 // - PXD070049 timsTOF Ultra ddaPASEF, frames 7521-7536 less 7522-7525 (their precursors come
 //   from the MS1 frame before the slice).
 // - PXD039066 timsTOF SCP ddaPASEF, frames 12033-12049 less 12034-12035 (same reason).
+// - PXD037766 timsTOF Pro Synchro-PASEF, frames 601-611: one diaPASEF window per scan, so the
+//   vendor reader passes each MS/MS frame whole (the DiagonalPASEF heuristic), with
+//   per-point isolation arrays in combined mode.
+// - PXD036594 timsTOF Pro prm-PASEF (MsMsType 10), frames 3204-3224, cut from the first
+//   445 MB of the run's analysis.tdf_bin.
 //
 // The committed .tsv files are per-frame digests of the oracle's mzML
 // (tests/bruker_tools/oracle_digest.py); the slices were cut by tests/bruker_tools/slice_tdf.py. Sources,
@@ -17,7 +22,7 @@
 
 #![allow(missing_docs)]
 
-use msc_diff::{DiffConfig, diff_spectrum_list};
+use msc_diff::{DiffConfig, diff_chromatogram_list, diff_spectrum_list};
 use rawbridge::adapters::bruker::ReaderBruker;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -27,6 +32,8 @@ const FIXTURES: &[&str] = &[
     "PXD036134_EV1106_frames_327-343",
     "PXD070049_Ultra_ddaPASEF_frames_7521-7536",
     "PXD039066_SCP_ddaPASEF_frames_12033-12049",
+    "PXD037766_SyS_frames_601-611",
+    "PXD036594_prm_frames_3204-3224",
 ];
 
 fn fixtures() -> PathBuf {
@@ -143,35 +150,6 @@ fn combined_spectra_match_the_oracle_digest() {
     assert_fixtures("combined", true);
 }
 
-/// Options with no oracle output fail closed with an error naming them, on a committed slice.
-#[test]
-fn unverified_options_fail_closed() {
-    let d = fixtures().join(format!("{}.d", FIXTURES[0]));
-    let cases = [
-        (
-            ReaderConfig {
-                pass_entire_dia_pasef_frame: true,
-                ..Default::default()
-            },
-            "--passEntireDiaPasefFrame",
-        ),
-        (
-            ReaderConfig {
-                combine_ion_mobility_spectra: true,
-                sort_and_jitter: true,
-                ..Default::default()
-            },
-            "sortAndJitter",
-        ),
-    ];
-    for (cfg, name) in cases {
-        let err = ReaderBruker
-            .read(d.to_str().unwrap(), &[], 0, &cfg)
-            .unwrap_err();
-        assert!(err.to_string().contains(name), "{name}: {err}");
-    }
-}
-
 fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
     if !(d.exists() && reference.exists()) {
         eprintln!(
@@ -194,6 +172,24 @@ fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
         ..DiffConfig::strict()
     };
     diff_spectrum_list(a.as_ref(), b.as_ref(), &mut ab, &mut ba, &diff).unwrap();
+    let (mut cab, mut cba) = (
+        ChromatogramListSimple::default(),
+        ChromatogramListSimple::default(),
+    );
+    diff_chromatogram_list(
+        ours.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+        &mut cab,
+        &mut cba,
+        &diff,
+    )
+    .unwrap();
+    assert!(
+        cab.chromatograms.is_empty() && cba.chromatograms.is_empty(),
+        "{}: chromatograms differ, first ours={:?}",
+        reference.display(),
+        cab.chromatograms.first().map(|c| c.id().to_string()),
+    );
     // Text of 1/K0 values may differ from the SDK in the last bits; nothing else may.
     let ulp_only = ab.spectra.len() == ba.spectra.len()
         && ab.spectra.len() == ba.spectra.len()
@@ -261,7 +257,66 @@ const STRICT: &[(&str, &str)] = &[
         "synthetic/Ultra2_diaPASEF_208-216_blank_dia_3.d",
         "Ultra2_diaPASEF_208-216_blank_dia_3",
     ),
+    // Synchro-PASEF (PXD037766): one isolation window per scan, so the vendor reader passes
+    // each diaPASEF frame whole, as with --passEntireDiaPasefFrame.
+    (
+        "PXD037766/SyS_4prot_3min_frames_601-611.d",
+        "SyS_4prot_3min_frames_601-611",
+    ),
+    // Edits of the public slices above, each converted by the oracle: overlapping ddaPASEF
+    // windows (frame 2, scans 315-370 over 360-386), overlapping diaPASEF windows (group 2,
+    // 125-520 over 496-706), a diaPASEF frame without its DiaFrameMsMsInfo row (frame 3),
+    // and an MS/MS frame of the pwiz corpus MRM file without its FrameMsMsInfo row (frame 1).
+    (
+        "synthetic/Ultra_dda_7521-7536_overlap_2.d",
+        "Ultra_dda_7521-7536_overlap_2",
+    ),
+    (
+        "synthetic/Ultra2_dia_208-216_overlap_g2.d",
+        "Ultra2_dia_208-216_overlap_g2",
+    ),
+    (
+        "synthetic/Ultra2_dia_208-216_noinfo_3.d",
+        "Ultra2_dia_208-216_noinfo_3",
+    ),
+    ("synthetic/ThyroglobMRM_noinfo_1.d", "ThyroglobMRM_noinfo_1"),
+    // TSF: the pwiz corpus urine file with frame 12's FrameMsMsInfo row deleted.
+    ("synthetic/Urine_tsf_noinfo_12.d", "Urine_tsf_noinfo_12"),
+    // prm-PASEF (MsMsType 10, PrmFrameMsMsInfo/PrmTargets; PXD036594, timsTOF Pro), frames
+    // 3204-3224 renumbered 1-21, cut from the first 445 MB of analysis.tdf_bin.
+    (
+        "PXD036594/PRM_PQ500-C5eq_frames_3204-3224.d",
+        "PRM_PQ500-C5eq_frames_3204-3224",
+    ),
 ];
+
+/// A ddaPASEF frame without PasefFrameMsMsInfo rows (synthetic: frame 3 of the Ultra slice).
+/// Per scan the vendor reader lists all its scans without a precursor; combined, it gives the
+/// frame one spectrum but no TIC point, and msconvert fails writing the run with
+/// "number of chromatogram times (91) does not match spectrum count (92)".
+#[test]
+fn ddapasef_frame_without_precursors() {
+    let d = public().join("synthetic/Ultra_dda_7521-7536_noinfo_3.d");
+    let reference = public()
+        .join("oracle/Ultra_dda_7521-7536_noinfo_3/perscan/Ultra_dda_7521-7536_noinfo_3.mzML");
+    assert_matches_oracle(&d, &reference, &ReaderConfig::default());
+    if !d.exists() {
+        return;
+    }
+    let cfg = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderBruker
+        .read(d.to_str().unwrap(), &[], 0, &cfg)
+        .unwrap();
+    let cl = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+    let err = cl.chromatogram(0, true).unwrap_err().to_string();
+    assert!(
+        err.contains("number of chromatogram times (91) does not match spectrum count (92)"),
+        "{err}"
+    );
+}
 
 #[test]
 fn public_slices_match_the_oracle() {
@@ -281,4 +336,23 @@ fn public_slices_match_the_oracle() {
             assert_matches_oracle(&d, &reference, &cfg);
         }
     }
+}
+
+/// The SDK refuses TDF schema major version 4 ("TDF schema version 4.5 not supported.", the
+/// oracle on a copy of the EV1106 slice with SchemaVersionMajor set to 4); so does the reader.
+#[test]
+fn schema_4_fails_as_the_sdk_does() {
+    let d = public().join("synthetic/EV1106_schema4.d");
+    if !d.exists() {
+        eprintln!("skipping: missing {}", d.display());
+        return;
+    }
+    let err = ReaderBruker
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("TDF schema version 4.5 not supported."),
+        "{err}"
+    );
 }

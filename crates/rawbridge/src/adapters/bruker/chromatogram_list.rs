@@ -316,59 +316,93 @@ impl ChromatogramListBruker {
                     }
                     return Ok((times, values));
                 }
-                // One group of points per frame. Windowed (ddaPASEF, diaPASEF) frames spread
-                // their n points over the time to the next non-empty frame of the same MsMsType
-                // (`t + j * step`, j = 1..n); the last such frame divides the previous step
-                // by n. Groups are then ordered by their last point's time (stable), which
-                // puts an MS1 frame before the PASEF frame preceding it whenever that frame's
-                // points reach past it, as the oracle does.
-                let mut groups: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
-                let mut step = 0.0f64;
-                let mut k = 0;
-                while k < t.combined.len() {
-                    let pos = t.combined[k].frame;
-                    let n = t.combined[k..]
-                        .iter()
-                        .take_while(|c| c.frame == pos)
-                        .count();
-                    let f = &t.frames[pos as usize];
-                    let rt = f.info.retention_time_seconds;
-                    let summed = f.info.summed_intensities.unwrap_or(0) as f64;
-                    let max = f.info.max_intensity.unwrap_or(0) as f64;
-                    let windowed =
-                        t.combined[k].window.is_some() && matches!(f.info.msms_type, 8 | 9);
-                    let mut points = Vec::with_capacity(n);
-                    if windowed {
-                        let next = t.frames[pos as usize + 1..].iter().find(|g| {
-                            g.info.msms_type == f.info.msms_type && g.info.peak_count > 0
+                // TimsDataImpl constructor. Without PASEF rows (or with preferOnlyMsLevel 1):
+                // one point per listed frame. With them: one MS/MS value per PASEF row of a
+                // listed frame (ddaPASEF: the precursor intensity; diaPASEF and prm-PASEF:
+                // the frame's summed intensity), spread over the time to the next frame with
+                // rows (`last + delta / n * (i + 1)`), with the MS1 frames before each such
+                // frame flushed ahead of it. MS/MS frames without rows have no point.
+                use crate::adapters::bruker::tims::PasefKind;
+                let prefer = self.config.prefer_only_ms_level;
+                let listed = |f: &crate::adapters::bruker::tims::TdfFrame| {
+                    f.info.peak_count > 0 && (prefer <= 0 || f.ms_level == prefer)
+                };
+                if t.kind == PasefKind::None || prefer == 1 {
+                    for f in t.frames.iter().filter(|f| listed(f)) {
+                        times.push(f.info.retention_time_seconds);
+                        values.push(if bpc {
+                            f.info.max_intensity.unwrap_or(0) as f64
+                        } else {
+                            f.info.summed_intensities.unwrap_or(0) as f64
                         });
-                        match next {
-                            Some(g) => step = (g.info.retention_time_seconds - rt) / n as f64,
-                            None => step /= n as f64,
-                        }
-                        for (j, c) in t.combined[k..k + n].iter().enumerate() {
-                            let w = &f.windows[c.window.expect("windowed") as usize];
-                            let value = if f.info.msms_type == 8 {
-                                w.isolation.intensity
-                            } else {
-                                summed
-                            };
-                            points.push((rt + (j + 1) as f64 * step, value));
-                        }
-                    } else {
-                        for _ in 0..n {
-                            points.push((rt, if bpc { max } else { summed }));
-                        }
                     }
-                    let key = points.last().map(|p| p.0).unwrap_or(rt);
-                    groups.push((key, points));
-                    k += n;
+                    return Ok((times, values));
                 }
-                groups.sort_by(|a, b| a.0.total_cmp(&b.0));
-                for (_, points) in groups {
-                    for (time, value) in points {
+                let ms1: Vec<(f64, f64)> = t
+                    .frames
+                    .iter()
+                    .filter(|f| listed(f) && f.info.msms_type == 0)
+                    .map(|f| {
+                        let v = if bpc {
+                            f.info.max_intensity.unwrap_or(0)
+                        } else {
+                            f.info.summed_intensities.unwrap_or(0)
+                        };
+                        (f.info.retention_time_seconds, v as f64)
+                    })
+                    .collect();
+                let mut ms1_index = 0;
+                let mut last = 0.0f64;
+                let mut ms2_time = 0.0f64;
+                let mut ms2: Vec<f64> = Vec::new();
+                for f in t.frames.iter().filter(|f| listed(f)) {
+                    let rows = match t.kind {
+                        PasefKind::Dia if f.window_group == 0 => 0,
+                        _ => f.windows.len(),
+                    };
+                    let rt = f.info.retention_time_seconds;
+                    for w in &f.windows[..rows] {
+                        if prefer != 2 {
+                            while ms1_index < ms1.len() && ms1[ms1_index].0 < rt {
+                                times.push(ms1[ms1_index].0);
+                                values.push(ms1[ms1_index].1);
+                                ms1_index += 1;
+                            }
+                        }
+                        if last == 0.0 {
+                            last = rt;
+                        }
+                        if !ms2.is_empty() && ms2_time != rt {
+                            let delta = rt - last;
+                            for (i, v) in ms2.iter().enumerate() {
+                                times.push(last + delta / ms2.len() as f64 * (i + 1) as f64);
+                                values.push(*v);
+                            }
+                            last = rt;
+                            ms2.clear();
+                        }
+                        ms2.push(if t.kind == PasefKind::Dda {
+                            w.isolation.intensity
+                        } else {
+                            f.info.summed_intensities.unwrap_or(0) as f64
+                        });
+                        ms2_time = rt;
+                    }
+                }
+                if !ms2.is_empty() {
+                    let mut delta = ms2_time - last;
+                    if ms2_time == last && times.len() > 1 {
+                        delta = ms2_time - times[times.len() - 2];
+                    }
+                    for (i, v) in ms2.iter().enumerate() {
+                        times.push(last + (delta / ms2.len() as f64) * (i + 1) as f64);
+                        values.push(*v);
+                    }
+                }
+                if prefer != 2 {
+                    for &(time, v) in &ms1[ms1_index..] {
                         times.push(time);
-                        values.push(value);
+                        values.push(v);
                     }
                 }
             }

@@ -162,10 +162,13 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`.
 | Thermo | source CID | fails closed | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs` |
 | Thermo | SRM/CRM/Q1/Q3 and TSQ data, neutral loss and parent scans, MSn without SPS on RAW 65, wideband activation | fails closed | none (checks in `crates/rawbridge/src/adapters/thermo/raw.rs`, `filter.rs`) |
 | Bruker TDF | ddaPASEF (timsTOF Pro 2, HT, Ultra, SCP), per scan and combined, empty frames | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs`, `parity/fixtures.toml` (`local-bruker-ht-ddapasef`) |
-| Bruker TDF | prm-PASEF | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
+| Bruker TDF | MS/MS (MsMsType 2, ThyroglobMRM) | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
+| Bruker TDF | prm-PASEF (MsMsType 10), Synchro-PASEF (whole diaPASEF frames), per scan and combined | reads and matches pwiz | `crates/rawbridge/tests/bruker_public_slices.rs` (PXD036594, PXD037766, committed) |
+| Bruker TDF | `sortAndJitter` with `--combineIonMobilitySpectra`, overlapping isolation windows, MS/MS frames without isolation rows | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs` (edited slices, local) |
 | Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
 | Bruker TSF | profile and line spectra (LC, MALDI) | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
-| Bruker TDF | `--passEntireDiaPasefFrame`, schema major version above 3 | fails closed | `crates/rawbridge/src/adapters/bruker/tims.rs` (`schema_versions`); `--passEntireDiaPasefFrame`: `crates/rawbridge/tests/bruker_reference.rs` |
+| Bruker TDF | `--passEntireDiaPasefFrame` on ordinary diaPASEF | reads (the Synchro-PASEF code path); no oracle for this combination | `crates/rawbridge/tests/bruker_public_slices.rs` |
+| Bruker TDF | schema major version above 3, MsMsType other than 0/2/8/9/10 | fails closed, as the SDK does | `crates/rawbridge/tests/bruker_public_slices.rs` (`schema_4_fails_as_the_sdk_does`); `tims.rs` (`schema_versions`) |
 | Bruker BAF | apex FT-ICR profile MS1 | reads and matches pwiz | `crates/rawbridge/tests/bruker_baf_reference.rs` |
 | Bruker BAF | maXis, compact, impact II Q-TOF DDA (otofControl 4.0), BAF+U2 | reads and matches pwiz | `crates/rawbridge/tests/bruker_baf_public_data.rs` |
 | Bruker BAF | micrOTOF, solariX, amaZon, older otofControl, ETD, MS3, negative polarity | fails closed | none (checks in `crates/rawbridge/src/adapters/bruker_baf/`) |

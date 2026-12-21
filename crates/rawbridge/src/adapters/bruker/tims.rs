@@ -28,7 +28,9 @@ pub(crate) fn tdf_err(e: rawbridge_bruker::tdf::Error) -> Error {
 
 /// `(SchemaVersionMajor, SchemaVersionMinor)` of GlobalMetadata. Versions seen with oracle
 /// output: TDF 1.0 (ThyroglobMRM), 2.0 (Hela_QC_PASEF), 3.1 (diaPASEF), 3.7 (timsTOF SCP),
-/// 3.8 (timsTOF HT, Ultra 2); TSF 3.3. A major version above 3, or none, fails closed.
+/// 3.8 (timsTOF HT, Ultra 2); TSF 3.3. A major version above 3, or none, fails closed, as the
+/// SDK of pwiz 3.0.26121 does: a public slice relabelled 4.5 gives "TDF schema version 4.5 not
+/// supported." (tests/bruker_public_slices.rs).
 pub(crate) fn schema_version(
     global: &rawbridge_bruker::tdf::GlobalMetadata,
     kind: &str,
@@ -41,7 +43,7 @@ pub(crate) fn schema_version(
     let minor = global.integer("SchemaVersionMinor").unwrap_or(0);
     if major > 3 {
         return Err(Error::Unsupported(format!(
-            "[Reader_Bruker] {kind} schema version {major}.{minor} is newer than any verified (1.0 to 3.8)"
+            "[Reader_Bruker] {kind} schema version {major}.{minor} not supported. (verified: 1.0 to 3.8)"
         )));
     }
     Ok((major, minor))
@@ -107,14 +109,26 @@ const MSMS_MS1: u32 = 0;
 const MSMS_MRM: u32 = 2;
 const MSMS_PASEF: u32 = 8;
 const MSMS_DIA_PASEF: u32 = 9;
+const MSMS_PRM_PASEF: u32 = 10;
+
+/// Which PASEF isolation table the SDK reader uses (TimsDataImpl: `isDdaPasef`, then
+/// `isDiaPasef`, then `isPrmPasef`, each only if the tables before it are empty).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PasefKind {
+    None,
+    Dda,
+    Dia,
+    Prm,
+}
 
 /// MS level of a TDF frame (`getMSMSStage`). Unknown MsMsType values fail closed.
 fn tdf_ms_level(frame: &FrameInfo) -> Result<i32> {
     match frame.msms_type {
         MSMS_MS1 => Ok(1),
-        MSMS_MRM | MSMS_PASEF | MSMS_DIA_PASEF => Ok(2),
+        MSMS_MRM | MSMS_PASEF | MSMS_DIA_PASEF | MSMS_PRM_PASEF => Ok(2),
+        // TimsFrame: `throw runtime_error("Unhandled msmsType: " ...)`.
         t => Err(Error::Unsupported(format!(
-            "[Reader_Bruker] TDF frame {} has MsMsType {t}; only 0 (MS1), 2 (MS/MS), 8 (ddaPASEF) and 9 (diaPASEF) are supported",
+            "[Reader_Bruker] TDF frame {} has MsMsType {t} (Unhandled msmsType); only 0 (MS1), 2 (MS/MS), 8 (ddaPASEF), 9 (diaPASEF) and 10 (prm-PASEF) are supported",
             frame.id
         ))),
     }
@@ -176,6 +190,9 @@ pub(crate) struct ScanRun {
     pub frame: u32,
     pub first: u32,
     pub count: u32,
+    /// The ddaPASEF/prm-PASEF window the run's scans belong to (None: no precursor info,
+    /// or diaPASEF, whose scans take the window with the largest first scan at or below them).
+    pub window: Option<u32>,
     /// Index of the run's first spectrum.
     pub start: usize,
 }
@@ -206,6 +223,25 @@ pub(crate) struct Tdf {
     pub dia_windows: Vec<(u32, Window)>,
     /// AccumulationTime to normalize intensities by (see [`intensity_rule`]).
     accumulation_ms: Option<f64>,
+    /// diaPASEF frames are passed whole (`isPassEntireDiaPasefFrame`): set by
+    /// `--passEntireDiaPasefFrame`, or by the SDK's heuristic for diagonal schemes
+    /// (Synchro-PASEF), where a window group has nearly one window per scan.
+    pub pass_entire: bool,
+    /// The PASEF isolation table in use.
+    pub kind: PasefKind,
+    /// Per window group (index = group - 1), when `pass_entire`: the scans its windows cover,
+    /// in `DiaFrameMsMsWindows` row order (a scan covered twice is listed twice), each with
+    /// the isolation bounds pwiz's table gives that scan (`getActiveScansByWindowGroup`,
+    /// `isolationMzLow/HighByScanNumberByWindowGroup_`).
+    pub active_scans: Vec<Vec<ActiveScan>>,
+}
+
+/// One scan of a whole diaPASEF frame: 0-based scan and its isolation bounds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveScan {
+    pub scan: u32,
+    pub low: f64,
+    pub high: f64,
 }
 
 pub(crate) struct Tsf {
@@ -286,11 +322,153 @@ fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
     Ok(map)
 }
 
+/// diaPASEF windows of a frame as the SDK reader groups them (`GROUP BY Frame, IsolationMz,
+/// IsolationWidth`): one window per isolation, over MIN(ScanNumBegin)..MAX(ScanNumEnd), with
+/// the average collision energy; windows keyed by first scan, a later one replacing an
+/// earlier one with the same first scan.
+fn merge_dia_windows(windows: &[Window]) -> Vec<Window> {
+    let mut merged: Vec<(Window, f64, usize)> = Vec::new();
+    for w in windows {
+        let key = (
+            w.isolation.isolation_mz.to_bits(),
+            w.isolation.isolation_width.to_bits(),
+        );
+        match merged.iter_mut().find(|(m, _, _)| {
+            (
+                m.isolation.isolation_mz.to_bits(),
+                m.isolation.isolation_width.to_bits(),
+            ) == key
+        }) {
+            Some((m, ce, n)) => {
+                m.begin = m.begin.min(w.begin);
+                m.end = m.end.max(w.end);
+                *ce += w.isolation.collision_energy;
+                *n += 1;
+            }
+            None => merged.push((w.clone(), w.isolation.collision_energy, 1)),
+        }
+    }
+    let mut out: Vec<Window> = Vec::new();
+    for (mut w, ce, n) in merged {
+        if n > 1 {
+            w.isolation.collision_energy = ce / n as f64;
+        }
+        out.retain(|o| o.begin != w.begin);
+        out.push(w);
+    }
+    out
+}
+
+/// `PrmFrameMsMsInfo f JOIN PrmTargets t ON t.Id = f.Target`, as (frame id, window).
+fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
+    let rows = optional_table(db, "PrmFrameMsMsInfo")?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut targets = HashMap::new();
+    for t in optional_table(db, "PrmTargets")? {
+        if let Some(id) = row_i64(&t, "Id") {
+            targets.insert(id, t);
+        }
+    }
+    let bad = |what: &str| Error::Malformed(format!("[Reader_Bruker] PrmFrameMsMsInfo {what}"));
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let frame = row_i64(&row, "Frame")
+            .and_then(|f| u64::try_from(f).ok())
+            .ok_or_else(|| bad("Frame is not a frame id"))?;
+        let int = |name: &str| {
+            row_i64(&row, name)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| bad(&format!("frame {frame} has no {name}")))
+        };
+        let real = |name: &str| {
+            row_f64(&row, name).ok_or_else(|| bad(&format!("frame {frame} has no {name}")))
+        };
+        let (begin, end) = (int("ScanNumBegin")?, int("ScanNumEnd")?);
+        let (isolation_mz, width, ce) = (
+            real("IsolationMz")?,
+            real("IsolationWidth")?,
+            real("CollisionEnergy")?,
+        );
+        let target = row_i64(&row, "Target")
+            .and_then(|t| targets.get(&t))
+            .ok_or_else(|| bad(&format!("frame {frame} has no PrmTargets row")))?;
+        let mono = row_f64(target, "MonoisotopicMz").unwrap_or(0.0);
+        out.push((
+            frame,
+            Window {
+                begin,
+                end,
+                isolation: Isolation {
+                    selected_mz: if mono > 0.0 { mono } else { isolation_mz },
+                    isolation_mz,
+                    isolation_width: width,
+                    collision_energy: ce,
+                    intensity: 0.0,
+                    charge: row_i64(target, "Charge").unwrap_or(0) as i32,
+                    precursor_scan: Some(0.0),
+                },
+            },
+        ));
+    }
+    // ORDER BY Frame, ScanNumBegin
+    out.sort_by_key(|(f, w)| (*f, w.begin));
+    Ok(out)
+}
+
+/// Active scans of each window group for whole diaPASEF frames (TimsDataImpl constructor):
+/// `isolationMzLow/High` per scan are written for ScanNumBegin..=ScanNumEnd of each row in
+/// table order (the last row to write a scan wins; the exclusive end is written too), and the
+/// active scans are ScanNumBegin..ScanNumEnd of each row, in row order.
+fn whole_frame_scans(
+    db: &MetadataDatabase,
+    windows: &[(u32, Window)],
+    max_scans: usize,
+) -> Result<Vec<Vec<ActiveScan>>> {
+    let groups = optional_table(db, "DiaFrameMsMsWindowGroups")?.len();
+    let mut low = vec![vec![0.0f64; max_scans + 1]; groups];
+    let mut high = vec![vec![0.0f64; max_scans + 1]; groups];
+    let bad = |g: u32| {
+        Error::Malformed(format!(
+            "[Reader_Bruker] diaPASEF window group {g} is outside 1..{groups} or its scans outside the frames"
+        ))
+    };
+    for (g, w) in windows {
+        let k = (*g as usize)
+            .checked_sub(1)
+            .filter(|&k| k < groups)
+            .ok_or_else(|| bad(*g))?;
+        if w.end as usize > max_scans {
+            return Err(bad(*g));
+        }
+        let lo = w.isolation.isolation_mz - w.isolation.isolation_width / 2.0;
+        let hi = w.isolation.isolation_mz + w.isolation.isolation_width / 2.0;
+        for s in w.begin..=w.end {
+            low[k][s as usize] = lo;
+            high[k][s as usize] = hi;
+        }
+    }
+    let mut active = vec![Vec::new(); groups];
+    for (g, w) in windows {
+        let k = *g as usize - 1;
+        for s in w.begin..w.end {
+            active[k].push(ActiveScan {
+                scan: s,
+                low: low[k][s as usize],
+                high: high[k][s as usize],
+            });
+        }
+    }
+    Ok(active)
+}
+
 impl Tdf {
     fn open(
         path: &Path,
         prefer_only_ms_level: i32,
         allow_msms_without_precursor: bool,
+        pass_entire_dia_pasef_frame: bool,
     ) -> Result<Tdf> {
         let reader = TdfReader::open(path).map_err(tdf_err)?;
         let (schema_major, _) = schema_version(reader.global_metadata(), "TDF")?;
@@ -322,6 +500,7 @@ impl Tdf {
             .map(|p| (p.id, p))
             .collect();
         let pasef = reader.pasef_frame_msms_info().map_err(tdf_err)?;
+        let is_dda_pasef = !pasef.is_empty();
         for row in pasef {
             let Some(&pos) = frame_pos.get(&row.frame) else {
                 return Err(Error::Malformed(format!(
@@ -368,7 +547,9 @@ impl Tdf {
             dia_windows.push((w.window_group, window.clone()));
             groups.entry(w.window_group).or_default().push(window);
         }
-        for info in reader.dia_frame_msms_info().map_err(tdf_err)? {
+        let dia_info = reader.dia_frame_msms_info().map_err(tdf_err)?;
+        let has_dia_info = !dia_info.is_empty();
+        for info in dia_info {
             let Some(&pos) = frame_pos.get(&info.frame) else {
                 return Err(Error::Malformed(format!(
                     "[Reader_Bruker] DiaFrameMsMsInfo refers to missing frame {}",
@@ -386,6 +567,34 @@ impl Tdf {
             f.windows.extend(windows.iter().cloned());
         }
 
+        // prm-PASEF (PrmFrameMsMsInfo JOIN PrmTargets), used only without ddaPASEF and
+        // diaPASEF rows: selected ion = PrmTargets.MonoisotopicMz (IsolationMz if not
+        // positive), charge from PrmTargets, no precursor intensity, and the combined
+        // spectrum's 1/K0 taken at scan 0 (`avgScanNumber = 0`).
+        let prm = if !is_dda_pasef && !has_dia_info {
+            prm_frame_msms_info(db)?
+        } else {
+            Vec::new()
+        };
+        let has_prm_info = !prm.is_empty();
+        for (frame, window) in prm {
+            let Some(&pos) = frame_pos.get(&frame) else {
+                return Err(Error::Malformed(format!(
+                    "[Reader_Bruker] PrmFrameMsMsInfo refers to missing frame {frame}"
+                )));
+            };
+            frames[pos as usize].windows.push(window);
+        }
+        let kind = if is_dda_pasef {
+            PasefKind::Dda
+        } else if has_dia_info {
+            PasefKind::Dia
+        } else if has_prm_info {
+            PasefKind::Prm
+        } else {
+            PasefKind::None
+        };
+
         // MS/MS frames (MsMsType 2)
         for (frame, iso) in frame_msms_info(db)? {
             if let Some(&pos) = frame_pos.get(&frame) {
@@ -393,32 +602,70 @@ impl Tdf {
             }
         }
 
-        // Every MS/MS frame must carry the isolation its type implies: no oracle shows what the
-        // SDK reports otherwise, so such frames are refused rather than dropped or written
-        // without a precursor.
-        for f in &frames {
-            let missing = match f.info.msms_type {
-                MSMS_PASEF if f.windows.is_empty() => {
-                    Some("ddaPASEF (MsMsType 8) frame without PasefFrameMsMsInfo rows")
+        // Whole diaPASEF frames (TimsDataImpl constructor): the SDK's DiagonalPASEF heuristic
+        // compares MAX(NumScans) of all frames with the largest window count of a group.
+        let is_dia_pasef = kind == PasefKind::Dia;
+        let mut pass_entire = false;
+        let mut active_scans = Vec::new();
+        if is_dia_pasef {
+            let max_scans = frames.iter().map(|f| f.info.scan_count).max().unwrap_or(0);
+            let max_per_group = groups.values().map(Vec::len).max().unwrap_or(0);
+            pass_entire = pass_entire_dia_pasef_frame
+                || (max_scans >= max_per_group && max_scans - max_per_group < 10);
+            if pass_entire {
+                active_scans = whole_frame_scans(db, &dia_windows, max_scans)?;
+                for f in frames.iter_mut().filter(|f| f.window_group > 0) {
+                    if f.window_group as usize > active_scans.len() {
+                        return Err(Error::Malformed(format!(
+                            "[Reader_Bruker] frame {} uses diaPASEF window group {}, outside DiaFrameMsMsWindowGroups",
+                            f.info.id, f.window_group
+                        )));
+                    }
+                    // SELECT MIN(ScanNumBegin), MAX(ScanNumEnd) ... GROUP BY Frame: one window,
+                    // its isolation the group's whole m/z range (SpectrumList_Bruker).
+                    let begin = f.windows.iter().map(|w| w.begin).min().unwrap_or(0);
+                    let end = f.windows.iter().map(|w| w.end).max().unwrap_or(0);
+                    let end = end.min(f.info.scan_count as u32);
+                    let low = f
+                        .windows
+                        .iter()
+                        .map(|w| w.isolation.isolation_mz - w.isolation.isolation_width / 2.0)
+                        .fold(f64::MAX, f64::min);
+                    let high = f
+                        .windows
+                        .iter()
+                        .map(|w| w.isolation.isolation_mz + w.isolation.isolation_width / 2.0)
+                        .fold(0.0, f64::max);
+                    let width = high - low;
+                    let mz = low + width / 2.0;
+                    f.windows = vec![Window {
+                        begin,
+                        end,
+                        isolation: Isolation {
+                            selected_mz: mz,
+                            isolation_mz: mz,
+                            isolation_width: width,
+                            collision_energy: 0.0,
+                            intensity: 0.0,
+                            charge: 0,
+                            precursor_scan: None,
+                        },
+                    }];
                 }
-                MSMS_DIA_PASEF if f.window_group == 0 => {
-                    Some("diaPASEF (MsMsType 9) frame without DiaFrameMsMsInfo windows")
-                }
-                MSMS_MRM if f.whole_frame_isolation.is_none() => {
-                    Some("MS/MS (MsMsType 2) frame without a FrameMsMsInfo row")
-                }
-                _ => None,
-            };
-            if let Some(what) = missing {
-                return Err(Error::Unsupported(format!(
-                    "[Reader_Bruker] frame {} is a {what}; how the vendor reader reports it is unverified",
-                    f.info.id
-                )));
             }
         }
 
         for f in &mut frames {
+            if is_dia_pasef && !pass_entire && f.window_group > 0 {
+                f.windows = merge_dia_windows(&f.windows);
+            }
             f.windows.sort_by_key(|w| w.begin);
+            if is_dia_pasef && f.window_group > 0 {
+                // "some data has ScanNumEnd > NumScans ... so clamp it here"
+                for w in &mut f.windows {
+                    w.end = w.end.min(f.info.scan_count as u32);
+                }
+            }
             for w in &f.windows {
                 if w.begin >= w.end || w.end as usize > f.info.scan_count {
                     return Err(Error::Malformed(format!(
@@ -427,50 +674,58 @@ impl Tdf {
                     )));
                 }
             }
-            if f.windows.windows(2).any(|p| p[1].begin < p[0].end) {
-                return Err(Error::Unsupported(format!(
-                    "[Reader_Bruker] frame {} has overlapping isolation windows; per-scan spectra of overlapping windows are unverified",
-                    f.info.id
-                )));
-            }
+            // Windows may overlap (each window's scans are listed under it, as the SDK does).
         }
 
         let level_ok = |level: i32| prefer_only_ms_level <= 0 || level == prefer_only_ms_level;
 
-        // Per-scan spectra: every scan of every frame (empty scans included), except
-        // scans outside every isolation window of diaPASEF frames (always, as the oracle
-        // omits them) and of other MS/MS frames when allowMsMsWithoutPrecursor is false.
+        // Per-scan spectra (TimsDataImpl constructor): MS1 frames list every scan; diaPASEF
+        // frames the scans of each window (none if the frame has no DiaFrameMsMsInfo row);
+        // other MS/MS frames without PASEF rows every scan; with PASEF rows, each window's
+        // scans (a scan under two overlapping windows is listed twice) and, when
+        // allowMsMsWithoutPrecursor, the scans before, between and after the windows.
         // Frames without peaks (NumPeaks = 0) list no scans at all, and the frames after
         // them list normally (oracle: an empty ddaPASEF frame of PRIDE PXD036134, and one
-        // MS1 and one diaPASEF frame blanked the same way; tests/public_slices.rs).
+        // MS1 and one diaPASEF frame blanked the same way; tests/bruker_public_slices.rs).
         let mut runs = Vec::new();
         let mut total = 0usize;
+        let mut push = |frame: usize, first: u32, end: u32, window: Option<u32>| {
+            if end > first {
+                runs.push(ScanRun {
+                    frame: frame as u32,
+                    first,
+                    count: end - first,
+                    window,
+                    start: total,
+                });
+                total += (end - first) as usize;
+            }
+        };
         for (pos, f) in frames.iter().enumerate() {
             if !level_ok(f.ms_level) || f.info.peak_count == 0 {
                 continue;
             }
             let n = f.info.scan_count as u32;
-            if f.ms_level > 1
-                && f.whole_frame_isolation.is_none()
-                && (!allow_msms_without_precursor || f.info.msms_type == MSMS_DIA_PASEF)
-            {
+            if f.ms_level == 1 {
+                push(pos, 0, n, None);
+            } else if is_dia_pasef {
                 for w in &f.windows {
-                    runs.push(ScanRun {
-                        frame: pos as u32,
-                        first: w.begin,
-                        count: w.end - w.begin,
-                        start: total,
-                    });
-                    total += (w.end - w.begin) as usize;
+                    push(pos, w.begin, w.end, None);
                 }
-            } else if n > 0 {
-                runs.push(ScanRun {
-                    frame: pos as u32,
-                    first: 0,
-                    count: n,
-                    start: total,
-                });
-                total += n as usize;
+            } else if f.windows.is_empty() {
+                push(pos, 0, n, None);
+            } else if allow_msms_without_precursor {
+                let mut prev_end = 0;
+                for (k, w) in f.windows.iter().enumerate() {
+                    push(pos, prev_end, w.begin, None);
+                    push(pos, w.begin, w.end, Some(k as u32));
+                    prev_end = w.end;
+                }
+                push(pos, prev_end, n, None);
+            } else {
+                for (k, w) in f.windows.iter().enumerate() {
+                    push(pos, w.begin, w.end, Some(k as u32));
+                }
             }
         }
 
@@ -480,6 +735,10 @@ impl Tdf {
         let mut combined = Vec::new();
         for (pos, f) in frames.iter().enumerate() {
             if !level_ok(f.ms_level) || f.info.peak_count == 0 {
+                continue;
+            }
+            if f.ms_level > 1 && is_dia_pasef && f.windows.is_empty() {
+                // A diaPASEF frame without DiaFrameMsMsInfo has no combined spectrum.
                 continue;
             }
             if f.ms_level > 1 && !f.windows.is_empty() {
@@ -514,15 +773,23 @@ impl Tdf {
             decoding: Mutex::new(HashMap::new()),
             dia_windows,
             accumulation_ms,
+            pass_entire,
+            active_scans,
+            kind,
         })
     }
 
     /// (frame position, 0-based scan) of per-scan spectrum `index`.
     pub fn scan_at(&self, index: usize) -> Option<(u32, u32)> {
+        self.scan_window_at(index).map(|(f, s, _)| (f, s))
+    }
+
+    /// (frame position, 0-based scan, window of its run) of per-scan spectrum `index`.
+    pub fn scan_window_at(&self, index: usize) -> Option<(u32, u32, Option<u32>)> {
         let k = self.runs.partition_point(|r| r.start <= index);
         let r = self.runs.get(k.checked_sub(1)?)?;
         let off = index - r.start;
-        (off < r.count as usize).then_some((r.frame, r.first + off as u32))
+        (off < r.count as usize).then_some((r.frame, r.first + off as u32, r.window))
     }
 
     /// Index of the per-scan spectrum for (frame id, 1-based scan).
@@ -694,15 +961,19 @@ impl Tdf {
     }
 
     /// Isolation of 0-based scan `scan` of frame `pos`, if any.
-    pub fn isolation_at(&self, pos: u32, scan: u32) -> Option<&Isolation> {
+    /// Isolation of a per-scan spectrum (`getIsolationData`): its PASEF window if it has one;
+    /// for a diaPASEF frame the window with the largest first scan at or below the scan
+    /// (`upper_bound(scanBegin)`, then one back); otherwise the frame's FrameMsMsInfo row.
+    pub fn isolation_at(&self, pos: u32, scan: u32, window: Option<u32>) -> Option<&Isolation> {
         let f = &self.frames[pos as usize];
-        if let Some(iso) = &f.whole_frame_isolation {
-            return Some(iso);
+        if let Some(k) = window {
+            return f.windows.get(k as usize).map(|w| &w.isolation);
         }
-        f.windows
-            .iter()
-            .find(|w| w.begin <= scan && scan < w.end)
-            .map(|w| &w.isolation)
+        if self.kind == PasefKind::Dia && f.window_group > 0 && !f.windows.is_empty() {
+            let k = f.windows.partition_point(|w| w.begin <= scan);
+            return f.windows.get(k.checked_sub(1)?).map(|w| &w.isolation);
+        }
+        f.whole_frame_isolation.as_ref()
     }
 }
 
@@ -790,15 +1061,8 @@ impl Tsf {
                 "[Reader_Bruker] TSF GlobalMetadata declares neither line (HasLineSpectra) nor profile (HasProfileSpectra) spectra".into(),
             ));
         }
-        if let Some(f) = frames
-            .iter()
-            .find(|f| f.msms_type == 2 && !msms.contains_key(&f.id))
-        {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Bruker] TSF MS/MS frame {} has no FrameMsMsInfo row; how the vendor reader reports it is unverified",
-                f.id
-            )));
-        }
+        // An MS/MS frame without a FrameMsMsInfo row is an MS2 spectrum without a precursor
+        // (oracle: frame 12 of the pwiz urine TSF with its row deleted).
         Ok(Tsf {
             frames,
             frame_pos,
@@ -881,9 +1145,15 @@ impl CompassData {
         combine: bool,
         prefer_only_ms_level: i32,
         allow_msms_without_precursor: bool,
+        pass_entire_dia_pasef_frame: bool,
     ) -> Result<CompassData> {
         if tdf {
-            let t = Tdf::open(path, prefer_only_ms_level, allow_msms_without_precursor)?;
+            let t = Tdf::open(
+                path,
+                prefer_only_ms_level,
+                allow_msms_without_precursor,
+                pass_entire_dia_pasef_frame,
+            )?;
             let global = t.reader.global_metadata().clone();
             Ok(CompassData {
                 backend: Backend::Tdf(t),
@@ -1114,7 +1384,7 @@ mod tests {
         for (rel, frame1_peaks) in cases {
             let Some(path) = fixture(rel) else { continue };
             {
-                let t = Tdf::open(&path, 0, true).unwrap();
+                let t = Tdf::open(&path, 0, true, false).unwrap();
                 let d = t.decoded(0).unwrap();
                 let n = t.frames[0].info.scan_count;
                 assert_eq!(d.scan_offsets.len(), n + 1, "{rel}");

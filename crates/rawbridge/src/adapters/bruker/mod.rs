@@ -165,22 +165,13 @@ impl Reader for ReaderBruker {
             rootpath = rootpath.parent().map(Path::to_path_buf).unwrap_or_default();
         }
         let tdf = fmt == BrukerFormat::Tdf;
-        if config.pass_entire_dia_pasef_frame {
-            return Err(Error::Unsupported(
-                "[Reader_Bruker] --passEntireDiaPasefFrame is not supported: the per-point isolation arrays of whole diaPASEF frames are unverified".into(),
-            ));
-        }
-        if config.combine_ion_mobility_spectra && config.sort_and_jitter && tdf {
-            return Err(Error::Unsupported(
-                "[Reader_Bruker] sortAndJitter with --combineIonMobilitySpectra is not supported: the vendor jitter is unverified".into(),
-            ));
-        }
         let data = Arc::new(CompassData::open(
             &rootpath,
             tdf,
             config.combine_ion_mobility_spectra,
             config.prefer_only_ms_level,
             config.allow_ms_ms_without_precursor,
+            config.pass_entire_dia_pasef_frame,
         )?);
         read_data(&rootpath, fmt, data, config)
     }

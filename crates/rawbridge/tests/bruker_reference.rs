@@ -102,6 +102,76 @@ fn prm_ms2_only() {
     );
 }
 
+/// pwiz's `-combineIMS` references are written with the test's base config, sortAndJitter on:
+/// each combined spectrum is sorted by m/z (with its intensities and 1/K0 values) and equal m/z
+/// values from different scans are spread by 1e-8 steps (`TimsSpectrum::getCombinedSpectrumData`).
+/// Arrays must match exactly; the text of the `ion mobility lower/upper limit` userParams may
+/// differ from the SDK's 1/K0 in the last bits (docs/differences/reader-bruker.md).
+fn assert_combined_sort_and_jitter(name: &str, level: i32, suffix: &str) {
+    let mut cfg = config();
+    cfg.combine_ion_mobility_spectra = true;
+    cfg.sort_and_jitter = true;
+    cfg.prefer_only_ms_level = level;
+    let d = tarball_data().join(format!("{name}.d"));
+    let reference = pwiz_data().join(format!("{name}-combineIMS{suffix}-centroid.mzML"));
+    if !present(&[&d, &reference]) {
+        return;
+    }
+    let ours = ReaderBruker
+        .read(d.to_str().unwrap(), &[], 0, &cfg)
+        .expect("read .d");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read reference");
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(a.size(), b.size(), "{}", reference.display());
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(a.as_ref(), b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
+    assert_eq!(ab.spectra.len(), ba.spectra.len());
+    for (x, y) in ab.spectra.iter().zip(&ba.spectra) {
+        assert!(
+            last_bits_only(x, y),
+            "{}: {} differs beyond the last bits of 1/K0 text: ours={x:?} reference={y:?}",
+            reference.display(),
+            x.id()
+        );
+    }
+}
+
+/// True if two diff residues hold no binary arrays and are equal except for numbers that
+/// agree to 1e-14 relative.
+fn last_bits_only(x: &SpectrumPtr, y: &SpectrumPtr) -> bool {
+    if !x.binary_data_array_ptrs.is_empty() || !y.binary_data_array_ptrs.is_empty() {
+        return false;
+    }
+    let split = |s: &SpectrumPtr| -> Vec<String> {
+        format!("{s:?}")
+            .split([',', ' ', '"', '{', '}'])
+            .map(str::to_owned)
+            .collect()
+    };
+    let (a, b) = (split(x), split(y));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(u, v)| {
+            u == v
+                || matches!((u.parse::<f64>(), v.parse::<f64>()),
+                    (Ok(p), Ok(q)) if (p - q).abs() <= 1e-14 * q.abs())
+        })
+}
+
+#[test]
+fn pasef_combined_sort_and_jitter() {
+    for (level, suffix) in [(0, ""), (1, "-ms1"), (2, "-ms2")] {
+        assert_combined_sort_and_jitter("Hela_QC_PASEF_Slot1-first-6-frames", level, suffix);
+    }
+}
+
+#[test]
+fn prm_combined_sort_and_jitter() {
+    for (level, suffix) in [(0, ""), (1, "-ms1"), (2, "-ms2")] {
+        assert_combined_sort_and_jitter("ThyroglobMRM000003", level, suffix);
+    }
+}
+
 #[test]
 fn global_chromatograms_are_ms1_only() {
     let d = tarball_data().join("Hela_QC_PASEF_Slot1-first-6-frames.d");

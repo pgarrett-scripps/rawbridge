@@ -7,6 +7,15 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
+  Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
+  `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);
+  `sortAndJitter` with `--combineIonMobilitySpectra` (MSVC `std::sort` tie order); overlapping
+  isolation windows; MS/MS frames without isolation rows (TDF and TSF). TIC/BPC are built as
+  TimsDataImpl builds them. Matched against the oracle on CC0 slices of PRIDE PXD037766 and
+  PXD036594 (committed) and on edited slices; TDF schema 4 stays refused, as the SDK refuses
+  it. See docs/differences/reader-bruker.md.
+
 - **SCIEX: IDA/DDA TOF and scheduled MRM (branch `rb/sciex-gaps`).** rawbridge-msc-reader-sciex
   reads data-dependent TOF `.wiff` files (TripleTOF 5600+ and 6600 under Analyst TF, ZenoTOF 7600
   under SCIEX OS) in either polarity, and scheduled MRM (sMRM, QTRAP 6500+), matching pwiz on
