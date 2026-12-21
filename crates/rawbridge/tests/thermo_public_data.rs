@@ -22,6 +22,7 @@
 //! | MSV000098360 | 60010_SJ_co-culture_06_frac_f06_FAIMS_19May22_Merry_WBEH-2-04-02.raw | 1045768213 | f006005dc0111934c6bdad6bc990d8dd33187b9bd208bf7648e9f003a1774200 |
 //! | PXD072595 | 110724_Plasma_treated_sample_CalCurve_CalH_R02.raw | 12526356 | e63f7bfab01199e293461c46d97c1785d0ab863ad14f44892b79f3a13e328e01 |
 //! | PXD064022 | 122323_HbMu_MRM_Assay_Test_B3.raw | 22907117 | e80704c312c0f8c5d1ae94a7b02e949732ced9c205ece7452c6c876ca3b91572 |
+//! | PXD020246 | joh_wt2_3-1.RAW | 12236515 | 42b13530d08c483a218db6ea26868a799c31bb2c8b04cc0fa41c52d9237ef5d9 |
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
@@ -586,4 +587,38 @@ fn pxd072595_tsq_srm_as_spectra_match_oracle() {
         !p.isolation_window
             .has_cv_param(MS_isolation_window_lower_offset)
     );
+}
+
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd020246_tsq_quantum_raw63_srm_matches_oracle() {
+    // TSQ Quantum, RAW format 63: flat peak records, SRM filters listed with numbers
+    // compared as numbers (330.681 first, 1131.038 last), collision energies rounded from
+    // 15 significant digits ("@cid19.92")
+    let path = public("PXD020246", "joh_wt2_3-1.RAW");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+    assert_eq!(cl.size(), 363);
+    let c = cl.chromatogram(1, true).unwrap();
+    assert_eq!(c.identity.id, "SRM SIC 330.681,276.155");
+    assert_eq!(c.default_array_length, 763);
+    assert_eq!(
+        cl.chromatogram(362, false).unwrap().identity.id,
+        "SRM SIC 1131.038,1419.722"
+    );
+    let config = ReaderConfig {
+        srm_as_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 35098);
+    let s = spectrum_by_scan(&msd, 30);
+    assert_eq!(
+        filter(&s),
+        "+ c NSI SRM ms2 488.261@cid19.92 [374.873-375.573, 461.905-462.605, 576.932-577.632, 763.012-763.712]"
+    );
+    // 7 of the 8-peak reading: the record's peak count is searched, not assumed
+    assert_eq!(spectrum_by_scan(&msd, 5968).default_array_length, 7);
 }

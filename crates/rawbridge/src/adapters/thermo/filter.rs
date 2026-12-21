@@ -25,7 +25,40 @@ pub fn fixed(value: f64, decimals: usize) -> String {
         return format!("{value:.decimals$}");
     }
     // Rust prints the exact decimal expansion; 1100 digits cover any f64 fraction.
-    let exact = format!("{:.1100}", value.abs());
+    round_decimal(&format!("{:.1100}", value.abs()), value < 0.0, decimals)
+}
+
+/// An activation energy with two decimals, rounded from its value at 15 significant digits:
+/// the f64 nearest 19.915 is 19.91499..., which the oracle prints "@cid19.92" (PXD020246
+/// scan 30), as .NET formats from 15 significant digits.
+fn fixed_energy(value: f64) -> String {
+    if !value.is_finite() || value == 0.0 {
+        return fixed(value, 2);
+    }
+    let sci = format!("{:.14e}", value.abs());
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return fixed(value, 2);
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return fixed(value, 2);
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // place the decimal point: digits holds d.dddd... x 10^exp
+    let plain = if exp >= 0 {
+        let point = exp as usize + 1;
+        if point >= digits.len() {
+            format!("{digits}{}.0", "0".repeat(point - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    } else {
+        format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+    };
+    round_decimal(&plain, value < 0.0, 2)
+}
+
+/// Rounds a plain decimal string (digits, a point, digits) half up to `decimals` places.
+fn round_decimal(exact: &str, negative: bool, decimals: usize) -> String {
     let (int_part, frac) = exact.split_once('.').expect("fixed notation");
     let mut digits: Vec<u8> = int_part
         .bytes()
@@ -50,7 +83,7 @@ pub fn fixed(value: f64, decimals: usize) -> String {
     }
     let n_int = digits.len() - decimals;
     let mut out = String::new();
-    if value < 0.0 {
+    if negative {
         out.push('-');
     }
     out.push_str(std::str::from_utf8(&digits[..n_int]).expect("ascii"));
@@ -59,6 +92,18 @@ pub fn fixed(value: f64, decimals: usize) -> String {
         out.push_str(std::str::from_utf8(&digits[n_int..]).expect("ascii"));
     }
     out
+}
+
+#[cfg(test)]
+mod energy_tests {
+    #[test]
+    fn energy_rounds_from_15_significant_digits() {
+        assert_eq!(super::fixed_energy(19.915), "19.92");
+        assert_eq!(super::fixed_energy(35.0), "35.00");
+        assert_eq!(super::fixed_energy(14.557), "14.56");
+        assert_eq!(super::fixed_energy(0.5), "0.50");
+        assert_eq!(super::fixed(19.915, 2), "19.91");
+    }
 }
 
 /// Renders the filter string of a scan.
@@ -217,7 +262,7 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
         // precursor mass ("SRM ms2 546.593 [...]")
         if !token.is_empty() {
-            let _ = write!(out, "@{}{}", token, fixed(r.energy, 2));
+            let _ = write!(out, "@{}{}", token, fixed_energy(r.energy));
         }
     }
     let ranges = info.scan_ranges();

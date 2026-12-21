@@ -82,6 +82,9 @@ pub struct RawFile {
 /// doubles before the seventh (16), ten u32 (40), seven u64 addresses (56), two u32 (8), the
 /// own address (8) and 96 unread bytes. Matches sage-plus-raw's RunHeader reader.
 const RUN_HEADER_SIZE_V64: u64 = 592 + 13 * 520 + 16 + 40 + 56 + 8 + 8 + 96;
+/// Size of a version 63 RunHeader: SampleInfo, the file names and ten u32 (PXD020246: the TSQ
+/// Quantum instrument block starts right after).
+const RUN_HEADER_SIZE_V63: u64 = 592 + 13 * 520 + 16 + 40;
 /// Offset in the RunHeader of the u32 holding the filter mass precision (the tenth u32 after
 /// the file names). Observed: 2 or 4, matching the decimals of every oracle filter string.
 const FILTER_PRECISION_OFFSET: u64 = 592 + 13 * 520 + 16 + 9 * 4;
@@ -103,9 +106,11 @@ impl RawFile {
             OpenOptions::default().with_scan_parameters(),
         )
         .map_err(|e| raw_error("cannot open RAW file", e))?;
-        if !(64..=66).contains(&raw.version) {
+        // 63 is read for TSQ Quantum SRM files (PXD020246) only: one controller, no per-scan
+        // events (checked below)
+        if !(63..=66).contains(&raw.version) || (raw.version == 63 && !raw.flat_peaks) {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 64 to 66 have been qualified against ProteoWizard",
+                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 64 to 66, and 63 for TSQ SRM files, have been qualified against ProteoWizard",
                 raw.version
             )));
         }
@@ -126,8 +131,31 @@ impl RawFile {
                 "[Reader_Thermo] implausible filter mass precision {filter_mass_precision}"
             )));
         }
-        let instrument_data = read_inst_id(&mut f, own + RUN_HEADER_SIZE_V64)?;
-        let controllers = read_controller_table(&mut f, &raw)?;
+        let run_header_size = if raw.version == 63 {
+            RUN_HEADER_SIZE_V63
+        } else {
+            RUN_HEADER_SIZE_V64
+        };
+        let instrument_data = read_inst_id(&mut f, own + run_header_size)?;
+        let controllers = if raw.version == 63 {
+            // the format-63 controller table is not decoded; a single run header is the MS
+            // controller (PXD020246: one controller)
+            match raw.raw_file_info.preamble.run_header_addrs.as_slice() {
+                [addr] | [addr, 0] if raw.raw_file_info.preamble.controller_count == 1 => {
+                    vec![Controller {
+                        type_: ControllerType::Ms,
+                        addr: *addr,
+                    }]
+                }
+                _ => {
+                    return Err(Error::Unsupported(
+                        "[Reader_Thermo] a format-63 file with more than one controller is not supported".into(),
+                    ));
+                }
+            }
+        } else {
+            read_controller_table(&mut f, &raw)?
+        };
         // pwiz's model detection (the LTQ Velos / LTQ name hack included), shared with the
         // rawbridge spectra API.
         let model = rawbridge_thermo::pwiz::instrument_model_type(
@@ -915,9 +943,12 @@ impl<'a> ScanInfo<'a> {
 
     /// pwiz `trailerExtraValueDouble(label)` for a label the trailer schema lacks: 0, as the
     /// oracle writes "Ion Injection Time (ms):" and "Monoisotopic M/Z:" for the SRM scans of
-    /// PXD072595, whose three-field TSQ trailer has neither. None without a trailer.
+    /// PXD072595, whose three-field TSQ trailer has neither. None without a trailer, except on
+    /// SRM scans, where the oracle writes 0 for a TSQ Quantum file with no trailer (PXD020246).
     pub fn trailer_double_or_zero(&self, label: &str) -> Option<f64> {
-        self.trailer.as_ref()?;
+        if self.trailer.is_none() {
+            return (self.scan_type == ScanType::Srm).then_some(0.0);
+        }
         Some(self.trailer_double(label).unwrap_or(0.0))
     }
 

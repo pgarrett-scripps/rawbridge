@@ -101,10 +101,10 @@ impl ChromatogramListThermo {
             .ms1_only = ms1_only;
 
         // for certain filter types, support additional chromatograms (pwiz getFilters(): the
-        // distinct filter strings, in RawFileReader's order, which is sorted: MSV000100659's
-        // nine negative tSIM filters come out by ascending m/z, not in acquisition order).
-        // Ordinal string order is used; a file where it differs from numeric order of the
-        // first SIM range is refused below, since no fixture tells the two apart.
+        // distinct filter strings, in RawFileReader's order, which is sorted with numbers
+        // compared as numbers: MSV000100659's nine negative tSIM filters come out by ascending
+        // m/z, not in acquisition order, and PXD020246's SRM filters list 330.681 before
+        // 1008.046, which plain string order would not).
         let mut first_use = std::collections::BTreeMap::new();
         for scan in raw.first_scan()..=raw.last_scan() {
             let filter = raw.scan_info(scan)?.filter()?;
@@ -114,7 +114,8 @@ impl ChromatogramListThermo {
         // whose SIM scans all have one polarity
         let mut sim_polarity = None;
         let mut last_sim_low = f64::NEG_INFINITY;
-        let mut last_srm_q1 = f64::NEG_INFINITY;
+        let mut first_use: Vec<(String, u32)> = first_use.into_iter().collect();
+        first_use.sort_by(|a, b| natural_cmp(&a.0, &b.0));
         for (filter, scan) in first_use {
             let info = raw.scan_info(scan)?;
             match info.scan_type {
@@ -131,15 +132,6 @@ impl ChromatogramListThermo {
                         ))
                     })?;
                     let q1 = round_to(precursor.isolation_mz, raw.filter_mass_precision)?;
-                    // the TSQ Vantage oracle (PXD020246) lists 330.681 before 1008.046, so
-                    // RawFileReader's filter order is not plain string order: refused where
-                    // the two differ
-                    if q1 < last_srm_q1 {
-                        return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                            "[ChromatogramList_Thermo] scan {scan}: SRM filters whose string order differs from their precursor order are not supported"
-                        )));
-                    }
-                    last_srm_q1 = q1;
                     let polarity_type = translate_polarity(info.polarity_type());
                     let polarity = ChromatogramListBase::polarity_string_for_filter(polarity_type);
                     for (lo, hi) in info.scan_ranges() {
@@ -354,7 +346,10 @@ impl ChromatogramListThermo {
         for scan in raw.first_scan()..=raw.last_scan() {
             let info = raw.scan_info(scan).map_err(|e| runtime(e.to_string()))?;
             if info.filter().map_err(|e| runtime(e.to_string()))? == filter {
-                return Ok(info.precursors.first().map_or(0.0, |p| p.activation_energy));
+                // pwiz reparses the filter string, which keeps two decimals (PXD020246:
+                // 14.557 in the event, 14.56 in the oracle)
+                let energy = info.precursors.first().map_or(0.0, |p| p.activation_energy);
+                return Ok((energy * 100.0).round() / 100.0);
             }
         }
         Ok(0.0)
@@ -385,15 +380,15 @@ impl ChromatogramListThermo {
             {
                 continue;
             }
-            let packet = raw.with_source(|src| {
-                raw.raw.read_scan(src, scan).map_err(|e| {
+            // read_scan_peaks: TSQ Quantum files keep flat peak records, not packets
+            let peaks = raw.with_source(|src| {
+                raw.raw.read_scan_peaks(src, scan).map_err(|e| {
                     rawbridge_msdata::io::Error::Unsupported(format!(
                         "[Reader_Thermo] scan {scan}: {e}"
                     ))
                 })
             })?;
-            let sum: f64 = packet
-                .peaks
+            let sum: f64 = peaks
                 .iter()
                 .filter(|p| p.mz >= low && p.mz <= high)
                 .map(|p| f64::from(p.intensity))
@@ -658,4 +653,63 @@ fn round_to(value: f64, precision: usize) -> rawbridge_msdata::io::Result<f64> {
                 "unprintable scan range bound {value}"
             ))
         })
+}
+
+/// Filter-string order with runs of digits and dots compared as numbers, the order
+/// RawFileReader lists filters in (PXD020246 SRM: 330.681 before 1008.046; MSV000100659 SIM by
+/// ascending m/z). Text compares ordinally.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn tokens(s: &str) -> Vec<(bool, &str)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        let mut numeric = None;
+        for (i, c) in s.char_indices() {
+            let is_num = c.is_ascii_digit() || c == '.';
+            if numeric != Some(is_num) {
+                if let Some(n) = numeric {
+                    out.push((n, &s[start..i]));
+                }
+                start = i;
+                numeric = Some(is_num);
+            }
+        }
+        if let Some(n) = numeric {
+            out.push((n, &s[start..]));
+        }
+        out
+    }
+    let (ta, tb) = (tokens(a), tokens(b));
+    for (x, y) in ta.iter().zip(tb.iter()) {
+        let ord = match (x, y) {
+            ((true, x), (true, y)) => match (x.parse::<f64>(), y.parse::<f64>()) {
+                (Ok(p), Ok(q)) => p.partial_cmp(&q).unwrap_or(Ordering::Equal).then(x.cmp(y)),
+                _ => x.cmp(y),
+            },
+            ((_, x), (_, y)) => x.cmp(y),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    ta.len().cmp(&tb.len())
+}
+
+#[cfg(test)]
+mod natural_order_tests {
+    use super::natural_cmp;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn numbers_compare_as_numbers() {
+        assert_eq!(
+            natural_cmp(
+                "+ c ESI SRM ms2 330.681 [1.0-2.0]",
+                "+ c ESI SRM ms2 1008.046 [1.0-2.0]"
+            ),
+            Ordering::Less
+        );
+        assert_eq!(natural_cmp("a 2", "a 2"), Ordering::Equal);
+        assert_eq!(natural_cmp("FTMS + p", "ITMS + c"), Ordering::Less);
+    }
 }
