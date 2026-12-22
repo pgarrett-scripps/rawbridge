@@ -4,6 +4,13 @@ All notable changes to sage-plus-agilent. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+- Fixed: values that are missing or unexpected in the file no longer fall back to a default that
+  can give wrong m/z, intensities, times or MS levels; the scan or the file is refused. Cases: an
+  unreadable `MSMassCal.bin` record (used the default calibration), a calibration that does not fit
+  its use flags or has an unreadable coefficient or an unknown step (dropped or zeroed the
+  polynomial), centroids without a calibration (returned flight times as m/z), a profile bin width
+  of 0, 8-byte abundances matching `MaxY` in neither number type, a missing or incomplete
+  `MSScan.xsd`, a frame without a time or of an unknown class.
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-agilent-ms`, the `openreadout-core`
   modules it uses (now `sage_plus_agilent::core`) and the LZF decoder.
 - Fixed: device signals (`*.cd`/`*.cg`) are attributed to the device their file stem names

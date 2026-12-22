@@ -49,6 +49,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Agilent ion mobility: `rawbridge convert` no longer fails (branch `rb/agilent-ims-convert`).** Every
   6560 run stopped with "ion-mobility spectra below DetailLevel_FullData are not verified" unless
   peak picking was on, because writers first read a spectrum without its arrays.
+- **Agilent: no silent defaults (branch `rb/agilent-silent-defaults`).** A calibration, record field,
+  schema, number type or signal scale that is missing or not the verified one is refused instead of
+  replaced by a default. No file that matched pwiz changes. See docs/differences/reader-agilent.md,
+  "Modes that fail closed".
 - **Waters: two refusals lifted (branch `rb/waters-fixes`, merged in PR #32).**
   - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
     longer fails closed: it runs the open local maximum picker, as for every other vendor

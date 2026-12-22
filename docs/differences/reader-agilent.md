@@ -151,6 +151,12 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
   observed m/z loop reads indexes 0..9 regardless of the array size, so the value it writes is undefined (MRM
   Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra, nothing for 13, 2.2e-308 for 2). Same for DAD spectra.
 - Ion-mobility data outside the verified frame modes (see "Ion mobility (6560)").
+- Values the reader would have to guess: a scan whose `MassCalOffset` is not 0 but names no readable
+  MSMassCal.bin record (0 means the default calibration); a calibration with other steps than Traditional and
+  Polynomial, an unreadable number, or use flags that do not fit its coefficients; time-of-flight centroids
+  without a calibration; 8-byte point lists that match MaxY neither as i32 nor as f32; no MSScan.xsd, or one
+  without a field the scans are written from; an MSScan.bin that ends inside a record; targeted IM-MS/MS
+  (IMSFrame `IsolationMz` set); DAD or VWD signals in a unit other than abs or mAU, or with a scale.
 - Devices.xml type codes other than 4, 5, 6, 14, 15, 21, 22, 30, 31, 35, 40 (single quadrupole, ion trap,
   other pumps and detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an

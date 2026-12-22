@@ -221,3 +221,118 @@ fn signal_device_follows_the_file_stem_not_the_header_word() {
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+/// Open a synthetic directory after `edit` changed its `AcqData`, and read both spectra: `None`
+/// for one that is refused (or for both when the directory does not open).
+fn read_edited(name: &str, edit: impl Fn(&Path)) -> [Option<Vec<f64>>; 2] {
+    let root = scratch(name);
+    let d = build(&root);
+    edit(&d.join("AcqData"));
+    let out = match AgilentMsReader.open(&d) {
+        Ok(mut ds) => [0, 1].map(|i| ds.read_spectrum(0, i).ok().map(|s| s.mz)),
+        Err(_) => [None, None],
+    };
+    let _ = std::fs::remove_dir_all(root);
+    out
+}
+
+fn rewrite(p: &Path, from: &str, to: &str) {
+    let t = std::fs::read_to_string(p).unwrap();
+    assert!(t.contains(from), "{from}");
+    std::fs::write(p, t.replace(from, to)).unwrap();
+}
+
+/// A default calibration that cannot be read as the verified one (Traditional, then a polynomial
+/// whose coefficients match its use flags) refuses the spectra; it used to drop or zero the
+/// polynomial, or to return flight times as m/z.
+#[test]
+fn unreadable_default_calibration_is_refused() {
+    assert!(read_edited("cal-ok", |_| {}).iter().all(Option::is_some));
+    for (k, (from, to)) in [
+        ("<ValueUseFlags>2<", "<ValueUseFlags>x<"),
+        ("<ValueUseFlags>2<", "<ValueUseFlags>6<"),
+        (">1e-6<", ">1,5e-6<"),
+        (">0.0005<", ">0,0005<"),
+        (">Polynomial<", ">Reflectron<"),
+        ("DefaultCalibrationID=\"1\"", "DefaultCalibrationID=\"9\""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let got = read_edited(&format!("cal-{k}"), |a| {
+            rewrite(&a.join("DefaultMassCal.xml"), from, to);
+        });
+        assert_eq!(got, [None, None], "{from} -> {to}");
+    }
+    let got = read_edited("cal-none", |a| {
+        std::fs::remove_file(a.join("DefaultMassCal.xml")).unwrap();
+    });
+    assert_eq!(got, [None, None], "no DefaultMassCal.xml");
+}
+
+/// A scan that names its own calibration record (`MassCalOffset` other than 0) is refused when
+/// `MSMassCal.bin` does not hold it; it used to get the default calibration. 0 is the default.
+#[test]
+fn unreadable_scan_calibration_is_refused() {
+    let edit = |a: &Path| {
+        // the collision energy's bytes as an offset: 0 in scan 0, past any file in scan 1
+        rewrite(
+            &a.join("MSScan.xsd"),
+            r#"name="CollisionEnergy" type="xs:double""#,
+            r#"name="MassCalOffset" type="xs:long""#,
+        );
+    };
+    let [first, second] = read_edited("masscal", edit);
+    assert!(first.is_some());
+    assert_eq!(second, None, "no MSMassCal.bin");
+    let [first, second] = read_edited("masscal-short", |a| {
+        edit(a);
+        std::fs::write(a.join("MSMassCal.bin"), header(0x0104)).unwrap();
+    });
+    assert!(first.is_some());
+    assert_eq!(second, None, "offset past MSMassCal.bin");
+}
+
+/// Stored x equal to MinX in a file with a flight-time calibration does not say which of the two
+/// it is: refused, not returned as m/z.
+#[test]
+fn flight_times_equal_to_min_x_are_refused() {
+    let [first, second] = read_edited("minx", |a| {
+        let p = a.join("MSScan.bin");
+        let mut b = std::fs::read(&p).unwrap();
+        let end = 0x5C + (b.len() - 0x5C) / 2;
+        b[end - 16..end - 8].copy_from_slice(&21000.0f64.to_le_bytes());
+        std::fs::write(&p, b).unwrap();
+    });
+    assert_eq!(first, None);
+    assert!(second.is_some());
+}
+
+/// An 8-byte point list whose abundances match MaxY neither as i32 nor as f32 is refused; it used
+/// to be read as i32.
+#[test]
+fn eight_byte_points_that_do_not_match_max_y_are_refused() {
+    let [_, second] = read_edited("maxy", |a| {
+        rewrite(&a.join("MSScan.xsd"), r#"name="MaxX""#, r#"name="MaxY""#);
+        let p = a.join("MSScan.bin");
+        let mut b = std::fs::read(&p).unwrap();
+        let at = b.len() - 24; // ByteCount of scan 1 (one point)
+        b[at..at + 4].copy_from_slice(&8i32.to_le_bytes());
+        std::fs::write(&p, b).unwrap();
+    });
+    assert_eq!(second, None);
+}
+
+/// The record layout differs between writers of one header version, so it is not guessed.
+#[test]
+fn a_missing_scan_schema_is_refused() {
+    let got = read_edited("noxsd", |a| {
+        std::fs::remove_file(a.join("MSScan.xsd")).unwrap();
+    });
+    assert_eq!(got, [None, None]);
+    let root = scratch("noxsd-open");
+    let d = build(&root);
+    std::fs::remove_file(d.join("AcqData").join("MSScan.xsd")).unwrap();
+    assert!(AgilentMsReader.open(&d).is_err());
+    let _ = std::fs::remove_dir_all(root);
+}
