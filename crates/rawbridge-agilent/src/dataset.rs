@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 use crate::layout::{
     Calibration, DATA_START, DadRecord, DefaultCalibration, FORMAT_PEAK, FORMAT_PROFILE,
     FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile, ScanFileHeader, ScanLayout, ScanRecord,
-    SignalDef, SignalDirectory, dad_values, decode_ims_profile, decode_peaks, decode_profile,
-    decode_quad_profile, default_calibrations, frame_layout_from_xsd, frame_methods,
-    mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
+    SignalDef, SignalDirectory, UserCalibrations, dad_values, decode_ims_profile, decode_peaks,
+    decode_profile, decode_quad_profile, default_calibrations, frame_layout_from_xsd,
+    frame_methods, mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
     scan_layout_from_xsd, signal_block, signal_directory,
 };
 use crate::{AgilentMsReader, FORMAT_ID};
@@ -267,6 +267,7 @@ pub struct AgilentDataset {
     peak_path: Option<PathBuf>,
     profile_path: Option<PathBuf>,
     mass_cal: Option<Vec<u8>>,
+    user_cal: Option<UserCalibrations>,
     defaults: Vec<DefaultCalibration>,
     contents: Option<String>,
     devices_xml: Option<String>,
@@ -367,6 +368,32 @@ impl AgilentDataset {
             None
         };
         let mass_cal = find_file(fs, &acq, "MSMassCal.bin").and_then(|p| read_all(fs, &p).ok());
+        // A calibration saved after the acquisition replaces the acquired one. MHDAC ignores either
+        // file without the other.
+        let user_cal = match (
+            find_file(fs, &acq, "MSUserCalIndex.bin"),
+            find_file(fs, &acq, "MSUserCal.bin"),
+        ) {
+            (Some(index), Some(cal)) => {
+                let refuse = |detail: String| {
+                    Error::unsupported(
+                        FORMAT_ID,
+                        format!("this user calibration (MSUserCal.bin): {detail}"),
+                        "Restore the original calibration in MassHunter Qualitative Analysis to read the file.",
+                    )
+                };
+                if ims.is_some() {
+                    return Err(refuse("ion-mobility data".into()));
+                }
+                let u = UserCalibrations::parse(&read_all(fs, &index)?, read_all(fs, &cal)?)
+                    .map_err(refuse)?;
+                if let Some(r) = records.iter().find(|r| u.offset(r.scan_id).is_none()) {
+                    return Err(refuse(format!("scan {} is not in its index", r.scan_id)));
+                }
+                Some(u)
+            }
+            _ => None,
+        };
         let defaults = read_text(fs, &acq, "DefaultMassCal.xml")
             .map(|x| default_calibrations(&x))
             .unwrap_or_default();
@@ -498,6 +525,7 @@ impl AgilentDataset {
             profile_path: find_file(fs, &acq, "MSProfile.bin")
                 .filter(|p| fs.metadata(p).is_ok_and(|m| m.len() > 0)),
             mass_cal,
+            user_cal,
             defaults,
             contents,
             devices_xml,
@@ -799,7 +827,8 @@ impl AgilentDataset {
     ///
     /// A scan with a `MassCalOffset` other than 0 has its own record in `MSMassCal.bin`; when that
     /// record cannot be read there is no calibration (`None`), not the default one. An offset of 0
-    /// means the default calibration. A default calibration with steps other than the known ones
+    /// means the default calibration. A calibration the user saved after the acquisition
+    /// (`MSUserCal.bin`) takes the place of both. A default calibration with steps other than the known ones
     /// gives `None` too.
     pub fn calibration(&self, r: &ScanRecord) -> Option<Calibration> {
         let default = r
@@ -808,11 +837,15 @@ impl AgilentDataset {
         if default.is_some_and(|d| !d.is_known()) {
             return None;
         }
-        match r.mass_cal_offset {
+        let (offset, records) = match &self.user_cal {
+            Some(u) => (Some(u.offset(r.scan_id)?), Some(u.records())),
+            None => (r.mass_cal_offset, self.mass_cal.as_deref()),
+        };
+        match offset {
             None | Some(0) => default.and_then(|d| Calibration::from_values(&d.values, d.flags)),
             Some(off) => {
                 let off = usize::try_from(off).ok().filter(|&o| o >= DATA_START)?;
-                let v = mass_cal_values(self.mass_cal.as_ref()?, off)?;
+                let v = mass_cal_values(records?, off)?;
                 // without the default's use flags, a record with coefficients is refused
                 Calibration::from_values(&v, default.map_or(0, |d| d.flags))
             }

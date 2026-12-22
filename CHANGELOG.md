@@ -13,6 +13,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
   TSQ peak layout. An undecodable scan event stream, a missing trailer schema, an unknown MS level
   and profile data without calibration are now refused. See `crates/rawbridge-thermo/CHANGELOG.md`.
+- **Agilent: a calibration saved after the acquisition is applied.** `MSUserCal.bin` (MassHunter
+  Qualitative Analysis, "save new calibration to whole datafile") was ignored without a message, so
+  m/z came from the original calibration (30 ppm away in a public run). Now as in pwiz. See
+  docs/differences/reader-agilent.md, "User calibrations".
 - **Waters: no silent defaults.** A file is refused when a value that decides m/z, intensity, drift
   time or precursor is missing or unexpected, instead of being read with a default (for example, a
   calibration line that could not be parsed left the m/z uncalibrated). No file on hand is affected.

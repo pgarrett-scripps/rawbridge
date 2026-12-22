@@ -192,6 +192,20 @@ fn mtbls8088_6546_all_ions() {
     assert_matches_oracle("MTBLS8088", "P_UV2_2_allions.d");
 }
 
+/// Calibrations saved after the acquisition (MSUserCal.bin), written into copies of two of the
+/// runs above by scripts/agilent_user_calibration.py: a different one for each scan, and offset 0
+/// (the default calibration) for every third. Profiles, no MSMassCal.bin.
+#[test]
+fn user_calibration_profiles() {
+    assert_matches_oracle("user-calibration", "STD_neg_MSMS_1min0069.d");
+}
+
+/// Centroids, with an MSMassCal.bin that the user calibration replaces.
+#[test]
+fn user_calibration_centroids_over_scan_calibrations() {
+    assert_matches_oracle("user-calibration", "160915KatESPsample11.d");
+}
+
 /// G6560A ion-mobility Q-TOF, drift scans and combined frames (MTBLS427).
 #[test]
 fn mtbls427_6560_drift_scans() {

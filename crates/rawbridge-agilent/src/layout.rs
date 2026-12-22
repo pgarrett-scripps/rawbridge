@@ -1238,6 +1238,66 @@ pub fn default_calibrations(xml: &str) -> Vec<DefaultCalibration> {
     out
 }
 
+/// The mass calibrations a user saved after the acquisition (MassHunter Qualitative Analysis,
+/// "save new calibration to whole datafile"): `MSUserCalIndex.bin` gives each scan the offset of
+/// its record in `MSUserCal.bin`, whose records are laid out as those of `MSMassCal.bin`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UserCalibrations {
+    offsets: std::collections::HashMap<i64, i64>,
+    records: Vec<u8>,
+}
+
+impl UserCalibrations {
+    /// Parse `MSUserCalIndex.bin` (tag 0x0111; at byte 72 an i32 count, then per scan an i32 scan
+    /// id, f64 scan time and i64 offset) next to the bytes of `MSUserCal.bin` (tag 0x0112).
+    pub fn parse(index: &[u8], records: Vec<u8>) -> Result<Self, String> {
+        const ENTRY: usize = 20;
+        let tag = |b: &[u8]| b.first_chunk::<2>().map(|t| u16::from_le_bytes(*t));
+        if tag(index) != Some(0x0111) || tag(&records) != Some(0x0112) {
+            return Err("unknown user calibration file type".into());
+        }
+        let entries = index.get(DATA_START + 8..).ok_or("index cut short")?;
+        let n = le_i32(index, DATA_START + 4).and_then(|n| usize::try_from(n).ok());
+        if n.and_then(|n| n.checked_mul(ENTRY)) != Some(entries.len()) {
+            return Err(format!(
+                "index declares {n:?} scans in {} bytes",
+                entries.len()
+            ));
+        }
+        let mut offsets = std::collections::HashMap::with_capacity(entries.len() / ENTRY);
+        for e in entries.as_chunks::<ENTRY>().0 {
+            let (Some(scan), Some(low), Some(high)) = (le_i32(e, 0), le_u32(e, 12), le_i32(e, 16))
+            else {
+                return Err("index cut short".into());
+            };
+            let offset = i64::from(high) << 32 | i64::from(low);
+            if offsets.insert(i64::from(scan), offset).is_some() {
+                return Err(format!("scan {scan} is listed twice"));
+            }
+            if offset != 0
+                && usize::try_from(offset)
+                    .ok()
+                    .filter(|&o| o >= DATA_START)
+                    .and_then(|o| mass_cal_values(&records, o))
+                    .is_none()
+            {
+                return Err(format!("scan {scan}: no calibration at offset {offset}"));
+            }
+        }
+        Ok(UserCalibrations { offsets, records })
+    }
+
+    /// Offset of a scan's record (0 = the default calibration), `None` if the scan is not listed.
+    pub fn offset(&self, scan_id: i64) -> Option<i64> {
+        self.offsets.get(&scan_id).copied()
+    }
+
+    /// The bytes of `MSUserCal.bin`, for [`mass_cal_values`].
+    pub fn records(&self) -> &[u8] {
+        &self.records
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Device signals: *.cd (descriptor) + *.cg (data)
 // ---------------------------------------------------------------------------------------

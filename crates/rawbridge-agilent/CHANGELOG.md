@@ -11,6 +11,8 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
   polynomial), centroids without a calibration (returned flight times as m/z), a profile bin width
   of 0, 8-byte abundances matching `MaxY` in neither number type, a missing or incomplete
   `MSScan.xsd`, a frame without a time or of an unknown class.
+- Fixed: a calibration saved after the acquisition (`MSUserCal.bin`, from MassHunter Qualitative
+  Analysis) was ignored without a message; it is now applied, as MHDAC does.
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-agilent-ms`, the `openreadout-core`
   modules it uses (now `sage_plus_agilent::core`) and the LZF decoder.
 - Fixed: device signals (`*.cd`/`*.cg`) are attributed to the device their file stem names

@@ -159,6 +159,8 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
   without a calibration; 8-byte point lists that match MaxY neither as i32 nor as f32; no MSScan.xsd, or one
   without a field the scans are written from; an MSScan.bin that ends inside a record; targeted IM-MS/MS
   (IMSFrame `IsolationMz` set); DAD or VWD signals in a unit other than abs or mAU, or with a scale.
+- A user calibration (see "User calibrations") in ion-mobility data, or whose index leaves out a scan, lists
+  one twice, or points outside MSUserCal.bin.
 - Devices.xml type codes other than 4, 5, 6, 14, 15, 21, 22, 30, 31, 35, 40 (single quadrupole, ion trap,
   other pumps and detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
@@ -224,6 +226,29 @@ Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD0
 Not found as small public files: 6545 peptide DDA with a complete `.d` (PXD066660 ships the AcqData files
 flattened, without Devices.xml or Contents.xml), and a Q-TOF peptide DDA profile acquisition other than
 3T3-L1_LD.d (every small 6550 file found stores centroids only).
+
+## User calibrations
+
+MassHunter Qualitative Analysis can recalibrate a run after the acquisition and save the result in the `.d`
+("save new calibration to whole datafile"). It goes to two files next to the acquired calibration, which stays:
+`MSUserCalIndex.bin` (per scan: scan id, time, record offset) and `MSUserCal.bin` (records laid out as those of
+`MSMassCal.bin`). MHDAC applies it without a message, and so does this reader:
+
+- a scan's record replaces its `MSMassCal.bin` or default calibration; offset 0 means the default calibration,
+  also when `MSMassCal.bin` holds a record for the scan;
+- either file without the other is ignored, as in pwiz;
+- a scan missing from the index, or an offset outside the file, fails (pwiz fails too).
+
+`crates/rawbridge/tests/agilent_public_data.rs` checks this against pwiz output of two public runs with
+calibrations written by `scripts/agilent_user_calibration.py`. On a public recalibrated run (MSV000090781
+210923_BlankMeOH_1_10uL_75-100.d, G6520B) the same rule gives pwiz's m/z on 61 spectra (12,263 points compared,
+within 2e-8 ppm); the correction is 30 ppm. The reader refuses that run for another reason (profiles without
+centroids). pwiz needs write access to such a folder: on a read-only mount it fails.
+
+IM-MS Reprocessor stores a recalibration in the ordinary place instead: frames point to new `MSMassCal.bin`
+records, and the original index files are kept as `IMSFrame[1].bin` and `MSScan[1].bin`, which are not read.
+`OverrideImsCal.xml` holds a collision cross section calibration; it changes neither m/z nor drift times
+(ImsSynth_Chrom.d has one and matches pwiz).
 
 ## Upstream notes
 
