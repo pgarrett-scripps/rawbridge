@@ -42,6 +42,9 @@ mod global_param {
 /// Pressure, in Torr, that drift times are normalised to.
 const STANDARD_PRESSURE: f64 = 4.0;
 
+/// A pressure above this is taken to be in mTorr, as in UIMFLibrary: drift tubes run at a few Torr.
+const LARGEST_TORR: f64 = 100.0;
+
 /// pwiz `FrameType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameType {
@@ -451,6 +454,11 @@ impl UimfFile {
         drift_time * (STANDARD_PRESSURE / frame.pressure)
     }
 
+    /// Why this file's drift times are not physical, when they are not.
+    pub fn drift_time_warning(&self) -> Option<String> {
+        pressure_warning(self.frames.values().map(|f| f.pressure))
+    }
+
     /// The (m/z, intensity) points of one scan's bins with a positive intensity.
     fn peaks(&self, entry: &ScanEntry) -> Result<Vec<(f64, f64)>> {
         let at =
@@ -534,6 +542,16 @@ impl UimfFile {
     }
 }
 
+/// The warning for drift times that msconvert's rule gets wrong, when a pressure looks like mTorr.
+fn pressure_warning(pressures: impl Iterator<Item = f64>) -> Option<String> {
+    let largest = pressures.fold(0.0, f64::max);
+    (largest > LARGEST_TORR).then(|| {
+        format!(
+            "[Reader_UIMF] warning: the frame pressure ({largest:.1}) looks like mTorr but is used as Torr; the drift times match msconvert and are not physical drift times"
+        )
+    })
+}
+
 /// `M/d/yyyy h:mm:ss tt` or `yyyy-M-d h:mm:ss tt` as an XML date and time. The time zone is
 /// unknown; pwiz writes the time as it is, with a `Z`.
 fn xml_datetime(text: &str) -> Option<String> {
@@ -605,6 +623,15 @@ mod tests {
         ] {
             assert_eq!(xml_datetime(text).as_deref(), want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_pressure_above_100_is_mtorr() {
+        for torr in [&[][..], &[0.0], &[4.1, 3.99], &[100.0]] {
+            assert_eq!(pressure_warning(torr.iter().copied()), None, "{torr:?}");
+        }
+        let warning = pressure_warning([4.0, 378.6, 377.0].into_iter()).unwrap();
+        assert!(warning.contains("(378.6) looks like mTorr"), "{warning}");
     }
 
     #[test]

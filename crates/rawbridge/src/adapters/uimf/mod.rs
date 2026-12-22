@@ -64,7 +64,11 @@ impl Reader for ReaderUimf {
             ));
         }
         let path = Path::new(path);
-        read_file(path, Arc::new(UimfFile::open(path)?))
+        let file = UimfFile::open(path)?;
+        if let Some(warning) = file.drift_time_warning() {
+            eprintln!("{warning}");
+        }
+        read_file(path, Arc::new(file))
     }
 }
 

@@ -10,8 +10,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **UIMF reader (branch `rb/uimf`, feature `uimf`).** The SQLite-based ion mobility TOF format of Pacific Northwest
   National Laboratory reads as msconvert reads it: one spectrum per drift scan and the TIC, for MS1, MS2,
   calibration and prescan frames with ADC intensities. Matched against pwiz on three public files and four
-  variants derived from one of them. Frame type 0 is refused, as pwiz refuses it. msconvert's drift times can be
-  wrong by a constant factor when a file stores mTorr; see docs/differences/reader-uimf.md.
+  variants derived from one of them. Frame type 0 is refused, as pwiz refuses it. msconvert's drift times are
+  wrong by a constant factor when a file stores mTorr; ours match them, with a warning on stderr. See docs/differences/reader-uimf.md.
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

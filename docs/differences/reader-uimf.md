@@ -25,7 +25,8 @@ These follow msconvert and may surprise a user of the data:
 
 - **Drift times can be wrong by a constant factor.** They are normalised to 4 Torr with the frame's pressure taken
   as Torr. In `BSA_10ugml_CID.UIMF`, `PressureBack` is about 378, evidently mTorr, so its drift times come out about
-  100 times too small.
+  100 times too small. A pressure above 100 (UIMF-Library's own limit for mTorr) prints one warning on stderr,
+  which msconvert does not.
 - **Residual calibration is not applied.** m/z uses `CalibrationSlope` and `CalibrationIntercept` only; the
   coefficients `a2` to `f2` are ignored.
 - **Zero intensity points lie very close to their peaks**, about 0.005 of a TOF bin away: pwiz passes the m/z where
