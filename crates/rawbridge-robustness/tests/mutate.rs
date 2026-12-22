@@ -94,8 +94,9 @@ static GLOBAL: Counting = Counting;
 /// The cases are serialised: the allocation flag is process-wide.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A debug build of the largest Agilent fixture takes about 15 s per case on an idle machine.
-const CASE_TIMEOUT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 120 } else { 30 });
+/// Generous for a loaded machine: the largest Agilent fixture takes about 15 s per case in a debug build
+/// and the All Ions one 11 s in release on a quiet machine, 50 s with 2.5 times more load than cores.
+const CASE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Spectra and chromatograms read per case (a mutated count can claim millions).
 const MAX_ITEMS: usize = 400;
 /// Spectra read per case through `peakPicking vendor`.
