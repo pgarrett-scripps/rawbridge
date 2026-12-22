@@ -21,6 +21,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   negative or missing.
 - **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
   a timsTOF fleX MALDI 2 run with LC).
+- **Bruker BAF: recalibrated runs are read with `calibration.sqlite`,** as pwiz reads them. The reader crate ignored it
+  (median 4.4 ppm, at most 59 ppm off on one public run). `rawbridge convert` refused the affected public runs tested,
+  or found the same recalibration in `Calibrator.ami`. See docs/differences/reader-bruker-baf.md.
 - **Thermo: five silent defaults that could give wrong data.**
   In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
