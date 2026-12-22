@@ -1192,6 +1192,13 @@ fn sciex_wiff_polarity_switching_mrm() {
     sciex_public("MTBLS14720", "e11.wiff", 64, 48);
 }
 
+/// Scheduled MRM without stored windows (QTRAP 6500+; Triple Quad 7500, three experiments).
+#[test]
+fn sciex_wiff_scheduled_mrm_method_windows() {
+    sciex_public("ZEN7845394", "QC-1.wiff", 64, 48);
+    sciex_public("MTBLS14273", "001_Blank_1.wiff", 64, 48);
+}
+
 /// Negative-polarity MRM (QTRAP 5500).
 #[test]
 fn sciex_wiff_negative_mrm() {

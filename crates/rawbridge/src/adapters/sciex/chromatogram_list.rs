@@ -231,6 +231,38 @@ impl ChromatogramListABI {
         let n_exp = self.wiff.experiments.len();
         let exp = &self.wiff.experiments[e];
         let mine = s.index.iter().zip(rows).enumerate().skip(e).step_by(n_exp);
+        if !exp.method_windows.is_empty() {
+            // Scheduled MRM without stored windows: from the first to the last record that meets
+            // the method's window or holds counts. A transition without any count starts at the
+            // run's first record, as if its first count were there (ZEN7845394: 3 of 434
+            // transitions, PXD005017: 1 of 740).
+            // pwiz leaves out a record at time 0 (MTBLS14273: experiment 1's first record, in both
+            // transitions with counts there; the TIC keeps it).
+            let records: Vec<(f64, f64, bool)> = mine
+                .filter(|(_, (r, _))| r.time_ms > 0.0)
+                .map(|(i, (r, row))| {
+                    (
+                        r.time_ms / 60000.0,
+                        f64::from(row[transition]),
+                        s.scheduled_active(e, transition, i, n_exp),
+                    )
+                })
+                .collect();
+            let counts = |p: &(f64, f64, bool)| p.1 != 0.0;
+            let kept = |p: &(f64, f64, bool)| p.2 || counts(p);
+            let first = if records.iter().any(counts) {
+                records.iter().position(kept)
+            } else {
+                Some(0)
+            };
+            let last = records.iter().rposition(kept).unwrap_or(0);
+            return Ok(records
+                .get(first.unwrap_or(0)..=last)
+                .unwrap_or(&[])
+                .iter()
+                .map(|p| (p.0, p.1))
+                .unzip());
+        }
         if exp.scheduled {
             // Scheduled MRM: the records whose span meets the transition's stored window
             // (MTBLS6084, MTBLS14720; see `Sample::scheduled_active`).

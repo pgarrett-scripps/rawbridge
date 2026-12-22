@@ -7,6 +7,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **SCIEX: scheduled MRM without stored windows (branch `rb/sciex-round4`).** Files whose samples
+  store no acquisition windows are read, on the QTRAP 6500+, QTRAP 4500 and Triple Quad 7500 (new
+  instruments), with polarity switching and `--srmAsSpectra` as before. Every chromatogram of
+  ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
+  are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
+  docs/differences/reader-sciex.md.
+
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

@@ -336,14 +336,51 @@ fn polarity_switching_srm_as_spectra_fails_closed() {
     );
 }
 
-// Scheduled MRM without stored windows: pwiz's SIC follows no rule derivable from the file.
-// ZEN7845394 `QC-1.wiff` (QTRAP 6500+, positive/negative switching) and MTBLS14273
-// `001_Blank_1.wiff` (SCIEX Triple Quad 7500, three experiments).
+// Scheduled MRM without stored windows (the chromatograms' extent follows the method's windows
+// and the data): ZEN7845394 `QC-1.wiff` (QTRAP 6500+, 226 positive and 208 negative
+// transitions), PXD005017 (QTRAP 4500, 740 transitions, no `MassRangeExEx`) and MTBLS14273
+// `001_Blank_1.wiff` (SCIEX Triple Quad 7500; two scheduled experiments with per-transition
+// windows, then an unscheduled one). Every chromatogram, strict.
 #[test]
-fn scheduled_mrm_without_windows_is_refused() {
-    refused("ZEN7845394", "QC-1.wiff", "scheduled windows");
-    // Refused before its windows are looked at: its samples also hold `Wiff2SampleInfo`.
-    refused("MTBLS14273", "001_Blank_1.wiff", "");
+fn scheduled_mrm_method_windows_qtrap_6500() {
+    whole_case("ZEN7845394", "QC-1.wiff", &ReaderConfig::default());
+}
+
+const PXD005017: &str = "Mix-moss_20160630_sMRM_6minWindow_30minGrad_60minTotal_3ulinj_01.wiff";
+
+#[test]
+fn scheduled_mrm_method_windows_qtrap_4500() {
+    whole_case("PXD005017", PXD005017, &ReaderConfig::default());
+}
+
+/// `--srmAsSpectra` on the same file: a spectrum of every transition for each cycle with counts.
+#[test]
+fn scheduled_mrm_method_windows_srm_as_spectra() {
+    let Some(wiff) = input("PXD005017", PXD005017) else {
+        return;
+    };
+    let dir = wiff.parent().unwrap().join("oracle/srmasspectra");
+    let Some(reference) = oracle_in(&dir) else {
+        require_fixtures::skip(format!("no oracle mzML in {}", dir.display()));
+        return;
+    };
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    let ours = ReaderABI
+        .read(wiff.to_str().unwrap(), &[], 0, &cfg)
+        .expect("read .wiff");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!((a.size(), b.size()), (718, 718));
+    assert_spectra(a.as_ref(), b.as_ref(), "PXD005017 srmAsSpectra");
+}
+
+#[test]
+fn scheduled_mrm_method_windows_triple_quad_7500() {
+    whole_case("MTBLS14273", "001_Blank_1.wiff", &ReaderConfig::default());
 }
 
 // Several acquisition methods in one file, each sample naming its own in SampleTable, and
