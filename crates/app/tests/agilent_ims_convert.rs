@@ -59,7 +59,9 @@ fn ims_runs_convert() {
             );
             // The spectrum list: byte for byte by default. A combined frame's m/z array differs from
             // MIDAC's in the zero-intensity point that closes each drift scan (at most 1.1e-9
-            // relative), so there the encoded arrays are left to the reader's tests.
+            // relative), so there the encoded arrays are left to the reader's tests. zlib streams
+            // equal pwiz's only with C zlib (feature `pwiz-zlib-bytes`).
+            let arrays = mode == "default" && cfg!(feature = "pwiz-zlib-bytes");
             let list = |p: PathBuf| -> Vec<String> {
                 let t = std::fs::read_to_string(p).unwrap();
                 let (a, b) = (
@@ -69,7 +71,7 @@ fn ims_runs_convert() {
                 t[a..b]
                     .lines()
                     .map(str::trim)
-                    .filter(|l| mode == "default" || !l.starts_with("<binary"))
+                    .filter(|l| arrays || !l.starts_with("<binary"))
                     .map(String::from)
                     .collect()
             };
