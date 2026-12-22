@@ -30,7 +30,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - **UIMF reader (feature `uimf`).** The SQLite-based ion mobility TOF format of Pacific Northwest
   National Laboratory reads as msconvert reads it: one spectrum per drift scan and the TIC, for MS1, MS2,
-  calibration and prescan frames with ADC intensities. Matched against pwiz on three public files and four
+  calibration and prescan frames with ADC intensities. Matched against pwiz on three public files and six
   variants derived from one of them. Frame type 0 is refused, as pwiz refuses it. msconvert's drift times are
   wrong by a constant factor when a file stores mTorr; ours match them, with a warning on stderr. See docs/differences/reader-uimf.md.
 - **`peakPicking vendor` returns the centroids stored in the file.**

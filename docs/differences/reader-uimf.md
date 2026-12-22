@@ -15,7 +15,7 @@ pwiz 3.0.26121 output at 64-bit, with no differences at a relative tolerance of 
 | pwiz `BSA_10ugml_CID.UIMF` | 547 | legacy tables, MS1 and MS2 frames, `PressureBack` |
 | PNNL `9pep_mix_1uM_4bit_50_12Dec11_encoded.uimf` | 360 | multiplexed acquisition, `RearIonFunnelPressure` |
 | PNNL `QC_Shew_16_01_Run-3_25Jul16_Oak_16-03-14_Excerpt.uimf` | 6172 | `Frame_Params` and `Global_Params` tables |
-| four variants of the BSA file (`uimf_public/derive.py`) | 547 each | rows out of order; frame types 3 and 4; bin width and TOF correction time; residual calibration coefficients |
+| six variants of the BSA file (`uimf_public/derive.py`) | 547 each | rows out of order; frame types 3 and 4; bin width and TOF correction time; residual calibration coefficients; which pressure normalises the drift time; scans with an empty blob |
 
 The variants are not instrument files: they show what pwiz does with those values, not that such files exist.
 
@@ -38,6 +38,10 @@ These follow msconvert and may surprise a user of the data:
 
 - Frame type 0 (MS1 in older files): pwiz fails with "invalid frame type".
 - No `Frame_Parameters` table: pwiz lists the spectra from it.
+- `Frame_Parameters` funnel pressures above 100 (mTorr) when a frame's drift time uses them: msconvert divides them
+  by 1000 in every frame but the first, so its own drift times disagree between frames.
+- A pressure that is negative, not a number, or a NULL `PressureBack`; a NULL intensity blob; a frame or parameter
+  stored twice. msconvert fails on the NULLs, and writes negative or unnormalised drift times for the others.
 - TOF intensity types other than ADC; pressure units other than Torr; a missing start time or a `DateStarted` in
   another format; a TOF bin beyond the end of the range. No public file verifies these.
 

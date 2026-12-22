@@ -140,6 +140,17 @@ fn number(value: Option<&SqlValue>) -> Option<f64> {
         .filter(|x| x.is_finite())
 }
 
+/// A frame pressure; 0 when it is not set. Anything else that is no pressure is refused: the drift
+/// time would silently be normalised by another one, or not at all.
+fn pressure(value: Option<&SqlValue>, frame: i32, column: &str) -> Result<f64> {
+    match value {
+        None | Some(SqlValue::Null) => Ok(0.0),
+        Some(v) => number(Some(v))
+            .filter(|p| *p >= 0.0)
+            .ok_or_else(|| malformed(format!("frame {frame}: {column} is not a pressure"))),
+    }
+}
+
 fn integer(value: Option<&SqlValue>) -> Option<i64> {
     let value = value?;
     value
@@ -260,7 +271,10 @@ fn frame_params(db: &MetadataDatabase) -> Result<Option<HashMap<(i32, i64), SqlV
         if let (Some(id), Some(value)) = (integer(row.get("ParamID")), row.get("ParamValue"))
             && READ.contains(&id)
         {
-            params.insert((key(&row, "Frame_Params", "FrameNum")?, id), value.clone());
+            let frame = key(&row, "Frame_Params", "FrameNum")?;
+            if params.insert((frame, id), value.clone()).is_some() {
+                return Err(malformed(format!("frame {frame} has parameter {id} twice")));
+            }
         }
         Ok(())
     })?;
@@ -278,43 +292,49 @@ fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Frame>> {
     }
     let params = frame_params(db)?;
     let mut frames = HashMap::new();
+    // Whether a pressure of the older table looks like mTorr, and whether a frame's drift time
+    // uses one of the columns that UIMFLibrary then converts.
+    let (mut legacy_mtorr, mut legacy_rear) = (false, false);
     for_each_row(db, "Frame_Parameters", &mut |_, row| {
         let frame = key(&row, "Frame_Parameters", "FrameNum")?;
-        let get = |id: i64, column: &str| {
-            number(match &params {
-                Some(p) => p.get(&(frame, id)),
-                None => row.get(column),
-            })
+        let stored = |id: i64, column: &str| match &params {
+            Some(p) => p.get(&(frame, id)),
+            None => row.get(column),
         };
         let need = |id: i64, column: &str| {
-            get(id, column).ok_or_else(|| malformed(format!("frame {frame} has no {column}")))
+            number(stored(id, column))
+                .ok_or_else(|| malformed(format!("frame {frame} has no {column}")))
         };
-        if get(PRESSURE_UNITS, "PressureUnits").is_some_and(|u| u != 0.0) {
+        if stored(PRESSURE_UNITS, "PressureUnits").is_some_and(|u| number(Some(u)) != Some(0.0)) {
             return Err(unsupported(format!(
                 "frame {frame}: pressures in units other than Torr are unverified"
             )));
         }
-        // The first pressure that is set.
-        let pressure = [
-            (PRESSURE_BACK, "PressureBack"),
-            (REAR_ION_FUNNEL_PRESSURE, "RearIonFunnelPressure"),
-            (ION_FUNNEL_TRAP_PRESSURE, "IonFunnelTrapPressure"),
-        ]
-        .into_iter()
-        .filter_map(|(id, column)| get(id, column))
-        // UIMFLibrary holds the pressures of Frame_Params as 32-bit floats.
-        .map(|p| {
-            if params.is_some() {
-                f64::from(p as f32)
-            } else {
-                p
-            }
-        })
-        .find(|p| *p != 0.0)
-        .unwrap_or(0.0);
+        // An older table always has PressureBack; msconvert fails when it is NULL.
+        if params.is_none() && matches!(row.get("PressureBack"), None | Some(SqlValue::Null)) {
+            return Err(malformed(format!("frame {frame} has no PressureBack")));
+        }
+        let read = |id: i64, column: &str| pressure(stored(id, column), frame, column);
+        let back = read(PRESSURE_BACK, "PressureBack")?;
+        let rear = read(REAR_ION_FUNNEL_PRESSURE, "RearIonFunnelPressure")?;
+        let trap = read(ION_FUNNEL_TRAP_PRESSURE, "IonFunnelTrapPressure")?;
+        // The first pressure that is set; without one, drift times are not normalised.
+        let mut pressure = [back, rear, trap]
+            .into_iter()
+            .find(|p| *p != 0.0)
+            .unwrap_or(0.0);
+        if params.is_some() {
+            // UIMFLibrary holds the pressures of Frame_Params as 32-bit floats.
+            pressure = f64::from(pressure as f32);
+        } else {
+            let column = "HighPressureFunnelPressure";
+            let funnel = self::pressure(row.get(column), frame, column)?;
+            legacy_mtorr |= [back, rear, trap, funnel].iter().any(|p| *p > LARGEST_TORR);
+            legacy_rear |= back == 0.0 && pressure != 0.0;
+        }
         let frame_type = integer(row.get("FrameType"))
             .ok_or_else(|| malformed(format!("frame {frame} has no FrameType")))?;
-        frames.insert(
+        let previous = frames.insert(
             frame,
             Frame {
                 frame_type: FrameType::new(frame, frame_type)?,
@@ -325,8 +345,20 @@ fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Frame>> {
                 pressure,
             },
         );
+        if previous.is_some() {
+            return Err(malformed(format!(
+                "frame {frame} has two sets of parameters"
+            )));
+        }
         Ok(())
     })?;
+    // From an average above 100 on, UIMFLibrary divides every pressure but PressureBack by 1000,
+    // in all frames but the first.
+    if legacy_mtorr && legacy_rear {
+        return Err(unsupported(
+            "the funnel pressures look like mTorr; msconvert's drift times for such files are inconsistent between frames",
+        ));
+    }
     Ok(frames)
 }
 
@@ -471,7 +503,7 @@ impl UimfFile {
             .ok_or_else(|| at("the scan is missing"))?;
         let blob = match row.get("Intensities") {
             Some(SqlValue::Blob(b)) if !b.is_empty() => b,
-            Some(SqlValue::Blob(_) | SqlValue::Null) => return Ok(Vec::new()),
+            Some(SqlValue::Blob(_)) => return Ok(Vec::new()),
             _ => return Err(at("Intensities is not a blob")),
         };
         // At most a skip and an intensity per bin, and LZF's longest copy is 264 bytes from 3.

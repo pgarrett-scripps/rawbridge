@@ -53,8 +53,6 @@ thiserror = "2"
 cfb = "0.16"
 rayon = { version = "1.10", optional = true }
 rawbridge-thermo = { version = "0.1.0", path = "../rawbridge-thermo", optional = true }
-# RELEASE: feature `uimf` calls MetadataDatabase::{for_each_row, row}, which rawbridge-bruker 0.1.0
-# does not have. Raise this requirement to the first rawbridge-bruker release after 0.1.0.
 rawbridge-bruker = { version = "0.1.0", path = "../rawbridge-bruker", optional = true, default-features = false, features = ["tdf"] }
 rawbridge-waters = { version = "0.1.0", path = "../rawbridge-waters", optional = true }
 rawbridge-sciex = { version = "0.1.0", path = "../rawbridge-sciex", optional = true }
