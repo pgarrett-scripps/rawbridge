@@ -150,6 +150,54 @@ fn derived_calibration_coefficients() {
     assert_matches_pwiz("derived/BSA_coefficients.UIMF", 547);
 }
 
+/// The drift time uses `PressureBack`, else the rear funnel's pressure, else the trap's, else
+/// none, frame by frame.
+#[test]
+fn derived_pressures() {
+    assert_matches_pwiz("derived/BSA_pressures.UIMF", 547);
+}
+
+/// Scans whose blob has no bytes are empty spectra.
+#[test]
+fn derived_empty_blobs() {
+    assert_matches_pwiz("derived/BSA_emptyblob.UIMF", 547);
+}
+
+/// Pressures that would silently give another drift time than msconvert's, or none.
+#[test]
+fn unclear_pressures_are_refused() {
+    for (name, want) in [
+        // msconvert divides these by 1000, but not the first frame's.
+        ("mtorr", "mTorr"),
+        // msconvert fails.
+        ("nullpressure", "PressureBack"),
+        // msconvert writes negative drift times, and drift times without a pressure.
+        ("negativepressure", "PressureBack"),
+        ("textpressure", "PressureBack"),
+    ] {
+        let Some(path) = fixture(&format!("derived/BSA_{name}.UIMF")) else {
+            return;
+        };
+        let error = read(&path).err().map(|e| e.to_string());
+        assert!(
+            error.as_ref().is_some_and(|e| e.contains(want)),
+            "{name}: {error:?}"
+        );
+    }
+}
+
+/// A NULL blob is not an empty spectrum: msconvert fails.
+#[test]
+fn null_blob_is_refused() {
+    let Some(path) = fixture("derived/BSA_nullblob.UIMF") else {
+        return;
+    };
+    let msd = read(&path).unwrap();
+    let list = msd.run.spectrum_list_ptr.as_deref().unwrap();
+    let failed = (0..list.size()).filter(|&i| list.spectrum(i, true).is_err());
+    assert_eq!(failed.count(), 64);
+}
+
 /// Frame type 0: pwiz fails with "invalid frame type".
 #[test]
 fn frame_type_0_is_refused() {
