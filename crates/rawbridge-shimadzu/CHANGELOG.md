@@ -5,6 +5,12 @@ All notable changes to sage-plus-shimadzu are listed here. The format follows
 
 ## Unreleased
 
+- Files are refused where a missing or unexpected value was read as a default: no usable
+  `Tuning Results` serial (was: first calibration table), no `Mass Correction Cache` or no entry
+  for a polarity (was: no correction), an unknown field in a calibration table (was: point left
+  out of the fit), an SRM block mode other than 0x0D18 or 0xCD18 (was: positive), a scan event
+  polarity or survey intensity of the wrong type (was: absent), and a precursor whose nearest
+  survey peak is over 0.01 m/z away (was: that peak's m/z). No verified file is affected.
 - Single-quadrupole LCMS-2020 data (`Mass Raw Data`): `QuadFile`, and `kind()` to pick the
   reader by the data stream present. Verified on every scan of MetaboLights MTBLS1960 `st.lcd`.
 - TOF calibration: the first table of the polarity, or the third when the instrument serial in

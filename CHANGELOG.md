@@ -46,6 +46,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Shimadzu: no silent defaults (branch `rb/shimadzu-silent-defaults`).** An `.lcd` file is
+  refused when a value that sets m/z, polarity or the precursor is missing or was never observed,
+  instead of being read with a default: the instrument serial that picks the calibration table, the
+  mass correction entries, unknown calibration table fields, unverified SRM block modes, and a
+  precursor with no survey peak within 0.01 m/z. No file checked against pwiz is affected.
 - **Waters: two refusals lifted (branch `rb/waters-fixes`, merged in PR #32).**
   - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
     longer fails closed: it runs the open local maximum picker, as for every other vendor
