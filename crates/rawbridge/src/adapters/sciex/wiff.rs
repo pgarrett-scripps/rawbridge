@@ -105,6 +105,8 @@ pub(crate) struct ProductIon {
     pub fixed_precursor: Option<f64>,
     /// An EPI scan triggered by the MRM survey, its precursor in `DDERealTimeData`.
     pub data_dependent: bool,
+    /// Isolation window offset of the precursor, or of a precursor ion scan's product.
+    pub isolation_offset: f64,
     /// Precursor ion or neutral loss scan (MTBLS143 SGN): `fixed_precursor` holds the product
     /// ion (precursor ion scan) or the neutral loss (neutral loss scan).
     pub scan: GridScan,
@@ -132,9 +134,23 @@ const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 /// the fixed precursor).
 const SCAN_TYPE_PRODUCT_ION: u16 = 6;
 
-/// pwiz's isolation window offsets of an EPI precursor on the QTRAP 5500 and 6500+: 0.5 m/z
-/// either side (PXD009850, PXD022088; a 4000 QTRAP file shows 1.0, so that model is refused).
-pub(crate) const PRODUCT_ION_ISOLATION_OFFSET: f64 = 0.5;
+/// pwiz's isolation window offsets (m/z either side of the precursor) at the method's Q1
+/// resolution setting: 0.5 at 1, 1.0 at 0. Setting 1:
+/// PXD069939, PXD070374, PXD028735, MTBLS11360, PXD009850, PXD022088, MTBLS15115, MTBLS143;
+/// setting 0: PXD015129 and, on a refused instrument, PXD001824. Any other is refused.
+fn isolation_offset(experiment_header: &[u8], experiment: usize) -> Result<f64> {
+    match le_u16(experiment_header, Q1_RESOLUTION) {
+        Some(1) => Ok(0.5),
+        Some(0) => Ok(1.0),
+        other => Err(unsupported(format!(
+            "experiment {experiment}: quadrupole resolution setting {other:?} is not verified, so the isolation width is unknown"
+        ))),
+    }
+}
+
+/// `ExperimentHeader` offsets of the two quadrupoles' resolution settings (u16).
+const Q1_RESOLUTION: usize = 0x3A;
+const Q3_RESOLUTION: usize = 0x3C;
 
 /// A grid scan (EPI) as pwiz lists it.
 pub(crate) struct GridSpectrum {
@@ -301,6 +317,8 @@ pub(crate) struct SwathExperiment {
     /// The isolation window (start, end) of a SWATH product-ion experiment (`SWATHMethod`);
     /// `None` for a data-dependent one, whose precursor changes every cycle.
     pub isolation: Option<(f64, f64)>,
+    /// Isolation window offset of a data-dependent precursor (0 where there is none).
+    pub isolation_offset: f64,
     /// The method collision energy of a product-ion experiment; `None` when the method's is 0
     /// (rolling collision energy, not stored per scan).
     pub collision_energy: Option<f64>,
@@ -322,11 +340,6 @@ pub(crate) struct Swath {
     pub empty_records_bpc_zero: bool,
     decoder: Mutex<SciexDataset>,
 }
-
-/// pwiz's isolation window offsets of a data-dependent precursor: 0.5 m/z either side of the
-/// precursor m/z on every MS2 spectrum of the three IDA oracle files (TripleTOF 5600+, TripleTOF
-/// 6600, ZenoTOF 7600). No stream of the files holds a per-scan isolation width.
-pub(crate) const DEPENDENT_ISOLATION_OFFSET: f64 = 0.5;
 
 /// A TOF scan as the decoder reads it.
 pub(crate) struct TofScan {
@@ -567,7 +580,20 @@ fn open_swath(
             // As the f32 widened, not its shortest decimal (W6 window 1: 22.07931137085).
             (Some((lo, hi)), Some(f64::from(ce.abs() as f32)))
         };
+        let offset = if i > 0 && data_dependent {
+            let header = read_stream(
+                cfb,
+                f,
+                path,
+                &format!("{mdir}/Period0/Experiment{i}/ExperimentHeader"),
+            )
+            .ok_or_else(|| malformed(format!("experiment {} has no ExperimentHeader", i + 1)))?;
+            isolation_offset(&header, i + 1)?
+        } else {
+            0.0
+        };
         out.push(SwathExperiment {
+            isolation_offset: offset,
             number: i as i32 + 1,
             ms_level: if i == 0 { 1 } else { 2 },
             polarity,
@@ -810,13 +836,14 @@ const SWATH_SAMPLE_CHILDREN: &[&str] = &[
 ];
 
 /// The sample children of the verified data-dependent TOF files (TripleTOF 5600+ and 6600 under
-/// Analyst TF, ZenoTOF 7600 under SCIEX OS 3.4).
+/// Analyst TF, ZenoTOF 7600 under SCIEX OS 3.4; PXD015129 adds a `PeakDataHeader`).
 const DEPENDENT_SAMPLE_CHILDREN: &[&str] = &[
     "DDERealTimeData",
     "Devices",
     "Idx",
     "Itc",
     "Log",
+    "PeakDataHeader",
     "PeakFinder",
     "RealTimeSettings",
     "Rsrc",
@@ -1438,8 +1465,9 @@ fn open_mrm(
     for (j, ranges) in ranges.into_iter().enumerate() {
         let number = j + 1;
         let dir = format!("{mdir}/Period0/Experiment{j}");
-        let header = read_stream(cfb, f, path, &format!("{dir}/ExperimentHeader"))
-            .and_then(|b| parse_experiment_header(&b))
+        let header_bytes =
+            read_stream(cfb, f, path, &format!("{dir}/ExperimentHeader")).unwrap_or_default();
+        let header = parse_experiment_header(&header_bytes)
             .ok_or_else(|| malformed(format!("experiment {number} has no ExperimentHeader")))?;
         let polarity = match header.polarity {
             0 => Polarity::Positive,
@@ -1538,6 +1566,22 @@ fn open_mrm(
                     collision_energy: ce.map(|c| f64::from(c.abs())),
                     fixed_precursor,
                     data_dependent: epi,
+                    // A Q1 scan and a neutral loss scan report no isolation window.
+                    isolation_offset: match (scan, ms_level) {
+                        // The product passes Q3; only setting 1 is verified there (MTBLS143).
+                        (GridScan::PrecursorIon, _) => {
+                            if le_u16(&header_bytes, Q3_RESOLUTION) != Some(1) {
+                                return Err(unsupported(format!(
+                                    "experiment {number}: a precursor ion scan at this Q3 resolution setting is not verified"
+                                )));
+                            }
+                            0.5
+                        }
+                        (GridScan::Other, 2) => {
+                            isolation_offset(&header_bytes, number)?
+                        }
+                        _ => 0.0,
+                    },
                     scan,
                 }),
             });
@@ -1986,6 +2030,17 @@ mod tests {
         let t = target(Layout::MassRangeEx, &r).unwrap();
         assert_eq!(t.compound_id, "643.9 / 561.4");
         assert_eq!(t.dwell_time, 100.0);
+    }
+
+    #[test]
+    fn isolation_offset_follows_q1_resolution() {
+        let mut b = vec![0u8; 0x40];
+        assert_eq!(isolation_offset(&b, 1).unwrap(), 1.0);
+        b[Q1_RESOLUTION] = 1;
+        assert_eq!(isolation_offset(&b, 1).unwrap(), 0.5);
+        b[Q1_RESOLUTION] = 2;
+        assert!(isolation_offset(&b, 1).is_err());
+        assert!(isolation_offset(&b[..Q1_RESOLUTION], 1).is_err());
     }
 
     #[test]
