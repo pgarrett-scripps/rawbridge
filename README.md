@@ -7,6 +7,11 @@ Pure-Rust readers for mass spectrometry vendor files (Thermo, Bruker, Waters, SC
 
 Output is checked cell by cell against the pwiz oracle (`parity/`). Every known difference, and every mode that fails closed instead of writing unverified output, is listed in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
+## Install
+
+Prebuilt binaries for Linux x86_64, Windows x86_64 and macOS (Apple silicon and Intel) are on the
+[releases page](https://github.com/pgarrett-scripps/rawbridge/releases) from v0.1.0 on.
+
 ## Build
 
 Rust 1.97 or newer.
