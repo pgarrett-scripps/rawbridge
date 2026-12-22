@@ -470,12 +470,13 @@ impl RawFileReader {
 
         // 6. Select the MS controller RunHeader.
         // Multi-controller files (e.g. UV + MS) have one RunHeader per controller.
-        // The MS controller has ntrailer > 0 (v64+) or first_scan <= last_scan with
-        // nsegs > 0 (v63 and earlier). We iterate all addresses and pick the best.
+        // The MS controller has ntrailer > 0 (v64+) or type 0 in the controller table (v63 and
+        // earlier). We iterate all addresses and pick the first.
         let (run_header, run_header_end) = {
             let addrs = &raw_file_info.preamble.run_header_addrs;
             let mut chosen = None;
-            for &addr in addrs {
+            let types = &raw_file_info.preamble.controller_types;
+            for (&addr, &type_) in addrs.iter().zip(types) {
                 if addr == 0 {
                     continue;
                 }
@@ -486,12 +487,11 @@ impl RawFileReader {
                 // 2. For all versions: RunHeader.data_addr == preamble.data_addr - the MS
                 //    controller's scan data begins at the same address the preamble declares.
                 //    This catches TSQ/triple-quad instruments where ntrailer=0 (no scan events).
-                // 3. Pre-v64 fallback: valid scan range with nsegs > 0.
+                // 3. Pre-v64: type 0 in the controller table.
                 let is_ms = if version >= 64 {
                     rh.ntrailer > 0 || rh.data_addr == data_addr
                 } else {
-                    rh.sample_info.last_scan_number >= rh.sample_info.first_scan_number
-                        && rh.nsegs > 0
+                    type_ == 0
                 };
                 if is_ms {
                     chosen = Some((rh, r.position()));
@@ -501,6 +501,9 @@ impl RawFileReader {
             // Fall back to first address if no MS controller found
             match chosen {
                 Some(found) => found,
+                None if version < 64 => {
+                    return Err(Error::UnsupportedLayout("no MS controller in the file"));
+                }
                 None => {
                     r.seek_to(addrs[0])?;
                     let rh = RunHeader::read(&mut r, version)?;
@@ -882,7 +885,7 @@ impl RawFileReader {
             let is_ms = if self.version >= 64 {
                 rh.ntrailer > 0 || rh.data_addr == self.data_addr
             } else {
-                rh.nsegs > 0
+                self.raw_file_info.preamble.controller_types.get(i) == Some(&0)
             };
             let ct = if is_ms {
                 ControllerType::Ms
