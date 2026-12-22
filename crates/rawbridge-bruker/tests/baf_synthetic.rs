@@ -191,7 +191,7 @@ fn read_code(d: &Path, k: u64) -> i32 {
     BrukerBafReader
         .open(d)
         .and_then(|mut ds| ds.read_spectrum(0, k))
-        .map_or_else(|e| i32::from(e.exit_code()), |_| 0)
+        .map_or_else(|e| e.exit_code(), |_| 0)
 }
 
 /// The temperature compensation switch decides K: a file without it, or with a value other than
