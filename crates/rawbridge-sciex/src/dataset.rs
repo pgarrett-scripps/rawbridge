@@ -961,6 +961,7 @@ impl SciexDataset {
                     // largest count
                     sp.base_peak_mz = Some(tof_mz(bin as f64, width, a, t0));
                     sp.base_peak_intensity = Some(f64::from(count));
+                    extra.insert("tdc_bin_0_mz".into(), json!(tof_mz(0.0, width, a, t0)));
                 }
                 if exp.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT) {
                     let products: Vec<u32> = self

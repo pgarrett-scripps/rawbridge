@@ -34,6 +34,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
   are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
   docs/differences/reader-sciex.md.
+- **SCIEX: TripleTOF 5600 without the plus.** Files whose log names the instrument `TripleTOF 5600`
+  are read (PXD028735). The base peak m/z of TOF spectra with their largest count at the first point
+  now equals pwiz's on every one; on some it was the only value that differed.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

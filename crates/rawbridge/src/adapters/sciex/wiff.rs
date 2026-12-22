@@ -346,6 +346,8 @@ pub(crate) struct TofScan {
     pub mz: Vec<f64>,
     pub intensity: Vec<f64>,
     pub base_peak_mz: Option<f64>,
+    /// The m/z of TDC bin 0, given when the index record stores no base-peak position.
+    pub bin_0_mz: Option<f64>,
 }
 
 impl Swath {
@@ -406,6 +408,7 @@ impl Swath {
             mz,
             intensity,
             base_peak_mz: sp.base_peak_mz,
+            bin_0_mz: sp.extra.get("tdc_bin_0_mz").and_then(Value::as_f64),
         })
     }
 }
@@ -2015,7 +2018,7 @@ mod tests {
             instrument_model_from_component_id("TripleTOF 5600"),
             Some(InstrumentModel::API5600TripleTOF)
         );
-        assert_eq!(instrument_model_from_component_id("QTRAP 4500"), None);
+        assert_eq!(instrument_model_from_component_id("QTRAP 9999"), None);
     }
 
     #[test]

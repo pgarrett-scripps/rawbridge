@@ -223,16 +223,11 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **Q1, Q3 and expected times (all MRM).** pwiz reports the stored f32 to floor(log10(2^24 / x)) decimals, rounded
   half up one decimal at a time from two further. Exact on all 4100 Q1/Q3 and 1872 windows of six files; the
   shortest decimal used until 2026-12-21 was up to one unit off in the 4th or 5th decimal.
-- **SWATH base peak m/z: the one known difference (W5, W6).** Records that store base-peak position 0
-  have their largest count at the first point. pwiz mostly reports that point's m/z, as the decoder does
-  (W6 slices: 125 of 189 such spectra; W5: 317 of 341), but on the rest it reports (a * t0)^2, the m/z of
-  TDC bin 0 under the scan's calibration (W6: 1.03101711142e-04; W5: 6.26146300253e-08). No field of the
-  index record or the scan separates the two (same counts, same layout, tied or unique maxima alike), so
-  the reader keeps the decoder's value; `sciex_round2.rs` leaves the base peak m/z out of the diff on the
-  spectra where pwiz wrote a value below 1 (at most a fifth of a slice; every other field and the arrays
-  are compared). The IDA files D5 and D6 show only the
-  first-point behaviour; D8 has pwiz's bin 0 value on 47 nearly empty spectra of its last 286 (2.65e-07 to
-  3.24e-07 where the reader gives e.g. 701.928, the spectrum's largest point).
+- **TOF base peak m/z of records that store bin 0 (W5, W6, D5-D8).** Such a record has its largest count
+  at the first point. pwiz reports that point's m/z if the experiment's first index record stores bin 0
+  too; otherwise it reports (a * t0)^2, the m/z of TDC bin 0 under the scan's calibration (W6:
+  1.03101711142e-04; W5: 6.26146300253e-08; D8: 2.65e-07 to 3.24e-07 on 47 nearly empty spectra of its last
+  286). The reader does the same, so nothing is left out of any TOF diff.
 - **Scheduled MRM Pro windows (P).** Each transition's own detection window (s) is an f64 at offset 2 of
   its 30-byte `MassRangeExEx` record (P: 60 to 1200 s; pwiz "start=0.6 end=1.6" for RT 1.1 and 60 s,
   "start=-0.05 end=1.95" for 0.95 and 120 s). 0 there (S) means the experiment's `sMRM` window.

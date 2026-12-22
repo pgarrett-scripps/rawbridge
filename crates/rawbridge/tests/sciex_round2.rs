@@ -145,33 +145,13 @@ fn slice_case(accession: &str, wiff: &str, first: usize, last: usize, last_slice
     if last_slice {
         assert_eq!(a.size(), last + 1, "{what}: spectra past the oracle's last");
     }
-    // The one known difference: on some SWATH records that store no base-peak position pwiz
-    // writes the m/z of TDC bin 0 (below 1, e.g. 1.03101711142e-04) as the base peak m/z, by a
-    // rule not found (docs/differences/reader-sciex.md); that parameter is left out of the diff
-    // on those spectra only, on both sides.
-    let is_bin0 = |s: &Spectrum| {
-        s.params
-            .cv_params
-            .iter()
-            .any(|p| p.cvid == MS_base_peak_m_z && p.value.parse::<f64>().is_ok_and(|v| v < 1.0))
-    };
-    let (mut subset, mut oracle) = (SpectrumListSimple::default(), SpectrumListSimple::default());
-    let mut bin0 = 0;
+    let mut subset = SpectrumListSimple::default();
     for k in 0..b.size() {
         let mut s = (*a.spectrum(first + k, true).unwrap()).clone();
-        let mut t = (*b.spectrum(k, true).unwrap()).clone();
         s.identity.index = k;
-        if is_bin0(&t) {
-            bin0 += 1;
-            s.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
-            t.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
-        }
         subset.spectra.push(Arc::new(s));
-        oracle.spectra.push(Arc::new(t));
     }
-    eprintln!("{what}: {bin0} spectra with pwiz's bin-0 base peak m/z");
-    assert!(bin0 * 5 < b.size(), "{what}: {bin0} bin-0 base peaks");
-    assert_spectra(&subset, &oracle, &what);
+    assert_spectra(&subset, b.as_ref(), &what);
 }
 
 /// Every run of `wiff` against the whole default conversion in `oracle/default-<stem>/`, one
