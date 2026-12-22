@@ -1,13 +1,14 @@
 # Releasing rawbridge
 
-Nothing has been published or tagged yet; the workspace version is 0.1.0. Versions, tags, the
+Status 2026-12-22: nothing has been published or tagged yet; the workspace version is 0.1.0. The first
+release waits for the owner. Versions, tags, the
 GitHub release and the crates.io publish are the owner's call. A release has two parts: the
 binaries on GitHub and the 13 crates on crates.io.
 
 ## Release
 
 1. On main: set the version (`[workspace.package] version`, the reader crates' own `version` lines
-   and the `version` of every path dependency), rename the CHANGELOG's `[Unreleased]` to
+   and the `version` of every path dependency), rename `[Unreleased]` in the CHANGELOG and in each reader crate's CHANGELOG to
    `## [X.Y.Z] - date` with a new empty `[Unreleased]` above it, and wait for green CI.
 2. Prove the binaries: run the workflow "Release" by hand on main (`gh workflow run release.yml`).
    A dry run is the default: it builds, archives and runs the binaries and uploads them as workflow
