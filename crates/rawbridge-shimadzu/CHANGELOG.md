@@ -1,9 +1,9 @@
 # Changelog
 
-All notable changes to sage-plus-shimadzu are listed here. The format follows
+All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## [0.1.0] - 2026-12-22
 
 - Files are refused where a missing or unexpected value was read as a default: no usable
   `Tuning Results` serial (was: first calibration table), no `Mass Correction Cache` or no entry

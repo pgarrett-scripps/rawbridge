@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to sage-plus-agilent. Versions follow Semantic Versioning.
+All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions follow Semantic Versioning.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-22
 
 - Fixed: values that are missing or unexpected in the file no longer fall back to a default that
   can give wrong m/z, intensities, times or MS levels; the scan or the file is refused. Cases: an

@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to sage-plus-waters are recorded here. Versions follow semantic versioning.
+All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded here. Versions follow semantic versioning.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-22
 
 ### Fixed
 
