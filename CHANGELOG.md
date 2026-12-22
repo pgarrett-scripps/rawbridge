@@ -6,8 +6,6 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-22
-
 ### Fixed
 
 - **Thermo: five silent defaults that could give wrong data.**
@@ -25,6 +23,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   run, whose second polarity was given the first one's calibration reference, or a broad-band CID
   scan reported as MS1. Every acquisition that matched pwiz still does. See
   docs/differences/reader-bruker-baf.md.
+- **SCIEX TOF: a file-level calibration is honoured.** A file whose calibration table is flagged to use
+  its file-level calibration, as pwiz does, was read with each scan's original one, without a
+  warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
 
 - **SCIEX library: wrong m/z in EPI scans with overlapping segments fixed.** `rawbridge-sciex` counted each
   segment of an ion-trap scan to its own end instead of the next segment's start, so points after

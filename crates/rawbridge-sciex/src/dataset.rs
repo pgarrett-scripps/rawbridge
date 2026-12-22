@@ -907,8 +907,7 @@ impl SciexDataset {
                         "The bin width (TDCInfo stream) is missing, so m/z cannot be computed.",
                     )
                 })?;
-                // The scan's own calibration only: every scan with data has one in every file
-                // seen, and the default at the stream's head differs from it.
+                // The scan's own calibration, or the file-level one where the file says so.
                 let (a, t0) =
                     tof_calibration(&s.tof_calibration, record as usize).ok_or_else(|| {
                         Error::unsupported(
