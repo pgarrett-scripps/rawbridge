@@ -216,3 +216,99 @@ fn ltqvelos_sim_as_spectra_matches_oracle() {
     let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
     assert_eq!(cl.size(), 1);
 }
+
+/// Library reads of a fixture copy with `change` applied to its bytes. `Err` is the open error.
+fn open_changed(
+    name: &str,
+    centroid: bool,
+    change: impl Fn(&mut [u8], &rawbridge_thermo::RawFileReader),
+) -> rawbridge::Result<rawbridge::Run> {
+    let path = fixture(name);
+    let raw = rawbridge_thermo::RawFileReader::open_path(&path).unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    change(&mut bytes, &raw);
+    static COPY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COPY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = std::env::temp_dir().join(format!("rb-thermo-{}-{n}.raw", std::process::id()));
+    std::fs::write(&copy, &bytes).unwrap();
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.centroid = centroid;
+    rawbridge::open_with(&copy, &settings)
+}
+
+/// Offset of preamble byte `i` of the first scan event (v64+: a u32 precedes the stream).
+fn event_byte(raw: &rawbridge_thermo::RawFileReader, i: usize) -> usize {
+    raw.run_header.scan_trailer_addr as usize + 4 + i
+}
+
+/// An empty or tiny first scan (index data size under 100 bytes) does not turn the file into a
+/// TSQ flat-peak file: every scan was then decoded with the wrong record layout.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn small_first_scan_is_not_flat_peak_data() {
+    let expected = open_changed("BSA-FT-HCD.raw", true, |_, _| {})
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert_eq!(expected.mz.len(), 70); // the stored centroids
+    let run = open_changed("BSA-FT-HCD.raw", true, |bytes, raw| {
+        let at = raw.run_header.scan_index_addr as usize + 20;
+        assert_eq!(bytes[at..at + 4], raw.scan_index[0].data_size.to_le_bytes());
+        bytes[at..at + 4].copy_from_slice(&44u32.to_le_bytes());
+    })
+    .unwrap();
+    let s = run.get(0).unwrap();
+    assert_eq!(s.mz, expected.mz);
+    assert_eq!(s.precursors, expected.precursors);
+}
+
+/// An event stream that does not decode to its exact end is refused, not read with guessed
+/// event sizes. Here the reaction count is 0 instead of 1.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn undecodable_event_stream_is_refused() {
+    let result = open_changed("BSA-FT-HCD.raw", true, |bytes, raw| {
+        let at = event_byte(raw, 136);
+        assert_eq!(bytes[at..at + 4], 1u32.to_le_bytes());
+        bytes[at..at + 4].fill(0);
+    });
+    assert!(result.is_err(), "opened with guessed event sizes");
+}
+
+/// A scan whose MS level is not known (neutral loss, neutral gain and parent scans use codes above
+/// 8) is an error in every way of reading it, never an MS1 scan.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn unknown_ms_level_is_an_error_not_ms1() {
+    for centroid in [true, false] {
+        let run = open_changed("BSA-FT-HCD.raw", centroid, |bytes, raw| {
+            let at = event_byte(raw, 6);
+            assert_eq!(bytes[at], 2);
+            bytes[at] = 0xFD;
+        })
+        .unwrap();
+        assert!(run.get(0).is_err(), "centroid {centroid}");
+        assert!(run.get_metadata(0).is_err(), "centroid {centroid}");
+    }
+}
+
+/// A profile scan without calibration coefficients is on an m/z axis only for an ion trap. On
+/// another analyzer its axis values are frequencies, which must not come out as m/z.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn profile_without_calibration_is_refused_outside_the_ion_trap() {
+    let run = open_changed("IT-HCD-SPS.raw", false, |_, _| {}).unwrap();
+    assert!(!run.get(0).unwrap().mz.is_empty());
+    let as_ftms = |bytes: &mut [u8], raw: &rawbridge_thermo::RawFileReader| {
+        let at = event_byte(raw, 40);
+        assert_eq!(bytes[at], 0);
+        bytes[at] = 4;
+    };
+    let run = open_changed("IT-HCD-SPS.raw", false, as_ftms).unwrap();
+    assert!(run.get(0).is_err());
+    let copy = run.path().to_string_lossy().into_owned();
+    let converted = ReaderThermo
+        .read(&copy, &[], 0, &ReaderConfig::default())
+        .map(|msd| msd.run.spectrum_list_ptr.clone().unwrap().spectrum(0, true));
+    assert!(!matches!(converted, Ok(Ok(_))));
+}

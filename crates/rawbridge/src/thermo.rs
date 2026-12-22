@@ -67,8 +67,7 @@ impl ThermoBackend {
         let mut sim_left_out = 0;
         for idx in 0..raw.num_scans {
             let kind = raw
-                .scan_events
-                .get(idx as usize)
+                .scan_event_at(idx as usize)
                 .and_then(|e| e.preamble.scan_type());
             *by_type
                 .entry(kind.map_or_else(|| "unknown".to_string(), |k| format!("{k:?}")))
@@ -158,6 +157,8 @@ impl ThermoBackend {
             index,
             len: self.len(),
         })?;
+        rawbridge_thermo::check_scan_event(&self.raw, idx)
+            .map_err(|e| thermo_error(&self.path, Some(index), e))?;
         scan_metadata(&self.raw, idx).ok_or(Error::Spectrum {
             path: self.path.clone(),
             index,
@@ -187,6 +188,8 @@ impl ThermoBackend {
             .get(meta.index)
             .map_or(&[][..], |e| &e.coefficients[..]);
         packet.profile.as_ref().map(|p| {
+            rawbridge_thermo::validate_profile_calibration(coefficients, meta.analyzer)
+                .map_err(|e| thermo_error(&self.path, Some(index), e))?;
             p.padded_mz_intensity(coefficients)
                 .map_err(|message| Error::Decode {
                     path: self.path.clone(),

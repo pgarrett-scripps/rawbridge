@@ -377,7 +377,8 @@ fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpec
 }
 
 /// `Frames.Polarity`: `+`/`-` set the scan polarity; anything else (NULL, no column, other
-/// text, all `Polarity::Unknown` since sage-plus-tdf 0.3.0) writes none, as pwiz does.
+/// text, all `Polarity::Unknown` since sage-plus-tdf 0.3.0) writes none. pwiz writes a negative
+/// scan for anything but `+`; Bruker's schema allows only `+` and `-`.
 fn polarity(p: rawbridge_bruker::tdf::Polarity) -> Option<bool> {
     match p {
         rawbridge_bruker::tdf::Polarity::Positive => Some(true),

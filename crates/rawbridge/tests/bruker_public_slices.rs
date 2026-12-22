@@ -293,6 +293,56 @@ const STRICT: &[(&str, &str)] = &[
     ),
 ];
 
+/// Missing values the vendor reader has its own rule for, on edited copies of public files
+/// converted by the oracle:
+/// - ddaPASEF rows whose Precursor is NULL or names no Precursors row (frame 2, first two
+///   windows) are not isolations; a precursor whose MonoisotopicMz is NULL or 0 takes
+///   IsolationMz as its selected ion m/z, not LargestPeakMz (moved by 0.5 Th in the copy);
+/// - DiaFrameMsMsInfo rows in a ddaPASEF run are not used;
+/// - TSF frames whose NumPeaks is 0 or NULL (frames 5 and 9) have no spectrum.
+#[test]
+fn missing_values_follow_the_oracle() {
+    for (name, modes) in [
+        (
+            "Ultra_dda_7521-7536_precursor_gaps",
+            &["perscan", "combined"][..],
+        ),
+        ("Ultra_dda_7521-7536_dia_rows", &["perscan", "combined"][..]),
+        ("Urine_tsf_numpeaks", &["perscan"][..]),
+    ] {
+        for mode in modes {
+            let cfg = ReaderConfig {
+                combine_ion_mobility_spectra: *mode == "combined",
+                ..ReaderConfig::default()
+            };
+            assert_matches_oracle(
+                &public().join(format!("synthetic/{name}.d")),
+                &public().join(format!("oracle/{name}/{mode}/{name}.mzML")),
+                &cfg,
+            );
+        }
+    }
+}
+
+/// TSF whose HasProfileSpectra is missing or is not 0 or 1: the oracle refuses both files, and
+/// reading the line spectra instead would drop the profile spectra without a word.
+#[test]
+fn tsf_without_readable_spectrum_flags_fails_closed() {
+    for name in ["Urine_tsf_flag_missing", "Urine_tsf_flag_text"] {
+        let d = public().join(format!("synthetic/{name}.d"));
+        if !d.exists() {
+            require_fixtures::skip(d.display());
+            continue;
+        }
+        let err = ReaderBruker
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .err()
+            .unwrap_or_else(|| panic!("{name} was read"))
+            .to_string();
+        assert!(err.contains("HasProfileSpectra"), "{name}: {err}");
+    }
+}
+
 /// A ddaPASEF frame without PasefFrameMsMsInfo rows (synthetic: frame 3 of the Ultra slice).
 /// Per scan the vendor reader lists all its scans without a precursor; combined, it gives the
 /// frame one spectrum but no TIC point, and msconvert fails writing the run with

@@ -8,4 +8,4 @@ This crate is an internal part of [rawbridge](https://github.com/pgarrett-scripp
 
 ## Licence
 
-`Apache-2.0 AND CC-BY-4.0`: the term table carries PSI-MS and UO data (CC BY 4.0), the code is Apache-2.0. Ported ProteoWizard code and other third-party code are listed in [NOTICE](NOTICE).
+`Apache-2.0 AND CC-BY-4.0`: the term table carries PSI-MS and UO data (CC BY 4.0), the code is Apache-2.0. The table's UNIMOD rows (accession, name and relations) are derived from [Unimod](https://www.unimod.org), Copyright (C) 2002-2006 Unimod, and stay under the Design Science License, which has no SPDX identifier: notice and licence text in [LICENSE-unimod.txt](LICENSE-unimod.txt). Ported ProteoWizard code and other third-party code are listed in [NOTICE](NOTICE).
