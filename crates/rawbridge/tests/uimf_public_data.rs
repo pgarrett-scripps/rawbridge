@@ -50,6 +50,8 @@ fn assert_matches_pwiz(name: &str, spectra: usize) {
     let config = DiffConfig {
         ignore_versions: true,
         ignore_data_processing: true,
+        // The references are 64-bit, with 12 digits in the text values.
+        precision: 1e-10,
         ..DiffConfig::strict()
     };
 

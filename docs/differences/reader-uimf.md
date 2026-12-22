@@ -8,7 +8,7 @@ and drift time was taken from the source of PNNL's open UIMF-Library (ECL-2.0); 
 ## Evidence
 
 `crates/rawbridge/tests/uimf_public_data.rs` compares every spectrum, the TIC and the run metadata with
-pwiz 3.0.26121 output at 64-bit, with no differences:
+pwiz 3.0.26121 output at 64-bit, with no differences at a relative tolerance of 1e-10:
 
 | File | Spectra | Covers |
 | --- | --- | --- |

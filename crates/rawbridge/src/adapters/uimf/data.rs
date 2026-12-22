@@ -299,6 +299,14 @@ fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Frame>> {
         ]
         .into_iter()
         .filter_map(|(id, column)| get(id, column))
+        // UIMFLibrary holds the pressures of Frame_Params as 32-bit floats.
+        .map(|p| {
+            if params.is_some() {
+                f64::from(p as f32)
+            } else {
+                p
+            }
+        })
         .find(|p| *p != 0.0)
         .unwrap_or(0.0);
         let frame_type = integer(row.get("FrameType"))

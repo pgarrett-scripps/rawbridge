@@ -574,7 +574,7 @@ tags = ["pwiz-corpus"]
 # ---------------------------------------------------------------- cell sets
 # A cell is (fixture, msconvert args). The oracle runs `wine msconvert in/<name> -o out <args>`.
 
-# UIMF (feature `uimf`): the pwiz test file and three PNNL files. pwiz fails on the last (frame type 0).
+# UIMF (feature `uimf`): the pwiz test file and two PNNL files.
 [[fixture]]
 id = "pwiz-uimf-bsa-cid"
 archive = "${PWIZ}/pwiz/data/vendor_readers/UIMF/Reader_UIMF_Test.data.tar.bz2"
@@ -607,17 +607,6 @@ size = 4842496
 vendor = "uimf"
 input_format = "uimf"
 mode = "Frame_Params tables"
-licence = "ECL-2.0 (PNNL UIMF-Library at 0ee1ca3, Test_Data); fetched locally, never committed"
-cellsets = ["vendor"]
-
-[[fixture]]
-id = "pnnl-uimf-sarc-frametype0"
-url = "https://raw.githubusercontent.com/PNNL-Comp-Mass-Spec/UIMF-Library/0ee1ca3fa2ebda0e1b3780c43eb4ab66ecf9ebc7/Test_Data/Sarc_MS2_90_6Apr11_Cheetah_11-02-19_Excerpt.uimf"
-sha256 = "41f77c59c1855bb02d4537931e6d1b9e42be6d89e1a696e92d6e99a6573e6082"
-size = 2882560
-vendor = "uimf"
-input_format = "uimf"
-mode = "frame type 0"
 licence = "ECL-2.0 (PNNL UIMF-Library at 0ee1ca3, Test_Data); fetched locally, never committed"
 cellsets = ["vendor"]
 
