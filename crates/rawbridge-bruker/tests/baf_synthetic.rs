@@ -178,3 +178,110 @@ fn damaged_copies_are_refused() {
     let mut ds = BrukerBafReader.open(&d).unwrap();
     assert_eq!(ds.read_spectrum(0, 0).unwrap_err().exit_code(), 6);
 }
+
+/// Offsets of `pat` in `b`.
+fn all(b: &[u8], pat: &[u8]) -> Vec<usize> {
+    (0..b.len().saturating_sub(pat.len() - 1))
+        .filter(|&i| &b[i..i + pat.len()] == pat)
+        .collect()
+}
+
+/// Exit code of opening `d` and reading spectrum `k`: 0 when it reads.
+fn read_code(d: &Path, k: u64) -> i32 {
+    BrukerBafReader
+        .open(d)
+        .and_then(|mut ds| ds.read_spectrum(0, k))
+        .map_or_else(|e| i32::from(e.exit_code()), |_| 0)
+}
+
+/// The temperature compensation switch decides K: a file without it, or with a value other than
+/// 0 and 1, is refused rather than read as "off".
+#[test]
+fn unknown_compensation_switch_is_refused() {
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let mut unnamed = baf.clone();
+    for at in all(&baf, b"TOF_SwitchTempCompensation") {
+        unnamed[at] = b'X';
+    }
+    let mut odd = baf.clone();
+    let at = all(&baf, &[22, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(at.len(), 1);
+    odd[at[0] + 2] = 7;
+    for (tag, b) in [("switch-missing", &unnamed), ("switch-odd", &odd)] {
+        for ami in [true, false] {
+            assert_eq!(read_code(&copy(tag, b, ami), 0), 6, "{tag} {ami}");
+        }
+    }
+    // Off is a known value: K and Q are the reference's.
+    let mut off = baf.clone();
+    off[at[0] + 2] = 0;
+    assert_eq!(read_code(&copy("switch-off", &off, false), 0), 0);
+}
+
+/// The drift reference and the recalibration are chosen for the first spectrum: a spectrum with
+/// other time constants (the other polarity of a switching run) must not get them.
+#[test]
+fn spectrum_with_other_time_constants_is_refused() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let cal = all(&baf, &0xBFA0_0006u32.to_le_bytes())[2];
+    baf[cal + 28..cal + 36].copy_from_slice(&2010.0f64.to_le_bytes());
+    for ami in [true, false] {
+        let d = copy("t0", &baf, ami);
+        assert_eq!(read_code(&d, 0), 0);
+        assert_eq!(read_code(&d, 1), 6, "ami {ami}");
+    }
+}
+
+/// Without a header reference of the spectra's t0 the recalibration cannot be brought to a
+/// spectrum's temperatures: the ratio of stored K is accepted only when nothing has to change.
+#[test]
+fn recalibration_without_temperatures_is_refused() {
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let d = copy("ami-temps", &baf, true);
+    let p = d.join("Calibrator.ami");
+    let mut ami = std::fs::read(&p).unwrap();
+    let at = all(&ami, &[0xA0, 0xCF]);
+    ami[at[0]] = 0;
+    std::fs::write(&p, ami).unwrap();
+    assert_eq!(read_code(&d, 0), 0);
+    assert_eq!(read_code(&d, 1), 6);
+}
+
+/// A Calibrator.ami that is there but not read is not the same as none.
+#[test]
+fn unread_recalibration_is_refused() {
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let d = copy("ami-big", &baf, true);
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .open(d.join("Calibrator.ami"))
+        .unwrap();
+    f.set_len((64 << 20) + 1).unwrap();
+    assert_eq!(read_code(&d, 0), 6);
+}
+
+/// A precursor list too short for its count is damage, not an MS1 spectrum.
+#[test]
+fn short_precursor_list_is_refused() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = all(&baf, &0xBFA0_0005u32.to_le_bytes());
+    // The pointer record holds the same number; the list is the one with a count of 1.
+    let at = at
+        .into_iter()
+        .find(|&i| baf[i + 4..i + 12] == [16, 0, 0, 0, 1, 0, 0, 0])
+        .unwrap();
+    baf[at + 8] = 0;
+    assert!(BrukerBafReader.open(&copy("pre", &baf, true)).is_err());
+}
+
+/// A centroid block whose position array has offset 0: the intensities are not positions.
+#[test]
+fn absent_position_array_is_refused() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = all(&baf, &0xBFA0_1002u32.to_le_bytes())[1];
+    // Record start, 52-byte header, line count, then the array offsets. The width array is as
+    // long as the intensities, so without the positions the block still parses.
+    let offs = at - 4 + 52 + 4;
+    baf[offs..offs + 4].fill(0);
+    assert_eq!(read_code(&copy("pos", &baf, true), 1), 4);
+}
