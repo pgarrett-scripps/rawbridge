@@ -26,6 +26,7 @@
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
+//! | PXD000874 | 050802_VanEykJ_ShewngS_MF01.RAW | 22820302 | b2f1b5e76ed97761f08f82d01f49906ab2e76628884182beaf984d622f801926 |
 //! | MSV000092002 | IL22-Fc SA8 DIA-PTCR.raw | 6492842 | 1b6909fa88c239226608f14147ec00e654058f0ebf261eeb0309154617f3077f |
 //! | MTBLS5657 | 20200612_01_Neg_DOPAEx2_ZH04.RAW | 5902616 | 83b38b0523361a6babcc21bcb2c112250aecd3a3a56fce5ab7f7b3f56a36bf42 |
 //! | MTBLS717 | 1 V433+22,5 neg_040419_Recal.raw | 936456 | b72879f6d192976f715433483c382217b262933b3f49370355941e7c18d9b309 |
@@ -878,5 +879,24 @@ fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
             "spectrum {index}: no signal at the first centroid, m/z {first}"
         );
         assert!(s.mz[0] > 1900.0, "spectrum {index}: m/z {}", s.mz[0]);
+    }
+}
+
+/// RAW format 57 marks its 4-byte m/z lists with the flag later formats use for 8-byte ones. The
+/// list's stored size decides; every scan with peaks was garbage (m/z 1e25) without an error.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000874_format_57_peaks_match_oracle() {
+    let path = public("PXD000874", "050802_VanEykJ_ShewngS_MF01.RAW");
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!(run.len(), 15429);
+    for (scan, points, first, last) in [
+        (1, 2, 50.20684051513672, 50.960975646972656),
+        (9584, 1438, 375.3504333496094, 1699.711669921875),
+        (13537, 1, 1194.4415283203125, 1194.4415283203125),
+    ] {
+        let mz = run.get(scan - 1).unwrap().mz;
+        assert_eq!(mz.len(), points, "scan {scan}");
+        assert_eq!((mz[0], mz[points - 1]), (first, last), "scan {scan}");
     }
 }

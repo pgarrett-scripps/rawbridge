@@ -192,8 +192,9 @@ impl ScanDataPacket {
         mass_ranges: u32,
         scratch: &'a mut Vec<u8>,
     ) -> Result<(&'a [u8], bool)> {
-        // Layout bit 16 (0x10000) means m/z is f64 instead of f32.
-        let wide_mz = header.layout & 0x10000 != 0;
+        // Layout bit 16 (0x10000) means m/z is f64 instead of f32 in formats 60 and later. Format 57
+        // sets it on f32 lists too (PRIDE PXD000874, layout 0x3ffff), so one list's own size decides.
+        let mut wide_mz = header.layout & 0x10000 != 0;
         if header.peak_list_size == 0 {
             return Ok((&[], wide_mz));
         }
@@ -201,6 +202,19 @@ impl ScanDataPacket {
             return Self::read_ranged_peak_block(r, header, mass_ranges, wide_mz, scratch);
         }
         let count = r.read_u32()? as usize;
+        // The list is a count and that many peaks of 2 (f32 m/z) or 3 (f64 m/z) words.
+        if count != 0 {
+            let words = u64::from(header.peak_list_size - 1);
+            wide_mz = match words.checked_sub(2 * count as u64) {
+                Some(0) => false,
+                Some(rest) if rest == count as u64 => true,
+                _ => {
+                    return Err(Error::CorruptData(
+                        "peak count does not fill the packet's peak list size",
+                    ))
+                }
+            };
+        }
         // The whole peak list in one read, then parsed from the bytes: a
         // field at a time is two reads per peak, around 2,400 per scan.
         let block = r.read_items_into(scratch, count, peak_item_size(wide_mz))?;
@@ -1060,12 +1074,15 @@ mod tests {
         // peak_list_size must be nonzero or read_peaks short-circuits to an
         // empty Vec before ever reading a count.
         let mut header = header_with(0, 0, 0);
-        header.peak_list_size = 1;
-        let mut bytes = u32::MAX.to_le_bytes().to_vec(); // declared peak count
-        bytes.extend_from_slice(&[0u8; 4]); // far short of what's needed
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        let err = ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new()).unwrap_err();
-        assert!(matches!(err, Error::AllocationTooLarge { .. }));
+        header.peak_list_size = 1 + 2 * 1_000_000;
+        let read = |count: u32| {
+            let mut bytes = count.to_le_bytes().to_vec(); // declared peak count
+            bytes.extend_from_slice(&[0u8; 4]); // far short of what's needed
+            let mut r = BinaryReader::new(Cursor::new(bytes));
+            ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new()).unwrap_err()
+        };
+        assert!(matches!(read(1_000_000), Error::AllocationTooLarge { .. }));
+        assert!(matches!(read(u32::MAX), Error::CorruptData(_)));
     }
 
     /// Peak-list bytes: a count word followed by `count` items, narrow
@@ -1085,10 +1102,11 @@ mod tests {
 
     #[test]
     fn read_peaks_decodes_the_block_the_same_in_both_layouts() {
-        for wide_mz in [false, true] {
+        // 0x3ffff: format 57 sets the f64 bit on f32 lists (PXD000874); the list size decides
+        for (layout, wide_mz) in [(0, false), (0x10000, true), (0x3ffff, false)] {
             let mut header = header_with(0, 0, 0);
-            header.peak_list_size = 1;
-            header.layout = if wide_mz { 0x10000 } else { 0 };
+            header.peak_list_size = if wide_mz { 10 } else { 7 };
+            header.layout = layout;
             let expected = [(500.5f64, 10.0f32), (700.25, 2.5), (1000.125, 0.0)];
             let bytes = peak_list_bytes(&expected, wide_mz);
             let item_size = if wide_mz { 12 } else { 8 };
@@ -1111,7 +1129,7 @@ mod tests {
         // three: the error is the one a peak-at-a-time read gave, at the
         // offset of the peak that could not be read whole.
         let mut header = header_with(0, 0, 0);
-        header.peak_list_size = 1;
+        header.peak_list_size = 7;
         let mut bytes = peak_list_bytes(&[(500.0, 1.0), (600.0, 2.0)], false);
         bytes[0] = 3;
         bytes.extend_from_slice(&700.0f32.to_le_bytes());
@@ -1129,6 +1147,18 @@ mod tests {
             ),
             "got {error:?}"
         );
+    }
+
+    #[test]
+    fn a_peak_count_that_does_not_fill_the_list_is_refused() {
+        let bytes = peak_list_bytes(&[(500.0, 1.0), (600.0, 2.0)], false);
+        for size in [1, 4, 6, 8, 100] {
+            let mut header = header_with(0, 0, 0);
+            header.peak_list_size = size;
+            let mut r = BinaryReader::new(Cursor::new(bytes.clone()));
+            let peaks = ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new());
+            assert!(matches!(peaks, Err(Error::CorruptData(_))), "{size}");
+        }
     }
 
     /// A whole packet: the 40-byte header with `ranges` as its first word,
