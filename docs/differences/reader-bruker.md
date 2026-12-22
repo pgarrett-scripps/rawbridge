@@ -150,6 +150,9 @@ is worse, so the SDK does not compute the closed form exactly.
   `analysis.tdf_bin`.
 - TSF with MsMsType other than 0/2, or with neither HasLineSpectra nor HasProfileSpectra set.
 - A diaPASEF window table with more than one TimsCalibration row (the table uses one calibration).
+- prm-PASEF and whole diaPASEF frames (Synchro-PASEF, or `--passEntireDiaPasefFrame` on any diaPASEF run)
+  on an instrument, writer version, polarity or scan mode other than the run that verified them (see "Both
+  modes accept only the acquisition the oracle verified" above).
 - InstrumentFamily other than 9,
   unmapped InstrumentSourceType codes, chromatography-data.sqlite traces with no chromatogram type, and
   traces whose unit mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is
