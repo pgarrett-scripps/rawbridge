@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const OPEN: &str = "local maximum peak picker";
-const NO_CENTROIDS: &str = "vendor peak picking is not supported; using local maximum peak picker";
+const NO_CENTROIDS: &str =
+    "no stored vendor centroids available to this filter; using local maximum peak picker";
 const MIXED: &str = "some spectra have no stored vendor centroids";
 
 fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {

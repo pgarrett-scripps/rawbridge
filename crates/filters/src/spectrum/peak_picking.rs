@@ -599,7 +599,7 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
             "some spectra have no stored vendor centroids; using {name} for those (marked in the output)"
         ),
         StoredCentroidCoverage::None => {
-            eprintln!("vendor peak picking is not supported; using {name}");
+            eprintln!("no stored vendor centroids available to this filter; using {name}");
         }
     }
     Ok(Arc::new(list))

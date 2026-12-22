@@ -57,7 +57,7 @@ centroids that the instrument software wrote to the file. An algorithm inside a 
   profile spectra have stored centroids, it names both, stderr says so, and each open-picked spectrum
   has the userParam `peak picker` = `local maximum peak picker`. Formats without a place for it (MGF,
   MS2) keep only the stderr line.
-- **Without stored centroids** stderr says `vendor peak picking is not supported; using local maximum
+- **Without stored centroids** stderr says `no stored vendor centroids available to this filter; using local maximum
   peak picker`, once.
 - **Filter order.** As in pwiz, `peakPicking vendor` has to be the first filter. After another filter
   it runs the open picker, with the warning.
