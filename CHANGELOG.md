@@ -46,6 +46,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Agilent ion mobility: `rawbridge convert` no longer fails (branch `rb/agilent-ims-convert`).** Every
+  6560 run stopped with "ion-mobility spectra below DetailLevel_FullData are not verified" unless
+  peak picking was on, because writers first read a spectrum without its arrays.
 - **Waters: two refusals lifted (branch `rb/waters-fixes`, merged in PR #32).**
   - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
     longer fails closed: it runs the open local maximum picker, as for every other vendor
