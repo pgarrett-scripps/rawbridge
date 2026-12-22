@@ -26,11 +26,18 @@
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
+//! | MSV000092002 | IL22-Fc SA8 DIA-PTCR.raw | 6492842 | 1b6909fa88c239226608f14147ec00e654058f0ebf261eeb0309154617f3077f |
+//! | MTBLS5657 | 20200612_01_Neg_DOPAEx2_ZH04.RAW | 5902616 | 83b38b0523361a6babcc21bcb2c112250aecd3a3a56fce5ab7f7b3f56a36bf42 |
+//! | MTBLS717 | 1 V433+22,5 neg_040419_Recal.raw | 936456 | b72879f6d192976f715433483c382217b262933b3f49370355941e7c18d9b309 |
+//! | MTBLS10098 | 174 ab0583_ftms neg 310317_Recal.raw | 620182 | 41c0a0744888349ed7fe9d628625747ebc955c68edb2c9e1f4d54484aaf5007a |
+//! | MTBLS1138 | Cer 16657-7-061715-3_1_Recal.raw | 19491853 | 4738a7b120b2a9524b4ac8d1bf9b11cefcae354632b3fc83bcca90bc821935e6 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
 //! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
-//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`.
+//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`. The MTBLS files are on MetaboLights:
+//! `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/<accession>/FILES/`, in
+//! `RAW_FILES/NEG/`, `DESI_VMET2_NEG/`, `RAW_FILES/NEGATIVE/` and the directory itself.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -756,4 +763,120 @@ fn pxd072595_srm_scan_without_q3_ranges_fails_closed() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Lock-mass profile scans: the chunks' m/z corrections differ, so a zero-intensity point next to
+/// a chunk can land below the signal before it. pwiz writes it 1e-5 above that signal.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn mtbls5657_lock_mass_profile_points_match_oracle() {
+    let path = public("MTBLS5657", "20200612_01_Neg_DOPAEx2_ZH04.RAW");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let list = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(list.size(), 138);
+    let s = list.spectrum(0, true).unwrap();
+    assert_eq!(filter(&s), "FTMS - p ESI Full lock ms [70.0000-1000.0000]");
+    let mz = &s.get_mz_array().unwrap().data;
+    assert_eq!(
+        mz[812..815],
+        [
+            77.013_535_762_229_32,
+            77.013_545_762_229_33,
+            77.013_600_099_701_21
+        ]
+    );
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    assert_eq!(
+        run.get(0).unwrap().mz[812..815],
+        [
+            77.013_535_762_229_32,
+            77.013_545_762_229_33,
+            77.013_600_099_701_21
+        ]
+    );
+    for i in 0..list.size() {
+        let s = list.spectrum(i, true).unwrap();
+        let mz = &s.get_mz_array().unwrap().data;
+        assert!(mz.is_sorted_by(|a, b| a < b), "spectrum {i}");
+    }
+}
+
+/// The library's settings that keep profile spectra.
+fn library_profiles() -> rawbridge::Settings {
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.centroid = false;
+    settings
+}
+
+/// RAW files rewritten by Thermo's RecalOffline (they hold "File recalibrated by RecalOffline"):
+/// the new calibration is in the scan events, so profiles and stored centroids are pwiz's.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn recalibrated_offline_files_match_oracle() {
+    // (accession, file, spectra, base peak index and m/z in the profile, in the centroids)
+    for (accession, name, spectra, profile, centroid) in [
+        (
+            "MTBLS717",
+            "1 V433+22,5 neg_040419_Recal.raw",
+            34,
+            (2584, 255.232908985841),
+            (188, 255.23295),
+        ),
+        (
+            "MTBLS10098",
+            "174 ab0583_ftms neg 310317_Recal.raw",
+            34,
+            (530, 89.02474884653323),
+            (39, 89.02488265778963),
+        ),
+        (
+            "MTBLS1138",
+            "Cer 16657-7-061715-3_1_Recal.raw",
+            143,
+            (6910, 481.264986110393),
+            (494, 481.26540308606786),
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(list.size(), spectra, "{name}");
+        let s = list.spectrum(0, true).unwrap();
+        assert_eq!(
+            s.get_mz_array().unwrap().data[profile.0],
+            profile.1,
+            "{name}"
+        );
+        let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+        assert_eq!(run.get(0).unwrap().mz[profile.0], profile.1, "{name}");
+        let run = rawbridge::open(&path).unwrap();
+        assert_eq!(run.get(0).unwrap().mz[centroid.0], centroid.1, "{name}");
+    }
+}
+
+/// A profile chunk that starts before the scan's first bin (stored as -35 and -43): its points
+/// came out at m/z 0.00000005, with intensity. They belong at the scan's first stored centroid.
+/// pwiz moves the chunk up to bin 1 (m/z 2010.2 and 2027.1 here), so the centroid is the reference.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
+    let path = public("MSV000092002", "IL22-Fc SA8 DIA-PTCR.raw");
+    let profiles = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let centroids = rawbridge::open(&path).unwrap();
+    for index in 0..profiles.len() {
+        let s = profiles.get(index).unwrap();
+        assert!(s.mz.is_sorted_by(|a, b| a < b), "spectrum {index}");
+        let first = centroids.get(index).unwrap().mz[0];
+        let near = |m: &f64| (m - first).abs() < 0.2;
+        let signal = s.mz.iter().zip(&s.intensity);
+        assert!(
+            signal.filter(|(m, _)| near(m)).any(|(_, &i)| i > 0.0),
+            "spectrum {index}: no signal at the first centroid, m/z {first}"
+        );
+        assert!(s.mz[0] > 1900.0, "spectrum {index}: m/z {}", s.mz[0]);
+    }
 }

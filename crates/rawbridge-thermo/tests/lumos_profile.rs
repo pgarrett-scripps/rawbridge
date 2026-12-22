@@ -1,3 +1,4 @@
+mod support;
 use rawbridge_thermo::RawFileReader;
 use std::{fs::File, io::BufReader};
 
@@ -6,7 +7,11 @@ use std::{fs::File, io::BufReader};
 #[test]
 #[ignore = "requires public PXD031322 OFL001513-YLL-GPF-15K-1.raw fixture"]
 fn public_lumos_ms1_profile_calibration_matches_scan_trailers() {
-    let path = std::env::var("OPENTFRAW_LUMOS_PROFILE_RAW").expect("set public fixture path");
+    let path = support::public(
+        "OPENTFRAW_LUMOS_PROFILE_RAW",
+        "PXD031322",
+        "OFL001513-YLL-GPF-15K-1.raw",
+    );
     // The conversion parameters compared here are trailer fields decoding
     // does not read, so this asks for the records.
     let raw = RawFileReader::open_path_with(&path, rawbridge_thermo::OpenOptions::with_records())

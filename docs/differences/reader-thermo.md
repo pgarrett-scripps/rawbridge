@@ -73,6 +73,11 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   one absorption spectrum per scan after the MS spectra (`controllerType=4`), a PDA instrument
   configuration, "electromagnetic radiation spectrum" in the file content and a "PDA n" total
   scan chromatogram.
+- **Profile chunks that start before the scan's first bin (2026-12-22).** The file stores a chunk's
+  first bin as a signed number. pwiz moves such a chunk up to bin 1 and squeezes the points it then
+  overlaps in 1e-5 apart; rawbridge keeps the chunk's own m/z. The stored centroids show which is
+  right: MassIVE MSV000092002 `IL22-Fc SA8 DIA-PTCR.raw` scan 29 has a stored centroid at 2018.511,
+  rawbridge's profile apex is at 2018.512 and pwiz's at 2027.105. Stored centroids are the same in both.
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 files

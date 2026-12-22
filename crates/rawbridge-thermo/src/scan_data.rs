@@ -32,6 +32,14 @@ pub struct ProfileChunk {
     pub fudge: Option<f32>,
 }
 
+impl ProfileChunk {
+    /// The chunk's first bin on the scan's grid. The file stores it as a signed number: a chunk
+    /// at the edge of the scan range can start before bin 0 (`first_bin` keeps the stored bits).
+    pub fn start_bin(&self) -> i64 {
+        i64::from(self.first_bin as i32)
+    }
+}
+
 /// Profile spectrum data.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -443,11 +451,18 @@ impl Profile {
             for item in block.chunks_exact(4) {
                 signal.push(f32::from_le_bytes([item[0], item[1], item[2], item[3]]));
             }
-            chunks.push(ProfileChunk {
+            let chunk = ProfileChunk {
                 first_bin,
                 signal,
                 fudge,
-            });
+            };
+            // A chunk can start before the grid (PTCR scans: 35 and 43 bins, 163 and 249 long),
+            // but one with no bin on it is not a position on this scan's axis.
+            let start = chunk.start_bin();
+            if start > i64::from(nbins) || start + (chunk.signal.len() as i64) < 0 {
+                return Err(Error::CorruptData("profile chunk outside the scan's bins"));
+            }
+            chunks.push(chunk);
         }
 
         Ok(Self {
@@ -470,11 +485,16 @@ impl Profile {
     ///   `first_value + (q + 1) * step`, which is where the oracle and the instrument's own
     ///   scan-header base peak put it; an FT bin `q` is at `freq_to_mz(first_value + q * step)`
     ///   plus the chunk's m/z correction ("fudge").
+    /// - Unlike msconvert, a chunk that starts before bin 0 ([`ProfileChunk::start_bin`]) keeps its
+    ///   own m/z. msconvert moves such a chunk up to bin 1, away from the scan's stored centroids.
     /// - Zero bins: four before and four after every chunk (fewer where chunks are closer), and
     ///   `q` 1-4 and `nbins-3..=nbins` at the ends of the scan range, all where there is no signal,
     ///   placed with the same rule as the signal bins.
     /// - A zero bin takes the fudge of the next chunk at or after it, or of the last chunk past
     ///   the end.
+    /// - A point that this puts at or below the point before it goes 1e-5 above that point
+    ///   (chunk corrections differ between neighbours in lock-mass scans; the 3183 such points
+    ///   of MTBLS5657 20200612_01_Neg_DOPAEx2_ZH04.RAW all have zero intensity).
     pub fn padded_mz_intensity(
         &self,
         coefficients: &[f64],
@@ -494,12 +514,11 @@ impl Profile {
         let signal = profile.to_mz_intensity(coefficients);
         // q -> (m/z, intensity)
         let mut bins: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-        let mut k = 0;
+        let mut signal = signal.into_iter();
         for (ci, c) in chunks.iter().enumerate() {
-            for i in 0..c.signal.len() {
-                let q = c.first_bin as i64 + i as i64 + shift;
-                let (m, v) = signal[k];
-                k += 1;
+            let first = c.start_bin() + shift;
+            for q in first..first + c.signal.len() as i64 {
+                let (m, v) = signal.next().ok_or("profile bins and signal differ")?;
                 // Guard: the zero bins below are placed by the same rule.
                 if m.to_bits() != position(q, ci).to_bits() {
                     return Err(format!(
@@ -514,7 +533,7 @@ impl Profile {
         let mut zeros: Vec<i64> = Vec::new();
         zeros.extend(1..=4);
         zeros.extend(nbins - 3..=nbins);
-        let starts: Vec<i64> = chunks.iter().map(|c| c.first_bin as i64 + shift).collect();
+        let starts: Vec<i64> = chunks.iter().map(|c| c.start_bin() + shift).collect();
         for (c, &first) in chunks.iter().zip(&starts) {
             let last = first + c.signal.len() as i64 - 1;
             zeros.extend(first - 4..first);
@@ -529,9 +548,17 @@ impl Profile {
         }
         let mut mz = Vec::with_capacity(bins.len());
         let mut intensity = Vec::with_capacity(bins.len());
-        for (m, v) in bins.into_values() {
+        for (mut m, v) in bins.into_values() {
             if !m.is_finite() || !v.is_finite() {
                 return Err("profile point with non-finite m/z or intensity".to_string());
+            }
+            if m <= 0.0 {
+                return Err(format!("profile point at m/z {m}"));
+            }
+            if let Some(&previous) = mz.last() {
+                if m <= previous {
+                    m = previous + 1e-5;
+                }
             }
             mz.push(m);
             intensity.push(v);
@@ -580,8 +607,9 @@ impl Profile {
         // the BSA-FT fixtures.
         let bin_offset = if coefficients.is_empty() { 1.0 } else { 0.0 };
         self.chunks.iter().flat_map(move |chunk| {
-            chunk.signal.iter().enumerate().map(move |(i, &intensity)| {
-                let bin_global = chunk.first_bin as f64 + i as f64 + bin_offset;
+            let bins = (chunk.start_bin()..).zip(&chunk.signal);
+            bins.map(move |(bin, &intensity)| {
+                let bin_global = bin as f64 + bin_offset;
                 let freq = self.first_value + bin_global * self.step;
                 // The per-chunk fudge is an additive m/z correction applied
                 // after frequency-to-m/z conversion, not a frequency offset.
@@ -1417,6 +1445,102 @@ mod tests {
         };
         let result = profile.to_mz_intensity(&[]);
         assert_eq!(result.len(), 3);
+    }
+
+    #[test]
+    fn a_chunk_can_start_before_the_first_bin() {
+        // Scan 20 of MassIVE MSV000092002 "IL22-Fc SA8 DIA-PTCR.raw" (Orbitrap Eclipse): the
+        // first chunk starts at bin -35, stored as 4294967261; its point 159 is the apex of the
+        // scan's first stored centroid, m/z 2003.302. Read as unsigned, the chunk's points were
+        // at m/z 0.00000005.
+        let coefficients = [
+            0.0,
+            0.0,
+            0.0,
+            211895361.2589756,
+            133440.73174025124,
+            0.0,
+            0.0,
+        ];
+        let profile = Profile {
+            first_value: 327.171875,
+            step: -0.015625,
+            peak_count: 1,
+            nbins: 13615,
+            chunks: vec![ProfileChunk {
+                first_bin: 4294967261,
+                signal: vec![1.0; 163],
+                fudge: Some(0.0),
+            }],
+        };
+        assert_eq!(profile.chunks[0].start_bin(), -35);
+        let signal = profile.to_mz_intensity(&coefficients);
+        assert_eq!(signal.len(), 163);
+        assert!((signal[159].0 - 2003.302).abs() < 0.1, "{}", signal[159].0);
+        let (mz, _) = profile.padded_mz_intensity(&coefficients).unwrap();
+        assert_eq!(mz[0], signal[0].0);
+        assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
+    }
+
+    #[test]
+    fn a_chunk_with_no_bin_on_the_grid_is_refused() {
+        let read = |first_bin: i32| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&327.171875f64.to_le_bytes());
+            bytes.extend_from_slice(&(-0.015625f64).to_le_bytes());
+            for v in [1u32, 100, first_bin as u32, 4] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0; 16]);
+            let mut r = BinaryReader::new(Cursor::new(bytes));
+            Profile::read(&mut r, 0, &mut Vec::new())
+        };
+        for ok in [-4, -1, 0, 96, 100] {
+            assert!(read(ok).is_ok(), "{ok}");
+        }
+        for bad in [i32::MIN, -1000, -5, 101, i32::MAX] {
+            assert!(matches!(read(bad), Err(Error::CorruptData(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn profile_points_at_or_below_zero_are_refused() {
+        let profile = Profile {
+            first_value: 0.02,
+            step: 0.01,
+            peak_count: 1,
+            nbins: 20,
+            chunks: vec![ProfileChunk {
+                first_bin: -4i32 as u32,
+                signal: vec![1.0; 6],
+                fudge: None,
+            }],
+        };
+        assert!(profile.padded_mz_intensity(&[]).is_err());
+    }
+
+    #[test]
+    fn zero_points_never_fall_below_the_signal_before_them() {
+        // Two chunks four bins apart, the second with a correction of -0.03: the zero bins
+        // between them take it, and the first would land below the last signal bin.
+        let chunk = |first_bin, fudge| ProfileChunk {
+            first_bin,
+            signal: vec![1.0; 2],
+            fudge: Some(fudge),
+        };
+        let profile = Profile {
+            first_value: 100.0,
+            step: 0.01,
+            peak_count: 2,
+            nbins: 20,
+            chunks: vec![chunk(8, 0.0), chunk(14, -0.03)],
+        };
+        let (mz, intensity) = profile.padded_mz_intensity(&[]).unwrap();
+        let last = intensity.iter().position(|&v| v > 0.0).unwrap() + 1;
+        assert!((mz[last] - 100.10).abs() < 1e-9);
+        assert_eq!(intensity[last + 1], 0.0);
+        assert_eq!(mz[last + 1], mz[last] + 1e-5);
+        assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
     }
 
     #[test]
