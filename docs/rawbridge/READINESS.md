@@ -64,7 +64,7 @@ public data are absent; CI has none of them. The always-run vendor oracle tests 
 | `--mzPeak` round trip at tier A | `crates/formats/src/mzpeak/tests.rs`; flag parsing `config_contents.rs` `mzpeak_extra` | backed (library; no end-to-end CLI read-back test) |
 | `--report` schema and unchanged outputs | `crates/app/tests/report.rs` (every mini parity cell, errors, `-`, `--merge`, threads) | backed (`skipped` status, per-file RSS and vendor fields: code only) |
 | peak picker comparison numbers (113 PSMs etc.) | a manual run outside the repository | **fixed**: README says so |
-| `peakPicking vendor` runs local maximum + warning | `crates/app/tests/peak_picking_vendor.rs` | backed |
+| `peakPicking vendor` returns stored centroids, else local maximum + warning | `crates/app/tests/stored_centroids.rs`, `peak_picking_vendor.rs`, `parity/fixtures.toml` | backed |
 | Thermo DDA/MSX/SPS/turbo, DIA, EThcD, SIM, FAIMS | `thermo_pwiz_fixtures.rs`, `thermo_public_data.rs` (ignored), `parity/fixtures.toml` | backed, local |
 | Thermo Pump Pressure, CAD, PDA (round 2) | `thermo_public_data.rs` `msv000096510_pda_and_cad_match_oracle`, `pxd015669_msx_full_ms1_matches_oracle`, `msv000100659_negative_sim_chromatograms_match_oracle` (ignored), `parity/fixtures.toml` | backed, local (was "not written, warning") |
 | Thermo source CID (round 2) | `thermo_pwiz_fixtures.rs` `source_cid_matches_oracle`, `thermo_public_data.rs` `pxd055586_source_cid_matches_oracle` (ignored) | backed, local (was fails closed) |
@@ -87,7 +87,7 @@ public data are absent; CI has none of them. The always-run vendor oracle tests 
 | Agilent zero-intensity one-point MRM with `--srmAsSpectra` | `agilent_reference.rs` `zero_intensity_mrm_spectrum_fails_closed` | **understated, fixed**: added to README and DIFFERENCES |
 | Shimadzu MS1, DDA, single quadrupole | `shimadzu_reference.rs`, `shimadzu_dda.rs`, `shimadzu_round2.rs` | backed, local (single quadrupole and MTBLS14820 DDA added 2026-12-20) |
 | Shimadzu IT-TOF/GC-MS/QQQ/PDA fail closed | QQQ tested; others share the no-`QTFL RawData`, no-`Mass Raw Data` check (single quadrupole is read since 2026-12-20) | **fixed**: column says so |
-| DIFFERENCES "no vendor centroider for any format" | Agilent and Shimadzu adapters have oracle-tested `spectrum_centroided` | **overstated, fixed**: `rawbridge convert` does not call it |
+| DIFFERENCES "no vendor centroider for any format" | Agilent and Shimadzu adapters have oracle-tested `spectrum_centroided` | **superseded** (2026-12-21): `peakPicking vendor` returns stored centroids (F1) |
 | DIFFERENCES mz5/mzMLb row | mz5 check is in the writer, mzMLb integer check in the reader | **fixed** wording |
 | README fuzz targets | four targets exist | **fixed** |
 
@@ -112,7 +112,7 @@ Findings (read without an oracle and without an error), most severe first:
 
 | # | finding | status |
 |---|---|---|
-| F1 | `peakPicking vendor`, `true` and bare `peakPicking` run the local maximum picker on every vendor's profile data; output differs from pwiz's vendor centroids (Thermo FT most of all). Only `vendor` warns. The adapters' vendor-centroid refusals and their `*_vendor_centroiding_fails_closed` tests now cover code the CLI never calls. | documented decision of 2026-12-19 (DIFFERENCES "Vendor peak picking"); **Ty decides** (below) |
+| F1 | `peakPicking vendor`, `true` and bare `peakPicking` run the local maximum picker on every vendor's profile data; output differs from pwiz's vendor centroids (Thermo FT most of all). Only `vendor` warns. The adapters' vendor-centroid refusals and their `*_vendor_centroiding_fails_closed` tests now cover code the CLI never calls. | **decided** (2026-12-21): `peakPicking vendor` returns the stored centroids (Thermo FT, Bruker TDF/TSF, Shimadzu Q-TOF, Agilent TOF/Q-TOF); `true` and bare keep the open picker (DIFFERENCES "Vendor peak picking") |
 | F2 | Waters drift-bin profile spectra: the peak picking refusal lived in `spectrum_centroided`, unreachable since F1's change, so `peakPicking` on HDMSe/HDDDA/SONAR wrote output unlike pwiz's (99 of 400 spectra on HDDDA_Short_noLM) with no message | **documented difference** (2026-12-20, one open picker for every vendor, no vendor picking): the readiness pass made it fail closed (`SpectrumList::open_peak_picking_refusal`); that refusal, its hook and the library opt-in `ReaderConfig::allow_unverified_open_peak_picking` are removed. `peakPicking` (any form) runs the open local maximum picker on drift-bin and SONAR-block profile spectra; picked peaks differ from pwiz on some spectra (HDDDA_Short_noLM 99 of 400, HDMSe 150 of 400), documented in reader-waters.md. Test: `waters_reference.rs` `open_peak_picking_runs_on_drift_bins` |
 | F3 | Waters `--ignoreCalibrationScans` with a lock mass function: no usable oracle (pwiz's one reference, HDDDA_Short_noLM, is CWT-picked drift-bin data, which fails closed) | **fixed** (2026-12-20): read; the lock mass function's spectra are dropped and nothing else, equal to pwiz 3.0.26121 on public PXD026505 (MSe) and PXD084819 (DDA, also with `--ddaProcessing`), 0 differences (compared once by hand). Test: `waters_reference.rs` `ignore_calibration_scans_drops_the_lock_mass_function` (MSe_Short, HDDDA_Short_noLM) |
 | F4 | Thermo wideband scans read with a filter string missing `w` | **fixed**: fails closed in the readiness pass, then read since `rb/raw-fixes`: filter.rs writes `w` after `d` as pwiz does on PXD022452 (tier A; `pxd022452_wideband_matches_oracle`, `wideband_scans_read`); `w` with `t`, `cv=` or `sa` still fails closed (`r d w` read since round 2, PXD029089). `lock` is read since round 2 (preamble byte 42, MSV000096510). Enhanced `E` and ultra `u` have no known preamble byte: unchecked, open |
@@ -125,9 +125,8 @@ Findings (read without an oracle and without an error), most severe first:
 
 ## Only Ty can decide
 
-1. F1: keep `peakPicking vendor/true` as the open picker for vendor input (today), fail closed,
-   or route it to the oracle-tested vendor centroiders (Thermo stored centroids, Agilent TOF,
-   Shimadzu Q-TOF, Bruker TSF line) and fail closed elsewhere.
+1. ~~F1: what `peakPicking vendor` does on vendor input~~ decided 2026-12-21: stored centroids where
+   the file has them, the open picker with a warning elsewhere.
 2. F5/F6: keep dropping Thermo non-MS controller chromatograms and the Shimadzu DDA TIC with a
    warning, or fail closed unless an opt-in is given (failing closed would refuse common QE HF
    and Lumos files).

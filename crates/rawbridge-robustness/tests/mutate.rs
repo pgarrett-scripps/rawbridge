@@ -4,7 +4,8 @@
 //! at a time, truncates it at many offsets and overwrites bytes at many positions (densely over
 //! the first bytes, where headers, offsets, lengths and counts live, then at seeded random
 //! positions). Every mutated copy is opened with `rawbridge::open`, every spectrum is read, and
-//! the msconvert adapter's chromatograms are read. Each case runs on its own thread with a
+//! the msconvert adapter's chromatograms and, where files store centroids, its spectra through
+//! `peakPicking vendor` are read. Each case runs on its own thread with a
 //! timeout (a hang fails the test), panics are caught (a panic fails the test), and a counting
 //! global allocator flags any single allocation over [`FLAG_BYTES`] and refuses any over
 //! [`DENY_BYTES`] (the process then aborts with "memory allocation of N bytes failed").
@@ -282,6 +283,28 @@ fn read_all(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> (usize, us
             {
                 for i in 0..list.size().min(MAX_ITEMS) {
                     match list.spectrum(i, true) {
+                        Ok(_) => ok += 1,
+                        Err(_) => err += 1,
+                    }
+                }
+            }
+            // `peakPicking vendor`: the stored centroid lists, a second set of file offsets.
+            use rawbridge::Format as F;
+            if matches!(
+                format,
+                F::Thermo | F::BrukerTdf | F::BrukerTsf | F::Agilent | F::Shimadzu
+            ) && let Some(list) = msd.run.spectrum_list_ptr.clone()
+            {
+                use rawbridge_filters::spectrum::peak_picking as pp;
+                rawbridge::adapters::register_stored_centroids();
+                let (picked, _) = pp::SpectrumListPeakPicker::with_stored_centroids(
+                    list,
+                    std::sync::Arc::new(pp::LocalMaximumPeakDetector::new(3)),
+                    rawbridge_filters::IntegerSet::parsed("1-").expect("valid set"),
+                );
+                let picked: rawbridge_msdata::model::SpectrumListPtr = std::sync::Arc::new(picked);
+                for i in 0..picked.size().min(MAX_ITEMS) {
+                    match picked.spectrum(i, true) {
                         Ok(_) => ok += 1,
                         Err(_) => err += 1,
                     }

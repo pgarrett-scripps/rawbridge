@@ -85,7 +85,7 @@ fn picker_names(mzml: &str) -> Vec<&'static str> {
 }
 
 fn marks(mzml: &str) -> usize {
-    mzml.matches("name=\"peak picking\" value=").count()
+    mzml.matches("name=\"peak picker\" value=").count()
 }
 
 #[test]
@@ -140,6 +140,7 @@ fn ion_trap_profiles_run_the_open_picker_under_its_own_name() {
     } else {
         assert_eq!(stderr.matches(MIXED).count(), 1, "{stderr}");
         assert!(marks(&vendor) > 0);
+        eprintln!("{names:?}: {} open-picked spectra", marks(&vendor));
     }
     assert!(!vendor.contains("MS:1000128"), "profile spectrum left");
 }

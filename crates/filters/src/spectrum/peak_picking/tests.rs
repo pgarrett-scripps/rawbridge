@@ -458,7 +458,7 @@ impl StoredCentroids for FakeStored {
     }
 }
 
-/// tiny()'s spectra with 0 (MS1) and 1 (MS2) both profile.
+/// tiny()'s spectra with 0 (MS1) and 1 (MS2) both profile; the rest are stored as 0 is.
 fn fake_stored(stored: [bool; 2]) -> SpectrumListPtr {
     register_stored_centroids::<FakeStored>();
     let mut msd = tiny();
@@ -468,7 +468,7 @@ fn fake_stored(stored: [bool; 2]) -> SpectrumListPtr {
         s.set_cv(MS_profile_spectrum);
     });
     let inner = msd.run.spectrum_list_ptr.unwrap();
-    let mut all = vec![true; inner.size()];
+    let mut all = vec![stored[0]; inner.size()];
     all[..2].copy_from_slice(&stored);
     Arc::new(FakeStored { inner, stored: all })
 }

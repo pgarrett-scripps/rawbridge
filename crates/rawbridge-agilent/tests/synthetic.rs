@@ -221,3 +221,49 @@ fn signal_device_follows_the_file_stem_not_the_header_word() {
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+/// A layout-5 time-of-flight record: profile block plus a centroid block of one point, whose 12
+/// bytes are also the length of a one-bin quadrupole profile (scan 14213 of PXD073416).
+#[test]
+fn one_point_centroid_block_beside_a_profile_is_a_centroid() {
+    let root = scratch("one-point");
+    let acq = build(&root).join("AcqData");
+    let mut peak = header(0x0103);
+    let off = peak.len() as i64;
+    peak.extend_from_slice(&25000.0f64.to_le_bytes());
+    peak.extend_from_slice(&7.0f32.to_le_bytes());
+    std::fs::write(acq.join("MSPeak.bin"), &peak).unwrap();
+    // never decoded for the centroid view; 30 bytes for 4 points is no quadrupole point list (8 each)
+    let mut profile = header(0x0102);
+    profile.extend_from_slice(&[0u8; 32]);
+    std::fs::write(acq.join("MSProfile.bin"), &profile).unwrap();
+    let mut scan = header(0x0101);
+    scan.resize(0x5C, 0);
+    for (at, v) in [(0x44usize, 1i32), (0x48, 5), (0x4C, 2), (0x58, 0x5C)] {
+        scan[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    scan.extend_from_slice(&100i32.to_le_bytes()); // ScanID
+    scan.extend_from_slice(&0.5f64.to_le_bytes()); // ScanTime (min)
+    scan.extend_from_slice(&1i32.to_le_bytes()); // MSLevel
+    scan.extend_from_slice(&35.0f64.to_le_bytes()); // TIC
+    scan.extend_from_slice(&1i32.to_le_bytes()); // CalibrationID
+    scan.extend_from_slice(&0i32.to_le_bytes()); // IonPolarity
+    scan.extend_from_slice(&0.0f64.to_le_bytes()); // CollisionEnergy
+    scan.extend_from_slice(&0.0f64.to_le_bytes()); // MzOfInterest
+    for (format, bytes, points) in [(1i32, 30i32, 4i32), (2, 12, 1)] {
+        scan.extend_from_slice(&format.to_le_bytes());
+        scan.extend_from_slice(&off.to_le_bytes());
+        scan.extend_from_slice(&bytes.to_le_bytes());
+        scan.extend_from_slice(&points.to_le_bytes());
+        scan.extend_from_slice(&mz(25000.0).to_le_bytes());
+        scan.extend_from_slice(&mz(25000.0).to_le_bytes());
+    }
+    std::fs::write(acq.join("MSScan.bin"), &scan).unwrap();
+    let reg = Registry::new().with(Box::new(AgilentMsReader));
+    let (_, mut ds) = reg.open(acq.parent().unwrap()).unwrap();
+    let sp = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
+    assert!(sp.centroided);
+    assert_eq!(sp.intensity, [7.0]);
+    assert!((sp.mz[0] - mz(25000.0)).abs() < 1e-9, "{:?}", sp.mz);
+    let _ = std::fs::remove_dir_all(root);
+}

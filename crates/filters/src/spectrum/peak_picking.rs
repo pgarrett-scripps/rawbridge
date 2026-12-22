@@ -97,7 +97,7 @@ struct StoredMode {
 
 /// userParam on a spectrum the open picker centroided in a file whose other spectra have
 /// stored vendor centroids; its value is the picker's name.
-pub const OPEN_PICKED_PARAM: &str = "peak picking";
+pub const OPEN_PICKED_PARAM: &str = "peak picker";
 
 impl SpectrumListPeakPicker {
     /// pwiz constructor, pwiz algorithm mode (`mode_` 0): `algorithm` picks every profile

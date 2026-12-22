@@ -6,7 +6,7 @@
 
 use crate::adapters::agilent::data::{BlockKind, MassHunterData};
 use crate::adapters::agilent::detail::*;
-use rawbridge_agilent::FORMAT_PEAK;
+use rawbridge_agilent::layout::FORMAT_PEAK;
 use rawbridge_filters::IntegerSet;
 use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
