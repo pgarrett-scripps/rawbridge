@@ -539,22 +539,26 @@ impl BafData {
         let mut profiles_at: BTreeMap<u32, u64> = BTreeMap::new();
         let mut lines_at: BTreeMap<u32, u64> = BTreeMap::new();
         for (id, off) in parse_trailer(&trailer) {
-            if off.saturating_add(8) > len {
-                continue;
-            }
-            if let Ok((_, t)) = record_head(&mut file, &baf, off, len) {
-                match t {
-                    TAG_SPECTRUM => {
-                        spectra_at.insert(id, off);
-                    }
-                    TAG_PROFILE => {
-                        profiles_at.insert(id, off);
-                    }
-                    TAG_LINES => {
-                        lines_at.insert(id, off);
-                    }
-                    _ => {}
-                }
+            // Skipping an entry would lose its spectrum, or turn a profile into centroids.
+            let t = (off.saturating_add(8) <= len)
+                .then(|| record_head(&mut file, &baf, off, len).ok())
+                .flatten()
+                .map(|(_, t)| t)
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "the trailer index leads to no record at offset {off} (id {id})"
+                    ))
+                })?;
+            let at = match t {
+                TAG_SPECTRUM => &mut spectra_at,
+                TAG_PROFILE => &mut profiles_at,
+                TAG_LINES => &mut lines_at,
+                _ => continue,
+            };
+            if at.insert(id, off).is_some() {
+                return Err(malformed(format!(
+                    "the trailer index names two records {t:#010x} for id {id}"
+                )));
             }
         }
         let (tag, summary) = read_record(&mut file, &baf, pointers.summary, len)?;
@@ -568,6 +572,13 @@ impl BafData {
             .into_iter()
             .map(|e| (e.id, e))
             .collect();
+        if summary.len() != spectra_at.len() {
+            return Err(malformed(format!(
+                "the trailer index holds {} spectra, the summary table {}",
+                spectra_at.len(),
+                summary.len()
+            )));
+        }
 
         // The decoder's scan window (Mode_ScanBegin/Mode_ScanEnd of TOF segments,
         // MW_low/MW_high of FT-ICR acquisitions).
@@ -579,6 +590,10 @@ impl BafData {
                 true
             })
             .map_err(decoder)?;
+        // Before anything is written: every spectrum's m/z calibration is known.
+        dataset
+            .check_calibrations()
+            .map_err(|e| unsupported(format!("m/z calibration: {e}")))?;
         let var = |name: &str| header.variable_id(name);
         let msms_vars = [
             var("Quadrupole_IsolationResolution_Act"),
@@ -620,6 +635,28 @@ impl BafData {
                     )));
                 }
                 (_, None) => return Err(unsupported(format!("spectrum {id} has no calibration"))),
+            }
+            // Block flags: 3 profile and lines, 2 lines, 0 neither (every fixture).
+            let blocks = match (profiles_at.contains_key(&id), lines_at.contains_key(&id)) {
+                (true, true) => Some(3),
+                (false, true) => Some(2),
+                (false, false) => Some(0),
+                (true, false) => None,
+            };
+            if blocks != Some(s.flags) {
+                return Err(malformed(format!(
+                    "spectrum {id} has block flags {}, which disagree with the blocks the trailer index names",
+                    s.flags
+                )));
+            }
+            // The MS level is the number of precursors plus one; on Q-TOFs only full scans (mode
+            // 0) and MS/MS with a precursor (mode 2) were verified, not broad-band CID.
+            let mode = s.scan_type[2];
+            if !family.is_ft() && !matches!((mode, s.precursors.len()), (0, 0) | (2, 1..)) {
+                return Err(unsupported(format!(
+                    "spectrum {id} has scan mode {mode} with {} precursors; only full scans (0) and MS/MS (2) are verified",
+                    s.precursors.len()
+                )));
             }
             let Some(positive) = polarity_verified(family, &writer, &instrument, s.scan_type[0])
             else {

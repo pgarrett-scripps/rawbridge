@@ -15,9 +15,9 @@ use crate::adapters::agilent::detail::*;
 use rawbridge_agilent::AgilentDataset;
 use rawbridge_agilent::dataset::{Device, devices, tag_text};
 use rawbridge_agilent::layout::{
-    DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanRecord, SignalDef, dad_values,
-    decode_profile, decode_quad_profile, parse_dad_index, scan_file_header, signal_block,
-    signal_directory,
+    DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanLayout, ScanRecord, SignalDef,
+    dad_values, decode_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
+    scan_file_header, signal_block, signal_directory,
 };
 use rawbridge_core::reader::{Dataset, SpectrumView};
 use rawbridge_msdata::io::{Error, Result};
@@ -322,6 +322,17 @@ impl MassHunterData {
             .map_err(|e| Error::Malformed(format!("[Reader_Agilent] {e}")))?;
         let (layout, _) = ds.layout();
         let is_ims = layout.ims;
+        if !is_ims {
+            check_fields(layout, header.layout_version)?;
+        }
+        let body = std::fs::metadata(&scan_path)?
+            .len()
+            .saturating_sub(header.first_record as u64);
+        if body % layout.record_len(header.block_count as usize) as u64 != 0 {
+            return Err(unsupported(
+                "MSScan.bin ends inside a scan record: the acquisition is incomplete or its layout is not the one MSScan.xsd describes",
+            ));
+        }
         if !is_ims && find_ci(&acq, "IMSFrame.bin").is_some() {
             return Err(unsupported(
                 "AcqData/IMSFrame.bin next to an MSScan.bin without drift bins is not verified",
@@ -559,6 +570,10 @@ impl MassHunterData {
         let drift_period_ms = first_method
             .drift_period_ms
             .ok_or_else(|| unsupported("frame method without FrameDtPeriod"))?;
+        // targeted IM-MS/MS: every fixture's isolation m/z is absent or not set
+        let isolation = read_text(acq, "IMSFrame.xsd")
+            .and_then(|x| frame_layout_from_xsd(&x).ok())
+            .and_then(|(fields, _)| fields.iter().position(|f| f.name == "IsolationMz"));
         let mut out = Vec::with_capacity(frames.len());
         let mut seen = std::collections::BTreeSet::new();
         for (i, f) in frames.iter().enumerate() {
@@ -566,6 +581,15 @@ impl MassHunterData {
             if f.frame_id != i as i32 + 1 || !seen.insert(f.frame_id) {
                 return Err(unsupported(format!(
                     "IMSFrame.bin frame {} at position {i}: frames out of order are not verified",
+                    f.frame_id
+                )));
+            }
+            if let Some(mz) = isolation
+                .and_then(|k| f.values.get(k).copied())
+                .filter(|&mz| mz.is_finite() && mz != 0.0)
+            {
+                return Err(unsupported(format!(
+                    "frame {}: isolation m/z {mz} (targeted IM-MS/MS) is not verified",
                     f.frame_id
                 )));
             }
@@ -1064,6 +1088,42 @@ fn read_block(path: &Path, offset: i64, len: i64) -> rawbridge_msdata::model::Re
     Ok(buf)
 }
 
+/// The record fields each MSScan.bin layout has in every verified file (the layouts of the oracle
+/// fixtures and PXD020434, PXD020215, PXD032664, PXD031927). They set the intensities, m/z,
+/// precursors or grouping of the scans, so a record without one is refused, not read as 0.
+fn check_fields(layout: &ScanLayout, layout_version: i32) -> Result<()> {
+    let always = [
+        "ScanType",
+        "TIC",
+        "BasePeakMZ",
+        "BasePeakValue",
+        "CollisionEnergy",
+        "TimeSegmentID",
+        "ScanMethodID",
+    ];
+    let more: &[&str] = match layout_version {
+        4 => &["CalibrationID", "MassCalOffset"],
+        6 => &[
+            "CalibrationID",
+            "MassCalOffset",
+            "ChromScaleFactor",
+            "ChargeState",
+            "DataDependentScanParamType.DDScanID",
+        ],
+        _ => &[],
+    };
+    match always
+        .iter()
+        .chain(more)
+        .find(|n| layout.field(n).is_none())
+    {
+        None => Ok(()),
+        Some(n) => Err(unsupported(format!(
+            "MSScan.xsd: layout {layout_version} without a {n} field is not verified"
+        ))),
+    }
+}
+
 /// Resolve one MSScan.bin record, failing closed on anything outside the verified conditions.
 fn classify(
     r: &ScanRecord,
@@ -1554,6 +1614,13 @@ fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
             "{stem} signal without a name is not verified"
         )));
     }
+    // the values are written as stored, in these units (TOF fixture and MTBLS8088 DAD, PXD073416 VWD)
+    if !matches!(def.unit.as_str(), "abs" | "mAU") || def.scale != 1.0 {
+        return Err(unsupported(format!(
+            "{stem} signal {} in unit {:?} with scale {} is not verified (verified: abs and mAU, scale 1)",
+            def.id, def.unit, def.scale
+        )));
+    }
     let (t0, dt, v) = signal_block(cg, def)
         .ok_or_else(|| unsupported(format!("{stem}.cg: signal {} is cut off", def.id)))?;
     let mut id = format!("{stem} {}", def.id);
@@ -1819,6 +1886,43 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A detector signal in another unit or with a scale is refused, not written unscaled.
+    #[test]
+    fn scaled_detector_signal_is_unsupported() {
+        let cg = [0u8; 16];
+        for (unit, scale, ok) in [
+            ("mAU", 1.0, true),
+            ("abs", 1.0, true),
+            ("mAU", 0.5, false),
+            ("nRIU", 1.0, false),
+        ] {
+            let def = super::SignalDef {
+                id: "A".into(),
+                kind: 1,
+                unit: unit.into(),
+                scale,
+                ..super::SignalDef::default()
+            };
+            let got = super::dad_signal("DAD1", &def, &cg);
+            assert_eq!(got.is_ok(), ok, "{unit} {scale}");
+        }
+    }
+
+    /// A record layout without a field the scans are written from is refused; a missing
+    /// CollisionEnergy or TIC used to read as 0, a missing MassCalOffset as the default
+    /// calibration.
+    #[test]
+    fn missing_scan_field_is_unsupported() {
+        use rawbridge_agilent::layout::{FALLBACK_XSD_V6, scan_layout_from_xsd};
+        let layout = scan_layout_from_xsd(FALLBACK_XSD_V6).unwrap();
+        assert!(super::check_fields(&layout, 6).is_ok());
+        for name in ["TIC", "CollisionEnergy", "MassCalOffset", "ChargeState"] {
+            let mut l = layout.clone();
+            l.fields.retain(|f| f.name != name);
+            assert!(super::check_fields(&l, 6).is_err(), "{name}");
+        }
     }
 
     /// MaxMsPerFrame (IMSFrameMeth.xml) beyond what MIDAC's int holds is unsupported: a huge

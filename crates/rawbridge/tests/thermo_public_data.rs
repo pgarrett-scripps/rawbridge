@@ -623,6 +623,59 @@ fn pxd020246_tsq_quantum_raw63_srm_matches_oracle() {
     assert_eq!(spectrum_by_scan(&msd, 5968).default_array_length, 7);
 }
 
+/// The library's SRM precursors are the ones the oracle-verified adapter reads (`--srmAsSpectra`),
+/// on every scan. They were found by a byte search for the Q3 mass, which took another
+/// transition's Q1 on 7630 of 35098 TSQ Quantum scans and 418 of 11056 TSQ Altis scans.
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn library_srm_precursors_equal_msconvert() {
+    for (accession, name) in [
+        ("PXD020246", "joh_wt2_3-1.RAW"),
+        ("PXD064022", "122323_HbMu_MRM_Assay_Test_B3.raw"),
+        (
+            "PXD072595",
+            "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+        ),
+    ] {
+        let path = public(accession, name);
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let run = rawbridge::open(&path).unwrap();
+        assert_eq!(run.len(), list.size());
+        let mut wrong = 0;
+        for i in 0..run.len() {
+            let ours = run.get_metadata(i).unwrap();
+            let theirs = list
+                .spectrum_with_detail(i, DetailLevel::FullMetadata)
+                .unwrap();
+            let precursor = &theirs.precursors[0];
+            let mz: f64 = precursor.selected_ions[0]
+                .cv_param(MS_selected_ion_m_z)
+                .value_as()
+                .unwrap();
+            let energy: f64 = precursor
+                .activation
+                .cv_param(MS_collision_energy)
+                .value_as()
+                .unwrap();
+            let p = &ours.precursors[0];
+            let same = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
+            if !same(p.selected_mz, mz)
+                || !same(p.isolation_target_mz, mz)
+                || (energy > 0.0 && !same(p.collision_energy, energy))
+                || ours.polarity != rawbridge::Polarity::Positive
+            {
+                wrong += 1;
+            }
+        }
+        assert_eq!(wrong, 0, "{accession}: scans of {}", run.len());
+    }
+}
+
 /// Review finding 7: an SRM scan without Q3 ranges fails closed instead of being dropped from
 /// both lists. PXD072595 is changed in a copy: the template whose Q3 ranges start
 /// [506.271-506.273, ...] gets a range count of 0, its 64 range bytes are taken out and the

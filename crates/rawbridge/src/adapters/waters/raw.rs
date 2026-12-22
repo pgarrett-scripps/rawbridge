@@ -161,19 +161,39 @@ pub(crate) fn scan_stat_value(v: f32) -> f64 {
 impl RawData {
     pub(crate) fn open(dir: &Path) -> Result<RawData> {
         let ds = WatersRawDataset::open(dir).map_err(|e| {
-            malformed(format!(
-                "[Reader_Waters] unable to open {}: {e}",
-                dir.display()
-            ))
+            let msg = format!("[Reader_Waters] unable to open {}: {e}", dir.display());
+            match e {
+                rawbridge_waters::openreadout_core::Error::Unsupported { .. } => unsupported(msg),
+                _ => malformed(msg),
+            }
         })?;
         let header = find_file(dir, "_HEADER.TXT")
-            .and_then(|p| std::fs::read(p).ok())
+            .map(std::fs::read)
+            .transpose()?
             .map(|b| parse_header_txt(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
-        let extern_info = find_file(dir, "_extern.inf")
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|b| parse_extern(&String::from_utf8_lossy(&b)))
+        let extern_text = find_file(dir, "_extern.inf")
+            .map(std::fs::read)
+            .transpose()?
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
+        let extern_info = parse_extern(&extern_text);
+        // SONAR bins are quadrupole steps, not drift times: the mode must be known.
+        for (key, value) in extern_text
+            .lines()
+            .filter_map(|l| l.trim().split_once('\t'))
+        {
+            let value = value.trim();
+            if key.trim().eq_ignore_ascii_case("UseSONARMode")
+                && !["TRUE", "FALSE"]
+                    .iter()
+                    .any(|v| value.eq_ignore_ascii_case(v))
+            {
+                return Err(unsupported(format!(
+                    "[Reader_Waters] _extern.inf: UseSONARMode is \"{value}\", neither TRUE nor FALSE"
+                )));
+            }
+        }
         let records = find_file(dir, "_FUNCTNS.INF")
             .map(std::fs::read)
             .transpose()?
@@ -210,8 +230,27 @@ impl RawData {
                         f.number, f.number, f.number
                     )));
                 }
-                (None, false) => 0,
+                (None, false) => {
+                    if find_file(dir, &format!("_func{:03}.ind", f.number)).is_some() {
+                        return Err(unsupported(format!(
+                            "[Reader_Waters] function {}: a drift index (_func{:03}.ind) without its data (_func{:03}.cdt)",
+                            f.number, f.number, f.number
+                        )));
+                    }
+                    0
+                }
             };
+            // Without scan statistics pwiz's MSe rule (the collision energy of function 2)
+            // cannot tell MS2 from MS1.
+            if f.number == 2
+                && matches!(code & 0x1F, 0 | 18)
+                && lockmass_function != Some(1)
+                && f.stats_layout.is_none()
+            {
+                return Err(unsupported(
+                    "[Reader_Waters] _FUNC002.STS is missing, so the MS level of function 2 is unknown",
+                ));
+            }
             let idx = find_file(dir, &format!("_FUNC{:03}.IDX", f.number))
                 .map(std::fs::read)
                 .transpose()?
@@ -952,7 +991,12 @@ impl RawData {
         let mut out = Vec::new();
         for ((_, path), (desc, unit, _)) in files.iter().zip(descriptions) {
             let b = std::fs::read(path)?;
-            let body = b.get(CHRO_HEADER..).unwrap_or(&[]);
+            let body = b.get(CHRO_HEADER..).ok_or_else(|| {
+                malformed(format!(
+                    "[Reader_Waters] {}: shorter than its {CHRO_HEADER}-byte header",
+                    path.display()
+                ))
+            })?;
             if body.len() % 8 != 0 {
                 return Err(unsupported(format!(
                     "[Reader_Waters] {}: trailing bytes after the last sample",

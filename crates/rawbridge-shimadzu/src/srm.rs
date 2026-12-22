@@ -45,11 +45,12 @@ const INDEX_RECORD: usize = 24;
 /// Header of a decompressed data block, then one (Q1, Q3, intensity) u32 triple per channel.
 const BLOCK_HEADER: usize = 44;
 const BLOCK_CHANNEL: usize = 12;
-/// Block header u16 at 0x20: 0x0D18 or 0xCD18 on the verified files, all positive. By analogy
-/// with the single-quadrupole scan mode (bit 2 set on negative scans) a block with bit 2 set is
-/// taken as negative, which was not observed and is refused.
+/// Offset of the block header's scan mode (u16) and its values on the verified files, all
+/// positive: 0xCD18 on the pwiz fixture, 0x0D18 on the three LCMS-8060 runs. By analogy with the
+/// single-quadrupole scan mode, bit 2 probably marks negative scans; that was not observed, and
+/// any other value is refused.
 const BLOCK_MODE: usize = 0x20;
-const NEGATIVE_BIT: u16 = 0x0004;
+const POSITIVE_MODES: [u16; 2] = [0x0D18, 0xCD18];
 /// Block m/z unit (1e-2 m/z) in SDK mass units (1e-4 m/z), and pwiz `MassMultiplier`.
 const BLOCK_MZ_UNITS: u64 = 100;
 const MASS_MULTIPLIER: f64 = 1.0 / 10_000.0;
@@ -165,6 +166,16 @@ fn inflate(b: &[u8], limit: usize, what: &str) -> Result<Vec<u8>> {
     })
 }
 
+/// Refuses a block whose scan mode is not one of the verified positive-polarity values.
+fn check_block_mode(mode: u16, what: &str) -> Result<()> {
+    if POSITIVE_MODES.contains(&mode) {
+        return Ok(());
+    }
+    Err(unsupported(format!(
+        "{what}: block mode {mode:#06x} was not observed (verified: 0x0d18, 0xcd18, both positive; negative-polarity SRM is not supported)"
+    )))
+}
+
 /// One channel's points while reading: (block Q1, block Q3, [(ms, intensity)]).
 type Series = (u32, u32, Vec<(u32, u32)>);
 
@@ -228,12 +239,7 @@ impl SrmFile {
             if u32_at(&d, 8) != event {
                 return Err(malformed(format!("{what}: event differs from the index")));
             }
-            if u16_at(&d, BLOCK_MODE) & NEGATIVE_BIT != 0 {
-                return Err(unsupported(format!(
-                    "{what}: negative-polarity SRM (block mode {:#06x}) was not observed",
-                    u16_at(&d, BLOCK_MODE)
-                )));
-            }
+            check_block_mode(u16_at(&d, BLOCK_MODE), &what)?;
             let channels = method.get(&event).ok_or_else(|| {
                 unsupported(format!("{what}: event {event} is not in Mass Parameters"))
             })?;
@@ -394,6 +400,17 @@ mod tests {
         assert_eq!(inflate(&ZEROS_4096, 4096, "t").unwrap().len(), 4096);
         // a header claiming less than the data expands to is refused, not inflated in full
         assert!(inflate(&ZEROS_4096, 100, "t").is_err());
+    }
+
+    #[test]
+    fn only_the_verified_block_modes_are_read() {
+        for mode in POSITIVE_MODES {
+            check_block_mode(mode, "t").unwrap();
+        }
+        // bit 2 (negative by analogy), and values without it that were never seen
+        for mode in [0x0D1C, 0x0D19, 0x0000, 0xA041] {
+            assert!(check_block_mode(mode, "t").is_err(), "{mode:#06x}");
+        }
     }
 
     #[test]

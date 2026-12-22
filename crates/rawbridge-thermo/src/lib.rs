@@ -65,8 +65,9 @@ pub use metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};
 pub use reader::{ControllerInfo, ControllerType, OpenOptions, RawFileReader};
 pub use scan_format::ScanDataFormat;
 pub use spectrum::{
-    scan_metadata, try_extract_spectrum, try_extract_spectrum_arrays, try_extract_spectrum_into,
-    try_iter_spectra, PrecursorInfo, ScanMetadata, SpectrumArrays, SpectrumHeader, SpectrumRecord,
+    check_scan_event, scan_metadata, try_extract_spectrum, try_extract_spectrum_arrays,
+    try_extract_spectrum_into, try_iter_spectra, validate_profile_calibration, PrecursorInfo,
+    ScanMetadata, SpectrumArrays, SpectrumHeader, SpectrumRecord,
 };
 pub use stream::{iter_spectra_from_path, SpectrumIter, SpectrumReader};
 pub use types::*;
