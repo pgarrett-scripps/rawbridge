@@ -152,10 +152,18 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
   other than positive solariX XR and negative solariX 2xR), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
   block), ids not 1..N.
 - No trailer index (unfinished acquisition), chromatography-data.sqlite present.
+- Values that would otherwise be guessed (silent-default check, 2026-12-21): `TOF_SwitchTempCompensation`
+  missing, not 0 or 1, or different between segment lists; a TOF spectrum whose calibration kind, delay, time
+  base or t0 is not the first spectrum's (polarity switching: the temperature reference and the recalibration
+  are chosen for the first spectrum); a recalibration that cannot be brought to a spectrum's temperatures; a
+  `Calibrator.ami` that is present but not read; a trailer index entry that leads nowhere, or an index that
+  disagrees with the spectra's block flags or the summary table's count; Q-TOF scan modes other than full scan
+  (0) and MS/MS (2), broad-band CID included; segment lists with different scan ranges when none has the
+  spectrum's scan type.
 - BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):
-  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **No stored centroids are returned (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 - YEP (`Analysis.yep`, esquire/HCT): no open decoder. FID (flex MALDI `fid` + `acqus`): OpenReadout's flex reader
   is not in a released crate and no FID oracle cell exists. U2 alone: no open decoder. These are
   identified with pwiz's type names ("Bruker YEP", "Bruker FID", "Bruker U2") and refused at read time.

@@ -51,7 +51,7 @@ A reader keeps only what decoding reads of a file's per-scan trailer: the ten va
 cargo run --locked -p sage-plus-raw --example strict_read -- acquisition.raw
 ```
 
-- Scan events are decoded from their self-describing layout (counted reactions, mass ranges, calibrators, source fragmentation lists and, in v66, a label string). The layout is accepted only when the stream ends exactly. Otherwise the reader falls back to the fixed-size layouts that opentfraw 1.4.1 used, so every file 1.4.1 opens still opens.
+- Scan events are decoded from their self-describing layout (counted reactions, mass ranges, calibrators, source fragmentation lists and, in v66, a label string). The layout is accepted only when the stream ends exactly. Otherwise the file is refused; event sizes are never guessed.
 - Every scan above MS1 has a precursor. For multiplexed (MSX) and multi-stage (EThcD, SPS-MS3) events it describes the first reaction; every reaction stays in `raw.scan_events`.
 - `master_scan_number` comes from the "Master Scan Number" trailer, or else the nearest earlier scan one MS level lower. "Master Index" is a 0/1 flag and is never used.
 - The isolation target comes from "Target M/Z" or the first reaction. "MS2 Isolation Offset" is an offset, exposed by `ScanParams::isolation_offset_mz`.

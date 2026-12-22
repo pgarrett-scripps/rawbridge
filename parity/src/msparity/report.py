@@ -82,7 +82,7 @@ def _fx(*names: str) -> Callable[[dict, str], bool]:
 
 
 def _open_picking(c: dict, t: str) -> bool:
-    """`peakPicking` on vendor input: the local maximum picker runs by design (decision of 2026-12-19)."""
+    """`peakPicking` on vendor input: the open picker runs by design where no centroids are stored."""
     return (
         c.get("input_format") != "mzML"
         and c.get("cell", "").startswith("peakPicking")
@@ -95,12 +95,12 @@ RULES: list[Rule] = [
     Rule(
         "vendor-peakpicking-open-picker",
         ("fail",),
-        "`peakPicking` on vendor input: local maximum picker, not pwiz's vendor centroider",
-        "Decision of 2026-12-19: one open picker, no vendor picking. `peakPicking vendor`, `true` and a bare "
-        "`peakPicking` run the local maximum picker on every vendor's data (with a warning for `vendor`), so the "
-        "processing method and the picked peaks differ from pwiz's vendor centroids by design. Some of these "
-        "cells also have a reader difference listed elsewhere (diaPASEF `WindowGroup`); this cause is the one "
-        "that keeps them below tier A.",
+        "`peakPicking` on vendor input: open picker where the file stores no centroids",
+        "Decision of 2026-12-21: `peakPicking vendor` returns the centroids stored in the file; where there are "
+        "none (Thermo ion trap, Bruker BAF, Waters) it runs the local maximum picker, with a warning. "
+        "`peakPicking true` and a bare `peakPicking` always run the local maximum picker. In both cases the "
+        "processing method and the picked peaks differ from pwiz's by design. The diaPASEF `peakPicking vendor` "
+        "cells are here too: their spectra match, and the `WindowGroup` digit keeps them below tier A.",
         "../DIFFERENCES.md#vendor-peak-picking",
         _open_picking,
     ),

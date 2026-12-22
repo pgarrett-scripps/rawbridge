@@ -279,3 +279,32 @@ fn raw_points_of_a_scan() {
     assert!(ds.raw_points(3, 0).is_err());
     assert!(ds.raw_points(0, 2).is_err());
 }
+
+/// A quadrupole "MS2" function (type 11, public MTBLS209 QC10.raw function 10: pwiz writes MS2
+/// spectra with the function record's set mass) is MS2, not MS1, and a function type without a
+/// known MS level is refused rather than read as MS1.
+#[test]
+fn function_types_without_a_known_ms_level_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run.raw");
+    write_raw(&dir);
+    let path = dir.join("_FUNCTNS.INF");
+    let functs = std::fs::read(&path).unwrap();
+    let with_type = |code: u16| {
+        let mut f = functs.clone();
+        f[416..418].copy_from_slice(&code.to_le_bytes());
+        f[416 + 0x18..416 + 0x1C].copy_from_slice(&321.5f32.to_le_bytes());
+        std::fs::write(&path, f).unwrap();
+    };
+    with_type(0x0B);
+    let sp = WatersRawReader
+        .open(&dir)
+        .unwrap()
+        .read_spectrum(0, 2)
+        .unwrap();
+    assert_eq!(sp.ms_level, 2);
+    assert_eq!(sp.precursor_mz, Some(321.5));
+    with_type(0x13);
+    let e = WatersRawReader.open(&dir).err().expect("unknown type");
+    assert!(e.to_string().contains("function type 19"), "{e}");
+}

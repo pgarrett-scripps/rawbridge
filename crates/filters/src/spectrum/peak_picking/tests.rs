@@ -128,6 +128,88 @@ fn zero_sample_filler() {
     }
 }
 
+/// Small deterministic generator (xorshift64*), so the test needs no crate.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// A profile-like spectrum: islands of signal separated by runs of zeros or
+/// by gaps in m/z, with sampling that drifts like TOF or Orbitrap data and
+/// the odd irregular step, missing flank, single sample or edge island.
+fn random_profile(rng: &mut Rng) -> (Vec<f64>, Vec<f64>) {
+    let len = rng.below(60) as usize;
+    let mut x = Vec::with_capacity(len);
+    let mut y = Vec::with_capacity(len);
+    let mut mz = 100.0 + rng.unit() * 900.0;
+    let mut step = 1e-4 + rng.unit() * 0.02;
+    let drift = (rng.unit() - 0.5) * 1e-4;
+    for _ in 0..len {
+        x.push(mz);
+        let v = match rng.below(10) {
+            0..=3 => 0.0,
+            4 => -rng.unit(),
+            _ => (rng.unit() * 1000.0).floor() * if rng.below(4) == 0 { 1e-3 } else { 1.0 },
+        };
+        y.push(v);
+        step = (step * (1.0 + drift)).max(1e-6);
+        mz += match rng.below(12) {
+            0 => step * (2.0 + rng.below(5) as f64),
+            1 => step * (0.5 + rng.unit()),
+            2 => 1.0 + rng.unit() * 5.0,
+            _ => step,
+        };
+    }
+    (x, y)
+}
+
+#[test]
+fn zero_sample_filler_matches_pwiz_form() {
+    // The linear fill must give pwiz's quadratic insert-based output bit for bit.
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for case in 0..200_000 {
+        let (x, y) = random_profile(&mut rng);
+        let zsc = rng.below(7) as usize;
+        let (mut xa, mut ya) = (Vec::new(), Vec::new());
+        let (mut xb, mut yb) = (Vec::new(), Vec::new());
+        zero_sample_filler::fill(&x, &y, &mut xa, &mut ya, zsc).unwrap();
+        zero_sample_filler::fill_quadratic(&x, &y, &mut xb, &mut yb, zsc).unwrap();
+        let bits = |v: &[f64]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+        assert_eq!(
+            bits(&xa),
+            bits(&xb),
+            "case {case} zsc {zsc} x {x:?} y {y:?}"
+        );
+        assert_eq!(
+            bits(&ya),
+            bits(&yb),
+            "case {case} zsc {zsc} x {x:?} y {y:?}"
+        );
+    }
+}
+
+#[test]
+fn zero_sample_filler_reuses_output_buffers() {
+    // fill clears what the output vectors held before
+    let (x, y) = (vec![1.0, 2.0, 3.0], vec![0.0, 5.0, 0.0]);
+    let (mut xa, mut ya) = (vec![9.0; 4], vec![9.0; 4]);
+    let (mut xb, mut yb) = (Vec::new(), Vec::new());
+    zero_sample_filler::fill(&x, &y, &mut xa, &mut ya, 2).unwrap();
+    zero_sample_filler::fill_quadratic(&x, &y, &mut xb, &mut yb, 2).unwrap();
+    assert_eq!((xa, ya), (xb, yb));
+}
+
 #[test]
 fn cwt_peak_detector() {
     // CwtPeakDetectorTest.cpp; data copied verbatim to cwt_test_data.txt
@@ -392,4 +474,208 @@ fn mismatched_arrays_fail_the_spectrum() {
         e.what(),
         "[SpectrumList_PeakPicker::spectrum()] Error picking peaks: [LocalMaximumPeakDetector::detect()] x and y arrays must be the same size"
     );
+}
+
+/// Stand-in for a vendor reader list. `stored[i]` says whether the file has centroids for
+/// spectrum `i`: its first two samples.
+struct FakeStored {
+    inner: SpectrumListPtr,
+    stored: Vec<bool>,
+}
+
+impl FakeStored {
+    fn selected_profile(&self, index: usize, ms_levels: &IntegerSet) -> bool {
+        let s = self.inner.spectrum(index, true).unwrap();
+        let ms_level: i32 = s.cv_param(MS_ms_level).value_as().unwrap();
+        ms_levels.contains(ms_level) && s.has_cv_param(MS_profile_spectrum)
+    }
+}
+
+impl SpectrumList for FakeStored {
+    fn size(&self) -> usize {
+        self.inner.size()
+    }
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
+        self.inner.spectrum_identity(index)
+    }
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        self.inner.spectrum(index, get_binary_data)
+    }
+}
+
+impl StoredCentroids for FakeStored {
+    fn processing_method_name(&self) -> &'static str {
+        "Fake vendor peak picking"
+    }
+    fn coverage(&self, ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        StoredCentroidCoverage::of(
+            (0..self.size())
+                .filter(|&i| self.selected_profile(i, ms_levels))
+                .map(|i| self.stored[i]),
+        )
+    }
+    fn spectrum_with_stored_centroids(
+        &self,
+        index: usize,
+        _detail_level: DetailLevel,
+        ms_levels: &IntegerSet,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        let mut s = self.inner.spectrum(index, true)?;
+        if self.stored[index] && self.selected_profile(index, ms_levels) {
+            let sp = Arc::make_mut(&mut s);
+            sp.set_cv(MS_centroid_spectrum);
+            for a in &mut sp.binary_data_array_ptrs {
+                Arc::make_mut(a).data.truncate(2);
+            }
+            sp.default_array_length = 2;
+        }
+        Ok(s)
+    }
+}
+
+/// tiny()'s spectra with 0 (MS1) and 1 (MS2) both profile; the rest are stored as 0 is.
+fn fake_stored(stored: [bool; 2]) -> SpectrumListPtr {
+    register_stored_centroids::<FakeStored>();
+    let mut msd = tiny();
+    edit_tiny_spectrum(&mut msd, 0, |s| {
+        s.cv_params
+            .retain(|p| p.cvid != MS_centroid_spectrum && p.cvid != MS_profile_spectrum);
+        s.set_cv(MS_profile_spectrum);
+    });
+    let inner = msd.run.spectrum_list_ptr.unwrap();
+    let mut all = vec![stored[0]; inner.size()];
+    all[..2].copy_from_slice(&stored);
+    Arc::new(FakeStored { inner, stored: all })
+}
+
+fn picker_names(sl: &dyn SpectrumList) -> Vec<String> {
+    let dp = sl.data_processing_ptr().unwrap();
+    let m = dp.processing_methods.last().unwrap();
+    assert!(m.has_cv_param(MS_peak_picking));
+    m.user_params.iter().map(|u| u.name.clone()).collect()
+}
+
+fn vendor_picker(
+    inner: SpectrumListPtr,
+    levels: &str,
+) -> (SpectrumListPeakPicker, StoredCentroidCoverage) {
+    SpectrumListPeakPicker::with_stored_centroids(
+        inner,
+        Arc::new(LocalMaximumPeakDetector::new(3)),
+        IntegerSet::parsed(levels).unwrap(),
+    )
+}
+
+fn open_picked(s: &Spectrum) -> bool {
+    s.user_params.iter().any(|u| u.name == OPEN_PICKED_PARAM)
+}
+
+fn mz(s: &Spectrum) -> Vec<f64> {
+    s.get_mz_array().unwrap().data.clone()
+}
+
+#[test]
+fn coverage_of_profile_spectra() {
+    use StoredCentroidCoverage as C;
+    assert_eq!(C::of([]), C::All);
+    assert_eq!(C::of([true, true]), C::All);
+    assert_eq!(C::of([false, false]), C::None);
+    assert_eq!(C::of([true, false]), C::Some);
+    assert_eq!(C::of([false, true]), C::Some);
+}
+
+#[test]
+fn stored_centroids_are_returned_and_named() {
+    let inner = fake_stored([true, true]);
+    let (pp, coverage) = vendor_picker(inner.clone(), "1-");
+    assert_eq!(coverage, StoredCentroidCoverage::All);
+    assert_eq!(picker_names(&pp), ["Fake vendor peak picking"]);
+    for i in 0..2 {
+        let s = pp.spectrum(i, true).unwrap();
+        assert!(s.has_cv_param(MS_centroid_spectrum));
+        assert!(!s.has_cv_param(MS_profile_spectrum));
+        assert_eq!(mz(&s), mz(&inner.spectrum(i, true).unwrap())[..2]);
+        assert!(!open_picked(&s));
+    }
+
+    // a level outside the set stays profile
+    let (pp, _) = vendor_picker(inner, "1");
+    assert_eq!(picker_names(&pp), ["Fake vendor peak picking", "ms levels"]);
+    let s = pp.spectrum(1, true).unwrap();
+    assert!(s.has_cv_param(MS_profile_spectrum));
+    assert_eq!(mz(&s).len(), 10);
+}
+
+#[test]
+fn no_stored_centroids_is_the_open_picker_only() {
+    let (pp, coverage) = vendor_picker(fake_stored([false, false]), "1-");
+    assert_eq!(coverage, StoredCentroidCoverage::None);
+    assert_eq!(picker_names(&pp), ["local maximum peak picker"]);
+    // the file as a whole is open-picked: no per-spectrum mark, as for `peakPicking true`
+    assert!(!open_picked(&pp.spectrum(1, true).unwrap()));
+}
+
+#[test]
+fn mixed_file_names_both_and_marks_each_open_picked_spectrum() {
+    let inner = fake_stored([true, false]);
+    let (pp, coverage) = vendor_picker(inner.clone(), "1-");
+    assert_eq!(coverage, StoredCentroidCoverage::Some);
+    assert_eq!(
+        picker_names(&pp),
+        ["Fake vendor peak picking", "local maximum peak picker"]
+    );
+    let vendor = pp.spectrum(0, true).unwrap();
+    assert_eq!(mz(&vendor).len(), 2);
+    assert!(!open_picked(&vendor));
+
+    let open = pp.spectrum(1, true).unwrap();
+    let mark = open
+        .user_params
+        .iter()
+        .find(|u| u.name == OPEN_PICKED_PARAM)
+        .unwrap();
+    assert_eq!(mark.value, "local maximum peak picker");
+    let reference = SpectrumListPeakPicker::new(
+        inner.clone(),
+        Some(Arc::new(LocalMaximumPeakDetector::new(3))),
+        IntegerSet::parsed("1-").unwrap(),
+    );
+    assert_eq!(mz(&open), mz(&reference.spectrum(1, true).unwrap()));
+
+    // only the selected levels count
+    let (pp, coverage) = vendor_picker(inner, "1");
+    assert_eq!(coverage, StoredCentroidCoverage::All);
+    assert_eq!(picker_names(&pp), ["Fake vendor peak picking", "ms levels"]);
+}
+
+#[test]
+fn only_vendor_directly_above_the_reader_list_uses_stored_centroids() {
+    let mut msd = tiny();
+    for (filter, name) in [
+        ("peakPicking vendor", "Fake vendor peak picking"),
+        ("peakPicking VENDOR msLevel=1-", "Fake vendor peak picking"),
+        ("peakPicking", "local maximum peak picker"),
+        ("peakPicking true 1-", "local maximum peak picker"),
+        ("peakPicking false 1-", "local maximum peak picker"),
+        ("peakPicking cwt", "CantWaiT"),
+    ] {
+        msd.run.spectrum_list_ptr = Some(fake_stored([true, true]));
+        wrap(&mut msd, filter).unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let names = picker_names(list.as_ref());
+        assert!(names[0].contains(name), "{filter}: {names:?}");
+    }
+    // another filter in between: pwiz casts only the list directly below
+    msd.run.spectrum_list_ptr = Some(fake_stored([true, true]));
+    wrap(&mut msd, "msLevel 1-").unwrap();
+    wrap(&mut msd, "peakPicking vendor").unwrap();
+    let list = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(picker_names(list.as_ref()), ["local maximum peak picker"]);
 }

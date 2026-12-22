@@ -5,11 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-22
+
+- SRM (TSQ) scans: the precursor m/z, collision energy, polarity and filter string come from the scan event each scan names. They came from a byte search for the Q3 mass, which found another transition's Q1 on 7630 of 35098 scans of PRIDE PXD020246 (TSQ Quantum) and 418 of 11056 of PXD064022 (TSQ Altis), with no error. Every scan of both, and of PXD072595, now equals the values msconvert's reader gives.
+- A file is flat-peak (TSQ) data only when it has no scan event trailer. A first scan under 100 bytes, such as an empty Orbitrap scan, made the whole file read as flat peaks, with wrong peaks and no error.
+- A scan event stream that does not decode to its exact end is refused (`Error::UnsupportedLayout`) instead of read with guessed event sizes, and so is a file whose trailer schema is not found although the run header counts trailer records.
+- New `check_scan_event` and `validate_profile_calibration`, for callers that use `scan_metadata` or `Profile` without decoding a spectrum: an unknown MS level is not an MS1 scan, flat-peak data other than SRM is not read, and profile frequencies without calibration are not m/z.
 
 - `ScanEvent::has_supplemental_reaction` also accepts two reactions, ETD then HCD, with the same precursor m/z, and an HCD reaction word flagged 0x1000 (4107). `qualified_activation` therefore names these scans EThcD instead of ETD, as msconvert does (Peng2021 Herceptin; PRIDE PXD070496).
 
-## [0.3.0] - 2026-12-16
+## History of sage-plus-raw, before the rename
+
+### [0.3.0] - 2026-12-16
 
 - Added `scripts/local-gate.sh`, one command that runs every CI check a single Linux machine can run and reports which of the ten CI jobs it covered. It covers `rustfmt`, `clippy`, `test (ubuntu-latest)` (the unit and doc tests, then the gated public-fixture suite), `MSRV (1.85)`, `docs`, `cargo deny` and `publish dry-run` in full, and resolves, compiles and seeds the `crates/sage-plus-raw/fuzz` workspace, which is the part of `fuzz smoke` that does not need cargo-fuzz. `test (macos-latest)`, `test (windows-latest)` and the libFuzzer runs have no local substitute, and the script says so instead of being silent. `CONTRIBUTING.md` and `CLAUDE.md` name it as the check to run.
 - **Breaking (Rust):** the instrument status log decodes. Its `GenericDataHeader` was looked for at the run header's `inst_log_addr`, which is where the records start, so no header was ever found and the log was always empty: all six public fixtures now decode 90 to 287 fields and 1 to 16 records, where they decoded 0 fields before. The header is read after the InstID block that follows the RunHeader, each record carries a leading Float32 time in minutes, and both boundaries are checked (the header must end at `inst_log_addr`, the records at `error_log_addr`). Files from version 57 are read, not only 64 and later. Layout source: Finnigan-0.0206d on CPAN (Gene Selkov, `Finnigan::InstrumentLogRecord`, `uf-log`); the time unit and the boundaries are measured on the corpus (upstream OpenTFRaw e5f4aff).
@@ -25,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust):** `Analyzer::ASTMS` (code 7) names the Asymmetric Track Lossless analyzer of the Orbitrap Astral (PSI-MS MS:1003379). Its MS2 events decoded as no analyzer and their filter strings began `MS + `; they now begin `ASTMS + `, the token msconvert writes, and `ScanMetadata::analyzer` is `Some(Analyzer::ASTMS)` instead of `None`. On the public PXD066701 Astral acquisitions every filter's analyzer token matches msconvert 3.0.26121 (35,151 ASTMS and 879 FTMS scans in one file). The 2,153,608 Astral MS2 scans among the 503 local acquisitions change exactly this way, with identical peak arrays, and nothing else changes. Gated test: `OPENTFRAW_ASTRAL_RAW`.
 - **Breaking (Rust):** the enums that name a value decoded from the file are `#[non_exhaustive]`: `Analyzer`, `Polarity`, `ScanMode`, `MsPower`, `ScanType`, `Ionization`, `Activation`, `GenericType`, `GenericValue`, `ControllerType`, `DeviceFamily` and `ScanDataFormat`. A code a new instrument or file version brings can then be named in a minor release without breaking a caller. A `match` on any of them outside this crate needs a wildcard arm. `Error` is unchanged (still exhaustive); `ErrorKind` and `Operation` already were non-exhaustive.
 
-## [0.2.0] - 2026-11-12
+### [0.2.0] - 2026-11-12
 
 - **Breaking (Rust):** a reader no longer keeps a file's per-scan trailer and instrument-log records unless it is asked to. `OpenOptions::default` is now what `OpenOptions::spectra_only` is, so `RawFileReader::open`, `RawFileReader::open_path` and `SpectrumReader::open_path` keep only the compact `scan_trailers` table decoding reads: 550 MiB and 10 million allocations less for a 136k-scan Orbitrap file, which is a 3.91 GiB lower peak (11.651 to 7.745 GiB) and a 27.6% faster read stage on a five-file concurrent search in sage-plus. A caller that reads trailer or instrument-log fields beyond the ten decoding uses asks for the records with `OpenOptions::with_records` (or `OpenOptions::with_scan_parameters`/`with_instrument_log`) and `open_path_with`, and gets exactly what it got before.
 - **Breaking (Rust):** asking a reader for records it was not given fails instead of looking like a record without the field: `RawFileReader::scan_parameters`, `scan_params`, `inst_log_record` and `status_log_entry` return `Result` rather than `Option`, with the new `Error::RecordsNotKept` (`ErrorKind::InvalidInput`) when the stream was not kept and `Error::InvalidScanNumber` when the scan is outside the file. `RawFileReader::open_options` reports what a reader was asked for, and `ScanParams` and `StatusLogEntry` derive `Debug`. The `scan_parameters` and `inst_log` fields are still public and are empty when the records were not kept.
@@ -39,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ScanIndexEntry`'s documentation gave a version 66 entry as 92 bytes; it is 88, which is what the reader has always read. Measured on real acquisitions in both layouts: the bytes between the scan index and the trailer stream are exactly `num_scans * 88` in every version 66 file and `num_scans * 80` in a version 64 file.
 - Unit tests for `ScanDataPacket::noise_at`, the `ScanParams` trailer accessors and `ScanIndexEntry::read` at all three entry widths; the MSRV job builds every target, not the library alone, so a 1.88-only API in a test or example is caught; and the fuzzers are seeded with deterministic malformed copies of the public fixtures (truncations, an unsupported version word, an implausible string length) as well as the fixtures themselves.
 
-## [0.1.2] - 2026-11-11
+### [0.1.2] - 2026-11-11
 
 - `try_extract_spectrum_into` decodes a scan into caller-owned m/z and intensity buffers and returns the rest as a `SpectrumHeader`, which `SpectrumHeader::into_record` rejoins with the arrays, so a loop over a file allocates its peak arrays once instead of once per scan. `try_extract_spectrum` and `try_extract_spectrum_arrays` keep their signatures and now share that path; peaks are validated as the buffers fill rather than in a pass afterwards.
 - `iter_spectra_from_path` and `SpectrumReader` read spectra through the handle the file was parsed with, so a caller no longer carries a second handle on the same path, and `SpectrumReader` also reads a single scan by index or into caller-owned buffers. The decoded records are those `try_iter_spectra` produces for the same file.
@@ -47,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each scan's peak, label, noise and profile records are read in one go into a buffer reused across scans and parsed from those bytes at fixed offsets, instead of one four-byte read per field: about 2,364 reads per scan become one per record block, and the buffer is grown, never cleared. Decoded m/z and intensity values, allocation caps and reported error offsets are unchanged. Over 20,000 scans of a 67,599-scan Q Exactive acquisition, centroid decoding goes from 0.190 to 0.147 s and profile decoding of 8,000 scans from 1.78 to 0.92 s.
 - `RawFileReader::scan_filter_into` and `scan_filter::build_filter_into` render a scan filter into a caller-owned `String`, and the renderer writes each field directly into it instead of building a temporary `String` per field and a `Vec` of reaction masses per scan. The rendered bytes are unchanged.
 
-## [0.1.1] - 2026-11-09
+### [0.1.1] - 2026-11-09
 
 - A trailer string with invalid UTF-16 (an unpaired surrogate) is decoded lossily instead of failing the whole file (upstream 9cb8b02).
 - `freq_to_mz` returns NaN for a calibration coefficient layout it does not know, instead of the raw frequency; such peaks are then dropped and counted in `dropped_peaks` (upstream 2189a7f).
@@ -55,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An empty controller address table in the RawFileInfo preamble reports `Error::CorruptData` instead of indexing an empty table.
 - ETD and EThcD activation is decoded from the electron-transfer flag at byte 120 of the version 66 scan-event preamble, for MS2 events whose reaction tag is unresolved; an EThcD scan filter renders a `@etd@hcd<supplemental energy>` clause. Scans that already resolved from the reaction tag are unchanged (evidence: upstream 47e2b76).
 
-## [0.1.0] - 2026-10-10
+### [0.1.0] - 2026-10-10
 
 - Renamed the package to `sage-plus-raw` (library `sage_plus_raw`) for Sage Plus.
 - Decode scan events from their self-describing layout, falling back per file to the 1.4.1 fixed-size layouts, so every file opens and MS levels stay in step on EThcD, UVPD, SPS-MS3, ion-trap and negative-mode files.
@@ -69,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added CI (fmt, clippy, tests on Linux, macOS and Windows, MSRV 1.85, docs, cargo deny, publish dry-run, fuzz smoke) and a tag-driven release workflow using crates.io Trusted Publishing.
 - Added a code of conduct, issue forms, a release guide and a `cargo deny` policy. Removed the internal rc.2 review notes.
 
-## [0.1.0-rc.2] - Unpublished candidate
+### [0.1.0-rc.2] - Unpublished candidate
 
 - Deprecated lossy helpers and added strict full-precision arrays for native consumers.
 - Added typed failure categories with operation, scan and packet-offset context while retaining source errors.
@@ -78,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Qualified stored spectra against independent centroid and profile references.
 - Added bounded seeded fuzz CI, Python runtime checks and a deterministic JSON benchmark executable.
 
-## [0.1.0-rc.1] - Unpublished launch candidate
+### [0.1.0-rc.1] - Unpublished launch candidate
 
 - Prepared a distinct `opentfraw-reader` registry identity while retaining the `opentfraw` Rust library name and import alias.
 - Added packaged license, attribution, support scope, API documentation and a strict streaming example.
@@ -86,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced inherited upstream publishing identities and removed the inherited website deployment configuration.
 - Preserved existing private release tags and qualification evidence.
 
-## [1.6.1-private.1] - 2026-09-26
+### [1.6.1-private.1] - 2026-09-26
 
 - Qualified mixed v66 event records and preserved all four MSX reactions.
 - Corrected isolation target selection and v66 HCD/ETD reaction-tag activation.
@@ -98,7 +105,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added pinned, hash-verified public acquisition regressions to Linux, macOS and Windows CI, plus minimum Rust version and package verification.
 - Retained legacy lossy extraction APIs for source compatibility and documented their limits.
 
-[Unreleased]: https://github.com/pgarrett-scripps/sage-plus-raw/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/pgarrett-scripps/sage-plus-raw/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pgarrett-scripps/sage-plus-raw/compare/v0.1.2...v0.2.0
 

@@ -8,6 +8,26 @@ directory files and from msconvert 3.0.26121 output; no vendor binary, vendor AP
 was opened. The pwiz glue (`Reader_Waters`, `SpectrumList_Waters`, `ChromatogramList_Waters`,
 `Reader_Waters_Detail`) is ported line by line; the library calls are answered by `src/raw.rs`.
 
+## Missing or unexpected values
+
+A value that decides m/z, intensity, drift time or precursor is never replaced by a default. The file is
+refused when:
+
+- a `Cal Function n` line cannot be applied (unknown type, unreadable or constant polynomial), or a TOF
+  function whose values are not stored calibrated has none. Quadrupole functions without a line are read as
+  stored (160109 functions 13-24, equal to pwiz);
+- `_HEADER.TXT`, `_extern.inf`, `_FUNCTNS.INF` or a `.STS` file exists but cannot be read;
+- the scans of a function do not step through its `.DAT` file, or their index flags differ;
+- a `.STS` file does not describe its records, has fewer records than scans, or holds a Set Mass, Collision
+  Energy or Pusher Frequency that is not a number; a TOF MS/MS function has no Set Mass; or function 2 is an
+  MS function without a `.STS` file (its collision energy decides between MS1 and MSe MS2);
+- an 8- or 12-byte value sets a bit whose meaning is unknown (none does in the 1.3 billion values checked);
+- a drift index (`.ind`) has no `.cdt`, `UseSONARMode` is neither TRUE nor FALSE, or a `_CHROnnn.DAT` is
+  shorter than its header.
+
+None of the 20 acquisitions on hand (13 pwiz fixtures, 6 public runs, one 1.9 GB HDMSe run) holds any of
+these. How MassLynx reads such files is unknown.
+
 ## Decoder choice
 
 The plan named OpenWRaw (Apache-2.0) for non-IM data and OpenReadout for IM. Measured against the oracle,
@@ -178,7 +198,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - The spectrum filter `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no
   oracle data). With both m/z at 0 the stored spectra are returned, as pwiz does. The chromatogram filter of
   the same name works as in pwiz ([filters-lockmass](filters-lockmass.md)): it changes no chromatogram data.
-- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **No stored centroids exist (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
   `peakPicking` (any form) on profile drift-bin (ion-mobility) and SONAR-block spectra no longer fails
   closed (2026-12-20, one open picker for every vendor): the local maximum picker runs on every spectrum,
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz

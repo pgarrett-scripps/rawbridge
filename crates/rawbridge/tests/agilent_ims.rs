@@ -164,6 +164,41 @@ fn ims_chrom_combined() {
     assert_matches("ImsSynth_Chrom", "combine", &combined());
 }
 
+/// Writers read spectrum 0 without its arrays before the first full one
+/// (`SpectrumWorkerThreads`), so metadata must be readable: it has the full spectrum's array
+/// length, MS level, scan times and precursors, and no arrays.
+#[test]
+fn ims_metadata_without_arrays() {
+    for name in ["ImsSynthCCS", "ImsSynthAllIons", "ImsSynth_Chrom"] {
+        for (mode, config) in [
+            ("default", ReaderConfig::default()),
+            ("combine", combined()),
+        ] {
+            let Some((ours, _)) = read(name, mode, &config) else {
+                return;
+            };
+            let list = ours.run.spectrum_list_ptr.as_ref().unwrap();
+            for i in 0..list.size() {
+                let full = list.spectrum(i, true).unwrap();
+                let meta = list
+                    .spectrum(i, false)
+                    .unwrap_or_else(|e| panic!("{name} {mode} spectrum {i}: {e}"));
+                assert!(meta.binary_data_array_ptrs.is_empty());
+                assert_eq!(meta.default_array_length, full.default_array_length);
+                assert_eq!(meta.cv_param(MS_ms_level), full.cv_param(MS_ms_level));
+                assert_eq!(
+                    format!("{:?}", meta.scan_list),
+                    format!("{:?}", full.scan_list)
+                );
+                assert_eq!(
+                    format!("{:?}", meta.precursors),
+                    format!("{:?}", full.precursors)
+                );
+            }
+        }
+    }
+}
+
 /// MIDAC options whose output was not checked against pwiz fail closed.
 #[test]
 fn ims_unverified_options_fail_closed() {

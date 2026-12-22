@@ -22,10 +22,11 @@ use serde_json::{Value, json};
 use crate::drift::{DriftIndex, decode_drift_scan, parse_drift_index};
 use crate::layout::{
     CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_BLOCK, FUNCTION_DAUGHTER,
-    FUNCTION_PDA, FUNCTION_TOF_MS, FUNCTION_TOF_MSMS, FunctionBlock, ScanIndex, StatsLayout,
-    decode_packed16, decode_packed32, decode_value6, decode_value8, decode_value12,
-    header_datetime, idx_record_len_for, parse_chroms, parse_extern, parse_functions,
-    parse_header_txt, parse_idx, parse_stats_layout,
+    FUNCTION_MRM, FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS,
+    FUNCTION_TOF_MSMS, FunctionBlock, ScanIndex, StatsLayout, decode_packed16, decode_packed32,
+    decode_value6, decode_value8, decode_value12, header_datetime, idx_record_len_for,
+    parse_chroms, parse_extern, parse_functions, parse_header_txt, parse_idx, parse_stats_layout,
+    value8_has_unknown_bits, value12_has_unknown_bits,
 };
 use crate::{WATERS_ID, WatersRawReader};
 
@@ -143,7 +144,7 @@ impl WatersFunction {
             && !self.is_reference()
         {
             return match b.function_type() {
-                FUNCTION_TOF_MSMS | FUNCTION_DAUGHTER => 2,
+                FUNCTION_TOF_MSMS | FUNCTION_DAUGHTER | FUNCTION_MS2 => 2,
                 FUNCTION_TOF_MS if self.high_energy => 2,
                 _ => 1,
             };
@@ -171,12 +172,11 @@ impl WatersFunction {
     }
     fn stat(&self, scan: usize, name: &str) -> Option<f64> {
         let l = self.stats_layout.as_ref()?;
-        let f = l.field(name).or_else(|| {
-            (name == "Set Mass")
-                .then(|| l.field_by_id(crate::layout::STAT_SET_MASS))
-                .flatten()
-                .filter(|f| f.name.is_empty())
-        })?;
+        let f = if name == "Set Mass" {
+            l.set_mass_field()
+        } else {
+            l.field(name)
+        }?;
         l.value(&self.stats, scan, f).filter(|v| v.is_finite())
     }
     fn scan_window(&self) -> Option<[f64; 2]> {
@@ -368,14 +368,136 @@ fn find(files: &[(String, u64)], name: &str) -> Option<String> {
         .map(|(n, _)| n.clone())
 }
 
-/// A sidecar's bytes, or `None` when it is unreadable or larger than [`MAX_SIDECAR`].
-fn read_sidecar(fs: &Fs, p: &Path) -> Option<Vec<u8>> {
-    rawbridge_core::bytes::read_file_capped_in(fs, p, MAX_SIDECAR, WATERS_ID, "sidecar").ok()
+/// A sidecar's bytes; an error when it is unreadable or larger than [`MAX_SIDECAR`].
+fn read_sidecar(fs: &Fs, p: &Path) -> Result<Vec<u8>> {
+    rawbridge_core::bytes::read_file_capped_in(fs, p, MAX_SIDECAR, WATERS_ID, "sidecar")
 }
 
-fn read_text(fs: &Fs, p: &Path) -> Option<String> {
+fn read_text(fs: &Fs, p: &Path) -> Result<String> {
     let b = read_sidecar(fs, p)?;
-    Some(latin1(&b).replace('\r', ""))
+    Ok(latin1(&b).replace('\r', ""))
+}
+
+/// A value that decides m/z, intensity or precursor is missing or unexpected.
+fn unverified(feature: String) -> Error {
+    Error::unsupported(
+        WATERS_ID,
+        feature,
+        "Reading on would give wrong values without an error.",
+    )
+}
+
+/// Refuses a function whose files would otherwise be read with a default in place of a value
+/// that decides its m/z, intensities or precursors. No file of the corpus is refused
+/// (`docs/differences/reader-waters.md`, "Missing or unexpected values").
+fn check_function(
+    f: &WatersFunction,
+    cal_line: Option<&str>,
+    stats_file: Option<&str>,
+) -> Result<()> {
+    check_scan_steps(f)?;
+    if let Some(name) = stats_file {
+        check_stats(f, name)?;
+    }
+    if !f.is_spectral() {
+        return Ok(());
+    }
+    let n = f.number;
+    let block_type = f.block.as_ref().map(FunctionBlock::function_type);
+    if let Some(t) = block_type
+        && !f.is_reference()
+        && !matches!(
+            t,
+            FUNCTION_SCAN
+                | FUNCTION_SIR
+                | FUNCTION_DAUGHTER
+                | FUNCTION_MRM
+                | FUNCTION_MS2
+                | FUNCTION_TOF_MS
+                | FUNCTION_TOF_MSMS
+        )
+    {
+        return Err(unverified(format!(
+            "function {n}: function type {t} has no known MS level"
+        )));
+    }
+    // The storage layout and the calibration are taken from the first scan's flags.
+    if f.scans.iter().any(|s| s.flags != f.scans[0].flags) {
+        return Err(unverified(format!(
+            "_FUNC{n:03}.IDX: the index flags differ between scans"
+        )));
+    }
+    // Quadrupole functions without a line are on the calibrated scale already
+    // (160109_Mix1_calcurve_070.raw functions 13-24 match pwiz); no such TOF file is known.
+    let needs_line = matches!(block_type, None | Some(FUNCTION_TOF_MS | FUNCTION_TOF_MSMS));
+    let unknown = match cal_line {
+        Some(_) => f.calibration.as_ref().is_none_or(|c| !c.is_usable()),
+        None => needs_line,
+    };
+    if unknown && !f.stored_calibrated() {
+        return Err(unverified(format!(
+            "_HEADER.TXT: Cal Function {n} is {}, so the m/z calibration is unknown",
+            cal_line.map_or_else(|| "missing".into(), |v| format!("\"{v}\""))
+        )));
+    }
+    // The precursor of a TOF MS/MS scan is its Set Mass statistic.
+    if block_type == Some(FUNCTION_TOF_MSMS)
+        && f.stats_layout
+            .as_ref()
+            .is_none_or(|l| l.set_mass_field().is_none())
+    {
+        return Err(unverified(format!(
+            "_FUNC{n:03}.STS: no Set Mass, so the precursors of function {n} are unknown"
+        )));
+    }
+    Ok(())
+}
+
+/// Scans must step through the DAT file by count × bytes per value. A truncated DAT keeps the
+/// steps; an index read with the wrong record length or value size does not.
+fn check_scan_steps(f: &WatersFunction) -> Result<()> {
+    let Some(bpv) = f.bytes_per_value else {
+        return Ok(());
+    };
+    let mut at = 0u64;
+    for (i, s) in f.scans.iter().enumerate().filter(|(_, s)| s.count > 0) {
+        if s.offset != at {
+            return Err(unverified(format!(
+                "_FUNC{:03}.IDX: scan {} starts at byte {} of the data, not {at}",
+                f.number,
+                i + 1,
+                s.offset
+            )));
+        }
+        at = at.saturating_add(bpv.saturating_mul(u64::from(s.count)));
+    }
+    Ok(())
+}
+
+/// Every scan must have a readable Set Mass, Collision Energy and Pusher Frequency when the
+/// statistics file `name` describes them.
+fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
+    let fail = |what: String| Err(unverified(format!("{name}: {what}")));
+    let Some(l) = &f.stats_layout else {
+        return fail("the header does not describe the records".into());
+    };
+    if l.record_count(f.stats.len()) < f.scans.len() {
+        return fail("fewer records than scans".into());
+    }
+    for field in [
+        l.set_mass_field(),
+        l.field("Collision Energy"),
+        l.field("Pusher Frequency"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let readable = |i| l.value(&f.stats, i, field).is_some_and(f64::is_finite);
+        if !(0..f.scans.len()).all(readable) {
+            return fail(format!("\"{}\" is not a readable number", field.name));
+        }
+    }
+    Ok(())
 }
 
 fn number_in(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
@@ -462,26 +584,30 @@ impl WatersRawDataset {
         files.sort();
         let total_size = files.iter().map(|(_, s)| s).sum();
         let header = find(&files, "_HEADER.TXT")
-            .and_then(|n| read_text(fs, &path.join(n)))
+            .map(|n| read_text(fs, &path.join(n)))
+            .transpose()?
             .map(|t| parse_header_txt(&t))
             .unwrap_or_default();
-        let extern_inf = find(&files, "_extern.inf").and_then(|n| read_text(fs, &path.join(n)));
+        let extern_inf = find(&files, "_extern.inf")
+            .map(|n| read_text(fs, &path.join(n)))
+            .transpose()?;
         let extern_info = extern_inf.as_deref().map(parse_extern).unwrap_or_default();
-        let inlet_inf = find(&files, "_INLET.INF").and_then(|n| read_text(fs, &path.join(n)));
+        let inlet_inf = find(&files, "_INLET.INF").and_then(|n| read_text(fs, &path.join(n)).ok());
         let functions_inf = find(&files, "_FUNCTNS.INF");
         let blocks = functions_inf
             .as_ref()
-            .and_then(|n| read_sidecar(fs, &path.join(n)))
+            .map(|n| read_sidecar(fs, &path.join(n)))
+            .transpose()?
             .map(|b| parse_functions(&b))
             .unwrap_or_default();
         let functions_inf_len = functions_inf
             .as_ref()
             .and_then(|n| files.iter().find(|(f, _)| f == n).map(|(_, s)| *s));
-        let calibrations: BTreeMap<u32, Calibration> = header
+        let cal_lines: BTreeMap<u32, &str> = header
             .iter()
             .filter_map(|(k, v)| {
                 let n = k.strip_prefix("Cal Function ")?.trim().parse().ok()?;
-                Some((n, Calibration::parse(v)?))
+                Some((n, v.as_str()))
             })
             .collect();
         let mut functions = Vec::new();
@@ -514,11 +640,12 @@ impl WatersRawDataset {
                         }
                     })
                 });
-            let (stats_layout, stats) = match find(&files, &format!("_FUNC{n:03}.STS")) {
-                Some(s) => match read_capped(fs, &path.join(&s), "scan statistics") {
-                    Ok(b) => (parse_stats_layout(&b), b),
-                    Err(_) => (None, Vec::new()),
-                },
+            let stats_file = find(&files, &format!("_FUNC{n:03}.STS"));
+            let (stats_layout, stats) = match &stats_file {
+                Some(s) => {
+                    let b = read_capped(fs, &path.join(s), "scan statistics")?;
+                    (parse_stats_layout(&b), b)
+                }
                 None => (None, Vec::new()),
             };
             // MSe high energy: the function's section ramps a high collision energy.
@@ -535,7 +662,8 @@ impl WatersRawDataset {
                 let b = read_capped(fs, &path.join(ind), "drift index").ok()?;
                 Some((parse_drift_index(&b)?, c))
             });
-            functions.push(WatersFunction {
+            let cal_line = cal_lines.get(&n).copied();
+            let function = WatersFunction {
                 number: n,
                 high_energy,
                 drift_resolved,
@@ -549,14 +677,16 @@ impl WatersRawDataset {
                 polarity,
                 kind: ext.and_then(|e| e.kind.clone()),
                 data_format: ext.and_then(|e| e.data_format.clone()),
-                calibration: calibrations.get(&n).cloned(),
+                calibration: cal_line.and_then(Calibration::parse),
                 stats_layout,
                 stats,
-            });
+            };
+            check_function(&function, cal_line, stats_file.as_deref())?;
+            functions.push(function);
         }
         functions.sort_by_key(|f| f.number);
         let chroms = find(&files, "_CHROMS.INF")
-            .and_then(|n| read_sidecar(fs, &path.join(n)))
+            .and_then(|n| read_sidecar(fs, &path.join(n)).ok())
             .map(|b| parse_chroms(&b))
             .unwrap_or_default();
         let mut analog = Vec::new();
@@ -1134,6 +1264,19 @@ impl WatersRawDataset {
                 ));
             }
         };
+        let unknown_bits: fn(&[u8]) -> bool = match bpv {
+            12 => value12_has_unknown_bits,
+            8 => value8_has_unknown_bits,
+            _ => |_| false,
+        };
+        if let Some(k) = bytes.chunks_exact(step).position(unknown_bits) {
+            return Err(unverified(format!(
+                "{}: value {} of the scan at byte {} sets bits of unknown meaning",
+                f.label(),
+                k + 1,
+                s.offset
+            )));
+        }
         let flags = if bpv == 12 {
             bytes
                 .chunks_exact(step)
@@ -1211,7 +1354,7 @@ impl WatersRawDataset {
         let mut isolation = None;
         let precursor = if !ms2 {
             None
-        } else if block_type == Some(FUNCTION_DAUGHTER) {
+        } else if matches!(block_type, Some(FUNCTION_DAUGHTER | FUNCTION_MS2)) {
             f.block
                 .as_ref()
                 .map(|b| f64::from(b.set_mass))

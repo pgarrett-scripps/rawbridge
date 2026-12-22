@@ -141,6 +141,7 @@ jobs:
             done
           done
           ls x-rawbridge-msdata-*/rawbridge-msdata-*/LICENSE-BSL-1.0 > /dev/null || { echo "rawbridge-msdata: no LICENSE-BSL-1.0"; exit 1; }
+          grep -q "END OF TERMS AND CONDITIONS" x-rawbridge-cv-*/rawbridge-cv-*/LICENSE-unimod.txt || { echo "rawbridge-cv: no LICENSE-unimod.txt"; exit 1; }
   advisories:
     runs-on: ubuntu-latest
     steps:
@@ -158,7 +159,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-09-26
-      - run: cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
+      - name: The three fuzz lock files are up to date
+        run: |
+          for dir in fuzz crates/rawbridge-thermo/fuzz crates/rawbridge-bruker/fuzz; do
+            cargo metadata --locked --manifest-path "$dir/Cargo.toml" --format-version 1 > /dev/null
+          done
       - run: cargo fuzz run filters --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=65536 -seed=42
       - run: cargo fuzz run open_formats --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=1048576 -seed=42
       - run: cargo fuzz run vendor_decoders --dev -- -max_total_time=30 -timeout=5 -rss_limit_mb=1024 -max_len=65536 -seed=42

@@ -12,7 +12,7 @@ For every list that is not a Waters raw reader list, pwiz (and the clone) prints
 
 The Waters reader implements `WatersLockmassSpectrumList` (`crates/rawbridge/src/adapters/waters/spectrum_list.rs`) and registers its list with `register_lockmass_downcast` at start-up. The filter then records `MS:1001485 m/z calibration` plus the userParam `Waters lockmass correction` and routes spectra through the reader. pwiz calls MassLynx (`ApplyLockMass`) there. That correction is not reconstructed, so a non-zero reference m/z is a runtime error. The pwiz test `SpectrumList_LockmassRefinerTest.cpp` needs the correction and is not ported.
 
-`peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.
+`peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: there `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.
 
 ## Chromatogram filter: same as pwiz
 

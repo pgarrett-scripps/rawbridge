@@ -328,3 +328,80 @@ fn qtof_vendor_centroid_oracle() {
         );
     }
 }
+
+/// Opens a copy of the Q-TOF fixture whose streams were edited by `edit`.
+fn open_edited(
+    name: &str,
+    edit: impl FnOnce(&mut cfb::CompoundFile<std::fs::File>),
+) -> rawbridge_msdata::io::Result<MSData> {
+    let path = std::env::temp_dir().join(format!("rb-lcd-{name}-{}.lcd", std::process::id()));
+    std::fs::copy(data().join(format!("{QTOF}.lcd")), &path).unwrap();
+    edit(&mut cfb::open_rw(&path).unwrap());
+    let r = ReaderShimadzu.read(path.to_str().unwrap(), &[], 0, &ReaderConfig::default());
+    std::fs::remove_file(&path).unwrap();
+    r
+}
+
+fn write_stream(c: &mut cfb::CompoundFile<std::fs::File>, stream: &str, bytes: &[u8]) {
+    std::io::Write::write_all(&mut c.create_stream(stream).unwrap(), bytes).unwrap();
+}
+
+/// Values that choose the m/z calibration must not fall back to a default when they are
+/// missing or unexpected: every file checked against the oracle has them, and a wrong choice
+/// shifts every m/z with no error.
+#[test]
+fn calibration_inputs_have_no_silent_default() {
+    if !present(&[&data().join(format!("{QTOF}.lcd"))]) {
+        return;
+    }
+    const TUNING: &str = "/LCMSQTOF Tuning/Tuning Results";
+    const CACHE: &str = "/Mass Data Load Format/Mass Correction Cache";
+    const TABLE: &str = "/LCMSQTOF Tuning/TOF Calibration Table";
+    // the edit itself does not break the file
+    open_edited("same", |_| ()).unwrap();
+    // {30: {10: {}, 20: {}}}: no correction for either polarity, as in the fixture
+    open_edited("cache-none", |c| {
+        write_stream(c, CACHE, &[0xF2, 0x01, 5, 0x52, 0, 0xA2, 0x01, 0])
+    })
+    .unwrap();
+
+    let mut accepted = Vec::new();
+    let mut case = |name: &str, stream: &str, bytes: Option<&[u8]>| {
+        let r = open_edited(name, |c| match bytes {
+            Some(b) => write_stream(c, stream, b),
+            None => c.remove_stream(stream).unwrap(),
+        });
+        if r.is_ok() {
+            accepted.push(name.to_string());
+        }
+    };
+    // the serial number picks the calibration table
+    case("tuning-missing", TUNING, None);
+    case("tuning-unreadable", TUNING, Some(&[0xFF; 8]));
+    case("tuning-no-serial", TUNING, Some(&[0x52, 0]));
+    case("tuning-empty-serial", TUNING, Some(&[0x2A, 0]));
+    // the mass correction
+    case("cache-missing", CACHE, None);
+    case("cache-empty", CACHE, Some(&[]));
+    case("cache-no-negative", CACHE, Some(&[0xF2, 0x01, 2, 0x52, 0]));
+    // {30: {10: {}, 20: {20: {}}}}: a polarity entry without coefficients
+    case(
+        "cache-no-coefficients",
+        CACHE,
+        Some(&[0xF2, 0x01, 8, 0x52, 0, 0xA2, 0x01, 3, 0xA2, 0x01, 0]),
+    );
+    // a calibrant point stored under another field number must not just drop out of the fit
+    let mut table = Vec::new();
+    let mut c = cfb::open(data().join(format!("{QTOF}.lcd"))).unwrap();
+    std::io::Read::read_to_end(&mut c.open_stream(TABLE).unwrap(), &mut table).unwrap();
+    // the third negative table: tag A2 01 (field 20), length 142 (8E 01), then its points
+    let at = table
+        .windows(4)
+        .rposition(|w| w == [0xA2, 0x01, 0x8E, 0x01])
+        .unwrap()
+        + 4;
+    assert_eq!(&table[at..at + 2], [0xA2, 0x01]);
+    table[at] = 0xAA; // field 21
+    case("table-other-field", TABLE, Some(&table));
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
+}

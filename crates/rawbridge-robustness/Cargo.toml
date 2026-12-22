@@ -19,6 +19,8 @@ doctest = false
 # through hdf5-pure (no C library).
 rawbridge = { path = "../rawbridge", features = ["thermo", "thermo-msconvert", "bruker", "waters", "sciex", "agilent", "shimadzu", "mzmlb"] }
 rawbridge-msdata = { path = "../msdata" }
+# `peakPicking vendor` over the adapters' lists.
+rawbridge-filters = { path = "../filters" }
 # mzMLb and mz5 through hdf5-pure (no C library).
 rawbridge-formats = { path = "../formats", default-features = false, features = ["hdf5fmt"] }
 tempfile = "3"
