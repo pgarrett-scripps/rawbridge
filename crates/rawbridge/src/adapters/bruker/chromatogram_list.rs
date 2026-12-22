@@ -6,7 +6,7 @@
 
 //! `ChromatogramList_Bruker` for TDF and TSF.
 
-use crate::adapters::bruker::tims::{Backend, CompassData, tdf_err};
+use crate::adapters::bruker::tims::{Backend, CompassData, nullable_f64, nullable_i64, tdf_err};
 use rawbridge_bruker::tdf::{MetadataDatabase, SqlValue};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
@@ -169,28 +169,29 @@ pub(crate) fn read_chromatography_data_sqlite(
     };
     let mut traces = Vec::new();
     for s in sources {
-        let id = s.get("Id").and_then(SqlValue::as_i64).unwrap_or(-1);
+        let id = nullable_i64(&s, "TraceSources", "Id")?;
         let text = |k: &str| {
             s.get(k)
                 .and_then(SqlValue::as_str)
                 .unwrap_or("")
                 .to_string()
         };
-        let offset = s
-            .get("TimeOffset")
-            .and_then(SqlValue::as_f64)
-            .unwrap_or(0.0);
+        // NULL is 0, as pwiz reads it.
+        let offset = nullable_f64(&s, "TraceSources", "TimeOffset")?;
         let mut times = Vec::new();
         let mut intensities = Vec::new();
         for c in chunks
             .iter()
             .filter(|c| c.get("Trace").and_then(SqlValue::as_i64) == Some(id))
         {
-            let t = c.get("Times").and_then(SqlValue::as_blob).unwrap_or(&[]);
-            let i = c
-                .get("Intensities")
-                .and_then(SqlValue::as_blob)
-                .unwrap_or(&[]);
+            let blob = |name: &str| match c.get(name) {
+                Some(SqlValue::Null) => Ok(&[][..]),
+                Some(SqlValue::Blob(b)) => Ok(b.as_slice()),
+                _ => Err(rawbridge_msdata::io::Error::Malformed(format!(
+                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace {id} has a chunk whose {name} is not a blob"
+                ))),
+            };
+            let (t, i) = (blob("Times")?, blob("Intensities")?);
             if t.len() % 8 != 0 || i.len() % 4 != 0 || t.len() / 8 != i.len() / 4 {
                 return Err(rawbridge_msdata::io::Error::Malformed(format!(
                     "[ChromatogramList_Bruker] chromatography-data.sqlite trace {id} has a chunk with {} time bytes and {} intensity bytes",
@@ -212,14 +213,11 @@ pub(crate) fn read_chromatography_data_sqlite(
             );
         }
         let description = text("Description");
-        let unit = resolve_trace_unit(
-            s.get("Unit").and_then(SqlValue::as_i64).unwrap_or(0),
-            &description,
-        )?;
+        let unit = resolve_trace_unit(nullable_i64(&s, "TraceSources", "Unit")?, &description)?;
         traces.push(LcTrace {
             description,
             instrument: text("Instrument"),
-            trace_type: s.get("Type").and_then(SqlValue::as_i64).unwrap_or(0),
+            trace_type: nullable_i64(&s, "TraceSources", "Type")?,
             unit,
             times,
             intensities,
