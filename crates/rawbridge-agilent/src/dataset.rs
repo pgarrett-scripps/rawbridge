@@ -20,12 +20,12 @@ use rawbridge_core::{Error, Result};
 use serde_json::{Value, json};
 
 use crate::layout::{
-    Calibration, DATA_START, DadRecord, DefaultCalibration, FALLBACK_XSD_V5, FALLBACK_XSD_V6,
-    FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile,
-    ScanFileHeader, ScanLayout, ScanRecord, SignalDef, SignalDirectory, dad_values,
-    decode_ims_profile, decode_peaks, decode_profile, decode_quad_profile, default_calibrations,
-    frame_layout_from_xsd, frame_methods, mass_cal_values, parse_dad_index, read_frames,
-    read_record, scan_file_header, scan_layout_from_xsd, signal_block, signal_directory,
+    Calibration, DATA_START, DadRecord, DefaultCalibration, FORMAT_PEAK, FORMAT_PROFILE,
+    FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile, ScanFileHeader, ScanLayout, ScanRecord,
+    SignalDef, SignalDirectory, dad_values, decode_ims_profile, decode_peaks, decode_profile,
+    decode_quad_profile, default_calibrations, frame_layout_from_xsd, frame_methods,
+    mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
+    scan_layout_from_xsd, signal_block, signal_directory,
 };
 use crate::{AgilentMsReader, FORMAT_ID};
 
@@ -329,22 +329,17 @@ impl AgilentDataset {
         })?;
         let scan = read_all(fs, &scan_path)?;
         let header = scan_file_header(&scan).map_err(|e| Error::corrupt(FORMAT_ID, e))?;
-        let (layout, layout_source) = if let Some(x) = read_text(fs, &acq, "MSScan.xsd") {
-            (
-                scan_layout_from_xsd(&x).map_err(|e| Error::corrupt(FORMAT_ID, e))?,
-                "MSScan.xsd",
+        // Files of one header version have different record layouts (three among the corpus's
+        // version-6 files without ion mobility), so a missing schema is not guessed.
+        let xsd = read_text(fs, &acq, "MSScan.xsd").ok_or_else(|| {
+            Error::unsupported(
+                FORMAT_ID,
+                "MassHunter data without MSScan.xsd",
+                "The schema describes the scan records and differs between acquisition software versions. Copy the whole .d directory.",
             )
-        } else {
-            let (text, which) = if header.layout_version <= 5 {
-                (FALLBACK_XSD_V5, "built-in layout 5 (no MSScan.xsd)")
-            } else {
-                (FALLBACK_XSD_V6, "built-in layout 6 (no MSScan.xsd)")
-            };
-            (
-                scan_layout_from_xsd(text).map_err(|e| Error::corrupt(FORMAT_ID, e))?,
-                which,
-            )
-        };
+        })?;
+        let layout = scan_layout_from_xsd(&xsd).map_err(|e| Error::corrupt(FORMAT_ID, e))?;
+        let layout_source = "MSScan.xsd";
         let rec_len = layout.record_len(header.block_count as usize);
         let body = (scan.len() - header.first_record as usize) as u64;
         let n = body / rec_len as u64;
@@ -539,6 +534,10 @@ impl AgilentDataset {
         let xsd = read_text(fs, acq, "IMSFrame.xsd").ok_or_else(|| missing("IMSFrame.xsd"))?;
         let (fields, rec_len) =
             frame_layout_from_xsd(&xsd).map_err(|e| Error::corrupt(FORMAT_ID, e))?;
+        let time_field = fields
+            .iter()
+            .position(|f| f.name == "FrameScanTime")
+            .unwrap_or(usize::MAX);
         let path = find_file(fs, acq, "IMSFrame.bin").ok_or_else(|| missing("IMSFrame.bin"))?;
         let (frames, trailing) = read_frames(&read_all(fs, &path)?, &fields, rec_len)
             .map_err(|e| Error::corrupt(FORMAT_ID, e))?;
@@ -586,8 +585,24 @@ impl AgilentDataset {
                         ),
                     )
                 })?;
+            if !f.values.get(time_field).is_some_and(|t| t.is_finite()) {
+                return Err(Error::corrupt(
+                    FORMAT_ID,
+                    format!("frame {} has no FrameScanTime", f.frame_id),
+                ));
+            }
             r.scan_time_min = f.scan_time_min;
-            r.ms_level = if f.frag_class == Some(2) { 2 } else { 1 };
+            r.ms_level = match f.frag_class {
+                Some(0 | 1) => 1,
+                Some(2) => 2,
+                other => {
+                    return Err(Error::unsupported(
+                        FORMAT_ID,
+                        format!("frame {}: FragClass {other:?}", f.frame_id),
+                        "Only frame classes 0 (none), 1 (low energy) and 2 (high energy) have been seen; the MS level of any other is unknown.",
+                    ));
+                }
+            };
             r.scan_type = 1;
             r.ion_polarity = m.ion_polarity;
             r.ion_mode = m.ionization_mode;
@@ -781,18 +796,27 @@ impl AgilentDataset {
     }
 
     /// The flight-time → m/z calibration of a scan, if the directory holds one for it.
+    ///
+    /// A scan with a `MassCalOffset` other than 0 has its own record in `MSMassCal.bin`; when that
+    /// record cannot be read there is no calibration (`None`), not the default one. An offset of 0
+    /// means the default calibration. A default calibration with steps other than the known ones
+    /// gives `None` too.
     pub fn calibration(&self, r: &ScanRecord) -> Option<Calibration> {
         let default = r
             .calibration_id
             .and_then(|id| self.defaults.iter().find(|d| d.id == id));
-        let flags = default.map_or(0, |d| d.flags);
-        if let (Some(mc), Some(off)) = (&self.mass_cal, r.mass_cal_offset)
-            && off >= DATA_START as i64
-            && let Some(v) = mass_cal_values(mc, off as usize)
-        {
-            return Calibration::from_values(&v, flags);
+        if default.is_some_and(|d| !d.is_known()) {
+            return None;
         }
-        default.and_then(|d| Calibration::from_values(&d.values, d.flags))
+        match r.mass_cal_offset {
+            None | Some(0) => default.and_then(|d| Calibration::from_values(&d.values, d.flags)),
+            Some(off) => {
+                let off = usize::try_from(off).ok().filter(|&o| o >= DATA_START)?;
+                let v = mass_cal_values(self.mass_cal.as_ref()?, off)?;
+                // without the default's use flags, a record with coefficients is refused
+                Calibration::from_values(&v, default.map_or(0, |d| d.flags))
+            }
+        }
     }
 
     /// Spectra `first..first + max` of a DAD index as trace channels: time (s), then one
@@ -886,28 +910,49 @@ impl AgilentDataset {
             return self.wide_tof_peaks(r, d);
         }
         let d = if n > 0 && Some(bytes.len()) == n.checked_mul(8) {
-            crate::layout::eight_byte_abundances(&bytes, n, d, blk.max_y)
+            let d = crate::layout::eight_byte_abundances(&bytes, n, d, blk.max_y);
+            // i32 or f32 is told by MaxY alone (every corpus list matches one of the two)
+            let top = f64::from(d.y.iter().copied().fold(f32::NEG_INFINITY, f32::max));
+            if !blk
+                .max_y
+                .is_some_and(|m| (top - m).abs() <= 1e-6 * m.abs().max(1.0))
+            {
+                return Err(Error::unsupported(
+                    FORMAT_ID,
+                    format!(
+                        "scan {}: 8-byte points whose abundances match MaxY {:?} neither as integers nor as floats",
+                        r.scan_id, blk.max_y
+                    ),
+                    "The number type of this point list is unknown, so its abundances are not read.",
+                ));
+            }
+            d
         } else {
             d
         };
-        // Stored x is m/z when it already equals the block's MinX (quadrupole data, or files
-        // without a calibration); otherwise it is a flight time to calibrate.
-        let raw_is_mz = match (d.x.first(), blk.min_x) {
-            (Some(&x0), Some(min)) => {
-                (x0 - min).abs() <= 1e-6 * min.abs().max(1.0)
-                    || d.x
-                        .iter()
-                        .all(|&x| (x - min).abs() > 1e-6 * min.abs().max(1.0))
-                        && self.calibration(r).is_none()
-            }
-            _ => self.calibration(r).is_none(),
-        };
-        let mz: Vec<f64> = if raw_is_mz
-            || blk.format_id == FORMAT_QUAD_PEAK
+        // Stored x is m/z in quadrupole lists, and in files without any flight-time calibration
+        // when it equals the block's MinX; otherwise it is a flight time to calibrate.
+        let x_is_min =
+            d.x.first()
+                .zip(blk.min_x)
+                .is_some_and(|(x, min)| (x - min).abs() <= 1e-6 * min.abs().max(1.0));
+        let uncalibrated =
+            self.defaults.is_empty() && r.calibration_id.is_none() && r.mass_cal_offset.is_none();
+        let mz: Vec<f64> = if blk.format_id == FORMAT_QUAD_PEAK
             || self.is_quad_points(blk)
             || self.is_gcms_points(blk)
+            || x_is_min && uncalibrated
         {
             d.x
+        } else if x_is_min {
+            return Err(Error::unsupported(
+                FORMAT_ID,
+                format!(
+                    "scan {}: centroids whose first stored x equals MinX in a file with a flight-time calibration",
+                    r.scan_id
+                ),
+                "It is unknown whether the stored values are flight times or m/z.",
+            ));
         } else {
             let cal = self.calibration(r).ok_or_else(|| {
                 Error::unsupported(FORMAT_ID, "time-of-flight peaks without a calibration", "Neither MSMassCal.bin nor DefaultMassCal.xml holds a calibration for this scan.")
@@ -1010,8 +1055,11 @@ impl AgilentDataset {
 
     /// A block of spectrum format 2 that is a quadrupole profile in `MSProfile.bin`: layout-5
     /// (quadrupole) files whose block holds `8 + 4n` bytes (f32 start, f32 step, i32 counts).
-    fn is_quad_profile(&self, blk: &crate::layout::SpectrumBlock) -> bool {
+    /// A record that also names a profile block (format 1) is a time-of-flight scan: its format 2
+    /// block is a centroid list, and one of a single 12-byte point is as long as a one-bin profile.
+    fn is_quad_profile(&self, r: &ScanRecord, blk: &crate::layout::SpectrumBlock) -> bool {
         blk.format_id == FORMAT_PEAK
+            && r.block(FORMAT_PROFILE).is_none()
             && self.header.layout_version <= 5
             && self.profile_path.is_some()
             && blk.point_count > 0
@@ -1129,7 +1177,7 @@ impl AgilentDataset {
         }
         let (profile, peak) = self.blocks_of(r);
         // Older quadrupole files store their profile as spectrum format 2 in MSProfile.bin.
-        if let Some(b) = peak.filter(|b| self.is_quad_profile(b)) {
+        if let Some(b) = peak.filter(|b| self.is_quad_profile(r, b)) {
             let (mz, intensity) = self.quad_profile(r, b)?;
             let mut sp = Self::meta_of(r, index, Some(b), true, false);
             sp.mz = mz;
@@ -1192,7 +1240,7 @@ impl AgilentDataset {
         let (profile, peak) = self.blocks_of(r);
         let ims_block = r.frame_id.and(r.blocks.first());
         let blk = ims_block.or(profile).or(peak);
-        let quad_profile = ims_block.is_some() || peak.is_some_and(|b| self.is_quad_profile(b));
+        let quad_profile = ims_block.is_some() || peak.is_some_and(|b| self.is_quad_profile(r, b));
         let mut h = rawbridge_core::ScanHeader::from(Self::meta_of(
             r,
             index,

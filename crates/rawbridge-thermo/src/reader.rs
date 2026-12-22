@@ -9,10 +9,8 @@ use crate::header::FileHeader;
 use crate::metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};
 use crate::raw_file_info::RawFileInfo;
 use crate::run_header::RunHeader;
-use crate::scan_data::{
-    read_flat_peaks, read_scan_srm_v66, search_v63_transition, Peak, ScanDataPacket,
-};
-use crate::scan_event::{ScanEvent, ScanEventPreamble};
+use crate::scan_data::{read_flat_peaks, read_scan_srm_v66, Peak, ScanDataPacket};
+use crate::scan_event::ScanEvent;
 use crate::scan_index::ScanIndexEntry;
 use crate::seq_row::SeqRow;
 
@@ -253,21 +251,14 @@ pub struct RawFileReader {
     /// The InstID block's model strings, most specific first: `[model, name]` (empty when the
     /// block was not read, before file version 57). See [`Self::pwiz_instrument_model`].
     pub inst_id_models: Vec<String>,
-    /// For SRM (flat-peak) files: maps scan_event index → Q1 precursor mass (m/z).
-    ///
-    /// Populated at open time by scanning the method/transition table stored
-    /// in the pre-scan-data header region. Empty for non-SRM instruments.
+    /// For SRM (flat-peak) files: scan_event index → Q1 precursor mass (m/z), from the first scan
+    /// event (segment) with that index. [`Self::scan_event_at`] gives each scan's own.
     pub srm_q1_by_event: HashMap<u16, f64>,
-    /// For SRM (flat-peak) files: maps scan_event index → Q3 isolation window pairs (lo, hi) in m/z.
-    ///
-    /// Populated at open time by reading the Q3 window table from the first scan record
-    /// of each unique scan event class. Empty for non-SRM instruments.
+    /// For SRM (flat-peak) files: scan_event index → Q3 isolation window pairs (lo, hi) in m/z, as
+    /// [`Self::srm_q1_by_event`].
     pub srm_q3_windows: HashMap<u16, Vec<(f32, f32)>>,
-    /// For SRM (flat-peak) files: maps scan_event index → collision energy (eV).
-    ///
-    /// Populated from the v63 transition table at open time.  For v66 files the
-    /// collision energy is read from per-scan parameters instead, so this map is
-    /// empty for v66/TSQ Altis files.
+    /// For SRM (flat-peak) files: scan_event index → collision energy (eV), as
+    /// [`Self::srm_q1_by_event`]; no entry for an event whose energy is 0.
     pub srm_ce_by_event: HashMap<u16, f64>,
     /// Declared source CID energy (eV), keyed by the method XML's one-based
     /// (segment, event) IDs. Applied only with explicit matching trailer IDs.
@@ -323,94 +314,13 @@ pub struct ControllerInfo {
     pub end_time: f64,
 }
 
-// Validate known variable-length v66 event families against every preamble and
-// the exact end of the trailer stream. Stream length alone is ambiguous: a
-// 232/288-byte Lumos DIA stream can also fit the older 232/344-byte equation.
-fn matches_v66_event_layout<R: Read + Seek>(
-    r: &mut BinaryReader<R>,
-    n_events: u32,
-    stream_end: u64,
-    body_primary: usize,
-    body_dependent: usize,
-) -> Result<bool> {
-    let start = r.position();
-    let result = (|| {
-        if stream_end > r.length()? {
-            return Ok(false);
-        }
-        let mut signature = None;
-        let mut preamble = [0u8; 136];
-        for _ in 0..n_events {
-            let position = r.position();
-            if stream_end.saturating_sub(position) < preamble.len() as u64 {
-                return Ok(false);
-            }
-            r.read_bytes_into(&mut preamble)?;
-            // Use the stable prefix from this file, plus all documented enum
-            // fields, to reject body bytes that merely resemble a scan level.
-            let prefix = [preamble[0], preamble[1], preamble[2], preamble[3]];
-            let expected = *signature.get_or_insert(prefix);
-            if prefix != expected
-                || crate::Polarity::from_byte(preamble[4]).is_none()
-                || crate::ScanMode::from_byte(preamble[5]).is_none()
-                || !(1..=8).contains(&preamble[6])
-                || !matches!(
-                    crate::ScanType::from_byte(preamble[7]),
-                    Some(scan_type) if scan_type != crate::ScanType::Undefined
-                )
-                || preamble[10] > 1
-                || crate::Ionization::from_byte(preamble[11]).is_none()
-                || crate::Analyzer::from_byte(preamble[40]).is_none()
-            {
-                return Ok(false);
-            }
-            let body = if preamble[6] == 1 && preamble[10] == 0 {
-                body_primary
-            } else {
-                body_dependent
-            };
-            if stream_end.saturating_sub(r.position()) < body as u64 {
-                return Ok(false);
-            }
-            r.seek_to(r.position() + body as u64)?;
-        }
-        Ok(r.position() == stream_end)
-    })();
-    r.seek_to(start)?;
-    result
-}
-
-fn known_v66_body_sizes<R: Read + Seek>(
-    r: &mut BinaryReader<R>,
-    n_events: u32,
-    stream_end: u64,
-) -> Result<Option<(usize, usize)>> {
-    let stream_bytes = stream_end.saturating_sub(r.position());
-    let n = u64::from(n_events);
-    const PRIMARY_EVENT: u64 = 232;
-    for dependent_event in [344u64, 288] {
-        let Some(numerator) = n
-            .checked_mul(dependent_event)
-            .and_then(|total| total.checked_sub(stream_bytes))
-        else {
-            continue;
-        };
-        let gap = dependent_event - PRIMARY_EVENT;
-        if numerator % gap != 0 {
-            continue;
-        }
-        let n_primary = numerator / gap;
-        // Uniform streams retain their existing size inference below.
-        if n_primary == 0 || n_primary >= n {
-            continue;
-        }
-        let body_primary = (PRIMARY_EVENT - 136) as usize;
-        let body_dependent = (dependent_event - 136) as usize;
-        if matches_v66_event_layout(r, n_events, stream_end, body_primary, body_dependent)? {
-            return Ok(Some((body_primary, body_dependent)));
-        }
-    }
-    Ok(None)
+/// The Q3 windows of an SRM scan event.
+fn srm_windows(event: &ScanEvent) -> Vec<(f32, f32)> {
+    event
+        .fraction_collectors
+        .iter()
+        .map(|w| (w.low_mz as f32, w.high_mz as f32))
+        .collect()
 }
 
 /// What a reader keeps of a file's two per-scan record streams.
@@ -635,92 +545,17 @@ impl RawFileReader {
             }
             None => None,
         };
-        let scan_events = if let Some(events) = decoded {
-            events
-        } else {
-            // Legacy fixed-size heuristics, kept for streams the
-            // self-describing decoder cannot account for byte for byte.
-            r.seek_to(events_start)?;
-            // For v66, compute per-event body sizes from the stream's address range.
-            // The scan event stream spans [scan_trailer_addr+4 .. scan_params_addr).
-            // Each event = preamble (136 bytes) + body.
-            //
-            // Simple instruments (Q Exactive, Exploris): all events are identical in
-            // size so stream_bytes divides evenly by n_events.
-            //
-            // Tribrid instruments (Eclipse, Fusion Lumos): primary (MS1) scans and
-            // dependent (MS2+) scans have different body layouts:
-            //   Primary event:   232 bytes total (preamble 136 + body 96)
-            //   Dependent event: 288 or 344 bytes total (body 152 or 208)
-            // Lumos DIA (PXD031322) uses 232/288; Eclipse EThcD and other Lumos
-            // workflows use 232/344. Check boundaries before the historical inference.
-            let preamble_size = ScanEventPreamble::size_for_version(version);
-            let (v66_body_primary, v66_body_dependent): (usize, usize) = if version >= 66
-                && n_events > 0
-            {
-                let stream_bytes = run_header
-                    .scan_params_addr
-                    .saturating_sub(run_header.scan_trailer_addr)
-                    .saturating_sub(4);
-                let remainder = stream_bytes % n_events as u64;
-                if let Some(sizes) =
-                    known_v66_body_sizes(&mut r, n_events, run_header.scan_params_addr)?
-                {
-                    sizes
-                } else if remainder == 0 {
-                    // Uniform event size (Q Exactive, Exploris, etc.)
-                    let body = (stream_bytes / n_events as u64) as usize;
-                    let body = body.saturating_sub(preamble_size);
-                    (body, body)
-                } else {
-                    // Variable-length events: tribrid Orbitrap instruments.
-                    // Known sizes: primary=232, dependent=344 (body 96 and 208).
-                    const PRIMARY_EVENT: u64 = 232;
-                    const DEPENDENT_EVENT: u64 = 344;
-                    let gap = DEPENDENT_EVENT - PRIMARY_EVENT;
-                    let n = n_events as u64;
-                    // n_primary * PRIMARY_EVENT + n_dependent * DEPENDENT_EVENT = stream_bytes
-                    // n_primary + n_dependent = n
-                    // => n_primary = (n * DEPENDENT_EVENT - stream_bytes) / gap
-                    let n_primary_numerator = n
-                        .saturating_mul(DEPENDENT_EVENT)
-                        .saturating_sub(stream_bytes);
-                    if n_primary_numerator % gap == 0 {
-                        let n_primary = n_primary_numerator / gap;
-                        let n_dependent = n.saturating_sub(n_primary);
-                        let total_check = n_primary * PRIMARY_EVENT + n_dependent * DEPENDENT_EVENT;
-                        if total_check == stream_bytes {
-                            // Verified: use the tribrid sizes.
-                            (
-                                (PRIMARY_EVENT as usize).saturating_sub(preamble_size),
-                                (DEPENDENT_EVENT as usize).saturating_sub(preamble_size),
-                            )
-                        } else {
-                            let body = ((stream_bytes / n) as usize).saturating_sub(preamble_size);
-                            (body, body)
-                        }
-                    } else {
-                        let body = ((stream_bytes / n) as usize).saturating_sub(preamble_size);
-                        (body, body)
-                    }
-                }
-            } else {
-                (0, 0)
-            };
-            // Each event consumes at least its preamble on disk (the body may add
-            // more, but the preamble alone is a safe lower bound for the count check).
-            r.check_count(n_events as u64, preamble_size as u64)?;
-            let mut scan_events = Vec::with_capacity(n_events as usize);
-            for _ in 0..n_events {
-                scan_events.push(ScanEvent::read(
-                    &mut r,
-                    version,
-                    v66_body_primary,
-                    v66_body_dependent,
-                )?);
+        // A stream that does not decode to its exact end is not read with guessed event sizes: a
+        // wrong size gives wrong precursors and calibration without any error. No file of the
+        // local corpus (321 acquisitions, formats 63, 64 and 66) needs it.
+        let scan_events = match decoded {
+            Some(events) => events,
+            None if n_events == 0 => Vec::new(),
+            None => {
+                return Err(Error::UnsupportedLayout(
+                    "scan event stream does not decode to its end",
+                ))
             }
-
-            scan_events
         };
 
         // 9. Error log
@@ -830,6 +665,11 @@ impl RawFileReader {
                     }
                     (hdr, params, trailers)
                 }
+                // The run header counts trailer records, but their schema is not there: charges
+                // and monoisotopic m/z would be missing without a word.
+                None if run_header.nparams > 0 && num_scans > 0 => {
+                    return Err(Error::UnsupportedLayout("scan trailer schema not found"))
+                }
                 None => (
                     GenericDataHeader { fields: Vec::new() },
                     Vec::new(),
@@ -874,26 +714,16 @@ impl RawFileReader {
         };
         let inst_log_time_axis = status_log_time_axis(&inst_log);
 
-        // Detect flat-peak (TSQ/SRM) format.
-        // Reliable indicator: ntrailer == 0 means no scan event trailer was written, which
-        // is the case for all TSQ/triple-quad SRM instruments.
-        // Fallback: first scan data_size < 100 (catches edge cases with tiny SRM windows).
-        // In the flat format, data_size is the number of MRM peaks, not bytes.
-        let flat_peaks = run_header.ntrailer == 0
-            || scan_index
-                .first()
-                .map(|e| e.data_size < 100)
-                .unwrap_or(false);
+        // Flat-peak (TSQ/SRM) format: no scan event trailer was written. The size of the first scan
+        // says nothing: an empty Orbitrap or ion-trap scan is 44 bytes.
+        let flat_peaks = run_header.ntrailer == 0;
 
         // Classify scan format and device family.
         let scan_format = crate::scan_format::ScanDataFormat::detect(version, flat_peaks);
         let first_analyzer = scan_events.first().and_then(|e| e.preamble.analyzer());
 
-        // For SRM (flat-peak) files, read the entire pre-scan-data region so that
-        // we can extract Q1 values from the method/transition table stored there.
-        // For other instruments, read only 64 KB for instrument model detection.
-        let scan_window_cap = if flat_peaks { data_addr } else { 64 * 1024u64 };
-        let window_len = scan_window_cap.min(data_addr);
+        // 64 KB for instrument model detection.
+        let window_len = (64 * 1024u64).min(data_addr);
         let metadata_window = if window_len > 0 {
             r.seek_to(0)?;
             r.read_bytes(window_len as usize).unwrap_or_default()
@@ -926,112 +756,35 @@ impl RawFileReader {
         let device_family = detected.family;
         let instrument_model = detected.model;
 
-        // For SRM files: extract Q1 masses, Q3 window pairs, and (for v63) collision energies
-        // from the pre-scan-data header region and/or the scan data records.
-        //
-        // v66 (TSQ Quantiva / TSQ Altis, FlatV66):
-        //   Transition table layout: [Q1: f64][Q3_lo: f64][Q3_hi: f64] per channel.
-        //   Anchor: scan_index.high_mz equals the Q3_hi of the highest-Q3 channel for each
-        //   event class.  Q3 window pairs come from the per-scan record header.
-        //
-        // v63 (TSQ Quantum / TSQ Vantage, FlatV63):
-        //   Transition table layout: 72-byte records; Q1 at [+16], Q3_center at [+24],
-        //   Q3_width at [+32], CE at [+48].  scan_index.low_mz/high_mz hold the instrument
-        //   scan range (not per-transition values), so the high_mz anchor does not apply.
-        //   Q3 centers come from the first scan's peak list; Q3 windows are computed as
-        //   Q3_center ± Q3_width/2.
-        let (srm_q1_by_event, srm_q3_windows, srm_ce_by_event) = {
-            use crate::scan_format::ScanDataFormat;
-            match (flat_peaks, scan_format) {
-                (true, ScanDataFormat::FlatV66) if metadata_window.len() >= 24 => {
-                    // --- v66 Q1 extraction: anchor on scan_index.high_mz ---
-                    let mut event_q3_hi: HashMap<u16, f64> = HashMap::new();
-                    for entry in &scan_index {
-                        if entry.high_mz > 50.0 && entry.high_mz < 2000.0 {
-                            event_q3_hi.entry(entry.scan_event).or_insert(entry.high_mz);
-                        }
-                    }
-                    let data = &metadata_window;
-                    let mut q1_map: HashMap<u16, f64> = HashMap::new();
-                    'outer_v66: for (&event, &q3_hi_target) in &event_q3_hi {
-                        let end = data.len().saturating_sub(8);
-                        for i in 16..end {
-                            let hi = crate::bytes::read_f64_le(data, i)?;
-                            if (hi - q3_hi_target).abs() < 0.002 {
-                                let lo = crate::bytes::read_f64_le(data, i - 8)?;
-                                if hi > lo && (hi - lo) < 0.1 {
-                                    let q1 = crate::bytes::read_f64_le(data, i - 16)?;
-                                    if q1 > 50.0 && q1 < 3000.0 {
-                                        q1_map.insert(event, q1);
-                                        continue 'outer_v66;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // --- v66 Q3 window extraction: read per-scan record header ---
-                    let mut seen: HashMap<u16, bool> = HashMap::new();
-                    let mut q3_map: HashMap<u16, Vec<(f32, f32)>> = HashMap::new();
-                    for entry in &scan_index {
-                        if seen.contains_key(&entry.scan_event) {
-                            continue;
-                        }
-                        seen.insert(entry.scan_event, true);
-                        if let Ok(windows) = crate::scan_data::read_scan_srm_v66_windows(
-                            &mut source,
-                            data_addr,
-                            entry.offset,
-                        ) {
-                            if !windows.is_empty() {
-                                q3_map.insert(entry.scan_event, windows);
-                            }
-                        }
-                    }
-                    (q1_map, q3_map, HashMap::new())
+        // SRM transitions, from the scan event each scan names. They are not searched for by mass:
+        // transitions share Q3 masses, so a search finds another transition's Q1.
+        let mut srm_q1_by_event = HashMap::new();
+        let mut srm_q3_windows = HashMap::new();
+        let mut srm_ce_by_event = HashMap::new();
+        if flat_peaks {
+            for entry in &scan_index {
+                let Some(event) = scan_event_templates
+                    .get(entry.scan_segment as usize)
+                    .and_then(|segment| segment.get(entry.scan_event as usize))
+                else {
+                    continue;
+                };
+                let Some(reaction) = event.reactions.first() else {
+                    continue;
+                };
+                srm_q1_by_event
+                    .entry(entry.scan_event)
+                    .or_insert(reaction.precursor_mz);
+                srm_q3_windows
+                    .entry(entry.scan_event)
+                    .or_insert_with(|| srm_windows(event));
+                if reaction.energy > 0.0 {
+                    srm_ce_by_event
+                        .entry(entry.scan_event)
+                        .or_insert(reaction.energy);
                 }
-                (true, ScanDataFormat::FlatV63) => {
-                    // --- v63 Q1 + Q3 window + CE extraction ---
-                    // Read peaks from the first scan of each event class; each peak's mz
-                    // is the Q3 center for that channel.  Search the pre-data region for
-                    // the Q3_center value to find Q1, Q3_width, and CE from the transition
-                    // table.  Q3 windows are computed as (Q3_center - width/2, Q3_center + width/2).
-                    let mut seen: HashMap<u16, bool> = HashMap::new();
-                    let mut q1_map: HashMap<u16, f64> = HashMap::new();
-                    let mut q3_map: HashMap<u16, Vec<(f32, f32)>> = HashMap::new();
-                    let mut ce_map: HashMap<u16, f64> = HashMap::new();
-                    let data = &metadata_window;
-                    for entry in &scan_index {
-                        let ev = entry.scan_event;
-                        if seen.contains_key(&ev) {
-                            continue;
-                        }
-                        seen.insert(ev, true);
-                        let peaks = match read_flat_peaks(
-                            &mut source,
-                            data_addr,
-                            entry.offset,
-                            entry.data_size,
-                        ) {
-                            Ok(p) if !p.is_empty() => p,
-                            _ => continue,
-                        };
-                        // Use the first peak's mz as Q3_center anchor.
-                        if let Some((q1, q3w, ce)) = search_v63_transition(data, peaks[0].mz) {
-                            q1_map.insert(ev, q1);
-                            ce_map.insert(ev, ce);
-                            let half = (q3w / 2.0) as f32;
-                            let windows: Vec<(f32, f32)> = peaks
-                                .iter()
-                                .map(|p| (p.mz as f32 - half, p.mz as f32 + half))
-                                .collect();
-                            q3_map.insert(ev, windows);
-                        }
-                    }
-                    (q1_map, q3_map, ce_map)
-                }
-                _ => (HashMap::new(), HashMap::new(), HashMap::new()),
             }
-        };
+        }
 
         let mut reader = Self {
             header,
@@ -1588,11 +1341,11 @@ impl RawFileReader {
         let idx = scan_number.checked_sub(first)? as usize;
         let entry = self.scan_index.get(idx)?;
 
-        // SRM files have no scan events; build the filter string from
-        // the pre-loaded Q1 and Q3 window maps.
+        // SRM files keep one scan event per transition list; the filter string is built from it.
         if self.flat_peaks {
-            let q1 = self.srm_q1_by_event.get(&entry.scan_event).copied()?;
-            let windows = self.srm_q3_windows.get(&entry.scan_event)?;
+            let event = self.scan_event_at(idx)?;
+            let q1 = event.reactions.first()?.precursor_mz;
+            let windows = srm_windows(event);
             // No ionization token: these files have no scan event, so the
             // ionization byte is not available, which is what the renderer
             // does for an unknown ionization anywhere else. The fixed NSI
@@ -2163,131 +1916,5 @@ mod tests {
             [((1, 1), 35.5)]
         );
         assert_eq!(method_settings_text(&[0u8; 2048]), None);
-    }
-}
-
-#[cfg(test)]
-mod dia_layout_tests {
-    use super::*;
-    use std::io::Cursor;
-
-    fn events(levels: &[u8], primary_body: usize, dependent_body: usize) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for (index, &level) in levels.iter().enumerate() {
-            let body_size = if level == 1 {
-                primary_body
-            } else {
-                dependent_body
-            };
-            let mut preamble = vec![0u8; 136];
-            preamble[..4].copy_from_slice(&[1, 1, 2, 1]);
-            preamble[4] = 1;
-            preamble[6] = level;
-            preamble[11] = 5;
-            preamble[40] = 4;
-            bytes.extend(preamble);
-            let mut body = vec![0u8; body_size];
-            if level > 1 {
-                body[..4].copy_from_slice(&1u32.to_le_bytes());
-                body[4..12].copy_from_slice(&(350.0 + index as f64).to_le_bytes());
-                body[12..20].copy_from_slice(&3.0f64.to_le_bytes());
-                body[20..28].copy_from_slice(&32.0f64.to_le_bytes());
-            }
-            let fc = match body_size {
-                96 => 8,
-                136 | 152 => 64,
-                208 => 120,
-                _ => unreachable!(),
-            };
-            body[fc..fc + 8].copy_from_slice(&200.0f64.to_le_bytes());
-            body[fc + 8..fc + 16].copy_from_slice(&2000.0f64.to_le_bytes());
-            bytes.extend(body);
-        }
-        bytes
-    }
-
-    #[test]
-    fn lumos_dia_layout_keeps_every_window_aligned() {
-        let levels = [1, 2, 2, 2, 2];
-        let bytes = events(&levels, 96, 152);
-        let end = bytes.len() as u64;
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        // Both aggregate equations fit this stream, but only 232/288 aligns.
-        assert_eq!(
-            known_v66_body_sizes(&mut r, 5, end).unwrap(),
-            Some((96, 152))
-        );
-        assert_eq!(r.position(), 0);
-        for (index, level) in levels.into_iter().enumerate() {
-            let event = ScanEvent::read(&mut r, 66, 96, 152).unwrap();
-            assert_eq!(event.preamble.bytes[6], level);
-            if level == 2 {
-                assert_eq!(event.reactions.len(), 1);
-                assert_eq!(event.reactions[0].precursor_mz, 350.0 + index as f64);
-            }
-        }
-        assert_eq!(r.position(), end);
-    }
-
-    #[test]
-    fn eclipse_variable_layout_stays_232_344() {
-        let bytes = events(&[1, 2, 2, 3, 2], 96, 208);
-        let end = bytes.len() as u64;
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert_eq!(
-            known_v66_body_sizes(&mut r, 5, end).unwrap(),
-            Some((96, 208))
-        );
-        assert_eq!(r.position(), 0);
-    }
-
-    #[test]
-    fn variable_layout_is_not_mistaken_for_uniform_when_average_is_integral() {
-        let bytes = events(&[1, 2], 96, 152);
-        let end = bytes.len() as u64;
-        assert_eq!(end % 2, 0);
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert_eq!(
-            known_v66_body_sizes(&mut r, 2, end).unwrap(),
-            Some((96, 152))
-        );
-    }
-
-    #[test]
-    fn q_exactive_uniform_layout_is_not_reinterpreted_as_variable() {
-        let bytes = events(&[1, 2, 2, 2, 2, 2, 2], 136, 136);
-        let end = bytes.len() as u64;
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert_eq!(known_v66_body_sizes(&mut r, 7, end).unwrap(), None);
-        assert_eq!(r.position(), 0);
-    }
-
-    #[test]
-    fn truncated_stream_cannot_validate_a_layout() {
-        let mut bytes = events(&[1, 2, 2, 2, 2], 96, 152);
-        let end = bytes.len() as u64;
-        bytes.pop();
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert!(!matches_v66_event_layout(&mut r, 5, end, 96, 152).unwrap());
-        assert_eq!(r.position(), 0);
-    }
-
-    #[test]
-    fn undefined_scan_type_does_not_validate_accidental_body_bytes() {
-        let mut bytes = events(&[1, 2, 2, 2, 2], 96, 152);
-        let end = bytes.len() as u64;
-        bytes[232 + 288 + 7] = crate::ScanType::Undefined as u8;
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert!(!matches_v66_event_layout(&mut r, 5, end, 96, 152).unwrap());
-        assert_eq!(r.position(), 0);
-    }
-
-    #[test]
-    fn count_and_end_must_match_the_complete_stream() {
-        let bytes = events(&[1, 2, 2, 2, 2], 96, 152);
-        let end = bytes.len() as u64;
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        assert!(!matches_v66_event_layout(&mut r, 4, end, 96, 152).unwrap());
-        assert_eq!(r.position(), 0);
     }
 }
