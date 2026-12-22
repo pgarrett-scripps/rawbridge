@@ -109,7 +109,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is neither SIM nor Full.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
-  - RAW format versions other than 64-66.
+  - RAW format versions other than 64-66, except format 63 for TSQ Quantum SRM files in the verified
+    layout (above).
   - Source CID (preamble byte 8) switched on in a scan event without a source fragmentation
     value (events from the fixed-size fallback layout).
   - SIM chromatograms of SIM scans above MS1 (no file found), of a file with SIM scans of both
