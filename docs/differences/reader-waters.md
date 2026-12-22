@@ -192,8 +192,12 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 
 ## Other differences
 
-- `can_convert_ion_mobility_and_ccs` is false: pwiz converts with the acquisition's CCS calibration
-  (`mob_cal.csv`), which is not reconstructed. No conversion path in this build uses it.
+- Drift time to CCS (`SpectrumListIonMobility`; no conversion path uses it, pwiz has it for Skyline) comes from
+  `mob_cal.csv`: Coefficient * (t + t0)^Exponent * sqrt(1/m + 1/28.0134), the curve that file states, without
+  the published EDC delay term. It gives the one value pwiz's SpectrumList_IonMobility_Test checks
+  (HDMSe_Short_noLM.raw, Synapt G2-Si: 3.1645 ms at m/z 336.18 is 177.4365 square angstrom).
+  `can_convert_ion_mobility_and_ccs` is false for any other instrument model, curve text or SONAR data, and
+  charges other than 1 give NaN: nothing verifies them.
 - Parity cells reach tier A, not B: the zlib streams of some binary arrays differ from the oracle's while the
   decoded values are identical (rawbridge_msdata::numcodec, outside this unit).
 

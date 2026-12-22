@@ -1305,6 +1305,30 @@ mod tests {
         assert!(!is_semicolon_fill_times("IT=1;x"));
     }
 
+    /// Ported from ProteoWizard pwiz/data/msdata/SpectrumListCacheTest.cpp (testMemoryMRUCache) at
+    /// ed8dc8a (Apache-2.0), on this cache's fixed capacity of 10: eight older entries stand
+    /// behind the test's two. Finding an entry makes it the most recent too, as in `mru_list`.
+    #[test]
+    fn mru_cache_order() {
+        let mut c = PrecursorCache::default();
+        assert!(c.entries.is_empty());
+        let put = |c: &mut PrecursorCache, i: usize| c.insert(i, Arc::new((vec![], vec![])));
+        let order =
+            |c: &PrecursorCache| -> Vec<usize> { c.entries.iter().map(|(i, _)| *i).collect() };
+        put(&mut c, 0);
+        put(&mut c, 1);
+        assert_eq!(order(&c), [1, 0]);
+        put(&mut c, 0);
+        assert_eq!(order(&c), [0, 1]);
+        for i in 2..10 {
+            put(&mut c, i);
+        }
+        assert_eq!(c.entries.len(), PrecursorCache::CAPACITY);
+        assert!(c.find(1).is_some());
+        put(&mut c, 10);
+        assert_eq!(order(&c), [10, 1, 9, 8, 7, 6, 5, 4, 3, 2]);
+    }
+
     #[test]
     fn mru_cache_keeps_ten() {
         let mut c = PrecursorCache::default();

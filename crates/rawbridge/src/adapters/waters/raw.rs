@@ -90,6 +90,8 @@ pub(crate) struct RawData {
     pub sonar: bool,
     /// The `_sonar.inf` quadrupole calibration, for SONAR acquisitions.
     sonar_calibration: Option<SonarCalibration>,
+    /// The `mob_cal.csv` CCS calibration, where verified (`HasCcsCalibration`).
+    pub ccs_calibration: Option<CcsCalibration>,
     /// `ADC Pushes Per IMS Increment` of `_extern.inf`.
     pushes_per_drift_bin: Option<u32>,
     /// Bytes 16..22 of every index record, per function (base peak, see `base_peak`).
@@ -232,6 +234,12 @@ impl RawData {
                 drift_bins,
             });
         }
+        let synapt_g2_si = header
+            .iter()
+            .any(|(k, v)| k == "Instrument" && v.starts_with("SYNAPTG2-Si#"));
+        let ccs_calibration = (synapt_g2_si && !extern_info.sonar)
+            .then(|| CcsCalibration::read(dir))
+            .flatten();
         Ok(RawData {
             dir: dir.to_path_buf(),
             ds,
@@ -244,6 +252,7 @@ impl RawData {
             } else {
                 None
             },
+            ccs_calibration,
             pushes_per_drift_bin: extern_info.pushes_per_drift_bin,
             idx_tail,
             drift_cache: Mutex::new(None),
@@ -973,6 +982,72 @@ impl RawData {
     }
 }
 
+/// The CCS calibration of an ion-mobility acquisition (`mob_cal.csv`), whose header states the
+/// curve: adjusted CCS = Coefficient * (tc + t0)^Exponent. The CCS of a singly charged ion is that
+/// times sqrt(1/m + 1/M), M = 28.0134 for nitrogen, with tc the drift time as reported. Checked on
+/// the one conversion pwiz's SpectrumList_IonMobility_Test verifies: HDMSe_Short_noLM.raw (Synapt
+/// G2-Si, ES+), 3.1645 ms at m/z 336.18 to 177.4365 square angstrom. The m/z-dependent EDC delay
+/// correction of the published method would give 176.3 there, so MassLynx does not apply it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CcsCalibration {
+    coefficient: f64,
+    exponent: f64,
+    t0: f64,
+}
+
+impl CcsCalibration {
+    const NITROGEN: f64 = 28.0134;
+    /// More than any `mob_cal.csv` (a page of text) holds.
+    const MAX_FILE: u64 = 1 << 20;
+
+    fn read(dir: &Path) -> Option<Self> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(find_file(dir, "mob_cal.csv")?)
+            .ok()?
+            .take(Self::MAX_FILE)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Self::parse(&String::from_utf8_lossy(&bytes))
+    }
+
+    /// `None` unless the file states the verified curve and usable coefficients.
+    fn parse(text: &str) -> Option<Self> {
+        if !text.contains("Adjusted CCS (OmegaC) = Coefficient(tc + t0)^Exponent") {
+            return None;
+        }
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix("* ")?.strip_prefix(key))
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        let c = Self {
+            coefficient: value("Coefficient:")?,
+            exponent: value("Exponent:")?,
+            t0: value("t0:")?,
+        };
+        (c.coefficient > 0.0 && c.exponent > 0.0).then_some(c)
+    }
+
+    /// CCS over adjusted CCS; NaN for the charges and m/z no fixture verifies.
+    fn mass_term(mz: f64, charge: i32) -> f64 {
+        if charge != 1 || !(mz.is_finite() && mz > 0.0) {
+            return f64::NAN;
+        }
+        (1.0 / mz + 1.0 / Self::NITROGEN).sqrt()
+    }
+
+    pub(crate) fn drift_time_to_ccs(&self, drift_time_ms: f64, mz: f64, charge: i32) -> f64 {
+        self.coefficient
+            * (drift_time_ms + self.t0).powf(self.exponent)
+            * Self::mass_term(mz, charge)
+    }
+
+    pub(crate) fn ccs_to_drift_time(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        (ccs / Self::mass_term(mz, charge) / self.coefficient).powf(1.0 / self.exponent) - self.t0
+    }
+}
+
 /// The quadrupole calibration of a SONAR acquisition (`_sonar.inf`): for the start and end
 /// m/z, the drift bins at which the quadrupole window's upper edge, centre and lower edge reach
 /// that m/z. A bin's quadrupole range is read off the two straight lines through those points
@@ -1137,6 +1212,31 @@ fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ccs_calibration_needs_the_verified_curve() {
+        let curve = "* The calibration curve is given as Adjusted CCS (OmegaC) = Coefficient(tc + t0)^Exponent\r\n";
+        let values = "* Coefficient: 196.09\r\n* Exponent: 1.07516\r\n* t0: 0.971214\r\n";
+        let c = CcsCalibration::parse(&format!("{curve}{values}")).unwrap();
+        assert!((c.drift_time_to_ccs(3.1645, 336.18, 1) - 177.4365).abs() < 1e-4);
+        for (mz, charge) in [(0.0, 1), (-5.0, 1), (f64::NAN, 1), (336.18, 0), (336.18, 2)] {
+            assert!(c.drift_time_to_ccs(3.1645, mz, charge).is_nan());
+            assert!(c.ccs_to_drift_time(177.4365, mz, charge).is_nan());
+        }
+        assert_eq!(CcsCalibration::parse(""), None);
+        assert_eq!(CcsCalibration::parse(values), None, "another curve");
+        for (good, bad) in [
+            ("196.09", "0"),
+            ("196.09", "NaN"),
+            ("1.07516", "-1"),
+            ("0.971214", "inf"),
+            ("0.971214", "x"),
+            ("* t0: 0.971214", ""),
+        ] {
+            let text = format!("{curve}{values}").replace(good, bad);
+            assert_eq!(CcsCalibration::parse(&text), None, "{good} -> {bad:?}");
+        }
+    }
 
     #[test]
     fn read_range_past_end_is_an_error_without_allocating_the_claim() {

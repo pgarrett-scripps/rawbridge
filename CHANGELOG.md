@@ -7,6 +7,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Drift time to CCS conversion for Agilent and Waters (branch `rb/tests-lists`).** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test. Limited to the two verified
+  instruments and charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
+
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

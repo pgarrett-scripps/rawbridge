@@ -208,4 +208,102 @@ mod tests {
         stable_sort_by_less(&mut v, &mut |_, _| false);
         assert_eq!(v, (0..9).collect::<Vec<_>>());
     }
+
+    // Ported from ProteoWizard pwiz/analysis/spectrum_processing/SpectrumList_SorterTest.cpp at
+    // ed8dc8a (Apache-2.0). See NOTICE.
+
+    use crate::spectrum_list_filter::test_support::ids;
+    use crate::tests::tiny;
+    use rawbridge_msdata::model::MS_ms_level;
+
+    /// `DefaultArrayLengthSorter`: (id is empty, default array length).
+    struct DefaultArrayLengthSorter;
+
+    impl SorterPredicate for DefaultArrayLengthSorter {
+        type Key = (bool, usize);
+        fn key(&self, s: &Spectrum) -> Result<Self::Key> {
+            Ok((s.identity.id.is_empty(), s.default_array_length))
+        }
+        fn less(&self, lhs: &Self::Key, rhs: &Self::Key) -> Tribool {
+            (!lhs.0).then_some(lhs.1 < rhs.1)
+        }
+    }
+
+    /// `MSLevelSorter`.
+    struct MsLevelSorter;
+
+    impl SorterPredicate for MsLevelSorter {
+        type Key = Option<i32>;
+        fn key(&self, s: &Spectrum) -> Result<Self::Key> {
+            let p = s.cv_param(MS_ms_level);
+            if p.empty() {
+                return Ok(None);
+            }
+            Ok(Some(p.value_as::<i32>()?))
+        }
+        fn less(&self, lhs: &Self::Key, rhs: &Self::Key) -> Tribool {
+            Some((*lhs)? < (*rhs)?)
+        }
+    }
+
+    /// Every identity and spectrum carries its position in the sorted list, and the two agree.
+    fn assert_reindexed(sl: &dyn SpectrumList) {
+        for i in 0..sl.size() {
+            let id = sl.spectrum_identity(i).unwrap();
+            let s = sl.spectrum(i, false).unwrap();
+            assert_eq!((id.index, s.identity.index), (i, i));
+            assert_eq!(id.id, s.identity.id);
+        }
+    }
+
+    fn assert_ascending_array_length(sl: &dyn SpectrumList) {
+        let lengths: Vec<usize> = (0..sl.size())
+            .map(|i| sl.spectrum(i, false).unwrap().default_array_length)
+            .collect();
+        assert!(lengths.is_sorted(), "{lengths:?}");
+    }
+
+    #[test]
+    fn sorter_test() {
+        const SAMPLE: &str = "sample=1 period=1 cycle=23 experiment=1";
+        let original = tiny().run.spectrum_list_ptr.unwrap();
+        let by_length =
+            SpectrumListSorter::new(original.clone(), &DefaultArrayLengthSorter, false).unwrap();
+        let unstable = SpectrumListSorter::new(original.clone(), &MsLevelSorter, false).unwrap();
+        let stable: SpectrumListPtr =
+            Arc::new(SpectrumListSorter::new(original.clone(), &MsLevelSorter, true).unwrap());
+        let silly =
+            SpectrumListSorter::new(stable.clone(), &DefaultArrayLengthSorter, false).unwrap();
+        for sl in [&by_length as &dyn SpectrumList, &unstable, &*stable, &silly] {
+            assert_eq!(sl.size(), original.size());
+            assert_reindexed(sl);
+        }
+
+        // the original list is unmodified
+        assert_eq!(
+            ids(&*original),
+            ["scan=19", "scan=20", "scan=21", "scan=22", SAMPLE]
+        );
+        assert_reindexed(&*original);
+
+        // default array length, ascending (scan=19 and scan=22 are interchangeable)
+        assert_eq!(ids(&by_length)[..2], ["scan=21", "scan=20"]);
+        assert_ascending_array_length(&by_length);
+
+        // MS level, unstable: the MS1 spectra come first in any order
+        let mut ms1 = ids(&unstable)[..3].to_vec();
+        ms1.sort();
+        assert_eq!(ms1, [SAMPLE, "scan=19", "scan=21"]);
+        assert_eq!(ids(&unstable)[3], "scan=20");
+
+        // MS level, stable: equal levels keep their order
+        assert_eq!(
+            ids(&*stable),
+            ["scan=19", "scan=21", SAMPLE, "scan=20", "scan=22"]
+        );
+
+        // nested
+        assert_eq!(ids(&silly)[..2], ["scan=21", "scan=20"]);
+        assert_ascending_array_length(&silly);
+    }
 }
