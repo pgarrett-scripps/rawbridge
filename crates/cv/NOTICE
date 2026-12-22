@@ -63,6 +63,10 @@ repository, commit and SPDX licence.
   (adapters/agilent/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
 - crates/rawbridge/src/adapters/{thermo,bruker,shimadzu} (rawbridge): adapters over rawbridge-thermo,
   rawbridge-bruker (module tdf) and rawbridge-shimadzu.
+- crates/rawbridge/src/adapters/mobilion: ported from
+  pwiz/data/vendor_readers/Mobilion/{Reader_Mobilion,Reader_Mobilion_Detail,SpectrumList_Mobilion,ChromatogramList_Mobilion}.cpp at
+  ed8dc8a (Copyright 2009 Vanderbilt University, Apache-2.0). data.rs, which stands in for Mobilion's MBI SDK, was
+  written from public data files and msconvert's output for them; no SDK code, header or binary was used.
 - pwiz vendor_api ports (pwiz-authored files only, Apache-2.0, Copyright the ProteoWizard contributors; no vendor SDK code, headers or binaries are included):
   - crates/rawbridge/src/adapters/thermo: instrument model tables from
     pwiz_aux/msrc/utility/vendor_api/thermo/RawFileTypes.h (`nameToModelMapping`, `parseInstrumentModelType`)

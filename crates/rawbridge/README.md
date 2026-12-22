@@ -97,6 +97,7 @@ From content, not the extension:
 | directory with `AcqData/` holding `MSPeak.bin` or `MSProfile.bin` | Agilent `.d` |
 | OLE compound file with `SampleSubtree`/`SampleTable` | SCIEX `.wiff` |
 | OLE compound file with `GUMM_Information` or `* Raw Data` storages | Shimadzu `.lcd` |
+| HDF5 file with a `data-cubes` group | Mobilion `.mbi` |
 | HDF5 file with an `mzML` dataset | mzMLb |
 | HDF5 file with mz5's datasets (`FileInformation`, `Run`, ...) | mz5 (feature `mzmlb`) |
 | `<mzML` / `<indexedmzML` in the first 64 KiB | mzML |
@@ -115,6 +116,7 @@ From content, not the extension:
 | `mzml` | yes | mzML | rawbridge-formats (feature `mzml`) |
 | `mgf` | yes | MGF | rawbridge-formats (feature `mgf`) |
 | `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | the vendor's adapter + rawbridge-<vendor> |
+| `mobilion` | no | Mobilion `.mbi` (SLIM ion mobility TOF) | hdf5-pure |
 | `mzmlb` | no | mzMLb, mz5 | rawbridge-formats (feature `hdf5fmt`, pure Rust) |
 | `rayon` | no | `Run::par_spectra` | rayon |
 | `all-formats` | no | everything above | |

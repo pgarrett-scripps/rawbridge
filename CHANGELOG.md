@@ -7,6 +7,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Mobilion `.mbi` reader (branch `rb/mobilion`, feature `mobilion`, on in `rawbridge-cli`).** SLIM ion mobility
+  TOF data reads as msconvert reads it: one spectrum per drift scan, or per frame with
+  `--combineIonMobilitySpectra`, and the TIC, for MS1 and all-ions MS2 frames, with or without
+  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity, multiplexed frames
+  and several collision energies in one frame are refused: no public file verifies them. See
+  docs/differences/reader-mobilion.md.
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

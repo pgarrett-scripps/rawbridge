@@ -398,6 +398,30 @@ cellsets = ["vendor", "vendor-peakpicking"]
 tags = ["pwiz-corpus"]
 
 [[fixture]]
+id = "pwiz-mobilion-ccs-calibration"
+path = "${PWIZ}/pwiz/data/vendor_readers/Mobilion/Reader_Mobilion_Test.data/2024-02-16-16.02.20-CCS Calibration_02.mbi"
+sha256 = "e508a8c32a11a9b61e117f95f7bb682250cef8a2955532977ac0a72a932c13fa"
+size = 1889142
+vendor = "mobilion"
+input_format = "mobilion-mbi"
+mode = "MS1, mz_residual_terms"
+licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/vendors, provenance unstated; fetched/extracted locally, never committed"
+cellsets = ["vendor"]
+tags = ["pwiz-corpus"]
+
+[[fixture]]
+id = "pwiz-mobilion-tunemix"
+path = "${PWIZ}/pwiz/data/vendor_readers/Mobilion/Reader_Mobilion_Test.data/ExampleTuneMix_binned5.mbi"
+sha256 = "3e46aaf33c21b8ab8f12b4f4bb1eca092200d9bc85d5d911438f2fcc29eadc48"
+size = 2916063
+vendor = "mobilion"
+input_format = "mobilion-mbi"
+mode = "MS1, stored zeros, older residual_terms"
+licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/vendors, provenance unstated; fetched/extracted locally, never committed"
+cellsets = ["vendor"]
+tags = ["pwiz-corpus"]
+
+[[fixture]]
 id = "local-thermo-velos-dda"
 path = "~/Data/Mario/ChemDigest/raw/20250520_HEK_stdNTCB_3.raw"
 sha256 = "94954763b398798a6bdb4db915e681f246344c4ff189923c125f29f7a7c87e82"

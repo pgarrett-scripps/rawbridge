@@ -240,6 +240,7 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io:
         F::SciexWiff => Box::new(rawbridge::adapters::sciex::ReaderABI),
         F::Agilent => Box::new(rawbridge::adapters::agilent::ReaderAgilent),
         F::Shimadzu => Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu),
+        F::Mobilion => Box::new(rawbridge::adapters::mobilion::ReaderMobilion),
         F::MzMLb => Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb),
         F::Mz5 => Box::new(rawbridge_formats::hdf5fmt::ReaderMz5),
         _ => return None,
@@ -1151,6 +1152,30 @@ fn shimadzu_single_quad_lcd() {
         return;
     }
     mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
+}
+
+/// pwiz's Mobilion test file, with and without `combineIonMobilitySpectra`.
+#[test]
+fn mobilion_mbi() {
+    let dir = "Mobilion/Reader_Mobilion_Test.data/2024-02-16-16.02.20-CCS Calibration_02.mbi";
+    let Some(p) = home().map(|h| {
+        h.join(".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers")
+            .join(dir)
+    }) else {
+        require_fixtures::skip("Mobilion: no HOME or USERPROFILE");
+        return;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
+    for combine_ion_mobility_spectra in [true, false] {
+        let config = rawbridge_msdata::io::ReaderConfig {
+            combine_ion_mobility_spectra,
+            ..Default::default()
+        };
+        mutate_source_with("Mobilion", "CCS Calibration_02.mbi", &p, &[""], 48, &config);
+    }
 }
 
 #[test]
