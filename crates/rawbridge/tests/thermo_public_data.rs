@@ -900,3 +900,26 @@ fn pxd000874_format_57_peaks_match_oracle() {
         assert_eq!((mz[0], mz[points - 1]), (first, last), "scan {scan}");
     }
 }
+
+/// RAW formats 57 to 63 read through the library: the MS controller comes from the controller table
+/// (PXD000985 lists three pump channels first) and the error log starts with its entry count
+/// (PXD000212, PXD001199 and PXD001340 have entries). Counts from pwiz's conversion.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn formats_below_64_open_with_the_oracles_spectrum_count() {
+    for (accession, name, spectra) in [
+        ("PXD000985", "ORBI09033.RAW", 115),
+        ("PXD000212", "24797.RAW", 5152),
+        ("PXD000594", "ingel_5.RAW", 3451),
+        ("PXD001340", "033010Rlr1mycIIrTopBandp48po4chymo.RAW", 8427),
+        ("PXD001353", "Sample8_AspN.RAW", 2267),
+        ("PXD000967", "EH_212216_TN1_MP_11.RAW", 7677),
+        ("PXD001199", "PJ_C_DnaA_Ctr_8.RAW", 8272),
+    ] {
+        let run = rawbridge::open(public(accession, name)).unwrap();
+        assert_eq!(run.len(), spectra, "{accession}");
+        for i in 0..run.len() {
+            run.get(i).unwrap();
+        }
+    }
+}

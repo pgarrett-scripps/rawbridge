@@ -565,9 +565,9 @@ impl RawFileReader {
         let n_errors = run_header.sample_info.error_log_length;
         let error_log = if n_errors > 0 {
             r.seek_to(run_header.error_log_addr)?;
-            if version >= 64 {
-                let _preamble = r.read_u32()?;
-            }
+            // The log starts with its own entry count, in formats 57 and 63 too (PRIDE PXD001199,
+            // PXD001340 and PXD000212: 4, 6 and 4805, as the run header says).
+            let _count = r.read_u32()?;
             // Minimum on-disk size of one entry: f32 time (4) + u32 pascal
             // string char count (4), i.e. an empty message.
             r.check_count(n_errors as u64, 8)?;
