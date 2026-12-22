@@ -421,6 +421,7 @@ fn the_calibration_state_is_chosen_as_the_sdk_does() {
         "digitizer",       // DigitizerDelay of state 3 changed
         "c4",              // C4 of state 3 changed
         "acctime",         // AccumulationTime of one frame changed
+        "terms11",         // MSV000096291 slice with the 11-term correction of MSV000099025
     ] {
         assert_synthetic(&format!("recal_edge_{case}"), true);
     }
