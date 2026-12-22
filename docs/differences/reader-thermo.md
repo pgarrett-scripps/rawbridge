@@ -112,7 +112,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - RAW format versions other than 64-66, except format 63 for TSQ Quantum SRM files in the verified
     layout (above).
   - Source CID (preamble byte 8) switched on in a scan event without a source fragmentation
-    value (events from the fixed-size fallback layout).
+    value.
   - SIM chromatograms of SIM scans above MS1 (no file found), of a file with SIM scans of both
     polarities, and of SIM filters whose string order differs from their m/z order (the
     chromatograms follow RawFileReader's sorted filter list, verified where the two agree).

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- SRM (TSQ) scans: the precursor m/z, collision energy, polarity and filter string come from the scan event each scan names. They came from a byte search for the Q3 mass, which found another transition's Q1 on 7630 of 35098 scans of PRIDE PXD020246 (TSQ Quantum) and 418 of 11056 of PXD064022 (TSQ Altis), with no error. Every scan of both, and of PXD072595, now equals the values msconvert's reader gives.
+- A file is flat-peak (TSQ) data only when it has no scan event trailer. A first scan under 100 bytes, such as an empty Orbitrap scan, made the whole file read as flat peaks, with wrong peaks and no error.
+- A scan event stream that does not decode to its exact end is refused (`Error::UnsupportedLayout`) instead of read with guessed event sizes, and so is a file whose trailer schema is not found although the run header counts trailer records.
+- New `check_scan_event` and `validate_profile_calibration`, for callers that use `scan_metadata` or `Profile` without decoding a spectrum: an unknown MS level is not an MS1 scan, flat-peak data other than SRM is not read, and profile frequencies without calibration are not m/z.
+
 - `ScanEvent::has_supplemental_reaction` also accepts two reactions, ETD then HCD, with the same precursor m/z, and an HCD reaction word flagged 0x1000 (4107). `qualified_activation` therefore names these scans EThcD instead of ETD, as msconvert does (Peng2021 Herceptin; PRIDE PXD070496).
 
 ## [0.3.0] - 2026-12-16

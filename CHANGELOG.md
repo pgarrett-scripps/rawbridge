@@ -5,6 +5,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Fixed
+
+- **Thermo: five silent defaults that could give wrong data (branch `rb/thermo-silent-defaults`).**
+  In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
+  file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
+  TSQ peak layout. An undecodable scan event stream, a missing trailer schema, an unknown MS level
+  and profile data without calibration are now refused. See `crates/rawbridge-thermo/CHANGELOG.md`.
+
 ### Added
 
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
