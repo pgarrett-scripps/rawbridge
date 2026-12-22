@@ -12,7 +12,7 @@ binaries on GitHub and the 13 crates on crates.io.
 2. Prove the binaries: run the workflow "Release" by hand on main (`gh workflow run release.yml`).
    A dry run is the default: it builds, archives and runs the binaries and uploads them as workflow
    artifacts. Pull requests that change the release steps do the same.
-3. Publish the crates, by one of the two routes below.
+3. Publish the crates, by one of the two routes below. For the first release this comes before the tag.
 4. Push the tag `vX.Y.Z`. The workflow checks it against the version of the published crates and the
    CHANGELOG, and makes a **draft** GitHub release with the archives, `SHA256SUMS` and the CHANGELOG
    section. Read it and publish it by hand. A failed run can be repeated; if the draft exists
@@ -22,7 +22,7 @@ Which route for crates.io:
 
 | version | route |
 | --- | --- |
-| 0.1.0, and any version that adds a crate | From a local checkout with a crates.io token (`scripts/publish.sh`, section "Publishing from a checkout"): Trusted Publishing works only for crates that exist. |
+| 0.1.0, and any version that adds a crate | From a local checkout with a crates.io token (`scripts/publish.sh`, section "Publishing from a checkout"): Trusted Publishing works only for crates that exist. Use the script, not one `cargo publish --workspace`: that command stops at crates.io's new-crate limit after a few crates. |
 | later | The job `crates-io` of the workflow, with Trusted Publishing and no stored token, when the tag is pushed (step 3 then happens in step 4). |
 
 The job `crates-io` is off until both are done, once, after 0.1.0: each of the 13 crates has a
@@ -132,7 +132,7 @@ returned record (as rawbridge-thermo's `ScanEvent` gained `source_fragmentations
   with no workspace dependency (rawbridge-cv, -core, -thermo, -shimadzu) until the crates before
   them in the order are on crates.io; the workspace dry run above is the check for the others.
 
-## Licence expressions (for Ty to confirm)
+## Licence expressions
 
 The root LICENSE is the Apache License 2.0 text. Crates not listed keep the workspace default
 `Apache-2.0` (our code plus Apache-2.0 pwiz ports). The reader crates (rawbridge-*) keep their own
@@ -140,26 +140,21 @@ licence fields and files. The three crates below now carry an exact SPDX express
 
 | crate | SPDX `license` | evidence |
 |---|---|---|
-| rawbridge-filters | `Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception` | crates/filters/src/spectrum/demultiplex/nnls.rs:1 (`SPDX-License-Identifier: MPL-2.0`, Eigen NNLS); crates/filters/src/spectrum/charge_state_predictor/libsvm.rs:2,6 (LIBSVM, BSD-3-Clause); crates/filters/src/msvc_sort.rs:6 (`Apache-2.0 WITH LLVM-exception`, microsoft/STL); NOTICE:22-28,33-37 |
-| rawbridge-msdata (was rawbridge-msc-model) | `Apache-2.0 AND BSL-1.0` | crates/msdata/src/model/lexical.rs:2-3 (boost::spirit::karma real_inserter, reimplemented from boost 1.86 real_utils.hpp); NOTICE:20-21. Arguably not a copy (the header says "reimplemented from its documented algorithm"); BSL-1.0 kept to be safe |
-| rawbridge-cv | `Apache-2.0 AND CC-BY-4.0` | crates/cv/src/generated.rs (PSI-MS 4.1.232 and UO term names and definitions); crates/cv/tools/PROVENANCE.txt:10-15; NOTICE:14-19 |
+| rawbridge-filters | `Apache-2.0 AND MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception` | crates/filters/src/spectrum/demultiplex/nnls.rs:1 (`SPDX-License-Identifier: MPL-2.0`, Eigen NNLS); crates/filters/src/spectrum/charge_state_predictor/libsvm.rs:2,6 (LIBSVM, BSD-3-Clause); crates/filters/src/msvc_sort.rs:6 (`Apache-2.0 WITH LLVM-exception`, microsoft/STL); NOTICE |
+| rawbridge-msdata (was rawbridge-msc-model) | `Apache-2.0 AND BSL-1.0` | crates/msdata/src/model/lexical.rs:2-3 (boost::spirit::karma real_inserter, reimplemented from boost 1.86 real_utils.hpp); NOTICE. Arguably not a copy (the header says "reimplemented from its documented algorithm"); BSL-1.0 kept to be safe |
+| rawbridge-cv | `Apache-2.0 AND CC-BY-4.0` | crates/cv/src/generated.rs (PSI-MS 4.1.232 and UO term names and definitions); crates/cv/tools/PROVENANCE.txt; NOTICE |
 
-Open points for Ty:
+Settled:
 
-1. **CSpline input checks** in rawbridge-filters (crates/filters/src/spectrum/demultiplex/spline.rs:1-17,
-   NOTICE:29-31) are under James Bremner's "modified BSD" licence (old Berkeley advertising-clause
-   wording, with "Web server pages" added). It has no exact SPDX identifier; it is close to
-   `BSD-4.3TAHOE`. Not in the expression; options: add `LicenseRef-CSpline` plus `license-file`, or
-   drop the ported checks (a few lines) and rewrite them.
-2. **UNIMOD** rows in crates/cv/src/generated.rs (accession, name, is_a only): licence unconfirmed
-   (PROVENANCE.txt:16).
-3. **rawbridge-formats** (hdf5fmt, formerly rawbridge-msc-hdf5fmt) stays `Apache-2.0`: hdf5-pure (MIT OR Apache-2.0) and blosc-decode (MIT)
-   are dependencies, and with its feature `hdf5-c-write` HDF5 (BSD-3-Clause) and zlib are built by its
-   dependency hdf5-metno-src; none of them is shipped in this crate's source.
-4. Checked and left `Apache-2.0` (old crate names; now modules of rawbridge-cli, rawbridge, rawbridge-msdata, rawbridge-formats): rawbridge-msc-cli (po.rs:1-3, Boost program_options behaviour,
-   "no Boost code is copied"), rawbridge-msc-reader-waters / -bruker-baf (build on the MIT OR Apache-2.0
-   readers through the dependency, no code copied: reader-waters/src/raw.rs:3, reader-bruker-baf/src/baf.rs:3),
-   rawbridge-msc-numcodec (MS-Numpress, Apache-2.0), rawbridge-msc-mzpeak (spec text not copied).
+- **Spline input check** in rawbridge-filters (crates/filters/src/spectrum/demultiplex/spline.rs): written from
+  the behaviour, so no code of pwiz's `libraries/CSpline` (James Bremner's modified BSD licence) is left.
+- **UNIMOD rows** in rawbridge-cv (accession, name and relations): under the Design Science License, which
+  has no SPDX identifier, so the `license` field does not name it. crates/cv/LICENSE-unimod.txt holds Unimod's
+  notice, the list of changes and the licence text; it is in the `.crate` and, through
+  THIRD-PARTY-LICENSES.txt, in the release archives (both checked in CI).
+- **rawbridge-formats** stays `Apache-2.0`: hdf5-pure (MIT OR Apache-2.0) and blosc-decode (MIT) are
+  dependencies, and with its feature `hdf5-c-write` HDF5 (BSD-3-Clause) and zlib are built by its dependency
+  hdf5-metno-src; none of them is shipped in this crate's source.
 
 ## Rate limit
 

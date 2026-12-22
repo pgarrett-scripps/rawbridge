@@ -75,6 +75,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Licences.** rawbridge-cv ships Unimod's notice and the Design Science License for its UNIMOD rows
+  (accession, name and relations) in `LICENSE-unimod.txt`; release archives carry it in
+  `THIRD-PARTY-LICENSES.txt`.
 - **SCIEX: wrong isolation width at low Q1 resolution fixed.**
   Data-dependent, EPI and product ion spectra always reported an isolation window of +-0.5 m/z. The
   method's resolution setting is now read: low resolution gives +-1.0, as pwiz (public PXD015129,

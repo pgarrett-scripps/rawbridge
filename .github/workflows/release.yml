@@ -115,6 +115,7 @@ jobs:
           esac
           cd "rawbridge-$VERSION-$TARGET"
           for f in README.md CHANGELOG.md LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do test -s "$f"; done
+          grep -q "Copyright (C) 2002-2006 Unimod" THIRD-PARTY-LICENSES.txt
           ./rawbridge --version
           ./rawbridge --version | grep -F "$VERSION"
           in=../../crates/app/tests/data/mini-parity/inputs/BSA-FT-HCD.mzML

@@ -7,8 +7,8 @@ and cv.cpp, generated from psi-ms.obo, unit.obo and unimod.obo). Reading that
 output, instead of re-running an OBO parser, reproduces pwiz's CVID enum names
 (including its escaping and de-duplication rules), its term table, relations,
 synonyms exactly. UNIMOD rows keep accession, name and relations only
-(definitions and property values are dropped until UNIMOD's licence terms
-are confirmed). psi-ms.obo is read only for the
+(definitions and property values are left out; the rows are under the Design
+Science License, see crates/cv/LICENSE-unimod.txt). psi-ms.obo is read only for the
 `has_value_type` relationship, which cvgen does not keep.
 
 Usage (stdlib only, no network):
@@ -244,8 +244,8 @@ def main():
         a, name, value = tokenize_initializer(line)
         by_enum[a[1]]["prop"].append((name[1], value[1]))
 
-    # UNIMOD redistribution terms are unconfirmed: keep accession, name and
-    # is_a for UNIMOD rows, but emit no definition and no property values.
+    # UNIMOD (Design Science License, crates/cv/LICENSE-unimod.txt): keep accession, name
+    # and relations only; emit no definition and no property values.
     for t in terms:
         if t["id"].startswith("UNIMOD:"):
             t["def"] = ""

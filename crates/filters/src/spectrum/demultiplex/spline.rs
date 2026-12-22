@@ -1,26 +1,10 @@
 // Ported from ProteoWizard pwiz/analysis/demux/CubicHermiteSpline.hpp/.cpp and IInterpolation.hpp at ed8dc8a
-// (Apache-2.0). Those wrap pwiz libraries/CSpline/CSpline.cpp, whose input checks (`IsInputSane`) are
-// ported here under its licence:
-//
-//   Copyright (c) 2014 by James Bremner
-//   All rights reserved.
-//
-//   Use license: Modified from standard BSD license.
-//
-//   Redistribution and use in source and binary forms are permitted provided that the above copyright
-//   notice and this paragraph are duplicated in all such forms and that any documentation, advertising
-//   materials, Web server pages, and other materials related to such distribution and use acknowledge
-//   that the software was developed by James Bremner. The name "James Bremner" may not be used to
-//   endorse or promote products derived from this software without specific prior written permission.
-//
-//   THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
-//   WITHOUT LIMITATION, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR A PARTICULAR PURPOSE.
-//
-// The spline coefficients and the evaluation are NOT taken from CSpline: they are written from the
-// textbook natural cubic spline (Burden & Faires, Numerical Analysis, Algorithm 3.4: tridiagonal solve for
-// the second-derivative coefficients, natural boundary conditions). Two expressions (the right-hand side
-// 3·Δa/h and d = Δc/3/h) use an operation order matched to the reference output for bit-identity.
-// See NOTICE and docs/differences/filters-demux.md.
+// (Apache-2.0). Those wrap pwiz's libraries/CSpline, from which nothing is taken: the input check is written
+// from the behaviour (which inputs pwiz rejects), and the coefficients and the evaluation from the textbook
+// natural cubic spline (Burden & Faires, Numerical Analysis, Algorithm 3.4: tridiagonal solve for the
+// second-derivative coefficients, natural boundary conditions). Two expressions (the right-hand side 3·Δa/h
+// and d = Δc/3/h) use an operation order matched to the reference output for bit-identity.
+// See docs/differences/filters-demux.md.
 
 //! Natural cubic spline interpolation. pwiz: `CubicHermiteSpline` (despite its name, a natural cubic
 //! spline, computed by CSpline's `cSpline` in pwiz).
@@ -43,27 +27,24 @@ pub(super) struct CubicHermiteSpline {
     sets: Vec<SplineSet>,
 }
 
-/// pwiz `cSpline::IsInputSane`: non-empty, equal lengths, ascending, no two x closer than 1e-5.
-fn is_input_sane(x: &[f64], y: &[f64]) -> bool {
-    if x.is_empty() || y.is_empty() {
-        return false;
-    }
-    if x.len() != y.len() {
-        return false;
-    }
-    // std::is_sorted: no element is less than its predecessor (NaN compares false)
-    #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    let sorted = x.windows(2).all(|w| !(w[1] < w[0]));
-    if !sorted {
-        return false;
-    }
-    !x.windows(2).any(|w| (w[1] - w[0]).abs() < 1.0e-5)
+/// Whether the points `(x[i], y[i])` can be the knots of a cubic spline: at least one
+/// point, slices of equal length, and `x` ascending in steps of at least `MIN_SPACING`.
+///
+/// A step that is NaN (a NaN `x`, or two equal infinities) is accepted, and the values
+/// of `y` are not inspected.
+fn knots_are_usable(x: &[f64], y: &[f64]) -> bool {
+    const MIN_SPACING: f64 = 1e-5;
+
+    // A descending pair has a negative step, so this one comparison rejects it too.
+    let too_close = |pair: &[f64]| pair[1] - pair[0] < MIN_SPACING;
+
+    !x.is_empty() && x.len() == y.len() && !x.windows(2).any(too_close)
 }
 
 impl CubicHermiteSpline {
     /// pwiz `CubicHermiteSpline(points, values)`: errors with pwiz's message on unusable input.
     pub fn new(x: &[f64], y: &[f64]) -> Result<Self> {
-        if !is_input_sane(x, y) {
+        if !knots_are_usable(x, y) {
             return Err(Error::runtime(
                 "[CubicHermiteSpline] unusable values were provided to the spline function.",
             ));
@@ -146,5 +127,38 @@ impl CubicHermiteSpline {
         Err(Error::runtime(
             "[CubicHermiteSpline] attempted to integrate a non-integrable implementation of IInterpolation.",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unusable_knots_are_refused_with_pwiz_message() {
+        let y = [1.0, 2.0, 3.0];
+        let refused: [(&[f64], &[f64]); 7] = [
+            (&[], &[]),
+            (&[1.0, 2.0], &y),
+            (&[1.0, 2.0, 3.0], &y[..2]),
+            (&[1.0, 3.0, 2.0], &y),
+            (&[1.0, 1.0, 2.0], &y),
+            (&[1.0, 2.0, 2.000_009], &y),
+            (&[f64::INFINITY, 1.0, 2.0], &y),
+        ];
+        for (x, y) in refused {
+            let e = CubicHermiteSpline::new(x, y).unwrap_err().to_string();
+            let want = "[CubicHermiteSpline] unusable values were provided to the spline function.";
+            assert!(e.contains(want), "{x:?}: {e}");
+        }
+        for x in [
+            [1.0, 2.0, 3.0],
+            [1.0, 1.000_011, 2.0],
+            [f64::NAN, 1.0, 2.0],
+            [1.0, f64::NAN, 0.5],
+            [1.0, f64::INFINITY, f64::INFINITY],
+        ] {
+            assert!(CubicHermiteSpline::new(&x, &y).is_ok(), "{x:?}");
+        }
     }
 }
