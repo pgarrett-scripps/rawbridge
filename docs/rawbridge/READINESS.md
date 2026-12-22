@@ -63,7 +63,7 @@ public data are absent; CI has none of them. The always-run vendor oracle tests 
 | `--threads N` byte-identical | `crates/app/tests/threads_identical.rs` (mini parity mzML cells) | backed |
 | `--mzPeak` round trip at tier A | `crates/formats/src/mzpeak/tests.rs`; flag parsing `config_contents.rs` `mzpeak_extra` | backed (library; no end-to-end CLI read-back test) |
 | `--report` schema and unchanged outputs | `crates/app/tests/report.rs` (every mini parity cell, errors, `-`, `--merge`, threads) | backed (`skipped` status, per-file RSS and vendor fields: code only) |
-| peak picker comparison numbers (113 PSMs etc.) | a manual run outside the repository | **fixed**: README says so |
+| peak picker comparison numbers (113 PSMs etc.) | a manual run outside the repository | **fixed**: only in DIFFERENCES.md, with its limits |
 | `peakPicking vendor` returns stored centroids, else local maximum + warning | `crates/app/tests/stored_centroids.rs`, `peak_picking_vendor.rs`, `parity/fixtures.toml` | backed |
 | Thermo DDA/MSX/SPS/turbo, DIA, EThcD, SIM, FAIMS | `thermo_pwiz_fixtures.rs`, `thermo_public_data.rs` (ignored), `parity/fixtures.toml` | backed, local |
 | Thermo Pump Pressure, CAD, PDA (round 2) | `thermo_public_data.rs` `msv000096510_pda_and_cad_match_oracle`, `pxd015669_msx_full_ms1_matches_oracle`, `msv000100659_negative_sim_chromatograms_match_oracle` (ignored), `parity/fixtures.toml` | backed, local (was "not written, warning") |

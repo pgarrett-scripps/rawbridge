@@ -77,9 +77,8 @@ Writers: mzML (indexed or `--noindex`), mzXML, MGF, MS1/CMS1, MS2/CMS2, pwiz tex
 (Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF, Agilent TOF/Q-TOF), equal to msconvert's. No vendor
 algorithm is run: where the file stores none (Thermo ion-trap profiles, Waters, SCIEX, Bruker BAF),
 the local maximum picker runs, with one warning on stderr and under its own name in the output.
-`peakPicking true` always runs the local maximum picker. On a 1-file Orbitrap HCD comparison searched with sage (1% FDR; run by hand, not in the repository), local maximum gave 113
-PSMs and 68 peptides; CWT gave 0 PSMs
-([docs/DIFFERENCES.md](docs/DIFFERENCES.md#vendor-peak-picking)).
+`peakPicking true` always runs the local maximum picker. See
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md#vendor-peak-picking).
 
 ## Extras (not in pwiz)
 
