@@ -78,8 +78,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **SCIEX: wrong m/z on some TripleTOF files fixed (branch `rb/sciex-tdc-step`).** The bin step of
   TOF data was read as a u32 where the file holds two u16 values. On a TripleTOF 6600 IDA file
   (public PXD028735) it was rejected and replaced by 1, so every m/z was compressed (1497.87 written
-  as 295.12) with no warning. It now reads correctly, and a TOF file whose step is absent or has an
-  unseen value is refused. Two similar silent defaults are refused as well: a TOF scan without its
+  as 295.12) with no warning. It now reads correctly, and a TOF file whose step is absent, 0 or
+  above 256, or whose next u16 is above 1, is refused; other steps are accepted, of which 4 and 8 are
+  checked against pwiz. Two similar silent defaults are refused as well: a TOF scan without its
   own calibration, and per-transition windows of scheduled MRM in an unknown layout. Zero counts stored before the first point of a TOF spectrum are also
   dropped, as pwiz does.
 - **Agilent ion mobility: `rawbridge convert` no longer fails (branch `rb/agilent-ims-convert`).** Every
