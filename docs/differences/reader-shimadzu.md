@@ -126,6 +126,12 @@ MTBLS13204 positive run (first 4 spectra, m/z equal to pwiz on each):
 - Mode changed or switched off in the settings, in the cached copy, or in both: m/z does not move, in either.
 - pwiz gives the same m/z from a read-only mount and from a writable folder, and does not change the file.
 
+Quadrupole files: pwiz ignores a correction, and so does this reader. No public quadrupole file has one, so the
+MTBLS13204 streams were written into copies of MTBLS1960 `st.lcd` (LCMS-2020) and PXD080393 `PRT_G495F-1F22.lcd`
+(triple quadrupole): the settings alone, the cache alone, and a cache with `c1` = 1.05 with and without the settings. All
+arrays and precursor/product m/z of pwiz's output equal the unedited file's. The same cache with `c1` = 1.05 moves the
+Q-TOF run's m/z by 10%.
+
 ## Differences from pwiz
 
 - **startTimeStamp time zone.** pwiz passes `adjustUnknownTimeZonesToHostTimeZone` to the SDK. The oracle ran on
@@ -211,8 +217,6 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
   - PDA-only files.
-- Single- and triple-quadrupole files with a post-acquisition mass correction (`Mass Correction Cache` with
-  coefficients, or `Mass Data Processing/Mass Correction Parameter` with a mode or calibrants).
 - Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
 - SRM: srmAsSpectra, negative polarity, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the

@@ -16,8 +16,8 @@
 
 use crate::Result;
 use crate::lcd::{
-    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, read_stream,
-    refuse_mass_correction, u16_at, u32_at, u64_at, unsupported,
+    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at,
+    u32_at, u64_at, unsupported,
 };
 use std::path::Path;
 
@@ -144,7 +144,6 @@ impl QuadFile {
                 "single-quadrupole file without {method}; only the LCMS-2020 method layout was verified"
             )));
         }
-        refuse_mass_correction(&mut c)?;
         let events = parse_method_events(&read_stream(&mut c, method)?)?;
         let raw = read_stream(&mut c, "/Mass Raw Data/MS Raw Data")?;
         let idx = read_stream(&mut c, "/Mass Raw Data/Spectrum Index")?;

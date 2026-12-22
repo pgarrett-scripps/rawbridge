@@ -5,8 +5,6 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
-- Quadrupole files with a post-acquisition mass correction are refused (were read without it). No
-  verified file has one. Q-TOF corrections are applied as before.
 - Files are refused where a missing or unexpected value was read as a default: no usable
   `Tuning Results` serial (was: first calibration table), no `Mass Correction Cache` or no entry
   for a polarity (was: no correction), an unknown field in a calibration table (was: point left

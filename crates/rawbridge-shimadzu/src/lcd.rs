@@ -32,8 +32,6 @@ pub(crate) fn malformed(msg: impl std::fmt::Display) -> Error {
 
 /// Post-acquisition mass corrections.
 const MASS_CORRECTIONS: &str = "/Mass Data Load Format/Mass Correction Cache";
-/// The settings the mass corrections were computed from (calibrants, calibration run).
-const MASS_CORRECTION_SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
 /// Tuning results; the instrument serial number in them picks the calibration table.
 const TUNING_RESULTS: &str = "/LCMSQTOF Tuning/Tuning Results";
 /// Size of a `Profile Index` / `Centroid Index` record.
@@ -545,42 +543,6 @@ fn parse_mass_corrections(b: &[u8]) -> Result<Corrections> {
         }
     };
     Ok((one(10)?, one(20)?))
-}
-
-/// Refuses a quadrupole file with a post-acquisition mass correction. No such file was checked
-/// against pwiz, and reading its m/z as stored would be wrong without a warning. The correction is
-/// in the cache; the settings (per polarity: field 10 mode, field 20 calibrants) are checked too,
-/// for a file whose cache was not written.
-pub(crate) fn refuse_mass_correction(c: &mut cfb::CompoundFile<File>) -> Result<()> {
-    let mut corrected = false;
-    if c.is_stream(MASS_CORRECTIONS) {
-        corrected = parse_mass_corrections(&read_stream(c, MASS_CORRECTIONS)?)? != (None, None);
-    }
-    if c.is_stream(MASS_CORRECTION_SETTINGS) {
-        let bad = || {
-            malformed("Mass Data Processing/Mass Correction Parameter is not a parameter record")
-        };
-        let settings = read_stream(c, MASS_CORRECTION_SETTINGS)?;
-        for (_, polarity) in pb_fields(&settings).ok_or_else(bad)? {
-            let PbValue::Bytes(polarity) = polarity else {
-                return Err(bad());
-            };
-            corrected |= pb_fields(polarity)
-                .ok_or_else(bad)?
-                .iter()
-                .any(|(field, value)| match (field, value) {
-                    (20, PbValue::Bytes(calibrants)) => !calibrants.is_empty(),
-                    (10 | 20, _) => true,
-                    _ => false,
-                });
-        }
-    }
-    if corrected {
-        return Err(unsupported(
-            "quadrupole file with a post-acquisition mass correction; only Q-TOF corrections were verified",
-        ));
-    }
-    Ok(())
 }
 
 /// One dependent scan of `QTFL RawData/DDA`: field 10 holds one message per survey, each

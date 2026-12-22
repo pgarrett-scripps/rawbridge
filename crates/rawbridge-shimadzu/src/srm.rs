@@ -20,8 +20,8 @@
 
 use crate::Result;
 use crate::lcd::{
-    Polarity, malformed, parse_analysis_date, parse_system_name, read_stream,
-    refuse_mass_correction, u16_at, u32_at, u64_at, unsupported,
+    Polarity, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at, u32_at,
+    u64_at, unsupported,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -196,7 +196,6 @@ impl SrmFile {
                 "triple-quadrupole file without {METHOD_STORAGE}; only the LCMS-8050/8060 layout was verified"
             )));
         }
-        refuse_mass_correction(&mut c)?;
         let method = parse_mass_parameters(&read_stream(&mut c, "/TLM Raw Data/Mass Parameters")?)?;
         let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
         let raw = read_stream(&mut c, "/TLM Raw Data/MS Raw Data")?;
