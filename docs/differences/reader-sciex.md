@@ -64,7 +64,9 @@ TripleTOF 5600+, 1 + 30 experiments); **D7** = PXD070374
 1 + 45 experiments, rolling collision energy); **D6** = MTBLS11360 `Col-0-1_N.wiff` (+ scan, 53 MB;
 Analyst TF 1.8.1, TripleTOF 6600, negative, 1 + 12 experiments); **D8** = PXD028735
 `LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff` (+ scan, 475 MB; Analyst TF 1.7,
-TripleTOF 5600, positive).
+TripleTOF 5600, positive); **D9** = PXD028735
+`LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff` (+ scan, 1.0 GB; TripleTOF 6600, positive, 1 + 30
+experiments).
 
 MRM-triggered EPI (QTRAP IDA) on the QTRAP 5500 and 6500/6500+: experiment 1 MRM (the survey),
 experiments 2..n enhanced product ion (EPI) ion-trap scans, each sample's precursors in
@@ -153,7 +155,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   listed: 64943 spectra. Id `sample=1 period=1 cycle=C experiment=E`, preset scan
   configuration E. TIC, base peak intensity are the index record's; base peak m/z is the record's TDC bin
   through the scan's calibration. Arrays are the decoder's profile (non-empty TDC steps with an empty step
-  on either side of each run) without the empty step before the first point and after the last (spectra of
+  on either side of each run) without the zero counts before the first point and after the last (spectra of
   one count have one point). Collision energy is the experiment's `CE` (19-35 eV); activation beam-type CID.
 - **SWATH chromatograms (T).** TIC and BPC hold every index record, empty ones included (92598 points), with
   the record's TIC / stored base peak intensity and the experiment's MS level.
@@ -174,6 +176,15 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **IDA partial cycle (D6).** An acquisition that stops mid-cycle (D6: 13768 index records, 1059 whole cycles
   of 13 plus one MS1) loses the partial cycle: pwiz lists neither its spectrum nor its TIC/BPC points (TIC
   13767 points, last spectrum cycle 1059, 8489 spectra).
+- **TOF bin step (all TOF fixtures).** TDC bins per stored step: u16 at 0x38 of `ExperimentHeaderEx` (4 on
+  the TripleTOFs, 8 on D7). The u16 at 0x3A is 0, or 1 on D9; its meaning is unknown. Until 2026-12-21 the
+  two were read as one u32, D9's 65540 was taken as implausible and replaced by 1, and every m/z of D9 was
+  silently compressed. An absent or unseen value now refuses the file.
+- **No silent defaults (2026-12-21).** Also refused rather than replaced: a TOF scan without its own
+  `TOFCalibrationData` record (the default at the stream's head was used; no scan with data needs it in any of
+  the eight TOF files on disk, 362662 scans, and the two differ), a `MassRangeExEx` of a scheduled experiment that is not one
+  30-byte record per transition (the method's window was used), and an `sMRM`, `DynaMRM`, `MassRangeExEx` or
+  `DDERealTimeDataEx` stream that is present but unreadable (it was taken as absent).
 - **TOF BPC of empty records.** Index records without data store base peak intensity 1 (all 75341 of D5,
   5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). pwiz's BPC is 0 at every such record
   of the Analyst TF files (D5, D6) and the stored value under SCIEX OS (D7: 1; T). The rule follows the
@@ -201,7 +212,9 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   index record or the scan separates the two (same counts, same layout, tied or unique maxima alike), so
   the reader keeps the decoder's value; `sciex_round2.rs` leaves the base peak m/z out of the diff on the
   spectra where pwiz wrote a value below 1 (at most a fifth of a slice; every other field and the arrays
-  are compared). IDA files (D5, D6) show only the first-point behaviour.
+  are compared). The IDA files D5 and D6 show only the
+  first-point behaviour; D8 has pwiz's bin 0 value on 47 nearly empty spectra of its last 286 (2.65e-07 to
+  3.24e-07 where the reader gives e.g. 701.928, the spectrum's largest point).
 - **Scheduled MRM Pro windows (P).** Each transition's own detection window (s) is an f64 at offset 2 of
   its 30-byte `MassRangeExEx` record (P: 60 to 1200 s; pwiz "start=0.6 end=1.6" for RT 1.1 and 60 s,
   "start=-0.05 end=1.95" for 0.95 and 120 s). 0 there (S) means the experiment's `sMRM` window.
@@ -290,7 +303,9 @@ few spectra, and the m/z of the empty steps at the 1e-10 relative level (within 
 
 IDA and scheduled MRM, 2026-12-20: the oracle on slices of D5 (`index 0-299`, `30000-30299`), D7 (`0-299`,
 `20000-20299`), D6 (`0-299`, `3000-3299`, `8190-8499`, the tail: 8489 spectra in both), D8 (2026-12-21:
-`0-299`, `15000-15299`, `29200-29499`, the tail: 29486 spectra in both) and the default
+`0-299`, `15000-15299`, `29200-29499`, the tail: 29486 spectra in both), D9 (2026-12-21:
+`0-299`, `30000-30299`, `61200-61999`, the tail: 61444 spectra in both; and by a script 2100 spectra, 100
+from every 3000 of the run, 174 of them MS1: same points and intensities, m/z within 1e-10 relative) and the default
 conversion of S. `crates/rawbridge/tests/sciex_dda.rs` and `sciex_scheduled_mrm.rs` diff the reader's
 `MSData` against each oracle file with `msc-diff` in strict mode (versions and data processing ignored):
 run id, start time, instrument configuration, every chromatogram (TIC, BPC, LC traces, 165 SRM) and every

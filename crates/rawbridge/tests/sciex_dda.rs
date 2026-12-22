@@ -13,6 +13,8 @@
 //   experiments, CE -30 with spread 15)
 // - PXD028735 `LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 5600, Analyst TF 1.7,
 //   positive)
+// - PXD028735 `LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 6600, positive; its
+//   ExperimentHeaderEx holds 1 at 0x3A, 0 in the others; oracle slices in `6600-index-A-B/`)
 
 #![allow(missing_docs)]
 
@@ -59,6 +61,19 @@ fn oracle_in(dir: &Path) -> Option<PathBuf> {
 /// Run 0 of `wiff` against the oracle slice `index first..first+n` in `slice_dir`: run id, start
 /// time, instrument configuration, every chromatogram, and the slice's spectra.
 fn assert_slice_matches(wiff: &Path, slice_dir: &Path, first: usize, last_slice: bool) {
+    assert_slice_matches_except(wiff, slice_dir, first, last_slice, 0);
+}
+
+/// [`assert_slice_matches`], where pwiz writes the m/z of TDC bin 0 (about 3e-7) as the base peak
+/// m/z of exactly `bin0` spectra (docs/differences/reader-sciex.md). That parameter is left out
+/// of the diff on those spectra; everything else is compared.
+fn assert_slice_matches_except(
+    wiff: &Path,
+    slice_dir: &Path,
+    first: usize,
+    last_slice: bool,
+    bin0: usize,
+) {
     let scan = PathBuf::from(format!("{}.scan", wiff.display()));
     let Some(reference) = oracle_in(slice_dir) else {
         require_fixtures::skip(format!("no oracle mzML in {}", slice_dir.display()));
@@ -106,14 +121,28 @@ fn assert_slice_matches(wiff: &Path, slice_dir: &Path, first: usize, last_slice:
         assert_eq!(a.size(), first + b.size(), "spectra past the oracle's last");
     }
     // pwiz's index filter renumbers the slice from 0.
-    let mut subset = SpectrumListSimple::default();
+    let (mut subset, mut oracle) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    let mut without_position = 0;
     for k in 0..b.size() {
         let mut s = (*a.spectrum(first + k, true).unwrap()).clone();
+        let mut t = (*b.spectrum(k, true).unwrap()).clone();
         s.identity.index = k;
+        if t.params
+            .cv_params
+            .iter()
+            .any(|p| p.cvid == MS_base_peak_m_z && p.value.parse::<f64>().is_ok_and(|v| v < 1.0))
+        {
+            without_position += 1;
+            for x in [&mut s, &mut t] {
+                x.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
+            }
+        }
         subset.spectra.push(Arc::new(s));
+        oracle.spectra.push(Arc::new(t));
     }
+    assert_eq!(without_position, bin0, "spectra with pwiz's bin 0 m/z");
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
-    diff_spectrum_list(&subset, b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
+    diff_spectrum_list(&subset, &oracle, &mut ab, &mut ba, &diff_config()).unwrap();
     assert!(
         ab.spectra.is_empty() && ba.spectra.is_empty(),
         "{}: {} spectra differ, first ours={:?} oracle={:?}",
@@ -173,7 +202,18 @@ fn tripletof_5600_without_plus_dda_mid_gradient() {
 
 #[test]
 fn tripletof_5600_without_plus_dda_end() {
-    case_ending("PXD028735", TTOF5600, 29200, 29499, true);
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    let dir = root.join("PXD028735");
+    assert_slice_matches_except(
+        &dir.join(TTOF5600),
+        &dir.join("oracle/index-29200-29499"),
+        29200,
+        true,
+        47,
+    );
 }
 
 #[test]
@@ -194,6 +234,37 @@ fn zenotof_7600_dda_mid_gradient() {
         20000,
         20299,
     );
+}
+
+/// PXD028735 holds several files, so its slices are named by instrument.
+fn pxd028735_6600(first: usize, last: usize, last_slice: bool) {
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    let dir = root.join("PXD028735");
+    assert_slice_matches(
+        &dir.join("LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff"),
+        &dir.join(format!("oracle/6600-index-{first}-{last}")),
+        first,
+        last_slice,
+    );
+}
+
+/// The bin step is a u16: read as a u32 it was rejected, and every m/z was silently compressed.
+#[test]
+fn tripletof_6600_positive_dda_start() {
+    pxd028735_6600(0, 299, false);
+}
+
+#[test]
+fn tripletof_6600_positive_dda_mid_gradient() {
+    pxd028735_6600(30000, 30299, false);
+}
+
+#[test]
+fn tripletof_6600_positive_dda_end() {
+    pxd028735_6600(61200, 61999, true);
 }
 
 #[test]

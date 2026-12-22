@@ -46,6 +46,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **SCIEX: wrong m/z on some TripleTOF files fixed (branch `rb/sciex-tdc-step`).** The bin step of
+  TOF data was read as a u32 where the file holds two u16 values. On a TripleTOF 6600 IDA file
+  (public PXD028735) it was rejected and replaced by 1, so every m/z was compressed (1497.87 written
+  as 295.12) with no warning. It now reads correctly, and a TOF file whose step is absent or has an
+  unseen value is refused. Two similar silent defaults are refused as well: a TOF scan without its
+  own calibration, and per-transition windows of scheduled MRM in an unknown layout. Zero counts stored before the first point of a TOF spectrum are also
+  dropped, as pwiz does.
 - **Waters: two refusals lifted (branch `rb/waters-fixes`, merged in PR #32).**
   - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
     longer fails closed: it runs the open local maximum picker, as for every other vendor
