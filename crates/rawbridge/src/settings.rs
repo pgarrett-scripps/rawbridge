@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 /// All reader settings. Only the section of the detected vendor is used;
 /// [`crate::Run::settings_used`] returns the whole struct as it was applied.
+///
+/// Fields may be added in 0.1.x releases, here and in the sections. Build it with
+/// `..Default::default()` or by assigning fields to `Settings::default()`, never by naming every
+/// field.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
