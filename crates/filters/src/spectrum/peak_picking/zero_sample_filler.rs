@@ -18,7 +18,165 @@ fn at(v: &[f64], i: isize) -> f64 {
 }
 
 /// pwiz `ZeroSampleFiller::fill(x, y, xFilled, yFilled, zeroSampleCount)`.
+///
+/// Same output as pwiz, bit for bit, in time linear in the number of samples.
+/// pwiz inserts each zero into the middle of the arrays, which moves the rest
+/// of the spectrum every time; on TOF profile spectra with thousands of
+/// islands that is most of the picker's cost. Here each pass keeps the part
+/// already passed in its own buffer and replays pwiz's inserts on the few
+/// samples next to the current one (at most `zero_sample_count` on the side
+/// where zeros go). `fill_quadratic` keeps pwiz's form as the test oracle.
 pub fn fill(
+    x: &[f64],
+    y: &[f64],
+    x_filled: &mut Vec<f64>,
+    y_filled: &mut Vec<f64>,
+    zero_sample_count: usize,
+) -> Result<(), String> {
+    if x.len() != y.len() {
+        return Err("[ZeroSampleFiller::fill()] x and y arrays must be the same size".into());
+    }
+    let n = y.len();
+    let zsc = zero_sample_count;
+
+    // Pass 1, backward: zeros go right after the last sample of each island.
+    // pwiz's array at and below index i is still the input; above i it is
+    // `tail`, stored reversed (the sample right after i is its last element).
+    let mut tail_x: Vec<f64> = Vec::with_capacity(n + n / 2);
+    let mut tail_y: Vec<f64> = Vec::with_capacity(n + n / 2);
+    let mut head_x: Vec<f64> = Vec::with_capacity(2 * zsc + 1);
+    let mut head_y: Vec<f64> = Vec::with_capacity(2 * zsc + 1);
+    let mut was_in_data = false;
+    for iu in (0..n).rev() {
+        let now_in_data = y[iu] > 0.0;
+        if now_in_data && !was_in_data && zsc > 0 {
+            let i = iu as isize;
+            // at i==0, fudge the first order delta
+            let first_order_delta = if iu < 1 {
+                at(x, i + 1) - x[iu]
+            } else {
+                x[iu] - x[iu - 1]
+            };
+            // at i==1 or when possibly between signals, assume no second order delta
+            let second_order_delta = if iu < 2 || y[iu - 1] == 0.0 {
+                0.0
+            } else {
+                first_order_delta - (x[iu - 1] - x[iu - 2])
+            };
+            // the samples at i+1 ..= i+zsc, which are all pwiz reads or inserts before
+            head_x.clear();
+            head_y.clear();
+            for _ in 0..zsc {
+                match (tail_x.pop(), tail_y.pop()) {
+                    (Some(a), Some(b)) => {
+                        head_x.push(a);
+                        head_y.push(b);
+                    }
+                    _ => break,
+                }
+            }
+            // view(m) is pwiz's xFilled[i + m]
+            let view = |hx: &[f64], m: usize| if m == 0 { x[iu] } else { hx[m - 1] };
+            let mut total_delta = 0.0;
+            for j in 1..=zsc {
+                total_delta += second_order_delta;
+                let new_x = view(&head_x, j - 1) + first_order_delta + total_delta;
+                let oob = iu + j >= n;
+                // sampleDelta should never be less than negative firstOrderDelta
+                let sample_delta = if oob { 0.0 } else { view(&head_x, j) - new_x };
+                if sample_delta < -first_order_delta {
+                    break;
+                }
+                // if out of bounds or newX is a valid missing sample, insert a new zero point
+                if oob || sample_delta > first_order_delta {
+                    head_x.insert(j - 1, new_x);
+                    head_y.insert(j - 1, 0.0);
+                }
+            }
+            tail_x.extend(head_x.iter().rev());
+            tail_y.extend(head_y.iter().rev());
+        }
+        tail_x.push(x[iu]);
+        tail_y.push(y[iu]);
+        was_in_data = now_in_data;
+    }
+    // pass 1 result, forward: the reversed tail read from its end
+    let p1_x = tail_x;
+    let p1_y = tail_y;
+    let m = p1_x.len();
+    let p1x = |k: usize| p1_x[m - 1 - k];
+    let p1y = |k: usize| p1_y[m - 1 - k];
+
+    // Pass 2, forward: zeros go right before the first sample of each island.
+    // pwiz's array below index i is `x_filled`; from i on it is the rest of
+    // pass 1's result.
+    x_filled.clear();
+    y_filled.clear();
+    x_filled.reserve(m + m / 2);
+    y_filled.reserve(m + m / 2);
+    let mut was_in_data = false;
+    for k in 0..m {
+        let cx = p1x(k);
+        let cy = p1y(k);
+        let now_in_data = cy > 0.0;
+        if now_in_data && !was_in_data && zsc > 0 {
+            let ahead = m - 1 - k; // samples after i
+            // at i==end-1, fudge the first order delta
+            let first_order_delta = if ahead == 0 {
+                cx - x_filled.last().copied().unwrap_or(0.0)
+            } else {
+                p1x(k + 1) - cx
+            };
+            // at i==end-2 or when possibly between signals, assume no second order delta
+            let y_next = if ahead >= 1 { p1y(k + 1) } else { 0.0 };
+            let second_order_delta = if ahead == 1 || y_next == 0.0 {
+                0.0
+            } else {
+                let x2 = if ahead >= 2 { p1x(k + 2) } else { 0.0 };
+                (x2 - p1x(k + 1)) - first_order_delta
+            };
+            // the samples at i-zsc ..= i, which are all pwiz reads or inserts before
+            let take = zsc.min(x_filled.len());
+            let base = x_filled.len() - take; // pwiz index of head[0]
+            head_x.clear();
+            head_y.clear();
+            head_x.extend(x_filled.drain(base..));
+            head_y.extend(y_filled.drain(base..));
+            head_x.push(cx);
+            head_y.push(cy);
+            let mut c = take; // the current sample's place in head
+            let mut total_delta = 0.0;
+            for j in 1..=zsc {
+                total_delta += second_order_delta;
+                let new_x = (head_x[c + 1 - j] - first_order_delta) - total_delta;
+                let oob = base + c < j;
+                // sampleDelta should never be greater than firstOrderDelta
+                let sample_delta = if oob { 0.0 } else { head_x[c - j] - new_x };
+                if sample_delta > first_order_delta {
+                    break;
+                }
+                // if out of bounds or newX is a valid missing sample, insert a new zero point
+                if oob || sample_delta <= -first_order_delta {
+                    head_x.insert(c + 1 - j, new_x);
+                    head_y.insert(c + 1 - j, 0.0);
+                    c += 1;
+                }
+            }
+            x_filled.extend_from_slice(&head_x);
+            y_filled.extend_from_slice(&head_y);
+        } else {
+            x_filled.push(cx);
+            y_filled.push(cy);
+        }
+        was_in_data = now_in_data;
+    }
+    Ok(())
+}
+
+/// pwiz's form of [`fill`], with an insert into the middle of the arrays for
+/// each zero (quadratic time). Kept as the oracle that `fill` must match.
+#[cfg(test)]
+pub(super) fn fill_quadratic(
     x: &[f64],
     y: &[f64],
     x_filled: &mut Vec<f64>,
