@@ -155,7 +155,7 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
 - BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):
-  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+  `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **No stored centroids are returned (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 - YEP (`Analysis.yep`, esquire/HCT): no open decoder. FID (flex MALDI `fid` + `acqus`): OpenReadout's flex reader
   is not in a released crate and no FID oracle cell exists. U2 alone: no open decoder. These are
   identified with pwiz's type names ("Bruker YEP", "Bruker FID", "Bruker U2") and refused at read time.

@@ -9,11 +9,13 @@ use crate::adapters::thermo::detail::{
     ScanType, set_activation_type, translate_analyzer, translate_polarity,
 };
 use crate::adapters::thermo::raw::{ControllerType, RawFile, ScanInfo};
+use rawbridge_filters::IntegerSet;
+use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::lexical_cast_string;
 use rawbridge_msdata::model::*;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// pwiz `SpectrumList_Thermo::IndexEntry`.
 #[derive(Clone, Debug)]
@@ -26,6 +28,8 @@ struct IndexEntry {
     /// PDA spectra: the controller's position in the controller table and the scan's index
     /// entry.
     pda: Option<(usize, rawbridge_thermo::controller_data::PdaScanInfo)>,
+    /// Cached [`SpectrumListThermo::stores_centroids`].
+    stores_centroids: OnceLock<Option<bool>>,
 }
 
 /// pwiz `MAX_SRM_SCAN_RANGE`: an SRM Q3 range wider than this gives no chromatogram.
@@ -223,6 +227,7 @@ impl SpectrumListThermo {
                 ms_order,
                 isolation_mz,
                 pda: None,
+                stores_centroids: OnceLock::new(),
             });
         }
         self.create_pda_index()?;
@@ -265,6 +270,7 @@ impl SpectrumListThermo {
                     ms_order: 0,
                     isolation_mz: 0.0,
                     pda: Some((k, info)),
+                    stores_centroids: OnceLock::new(),
                 });
                 self.pda_spectra += 1;
             }
@@ -375,13 +381,37 @@ impl SpectrumListThermo {
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
     ) -> Result<SpectrumPtr> {
+        self.spectrum_selected(index, detail_level, &|ie| {
+            ms_levels_to_centroid(ie.ms_order)
+        })
+    }
+
+    /// Whether the file stores a centroid list for profile spectrum `ie`; `None` if it is not a
+    /// profile scan. A scan that cannot be read counts as stored, so that reading the spectrum
+    /// reports the error.
+    fn stores_centroids(&self, ie: &IndexEntry) -> Option<bool> {
+        if ie.pda.is_some() {
+            return Some(false);
+        }
+        *ie.stores_centroids
+            .get_or_init(|| self.raw.stores_centroids(ie.scan).unwrap_or(Some(true)))
+    }
+
+    /// [`Self::spectrum_centroided`] with the scans to centroid chosen one by one: a scan's
+    /// precursor scan may store centroids when the scan itself does not.
+    fn spectrum_selected(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        centroid: &dyn Fn(&IndexEntry) -> bool,
+    ) -> Result<SpectrumPtr> {
         if index >= self.index.len() {
             return Err(runtime(format!(
                 "[SpectrumList_Thermo::spectrum()] Bad index: {index}"
             )));
         }
         let id = &self.index[index].identity.id;
-        self.build_spectrum(index, detail_level, ms_levels_to_centroid)
+        self.build_spectrum(index, detail_level, centroid)
             .map(Arc::new)
             .map_err(|e| {
                 runtime(format!(
@@ -394,7 +424,7 @@ impl SpectrumListThermo {
         &self,
         index: usize,
         detail_level: DetailLevel,
-        ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+        centroid: &dyn Fn(&IndexEntry) -> bool,
     ) -> Result<Spectrum> {
         let ie = &self.index[index];
         if let Some((controller, info)) = &ie.pda {
@@ -511,7 +541,7 @@ impl SpectrumListThermo {
             result.set_cv(polarity);
         }
 
-        let mut do_centroid = ms_levels_to_centroid(ms_level);
+        let mut do_centroid = centroid(ie);
         if scan_info.is_profile_scan() && !do_centroid {
             result.set_cv(MS_profile_spectrum);
         } else {
@@ -584,7 +614,7 @@ impl SpectrumListThermo {
                 (scan_segment, scan_event),
                 detail_level,
                 &scan_info,
-                ms_levels_to_centroid,
+                centroid,
                 &mut result,
             )?;
         }
@@ -779,7 +809,7 @@ impl SpectrumListThermo {
         (scan_segment, scan_event): (i32, i32),
         detail_level: DetailLevel,
         scan_info: &ScanInfo,
-        ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+        centroid: &dyn Fn(&IndexEntry) -> bool,
         result: &mut Spectrum,
     ) -> Result<()> {
         let ie = &self.index[index];
@@ -904,7 +934,7 @@ impl SpectrumListThermo {
                                 precursor_scan_index,
                                 isolation_mz,
                                 isolation_query_width,
-                                ms_levels_to_centroid,
+                                centroid,
                             )?;
                             if precursor_intensity > 0.0 {
                                 selected_ion.set(
@@ -1130,7 +1160,7 @@ impl SpectrumListThermo {
         precursor_spectrum_index: usize,
         isolation_mz: f64,
         isolation_half_width: f64,
-        ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+        centroid: &dyn Fn(&IndexEntry) -> bool,
     ) -> Result<f64> {
         let cached = self
             .precursor_cache
@@ -1141,7 +1171,7 @@ impl SpectrumListThermo {
             Some(d) => d,
             None => {
                 let pie = &self.index[precursor_spectrum_index];
-                let do_centroid = ms_levels_to_centroid(pie.ms_order);
+                let do_centroid = centroid(pie);
                 let (mz, intensity) = self
                     .raw
                     .mass_list(pie.scan, do_centroid)
@@ -1276,6 +1306,32 @@ impl SpectrumList for SpectrumListThermo {
 
     fn warn_once(&self, msg: &str) {
         self.base.warn_once(msg);
+    }
+}
+
+impl StoredCentroids for SpectrumListThermo {
+    fn processing_method_name(&self) -> &'static str {
+        "Thermo/Xcalibur peak picking"
+    }
+
+    fn coverage(&self, ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        StoredCentroidCoverage::of(
+            self.index
+                .iter()
+                .filter(|ie| ms_levels.contains(ie.ms_order))
+                .filter_map(|ie| self.stores_centroids(ie)),
+        )
+    }
+
+    fn spectrum_with_stored_centroids(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels: &IntegerSet,
+    ) -> Result<SpectrumPtr> {
+        self.spectrum_selected(index, detail_level, &|ie| {
+            ms_levels.contains(ie.ms_order) && self.stores_centroids(ie) == Some(true)
+        })
     }
 }
 

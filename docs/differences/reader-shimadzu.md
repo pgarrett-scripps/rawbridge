@@ -218,9 +218,8 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   per 200 ms scan.
 - No system name in `SystemInformation`.
 
-Each of these needs a fixture with oracle output to be verified. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). `peakPicking vendor` was exposed as
-`SpectrumListShimadzu::spectrum_centroided` (the same entry point as Thermo). The peak picker in
-`crates/filters` does not yet downcast to it.
+Each of these needs a fixture with oracle output to be verified. **`peakPicking vendor` returns the stored centroid lists (2026-12-21).** See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). The entry point is
+`SpectrumListShimadzu::spectrum_centroided` (the same as Thermo's), called by the peakPicking filter.
 
 ## Upstream defects (for the coordinator to file)
 

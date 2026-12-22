@@ -25,13 +25,12 @@ for the pwiz corpus, with the image's `msdiff` (equal on every tier-A cell).
 | local-thermo-qehf-dda | 3252 | tier A, `default` (2026-12-20: pump pressure chromatograms written) |
 | local-thermo-lumos-dda | 1053 | tier A, `default` (2026-12-20: pump pressure chromatograms written) |
 
-**Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+**`peakPicking vendor` returns the stored centroid lists (2026-12-21).** FT profile scans have one. Ion-trap profile scans have none (RawFileReader computes them), so the local maximum picker runs on those, with a warning. A file with both names both pickers and marks each open-picked spectrum. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 
-Before that, `peakPicking vendor`: `SpectrumListThermo::spectrum_centroided` reproduces the arrays of pwiz's
+`SpectrumListThermo::spectrum_centroided` reproduces the arrays of pwiz's
 own `*-centroid.mzML` references (made with `peakPicking true 1-`) for every FT spectrum of
-BSA-FT-HCD, BSA-FT-ETD, FT-HCD-MSX and IsolationMzOffset. `SpectrumList_PeakPicker` (crates/filters)
-does not call it yet: it has to downcast its inner list to `SpectrumListThermo`, as pwiz does with
-`dynamic_cast<SpectrumList_Thermo*>`.
+BSA-FT-HCD, BSA-FT-ETD, FT-HCD-MSX and IsolationMzOffset. `peakPicking vendor` reaches the same lists
+through `StoredCentroids` (crates/filters), pwiz's `dynamic_cast<SpectrumList_Thermo*>`.
 
 Not run: local-thermo-astral-dia (no cached oracle output).
 
@@ -117,7 +116,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     polarities, and of SIM filters whose string order differs from their m/z order (the
     chromatograms follow RawFileReader's sorted filter list, verified where the two agree).
   - Profile scans without a decoded profile packet, and an unreadable profile/centroid byte.
-  - (Removed 2026-12-19: vendor centroiding of ion-trap profile scans; `peakPicking vendor` now runs the local maximum picker.)
+  - (Removed 2026-12-19: vendor centroiding of ion-trap profile scans; `peakPicking vendor` runs the local maximum picker on them.)
   - "Multi Inject Info:" values pwiz cannot parse, except the observed `IT=a;b;c` form
     (FT-HCD-MSX), which gives no MultiFillTime as in the oracle.
 - **Output atomicity:** errors raised while writing spectra leave no output file: the driver

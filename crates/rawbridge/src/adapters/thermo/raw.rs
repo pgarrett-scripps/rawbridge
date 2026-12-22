@@ -392,6 +392,33 @@ impl RawFile {
         })
     }
 
+    /// Whether profile scan `scan` has a centroid list in the file; `None` for a scan that is not
+    /// a profile scan. FT scans store one, ion-trap profile scans do not. A profile without any
+    /// signal has no centroids to store and counts as stored.
+    pub fn stores_centroids(&self, scan: u32) -> Result<Option<bool>> {
+        if self.event(scan)?.preamble.scan_mode() != Some(rawbridge_thermo::ScanMode::Profile) {
+            return Ok(None);
+        }
+        let context = |e| raw_error(&format!("scan {scan}"), e);
+        self.with_source(|src| {
+            if self.raw.scan_format != rawbridge_thermo::ScanDataFormat::PacketHeader {
+                return Ok(Some(false));
+            }
+            if !self
+                .raw
+                .read_peaks_only(src, scan)
+                .map_err(context)?
+                .is_empty()
+            {
+                return Ok(Some(true));
+            }
+            let packet = self.raw.read_scan(src, scan).map_err(context)?;
+            Ok(Some(!packet.profile.is_some_and(|p| {
+                p.chunks.iter().any(|c| c.signal.iter().any(|&v| v != 0.0))
+            })))
+        })
+    }
+
     /// Builds the [`ScanInfo`] of a scan (pwiz `getScanInfo`).
     pub fn scan_info(&self, scan: u32) -> Result<ScanInfo<'_>> {
         self.scan_info_builds

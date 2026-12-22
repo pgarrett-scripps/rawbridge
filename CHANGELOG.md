@@ -15,6 +15,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`peakPicking vendor` returns the centroids stored in the file (branch `rb/vendor-centroids`).**
+  Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
+  recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
+  BAF, Agilent triple quadrupole) runs the local maximum picker with a warning and under its own
+  name; a file with both kinds of spectra names both and marks each open-picked spectrum.
+  `peakPicking true`, a bare `peakPicking` and `peak_picking.enabled` keep the local maximum picker.
+  See docs/DIFFERENCES.md, "Vendor peak picking".
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

@@ -49,12 +49,14 @@ observed m/z and TOF calibration), so `tests/reference.rs` diffs against the cac
 instead; the pwiz reference `GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML`
 still matches and is tested.
 
-(1) Measured with the vendor centroiding wiring since removed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). At measurement time: `rawbridge::adapters::agilent::register_vendor_centroiding()` (src/vendor_centroiding.rs, mode 4,
-"Agilent/MassHunter peak picking"). Centroid-only TOF data returns the stored MSPeak.bin centroids;
-triple-quadrupole data comes back profile (MHDAC cannot centroid it), so the peak picker falls back to the
-local maximum picker with pwiz's warning, as the oracle does. The MRM Neg C5 cell is tier A because the
-picker reads no zero-intensity one-point spectra there (MRM scans stay chromatograms without
-`--srmAsSpectra`).
+(1) `peakPicking vendor` returns the centroids stored in `MSPeak.bin` for TOF and Q-TOF scans, under
+pwiz's name "Agilent/MassHunter peak picking" (`SpectrumListAgilent::stores_centroids`, since 2026-12-21; see
+[DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). A layout-5 scan with a profile block and a
+one-point centroid block (12 bytes, the length of a one-bin quadrupole profile) is a centroid list
+(PXD073416 scan 14213). Triple-quadrupole profiles have no stored centroids: the local maximum picker
+runs with a warning, as in the oracle, and is recorded as such. The QQQ cells of this column were
+measured with an earlier wiring of the same picker. The MRM Neg C5 cell is tier A because the picker
+reads no zero-intensity one-point spectra there (MRM scans stay chromatograms without `--srmAsSpectra`).
 (2) and (3): see "Modes that fail closed".
 (6) ImsSynthCCS.d, ImsSynthAllIons.d and ImsSynth_Chrom.d against oracle output made for round 2
 (`~/Data/public/rawbridge/agilent/oracle/ims/{default,combine}`, default and

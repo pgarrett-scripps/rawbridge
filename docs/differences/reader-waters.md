@@ -177,7 +177,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   `_dda.inf` shape.
 - `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no oracle data). With both
   m/z at 0 the stored spectra are returned, as pwiz does.
-- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **No stored centroids exist (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
   `peakPicking` (any form) on profile drift-bin (ion-mobility) and SONAR-block spectra no longer fails
   closed (2026-12-20, one open picker for every vendor): the local maximum picker runs on every spectrum,
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz

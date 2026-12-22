@@ -135,6 +135,45 @@ fn pxd073416_tof_profile() {
     assert_matches_oracle("PXD073416", "240725 BP42568-1.d");
 }
 
+/// PXD073416 through `peakPicking vendor`: 57 scans store no centroids (empty, as in pwiz) and
+/// scan 14213 stores one, whose 12-byte block was once read as a quadrupole profile.
+#[test]
+fn pxd073416_stored_centroids() {
+    use rawbridge_filters::IntegerSet;
+    use rawbridge_filters::spectrum::peak_picking as pp;
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME");
+        return;
+    };
+    let d = root.join("PXD073416/240725 BP42568-1.d");
+    if !d.is_dir() {
+        require_fixtures::skip(format!("{} is missing", d.display()));
+        return;
+    }
+    let msd = ReaderAgilent
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap();
+    rawbridge::adapters::register_stored_centroids();
+    let (list, coverage) = pp::SpectrumListPeakPicker::with_stored_centroids(
+        msd.run.spectrum_list_ptr.clone().unwrap(),
+        std::sync::Arc::new(pp::LocalMaximumPeakDetector::new(3)),
+        IntegerSet::parsed("1-").unwrap(),
+    );
+    assert_eq!(coverage, pp::StoredCentroidCoverage::All);
+    let mut empty = 0;
+    for i in 0..list.size() {
+        let s = list.spectrum(i, true).unwrap();
+        assert!(s.has_cv_param(MS_centroid_spectrum), "{}", s.identity.id);
+        let mz = &s.get_mz_array().unwrap().data;
+        empty += usize::from(mz.is_empty());
+        if s.identity.id == "scanId=14213" {
+            assert_eq!(mz.len(), 1);
+            assert!((mz[0] - 755.385636462379).abs() < 1e-9, "{mz:?}");
+        }
+    }
+    assert_eq!((list.size(), empty), (297, 57));
+}
+
 /// G6545B Q-TOF, Targeted MS/MS by infusion (MetaboLights MTBLS1334).
 #[test]
 fn mtbls1334_qtof_targeted_msms() {

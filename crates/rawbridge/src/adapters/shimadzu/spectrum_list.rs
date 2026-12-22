@@ -7,6 +7,8 @@
 
 use crate::adapters::shimadzu::RawFile;
 use crate::adapters::shimadzu::lcd::Polarity;
+use rawbridge_filters::IntegerSet;
+use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
@@ -215,6 +217,27 @@ impl SpectrumListShimadzu {
         }
 
         Ok(Arc::new(result))
+    }
+}
+
+impl StoredCentroids for SpectrumListShimadzu {
+    fn processing_method_name(&self) -> &'static str {
+        "Shimadzu peak picking"
+    }
+
+    /// The decoder reads the stored centroid list of every scan, profile or not, and fails
+    /// without one.
+    fn coverage(&self, _ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        StoredCentroidCoverage::All
+    }
+
+    fn spectrum_with_stored_centroids(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels: &IntegerSet,
+    ) -> Result<SpectrumPtr> {
+        self.spectrum_centroided(index, detail_level, &|level| ms_levels.contains(level))
     }
 }
 

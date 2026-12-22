@@ -1055,8 +1055,11 @@ impl AgilentDataset {
 
     /// A block of spectrum format 2 that is a quadrupole profile in `MSProfile.bin`: layout-5
     /// (quadrupole) files whose block holds `8 + 4n` bytes (f32 start, f32 step, i32 counts).
-    fn is_quad_profile(&self, blk: &crate::layout::SpectrumBlock) -> bool {
+    /// A record that also names a profile block (format 1) is a time-of-flight scan: its format 2
+    /// block is a centroid list, and one of a single 12-byte point is as long as a one-bin profile.
+    fn is_quad_profile(&self, r: &ScanRecord, blk: &crate::layout::SpectrumBlock) -> bool {
         blk.format_id == FORMAT_PEAK
+            && r.block(FORMAT_PROFILE).is_none()
             && self.header.layout_version <= 5
             && self.profile_path.is_some()
             && blk.point_count > 0
@@ -1174,7 +1177,7 @@ impl AgilentDataset {
         }
         let (profile, peak) = self.blocks_of(r);
         // Older quadrupole files store their profile as spectrum format 2 in MSProfile.bin.
-        if let Some(b) = peak.filter(|b| self.is_quad_profile(b)) {
+        if let Some(b) = peak.filter(|b| self.is_quad_profile(r, b)) {
             let (mz, intensity) = self.quad_profile(r, b)?;
             let mut sp = Self::meta_of(r, index, Some(b), true, false);
             sp.mz = mz;
@@ -1237,7 +1240,7 @@ impl AgilentDataset {
         let (profile, peak) = self.blocks_of(r);
         let ims_block = r.frame_id.and(r.blocks.first());
         let blk = ims_block.or(profile).or(peak);
-        let quad_profile = ims_block.is_some() || peak.is_some_and(|b| self.is_quad_profile(b));
+        let quad_profile = ims_block.is_some() || peak.is_some_and(|b| self.is_quad_profile(r, b));
         let mut h = rawbridge_core::ScanHeader::from(Self::meta_of(
             r,
             index,
