@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 use crate::layout::{
     Calibration, DATA_START, DadRecord, DefaultCalibration, FORMAT_PEAK, FORMAT_PROFILE,
     FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile, ScanFileHeader, ScanLayout, ScanRecord,
-    SignalDef, SignalDirectory, UserCalibrations, dad_values, decode_ims_profile, decode_peaks,
-    decode_profile, decode_quad_profile, default_calibrations, frame_layout_from_xsd,
-    frame_methods, mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
-    scan_layout_from_xsd, signal_block, signal_directory,
+    SignalDef, SignalDirectory, UserCalibrations, dad_values, decode_file_profile,
+    decode_ims_profile, decode_peaks, decode_quad_profile, default_calibrations,
+    frame_layout_from_xsd, frame_methods, mass_cal_values, parse_dad_index, read_frames,
+    read_record, scan_file_header, scan_layout_from_xsd, signal_block, signal_directory,
 };
 use crate::{AgilentMsReader, FORMAT_ID};
 
@@ -780,7 +780,7 @@ impl AgilentDataset {
         }
         sp.mz = bins
             .iter()
-            .map(|&(bin, _)| cal.mz(p.step_x.mul_add(f64::from(bin), p.first_x)))
+            .map(|&(bin, _)| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x)))
             .collect();
         sp.intensity = bins.iter().map(|&(_, v)| v as f32).collect();
         Ok(sp)
@@ -802,6 +802,11 @@ impl AgilentDataset {
     /// The record layout in use and where it came from.
     pub fn layout(&self) -> (&ScanLayout, &'static str) {
         (&self.layout, self.layout_source)
+    }
+
+    /// The header of `MSScan.bin`.
+    pub fn header(&self) -> &ScanFileHeader {
+        &self.header
     }
 
     fn ms_device(&self) -> Option<&Device> {
@@ -1171,8 +1176,13 @@ impl AgilentDataset {
             ));
         }
         let bytes = Self::read_block_bytes(&self.fs, path, blk.offset, blk.byte_count)?;
-        let prof = decode_profile(&bytes, n, blk.uncompressed_byte_count)
-            .map_err(|e| Error::corrupt_at(FORMAT_ID, blk.offset as u64, e))?;
+        let prof = decode_file_profile(
+            &bytes,
+            n,
+            blk.uncompressed_byte_count,
+            self.header.profile_compression,
+        )
+        .map_err(|e| Error::corrupt_at(FORMAT_ID, blk.offset as u64, e))?;
         let cal = self.calibration(r).ok_or_else(|| {
             Error::unsupported(
                 FORMAT_ID,
@@ -1189,7 +1199,7 @@ impl AgilentDataset {
         let mut mz = Vec::new();
         let mut abundance = Vec::new();
         for i in (0..counts.len()).filter(|&i| keep(i)) {
-            mz.push(cal.mz(prof.first_x + prof.step_x * i as f64));
+            mz.push(cal.profile_mz(prof.first_x + prof.step_x * i as f64));
             abundance.push(counts[i] as f32);
         }
         Ok((mz, abundance))

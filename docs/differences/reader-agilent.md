@@ -143,6 +143,7 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
 | 6560 ion mobility | G6560A, G6560sim | `6560 IM-QTOF B.06.00 (B6032)`, `6200 series TOF/6500 series Q-TOF B.06.00 (B6000)` | positive | MTBLS427, ImsSynth*.d |
 | Q-TOF All Ions | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | positive | MTBLS8088 |
 | Targeted MS/MS (self-referencing product-ion scans) | G6545B | `6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)` | negative | MTBLS1334 |
+| Profiles only (no centroid block, no MSPeak.bin) | G6520B | none named | positive | MSV000090781 |
 | DAD next to pumps; DAD kind-2 curves skipped | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | any | MTBLS8088 |
 
 - (2) SIM scans (`ScanType` 2): MHDAC's SIM transition Q1 is 609.25 where the record stores 609.3 and the
@@ -223,6 +224,16 @@ Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD0
 `2020/09/PXD020434/`, `2023/01/PXD031927/`, `2023/11/PXD032664/`, `2026/09/PXD073416/` + the file name; MetaboLights:
 `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/` + `MTBLS1334/FILES/`,
 `MTBLS8088/FILES/RAW_FILES/MSMS/POS/`, `MTBLS427/FILES/` + the file name.
+m/z of profiles (and of ion-mobility scans) are evaluated as MHDAC and MIDAC do it: the calibration's polynomial at
+whole nanoseconds, at the exact end of its range from the whole nanosecond next to that end on. They equal pwiz's
+float64 values except for the last bit of about 1 in 10,000, where the C library's power function differs. Stored
+centroids are evaluated at their own flight time; pwiz rounds that of some (up to 1e-10 relative).
+
+From MassIVE (downloaded 2026-12-22): MSV000090781 `210923_BlankMeOH_1_10uL_75-100.d`
+(`updates/2022-11-24_YHI_I_bfaba124/raw/`, MSProfile.bin 589 MB), G6520B Q-TOF DDA, positive, profiles only
+(no centroid block, no MSPeak.bin, no writer in Contents.xml), recalibrated in MassHunter, profiles deflate-compressed
+(MSScan.bin header word at byte 100 = 128; LZF files have 512): matches (2714 spectra).
+Profile-only records of any other model, writer or polarity are refused.
 Not found as small public files: 6545 peptide DDA with a complete `.d` (PXD066660 ships the AcqData files
 flattened, without Devices.xml or Contents.xml), and a Q-TOF peptide DDA profile acquisition other than
 3T3-L1_LD.d (every small 6550 file found stores centroids only).
@@ -242,8 +253,7 @@ MassHunter Qualitative Analysis can recalibrate a run after the acquisition and 
 `crates/rawbridge/tests/agilent_public_data.rs` checks this against pwiz output of two public runs with
 calibrations written by `scripts/agilent_user_calibration.py`. On a public recalibrated run (MSV000090781
 210923_BlankMeOH_1_10uL_75-100.d, G6520B) the same rule gives pwiz's m/z on 61 spectra (12,263 points compared,
-within 2e-8 ppm); the correction is 30 ppm. The reader refuses that run for another reason (profiles without
-centroids). pwiz needs write access to such a folder: on a read-only mount it fails.
+within 2e-8 ppm); the correction is 30 ppm, and the whole run is a test case. pwiz needs write access to such a folder: on a read-only mount it fails.
 
 IM-MS Reprocessor stores a recalibration in the ordinary place instead: frames point to new `MSMassCal.bin`
 records, and the original index files are kept as `IMSFrame[1].bin` and `MSScan[1].bin`, which are not read.

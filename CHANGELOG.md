@@ -30,6 +30,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
+  profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
+  the last bit of a few.
+
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

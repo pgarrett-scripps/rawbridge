@@ -295,7 +295,7 @@ impl SpectrumListAgilent {
                 let (x, y) = data.tof_centroids(ie.row_number).map_err(read_err)?;
                 (x, y, false)
             }
-            BlockKind::TofProfile => {
+            BlockKind::TofProfile | BlockKind::TofProfileOnly => {
                 let (x, y) = data.tof_profile(ie.row_number).map_err(read_err)?;
                 (x, y, true)
             }
@@ -738,7 +738,7 @@ impl SpectrumListAgilent {
             // ion mobility: pwiz has no vendor centroids for it either
             _ if ie.ims.is_some() => Some(false),
             // MHDAC cannot centroid triple-quadrupole profiles, and the file has no centroids
-            BlockKind::QuadProfile => Some(false),
+            BlockKind::QuadProfile | BlockKind::TofProfileOnly => Some(false),
             BlockKind::TofProfile => Some(rec.blocks.iter().any(|b| b.format_id == FORMAT_PEAK)),
             BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
                 None

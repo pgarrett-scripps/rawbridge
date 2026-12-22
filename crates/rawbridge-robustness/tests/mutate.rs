@@ -993,6 +993,21 @@ fn agilent_user_calibration_d() {
     );
 }
 
+/// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]
+fn agilent_profile_only_d() {
+    mutate_public_agilent(
+        "MSV000090781/210923_BlankMeOH_1_10uL_75-100.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSUserCalIndex.bin",
+            "AcqData/MSUserCal.bin",
+        ],
+        24,
+    );
+}
+
 /// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
 /// reads it in about 11 s in release and past 30 s in a debug build, so it runs in release.
 #[test]

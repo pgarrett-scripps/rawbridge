@@ -11,6 +11,9 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
   polynomial), centroids without a calibration (returned flight times as m/z), a profile bin width
   of 0, 8-byte abundances matching `MaxY` in neither number type, a missing or incomplete
   `MSScan.xsd`, a frame without a time or of an unknown class.
+- Added: deflate-compressed profile blocks (`MSScan.bin` header word 128, a 2021 G6520B file).
+- Changed: profile and ion-mobility m/z evaluate the calibration's polynomial at whole
+  nanoseconds, as MHDAC and MIDAC do (`Calibration::profile_mz`); the change is below 1e-9 relative.
 - Fixed: a calibration saved after the acquisition (`MSUserCal.bin`, from MassHunter Qualitative
   Analysis) was ignored without a message; it is now applied, as MHDAC does.
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-agilent-ms`, the `openreadout-core`

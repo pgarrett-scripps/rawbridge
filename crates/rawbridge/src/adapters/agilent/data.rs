@@ -16,7 +16,7 @@ use rawbridge_agilent::AgilentDataset;
 use rawbridge_agilent::dataset::{Device, devices, tag_text};
 use rawbridge_agilent::layout::{
     DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanLayout, ScanRecord, SignalDef,
-    dad_values, decode_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
+    dad_values, decode_file_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
     scan_file_header, signal_block, signal_directory,
 };
 use rawbridge_core::reader::{Dataset, SpectrumView};
@@ -64,6 +64,10 @@ const TARGETED_MSMS_VERIFIED: Verified = &[(
 const DAD_SIGNALS_VERIFIED: Verified =
     &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
 
+/// Q-TOF DDA acquired as profiles only (no centroid block, no MSPeak.bin): MSV000090781
+/// `210923_BlankMeOH_1_10uL_75-100.d`, positive; its Contents.xml names no writer.
+const PROFILE_ONLY_VERIFIED: Verified = &[("G6520B", "")];
+
 fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
     list.iter().any(|&(m, w)| m == model && w == writer)
 }
@@ -74,6 +78,7 @@ struct ModeGates {
     all_ions: bool,
     targeted_msms: bool,
     dad_signals: bool,
+    profile_only: bool,
 }
 
 impl ModeGates {
@@ -82,6 +87,7 @@ impl ModeGates {
             all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
             targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
             dad_signals: is_verified(DAD_SIGNALS_VERIFIED, model, writer),
+            profile_only: is_verified(PROFILE_ONLY_VERIFIED, model, writer),
         }
     }
 }
@@ -129,6 +135,9 @@ pub(crate) enum BlockKind {
     /// the file is MSStorageMode_PeakDetectedSpectrum (PXD007772, PXD020215, PXD020434,
     /// PXD032664).
     TofCentroidOnly,
+    /// Q-TOF scan whose record holds only a profile block (MSStorageMode_ProfileSpectrum), in a
+    /// directory without an MSPeak.bin (MSV000090781).
+    TofProfileOnly,
 }
 
 /// One MSScan.bin row with the vendor enumerations resolved.
@@ -184,6 +193,7 @@ pub(crate) struct DadSpectra {
 pub(crate) struct MassHunterData {
     ds: Mutex<AgilentDataset>,
     profile_path: Option<PathBuf>,
+    profile_compression: i32,
     pub rows: Vec<Row>,
     pub device_type: DeviceType,
     pub device_name: String,
@@ -374,7 +384,7 @@ impl MassHunterData {
         for row in &rows {
             scan_types |= row.scan_type.bit();
             match row.block {
-                BlockKind::QuadProfile => has_profile = true,
+                BlockKind::QuadProfile | BlockKind::TofProfileOnly => has_profile = true,
                 BlockKind::QuadPoints | BlockKind::TofCentroidOnly => has_peak = true,
                 BlockKind::TofPeaksNoProfile | BlockKind::TofProfile => {
                     has_profile = true;
@@ -422,6 +432,7 @@ impl MassHunterData {
         }
 
         let mut data = MassHunterData {
+            profile_compression: ds.header().profile_compression,
             ds: Mutex::new(ds),
             profile_path,
             rows,
@@ -677,6 +688,7 @@ impl MassHunterData {
         let _ = dir;
         let profile_path = find_ci(acq, "MSProfile.bin");
         Ok(MassHunterData {
+            profile_compression: ds.header().profile_compression,
             ds: Mutex::new(ds),
             profile_path,
             rows: Vec::new(),
@@ -753,7 +765,7 @@ impl MassHunterData {
                 pts.push((b + 1, 0));
             }
         }
-        let mz = |bin: u32| cal.mz(p.step_x.mul_add(f64::from(bin), p.first_x));
+        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
         let last = bins.last().expect("checked above").0;
         Ok((
             pts.iter().map(|&(b, _)| mz(b)).collect(),
@@ -877,8 +889,13 @@ impl MassHunterData {
                 ))
             })?;
         let bytes = read_block(path, blk.offset, blk.byte_count)?;
-        let prof = decode_profile(&bytes, n, blk.uncompressed_byte_count)
-            .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
+        let prof = decode_file_profile(
+            &bytes,
+            n,
+            blk.uncompressed_byte_count,
+            self.profile_compression,
+        )
+        .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
         let cal = self
             .ds
             .lock()
@@ -896,7 +913,7 @@ impl MassHunterData {
         // MTBLS8088)
         let extra = prof.counts.last().is_some_and(|&c| c != 0);
         let x: Vec<f64> = (0..n + usize::from(extra))
-            .map(|k| cal.mz(prof.first_x + prof.step_x * k as f64))
+            .map(|k| cal.profile_mz(prof.first_x + prof.step_x * k as f64))
             .collect();
         let mut y: Vec<f32> = prof.counts.iter().map(|&c| c as f32).collect();
         if extra {
@@ -1237,9 +1254,21 @@ fn classify(
                 {
                     BlockKind::TofCentroidOnly
                 }
+                // Q-TOF MS1 and MS/MS acquired as profiles only
+                (Some(p), None)
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && gates.profile_only
+                        && polarity == IonPolarity::Positive
+                        && r.blocks.len() == 1
+                        && p.point_count > 0
+                        && has_profile_file
+                        && !has_peak_file =>
+                {
+                    BlockKind::TofProfileOnly
+                }
                 _ => {
                     return Err(unsupported(format!(
-                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, and Q-TOF centroids only)"
+                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, Q-TOF centroids only, and G6520B profiles only)"
                     )));
                 }
             }

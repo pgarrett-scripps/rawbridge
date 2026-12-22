@@ -360,7 +360,14 @@ pub struct ScanFileHeader {
     pub block_count: i32,
     /// Byte offset of the first scan record.
     pub first_record: i32,
+    /// How profile blocks are compressed, the i32 at byte 100: [`PROFILE_DEFLATE`], 512 LZF, 4096
+    /// run lengths (as seen; 0 when the header ends before it).
+    pub profile_compression: i32,
 }
+
+/// [`ScanFileHeader::profile_compression`] of files whose profile blocks are raw deflate streams
+/// (a G6520B acquisition of 2021, MSV000090781).
+pub const PROFILE_DEFLATE: i32 = 128;
 
 /// Parse the header of `MSScan.bin`.
 pub fn scan_file_header(b: &[u8]) -> Result<ScanFileHeader, String> {
@@ -386,6 +393,7 @@ pub fn scan_file_header(b: &[u8]) -> Result<ScanFileHeader, String> {
         layout_version,
         block_count,
         first_record,
+        profile_compression: le_i32(b, 100).unwrap_or(0),
     })
 }
 
@@ -795,6 +803,37 @@ pub fn decode_profile(
     })
 }
 
+/// As [`decode_profile`], for a file whose header names `compression`
+/// ([`ScanFileHeader::profile_compression`]).
+pub fn decode_file_profile(
+    data: &[u8],
+    n: usize,
+    uncompressed: Option<i64>,
+    compression: i32,
+) -> Result<ProfileData, String> {
+    if compression != PROFILE_DEFLATE || uncompressed == Some(data.len() as i64) {
+        return decode_profile(data, n, uncompressed);
+    }
+    let need = n
+        .checked_mul(4)
+        .and_then(|v| v.checked_add(16))
+        .ok_or("profile size overflows")?;
+    if uncompressed != i64::try_from(need).ok() {
+        return Err(format!(
+            "deflate profile declares {uncompressed:?} decompressed bytes; {n} bins need {need}"
+        ));
+    }
+    let body = miniz_oxide::inflate::decompress_to_vec_with_limit(data, need)
+        .map_err(|e| format!("deflate profile: {e}"))?;
+    if body.len() != need {
+        return Err(format!(
+            "deflate profile holds {} bytes; {n} bins need {need}",
+            body.len()
+        ));
+    }
+    decode_profile(&body, n, None)
+}
+
 /// A decoded ion-mobility profile block: the flight-time grid and its non-zero bins.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImsProfile {
@@ -1137,10 +1176,32 @@ impl Calibration {
     }
     /// m/z of flight time `t`.
     pub fn mz(&self, t: f64) -> f64 {
+        self.mz_corrected_at(t, |lo, hi| t.clamp(lo, hi))
+    }
+
+    /// m/z of the profile bin at flight time `t`. MHDAC and MIDAC evaluate the polynomial of a
+    /// profile at whole nanoseconds, and at the exact end of its range from the whole nanosecond
+    /// next to that end on. This gives their float64 values (up to 6e-10 relative away from
+    /// [`Calibration::mz`]) but for the last bit of some, where the power function differs.
+    pub fn profile_mz(&self, t: f64) -> f64 {
+        let whole = |t: f64| (t + 0.5).floor();
+        self.mz_corrected_at(t, |lo, hi| {
+            if t <= whole(lo) {
+                lo
+            } else if t >= whole(hi) {
+                hi
+            } else {
+                whole(t)
+            }
+        })
+    }
+
+    /// The traditional step at `t`, minus the polynomial at the time `at` gives for its range.
+    fn mz_corrected_at(&self, t: f64, at: impl Fn(f64, f64) -> f64) -> f64 {
         let r = self.a * (t - self.t0);
         let mut m = r * r;
         if let Some([lo, hi]) = self.range {
-            let tc = t.clamp(lo.min(hi), hi.max(lo));
+            let tc = at(lo.min(hi), hi.max(lo));
             // Sum the correction first, then subtract it once: this order reproduces the
             // depositors' float64 exports bit for bit.
             let mut corr = 0.0;
@@ -1531,6 +1592,72 @@ mod tests {
         assert_eq!(lzf_decompress(&src, 64).unwrap(), b"abcabcabc");
         assert!(lzf_decompress(&[0x20, 5], 64).is_err());
         assert!(lzf_decompress(&src, 4).is_err());
+    }
+
+    /// The rule msconvert's m/z follow around the ends of the polynomial's range in MTBLS1334
+    /// STD_neg_MSMS_1min0069.d (range from 31600.6) and MSV000090781 (from 19857.49).
+    #[test]
+    fn profile_polynomial_is_evaluated_at_whole_nanoseconds() {
+        let c = Calibration {
+            a: 1e-3,
+            t0: 0.0,
+            range: Some([31600.6, 117_342.3]),
+            terms: vec![(1, 1e-6)],
+        };
+        let at = |t: f64| {
+            let corr = (t * t * 1e-6 - c.profile_mz(t)) / 1e-6;
+            (corr * 100.0).round() / 100.0
+        };
+        for (t, want) in [
+            (31599.0, 31600.6),
+            (31601.0, 31600.6),
+            (31601.5, 31602.0),
+            (50000.25, 50000.0),
+            (50000.5, 50001.0),
+            (117_341.5, 117_342.0),
+            (117_342.0, 117_342.3),
+            (117_344.0, 117_342.3),
+        ] {
+            assert_eq!(at(t), want, "{t}");
+        }
+        // lower limit below its whole nanosecond: the bins between the two use the latter
+        let c = Calibration {
+            range: Some([19857.49, 68635.5]),
+            ..c
+        };
+        let at = |t: f64| (((t * t * 1e-6 - c.profile_mz(t)) / 1e-6) * 100.0).round() / 100.0;
+        assert_eq!(
+            [at(19857.0), at(19857.25), at(19857.5)],
+            [19857.49, 19857.0, 19858.0]
+        );
+    }
+
+    #[test]
+    fn deflate_profiles_follow_the_file_header() {
+        let mut dense = Vec::new();
+        dense.extend(20000f64.to_le_bytes());
+        dense.extend(0.5f64.to_le_bytes());
+        for v in [0i32, 7, 0, 3] {
+            dense.extend(v.to_le_bytes());
+        }
+        let packed = miniz_oxide::deflate::compress_to_vec(&dense, 6);
+        let size = Some(dense.len() as i64);
+        let p = decode_file_profile(&packed, 4, size, PROFILE_DEFLATE).unwrap();
+        assert_eq!((p.first_x, p.step_x), (20000.0, 0.5));
+        assert_eq!(p.counts, [0, 7, 0, 3]);
+        assert_eq!(
+            decode_file_profile(&dense, 4, size, PROFILE_DEFLATE).unwrap(),
+            p
+        );
+        for (data, n, declared) in [
+            (&packed[..], 5, size),                 // other bin count
+            (&packed[..], 4, None),                 // no declared size
+            (&packed[..], 3, Some(28)),             // stream longer than declared
+            (&packed[..], 5, Some(36)),             // stream shorter than declared
+            (&packed[..packed.len() - 4], 4, size), // cut short
+        ] {
+            assert!(decode_file_profile(data, n, declared, PROFILE_DEFLATE).is_err());
+        }
     }
 
     #[test]
