@@ -78,8 +78,11 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   seen that needs the third table, and the only one whose `LCMSQTOF Tuning/Tuning Results` field 5 (the
   instrument serial) is `NotDecided`; it was written by a `5.XX (DEBUG)` LabSolutions build. Release-build
   files (5.114: the MTBLS13204 DDA runs; 5.97 SP1: MTBLS14820, which has no mass correction) need the
-  **first** table. The reader takes the third table when the serial is `NotDecided`, else the first. This is
-  an inference from four files: the SDK's real rule is not known.
+  **first** table. The reader takes the third table when the serial is `NotDecided` and the first when it is
+  any other single serial. This is an inference from four files: the SDK's real rule is not known. A file
+  whose `Tuning Results` is missing, unreadable or without one serial is refused, and so is one without
+  `Mass Data Load Format/Mass Correction Cache` or without its entry for either polarity (an empty entry means
+  no correction): all four files have them, and a wrong guess would shift every m/z.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the single scan event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
   wire format). Ties cannot occur because D is odd. Every centroid and profile value matches.
@@ -186,8 +189,8 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
 - **TIC**: always written, the per-block sum of the stored intensities at the block's time. pwiz writes one only
   for some files (the fixture and PXD080393: same times, values equal except at the changed points) and none for
   PXD041820 and PXD080316 (its SDK call fails there; why is unknown).
-- Polarity: every verified block has u16 0x0D18 or 0xCD18 at 0x20. A block with bit 2 set (taken as negative, by
-  analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
+- Polarity: every verified block has u16 0x0D18 or 0xCD18 at 0x20. Any other value (bit 2 probably
+  means negative, by analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
   disagrees with the method.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
@@ -215,9 +218,8 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   per 200 ms scan.
 - No system name in `SystemInformation`.
 
-Each of these needs a fixture with oracle output to be verified. **Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). `peakPicking vendor` was exposed as
-`SpectrumListShimadzu::spectrum_centroided` (the same entry point as Thermo). The peak picker in
-`crates/filters` does not yet downcast to it.
+Each of these needs a fixture with oracle output to be verified. **`peakPicking vendor` returns the stored centroid lists (2026-12-21).** See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking). The entry point is
+`SpectrumListShimadzu::spectrum_centroided` (the same as Thermo's), called by the peakPicking filter.
 
 ## Upstream defects (for the coordinator to file)
 

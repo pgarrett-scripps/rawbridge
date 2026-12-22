@@ -68,7 +68,8 @@ fn vendor_runs_the_default_open_picker_with_one_warning() {
     let s = scratch("mgf");
     let (vendor, vendor_peaks) = convert(&s.0, "peakPicking vendor msLevel=1-", "--mgf");
     let stderr = String::from_utf8_lossy(&vendor.stderr);
-    let warning = format!("vendor peak picking is not supported; using {DEFAULT_NAME}");
+    let warning =
+        format!("no stored vendor centroids available to this filter; using {DEFAULT_NAME}");
     assert_eq!(stderr.matches(&warning).count(), 1, "stderr: {stderr}");
     assert!(!stderr.contains("vendor centroiding"), "stderr: {stderr}");
 

@@ -76,7 +76,13 @@ pub fn parse_spectrum(rec: &[u8]) -> Result<SpectrumRecord> {
                 s.variables = parse_variable_list(sub, h as usize, n as usize)?;
             }
             TAG_PRECURSORS => {
-                let n = le_u32(sub, 12).unwrap_or(0) as usize;
+                let n = le_u32(sub, 12).ok_or_else(|| bad("precursor list cut short"))? as usize;
+                if sub.len() != 16 + 4 * n {
+                    return Err(bad(format!(
+                        "a precursor list of {n} in {} bytes",
+                        sub.len()
+                    )));
+                }
                 for k in 0..n {
                     s.precursors.push(
                         le_f32(sub, 16 + 4 * k)
@@ -148,6 +154,13 @@ pub fn parse_lines(rec: &[u8]) -> Result<LineBlock> {
             "centroid block {}: the array header counts {:?} lines, the block {n}",
             b.id,
             le_u32(data, 0)
+        )));
+    }
+    // Absent arrays have offset 0; without the first two the others would take their place.
+    if n > 0 && (le_u32(data, 4) == Some(0) || le_u32(data, 8) == Some(0)) {
+        return Err(bad(format!(
+            "centroid block {}: no position or intensity array",
+            b.id
         )));
     }
     let offs: Vec<usize> = (0..8)

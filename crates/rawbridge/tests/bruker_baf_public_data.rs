@@ -288,3 +288,144 @@ fn solarix_xr_msms_matches_oracle() {
         assert_oracle_spectra_match(&d, &last, 1);
     }
 }
+
+/// `name` of the maXis plus fixture copied to a temporary directory, its analysis.baf edited.
+fn edited_maxis_plus(tag: &str, edit: impl FnOnce(&mut Vec<u8>)) -> Option<PathBuf> {
+    let d = public("PXD078006/20240312_002b.d");
+    if !present(&[&d]) {
+        return None;
+    }
+    let out = std::env::temp_dir()
+        .join(format!("baf-defaults-{tag}-{}", std::process::id()))
+        .join("20240312_002b.d");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    for e in std::fs::read_dir(&d).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), out.join(e.file_name())).unwrap();
+    }
+    let p = out.join("analysis.baf");
+    let mut b = std::fs::read(&p).unwrap();
+    edit(&mut b);
+    std::fs::write(&p, b).unwrap();
+    Some(out)
+}
+
+fn u32_at(b: &[u8], at: usize) -> usize {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
+}
+
+/// Where the trailer index holds the entry (id, offset) of the `nth` record tagged `tag`.
+fn trailer_entry(b: &[u8], tag: usize, nth: usize) -> usize {
+    let t = u32_at(b, 28);
+    let (len, hdr) = (u32_at(b, t), u32_at(b, t + 12));
+    (t + hdr..t + len - 11)
+        .step_by(12)
+        .filter(|&p| u32_at(b, u32_at(b, p + 4) + 4) == tag)
+        .nth(nth)
+        .unwrap()
+}
+
+fn refusal(d: &Path) -> String {
+    let r = ReaderBrukerBaf.read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default());
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    match r {
+        Ok(_) => "read".into(),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// A trailer entry that leads nowhere was skipped: the spectrum's profile silently became its
+/// centroids, or the last spectrum vanished.
+#[test]
+fn lost_index_entries_are_refused() {
+    for (tag, record, nth) in [
+        ("lost profile", 0xBFA0_1001, 3),
+        ("lost last spectrum", 0xBFA0_2002, 57),
+    ] {
+        let Some(d) = edited_maxis_plus(&tag.replace(' ', "-"), |b| {
+            let p = trailer_entry(b, record, nth);
+            b[p + 4..p + 12].copy_from_slice(&u64::MAX.to_le_bytes());
+        }) else {
+            return;
+        };
+        let r = refusal(&d);
+        assert!(r.contains("trailer index"), "{tag}: {r}");
+    }
+}
+
+/// The same when the entry is gone or names another record: the block flags of the spectrum
+/// record and the summary table's count say what must be there.
+#[test]
+fn index_that_disagrees_with_the_spectra_is_refused() {
+    for (tag, record, nth, want) in [
+        ("profile", 0xBFA0_1001, 3, "block flags"),
+        ("last-spectrum", 0xBFA0_2002, 57, "summary table"),
+    ] {
+        let Some(d) = edited_maxis_plus(tag, |b| {
+            let p = trailer_entry(b, record, nth);
+            // Lead to the segment record instead.
+            let s = trailer_entry(b, 0xBFA0_2001, 0);
+            let off: [u8; 8] = b[s + 4..s + 12].try_into().unwrap();
+            b[p + 4..p + 12].copy_from_slice(&off);
+        }) else {
+            return;
+        };
+        let r = refusal(&d);
+        assert!(r.contains(want), "{tag}: {r}");
+    }
+}
+
+/// Only full scans (mode 0, no precursor) and MS/MS (mode 2, one precursor) were verified on
+/// Q-TOFs. Another mode (broad-band CID) came out with the MS level its precursor count gives.
+#[test]
+fn unverified_scan_mode_is_refused() {
+    let Some(d) = edited_maxis_plus("mode", |b| {
+        let p = trailer_entry(b, 0xBFA0_2002, 5);
+        let s = u32_at(b, p + 4);
+        b[s + 34] = 5;
+    }) else {
+        return;
+    };
+    let r = refusal(&d);
+    assert!(r.contains("scan mode 5"), "{r}");
+}
+
+/// The calibration checks of the decoder hold when the file is opened, before anything is
+/// written.
+#[test]
+fn unknown_compensation_switch_is_refused_on_open() {
+    let Some(d) = edited_maxis_plus("switch", |b| {
+        let name = b"TOF_SwitchTempCompensation";
+        let at: Vec<usize> = (0..b.len() - name.len())
+            .filter(|&i| b[i..].starts_with(name))
+            .collect();
+        assert!(!at.is_empty());
+        for i in at {
+            b[i] = b'X';
+        }
+    }) else {
+        return;
+    };
+    let r = refusal(&d);
+    assert!(r.contains("TOF_SwitchTempCompensation"), "{r}");
+}
+
+/// A spectrum's scan range comes from its segment's first list when no list has its scan type;
+/// lists that disagree leave it unknown.
+#[test]
+fn disagreeing_scan_ranges_are_refused() {
+    let Some(d) = edited_maxis_plus("window", |b| {
+        // Mode_ScanEnd (variable 1189, 1500) of the last list of the segment.
+        let mut pat = 1189u16.to_le_bytes().to_vec();
+        pat.extend(1500.0f64.to_le_bytes());
+        let s = u32_at(b, trailer_entry(b, 0xBFA0_2001, 0) + 4);
+        let e = s + u32_at(b, s);
+        let at = (s..e - 10).rfind(|&i| b[i..i + 10] == pat).unwrap();
+        b[at + 2..at + 10].copy_from_slice(&1600.0f64.to_le_bytes());
+    }) else {
+        return;
+    };
+    let r = refusal(&d);
+    assert!(r.contains("scan range"), "{r}");
+}

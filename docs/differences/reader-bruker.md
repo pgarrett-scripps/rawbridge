@@ -102,8 +102,11 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   pwiz's build gives them), then each run of equal m/z values is spread by 1e-8 steps. Matches pwiz's
   `-combineIMS` references (Hela_QC_PASEF, ThyroglobMRM; the pwiz test writes them with sortAndJitter on)
   in every array; their `ion mobility lower/upper limit` text differs in the last bits as above.
-- **Precursors.** ddaPASEF: selected ion = `Precursors.MonoisotopicMz` (else `LargestPeakMz`), charge,
-  intensity, isolation from `PasefFrameMsMsInfo`; diaPASEF: selected ion = window centre, no charge;
+- **Precursors.** ddaPASEF: selected ion = `Precursors.MonoisotopicMz` (`IsolationMz` when it is NULL
+  or not positive), charge, intensity, isolation from `PasefFrameMsMsInfo`. A row whose `Precursor` is NULL
+  or names no `Precursors` row is not an isolation (pwiz's JOIN), and `DiaFrameMsMsInfo` rows are not used
+  and the `DiaFrameMsMsWindows` table is not written in a run with ddaPASEF rows (oracle: edited copies of the Ultra slice, `missing_values_follow_the_oracle`).
+  diaPASEF: selected ion = window centre, no charge;
   MS/MS frames (`FrameMsMsInfo`, TDF and TSF): selected ion = TriggerMass, no collision energy (the oracle
   reports none although the column is filled).
 - **CCS.** Mason-Schamp with N2 (28.0134), 305 K, ion mass `z * (m/z + m_e)`, constant 18509.8632163405;
@@ -141,6 +144,15 @@ in the text of the `ion mobility lower/upper limit` userParams: 1/K0 differs fro
 82% on the HT file, 91% on diaPASEF.d, with different forms winning on each); exact rational arithmetic
 is worse, so the SDK does not compute the closed form exactly.
 
+## Not detected
+
+pwiz opens TDF and TSF with "DA re-calibration shall be used if available". No file with a DataAnalysis
+recalibration is available here, so where it is stored and how it changes m/z are unknown: the reader always
+uses the calibration row `Frames.MzCalibration` names and cannot warn about a recalibrated file.
+
+A TSF without line spectra (HasLineSpectra 0) and with NULL `NumPeaks` is read from its profile spectra;
+pwiz skips every frame whose `NumPeaks` is 0 or NULL and would list none. No such file is available.
+
 ## Modes that fail closed
 
 - TDF schema major version above 3 (the SDK refuses it too), and TDF MsMsType values other than 0/2/8/9/10
@@ -148,8 +160,14 @@ is worse, so the SDK does not compute the closed form exactly.
 - TSF profile spectra with no nonzero sample (the SDK may return the two edge samples or nothing, and pwiz
   would then fall back to the line spectrum), and frames whose `NumScans` scans reach past the end of
   `analysis.tdf_bin`.
-- TSF with MsMsType other than 0/2, or with neither HasLineSpectra nor HasProfileSpectra set.
+- TSF with MsMsType other than 0/2, with neither HasLineSpectra nor HasProfileSpectra set, or with either
+  flag missing or not 0 or 1 (the SDK refuses a missing or text HasProfileSpectra too).
+- A value the reader needs that is missing from its table or of the wrong type (`FrameMsMsInfo`,
+  `PrmTargets`, chromatography-data.sqlite). NULL is 0, as pwiz reads it.
 - A diaPASEF window table with more than one TimsCalibration row (the table uses one calibration).
+- prm-PASEF and whole diaPASEF frames (Synchro-PASEF, or `--passEntireDiaPasefFrame` on any diaPASEF run)
+  on an instrument, writer version, polarity or scan mode other than the run that verified them (see "Both
+  modes accept only the acquisition the oracle verified" above).
 - InstrumentFamily other than 9,
   unmapped InstrumentSourceType codes, chromatography-data.sqlite traces with no chromatogram type, and
   traces whose unit mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is
@@ -158,9 +176,8 @@ is worse, so the SDK does not compute the closed form exactly.
 
 ## Vendor peak picking
 
-**Vendor peak picking is not supported (2026-12-19).** `peakPicking vendor` runs the local maximum picker for every format and warns once; the `register_vendor_centroiding` wiring is removed. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
+**`peakPicking vendor` returns the stored centroids (2026-12-21).** A TSF file without line spectra gets the local maximum picker, with a warning. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 
 TDF data are always centroided, so `peakPicking vendor` gives the stored data. For TSF, pwiz's vendor
 centroiding reads the line spectra; `SpectrumListBruker::spectrum_centroided` is that entry point (pwiz
-`spectrum(index, detailLevel, msLevelsToCentroid)`); wiring it into the peakPicking filter belongs to the
-filters crate.
+`spectrum(index, detailLevel, msLevelsToCentroid)`), and the peakPicking filter calls it.

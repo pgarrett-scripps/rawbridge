@@ -304,7 +304,10 @@ fn read_data(
     if !serial.is_empty() {
         ic.set_value(MS_instrument_serial_number, serial);
     }
+    // TimsDataImpl builds the table only for a diaPASEF run: windows left in a ddaPASEF file are
+    // not written.
     if let Backend::Tdf(t) = &data.backend
+        && t.kind == tims::PasefKind::Dia
         && !t.dia_windows.is_empty()
     {
         let table = dia_windows_table(&data)?;
