@@ -2,7 +2,7 @@
 
 All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded here. Versions follow semantic versioning.
 
-## [0.1.0] - 2026-12-22
+## [Unreleased]
 
 ### Fixed
 
