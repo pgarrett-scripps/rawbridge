@@ -3,7 +3,7 @@
 All notable changes to this crate. It merges two crates that kept their own changelogs; their
 histories follow, unchanged, below the merge.
 
-## [0.1.0] - 2026-12-22
+## [Unreleased]
 
 - Merge `rawbridge-bruker-tdf` and `rawbridge-bruker-baf` into this crate, which until now only
   re-exported them. The TDF/TSF/miniTDF decoder is the module `rawbridge_bruker::tdf` (feature
@@ -151,4 +151,4 @@ First crates.io release.
 
 ## History of rawbridge-bruker-baf (sage-plus-baf), before the merge
 
-Never released; its entries are under BAF in 0.1.0 above.
+Never released; its entries are under BAF in [Unreleased] above.
