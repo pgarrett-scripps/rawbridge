@@ -46,6 +46,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **SCIEX: wrong isolation width at low Q1 resolution fixed (branch `rb/sciex-isolation-width`).**
+  Data-dependent, EPI and product ion spectra always reported an isolation window of +-0.5 m/z. The
+  method's resolution setting is now read: low resolution gives +-1.0, as pwiz (public PXD015129,
+  TripleTOF 5600, also newly read), and an unverified setting is refused.
 - **SCIEX: wrong m/z on some TripleTOF files fixed (branch `rb/sciex-tdc-step`).** The bin step of
   TOF data was read as a u32 where the file holds two u16 values. On a TripleTOF 6600 IDA file
   (public PXD028735) it was rejected and replaced by 1, so every m/z was compressed (1497.87 written
