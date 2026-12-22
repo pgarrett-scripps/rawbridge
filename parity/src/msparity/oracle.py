@@ -11,7 +11,8 @@ Mounts are fixed so that sourceFile/@location is stable: the input's directory i
 directory at /out, the container working directory is `/` and msconvert is called with relative paths
 (`in/<name> -o out ...`). A vendor run is mounted writable, as a throwaway copy: a vendor library may open or
 write files in the run folder, and on a read-only mount pwiz silently skips the post-acquisition calibration of
-a timsTOF run (calibration.sqlite). Open formats are mounted read-only; no vendor library reads them. The candidate is run the same way (see candidate.py),
+a timsTOF run (calibration.sqlite). Open formats are mounted read-only; no vendor library reads them. The
+candidate is run the same way (see candidate.py),
 so the MS:1001885 command-line parameters value is identical on both sides.
 """
 
@@ -223,6 +224,7 @@ def docker_argv(
     extra_mounts: list[tuple[Path, str]] = (),
     writable: bool = False,
 ) -> list[str]:
+    chown = f"{_CHOWN} {config.CONTAINER_IN}" if writable else _CHOWN
     argv = ["docker", "run", "--rm", "--cpus", str(cpus), "-e", "WINEDEBUG=-all", "-w", "/"]
     if input_parent is not None:
         argv += ["-v", f"{input_parent}:{config.CONTAINER_IN}" + ("" if writable else ":ro")]
@@ -234,7 +236,7 @@ def docker_argv(
         config.ORACLE_IMAGE,
         "sh",
         "-c",
-        f'wine {tool} "$@"; rc=$?; {_COLLECT_SIDE if tool == "msconvert" else ""}{_CHOWN}{f' {config.CONTAINER_IN}' if writable else ''}; exit $rc',
+        f'wine {tool} "$@"; rc=$?; {_COLLECT_SIDE if tool == "msconvert" else ""}{chown}; exit $rc',
         "sh",
         *tool_args,
     ]
