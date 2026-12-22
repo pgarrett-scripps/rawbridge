@@ -382,6 +382,8 @@ fn recalibrated_runs_match_the_oracle() {
         assert_synthetic(name, false);
         assert_synthetic(name, true);
     }
+    // TSF (timsTOF fleX, ModelType 2): the first 12 frames.
+    assert_synthetic("recal_MSV000094039_1-12", false);
 }
 
 fn assert_synthetic(name: &str, combine: bool) {
