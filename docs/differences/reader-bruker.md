@@ -105,7 +105,7 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
 - **Precursors.** ddaPASEF: selected ion = `Precursors.MonoisotopicMz` (`IsolationMz` when it is NULL
   or not positive), charge, intensity, isolation from `PasefFrameMsMsInfo`. A row whose `Precursor` is NULL
   or names no `Precursors` row is not an isolation (pwiz's JOIN), and `DiaFrameMsMsInfo` rows are not used
-  in a run with ddaPASEF rows (oracle: edited copies of the Ultra slice, `missing_values_follow_the_oracle`).
+  and the `DiaFrameMsMsWindows` table is not written in a run with ddaPASEF rows (oracle: edited copies of the Ultra slice, `missing_values_follow_the_oracle`).
   diaPASEF: selected ion = window centre, no charge;
   MS/MS frames (`FrameMsMsInfo`, TDF and TSF): selected ion = TriggerMass, no collision energy (the oracle
   reports none although the column is filled).

@@ -49,7 +49,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Bruker TDF/TSF: missing values no longer fall back silently (branch `rb/tdf-silent-defaults`).**
   A ddaPASEF precursor without a monoisotopic m/z takes the isolation m/z as its selected ion, as pwiz
   does, instead of the largest peak's (equal but for the last bits in every file seen). ddaPASEF rows
-  without a precursor are not isolations, diaPASEF rows in a ddaPASEF run are ignored, and TSF frames
+  without a precursor are not isolations, diaPASEF rows and windows in a ddaPASEF run are ignored, and TSF frames
   with no peaks have no spectrum, all as the oracle does. A TSF whose HasLineSpectra or
   HasProfileSpectra is missing or not 0 or 1 is refused, as are missing or non-numeric values in
   FrameMsMsInfo, PrmTargets and chromatography-data.sqlite.
