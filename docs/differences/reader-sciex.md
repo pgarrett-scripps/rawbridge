@@ -257,7 +257,7 @@ pwiz's `read(results)` logs a failing sample and continues; here a failing sampl
 
 ## Parity
 
-Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tests that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) fails closed.
+Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tested then that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) failed closed; it is read since the precursor ion / neutral loss change below.
 
 Precursor ion / neutral loss, 2026-12-21: `sciex_round2.rs` diffs every run of E8 (64 runs) strictly, checks samples 2 and 34 fail, and that the SGP file is refused; `rawbridge-robustness` mutates E8.
 
