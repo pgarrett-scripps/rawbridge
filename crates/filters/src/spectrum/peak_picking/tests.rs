@@ -128,6 +128,88 @@ fn zero_sample_filler() {
     }
 }
 
+/// Small deterministic generator (xorshift64*), so the test needs no crate.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// A profile-like spectrum: islands of signal separated by runs of zeros or
+/// by gaps in m/z, with sampling that drifts like TOF or Orbitrap data and
+/// the odd irregular step, missing flank, single sample or edge island.
+fn random_profile(rng: &mut Rng) -> (Vec<f64>, Vec<f64>) {
+    let len = rng.below(60) as usize;
+    let mut x = Vec::with_capacity(len);
+    let mut y = Vec::with_capacity(len);
+    let mut mz = 100.0 + rng.unit() * 900.0;
+    let mut step = 1e-4 + rng.unit() * 0.02;
+    let drift = (rng.unit() - 0.5) * 1e-4;
+    for _ in 0..len {
+        x.push(mz);
+        let v = match rng.below(10) {
+            0..=3 => 0.0,
+            4 => -rng.unit(),
+            _ => (rng.unit() * 1000.0).floor() * if rng.below(4) == 0 { 1e-3 } else { 1.0 },
+        };
+        y.push(v);
+        step = (step * (1.0 + drift)).max(1e-6);
+        mz += match rng.below(12) {
+            0 => step * (2.0 + rng.below(5) as f64),
+            1 => step * (0.5 + rng.unit()),
+            2 => 1.0 + rng.unit() * 5.0,
+            _ => step,
+        };
+    }
+    (x, y)
+}
+
+#[test]
+fn zero_sample_filler_matches_pwiz_form() {
+    // The linear fill must give pwiz's quadratic insert-based output bit for bit.
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for case in 0..200_000 {
+        let (x, y) = random_profile(&mut rng);
+        let zsc = rng.below(7) as usize;
+        let (mut xa, mut ya) = (Vec::new(), Vec::new());
+        let (mut xb, mut yb) = (Vec::new(), Vec::new());
+        zero_sample_filler::fill(&x, &y, &mut xa, &mut ya, zsc).unwrap();
+        zero_sample_filler::fill_quadratic(&x, &y, &mut xb, &mut yb, zsc).unwrap();
+        let bits = |v: &[f64]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+        assert_eq!(
+            bits(&xa),
+            bits(&xb),
+            "case {case} zsc {zsc} x {x:?} y {y:?}"
+        );
+        assert_eq!(
+            bits(&ya),
+            bits(&yb),
+            "case {case} zsc {zsc} x {x:?} y {y:?}"
+        );
+    }
+}
+
+#[test]
+fn zero_sample_filler_reuses_output_buffers() {
+    // fill clears what the output vectors held before
+    let (x, y) = (vec![1.0, 2.0, 3.0], vec![0.0, 5.0, 0.0]);
+    let (mut xa, mut ya) = (vec![9.0; 4], vec![9.0; 4]);
+    let (mut xb, mut yb) = (Vec::new(), Vec::new());
+    zero_sample_filler::fill(&x, &y, &mut xa, &mut ya, 2).unwrap();
+    zero_sample_filler::fill_quadratic(&x, &y, &mut xb, &mut yb, 2).unwrap();
+    assert_eq!((xa, ya), (xb, yb));
+}
+
 #[test]
 fn cwt_peak_detector() {
     // CwtPeakDetectorTest.cpp; data copied verbatim to cwt_test_data.txt
