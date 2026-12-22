@@ -51,7 +51,11 @@ one SRM spectrum per cycle with every transition, as unscheduled. **P** = MTBLS1
 22807392 `Data_1_4-HNE_SWY_CRFD_20.wiff` (+ scan, 3 MB; Analyst 1.6.2, QTRAP 5500, 20 samples, 51
 transitions; CC BY 4.0); **N6** = MTBLS143 `51803_R016_GL_LU_20121121.wiff` (+ scan, 4 MB; Analyst 1.6,
 QTRAP 6500, 60 samples, 104 transitions). Fixture **S** = MTBLS6084 `SL_ST_Blank2.wiff` (+ `.wiff.scan`, 1.5 MB;
-Analyst 1.7.2, QTRAP 6500+, 165 transitions, 120 s window, 21524 cycles; MetaboLights, CC0).
+Analyst 1.7.2, QTRAP 6500+, 165 transitions, 120 s window, 21524 cycles; MetaboLights, CC0). Scheduled
+without stored windows: **M1** = Zenodo 7845394 `QC-1.wiff` (QTRAP 6500+, 226 positive and 208 negative
+transitions), **M2** = PXD005017 `Mix-moss_..._01.wiff` (QTRAP 4500, 740 transitions, 360 s window; also
+`--srmAsSpectra`), **M3** = MTBLS14273 `001_Blank_1.wiff` (SCIEX Triple Quad 7500; 225 positive and 228 negative
+scheduled, then 25 negative unscheduled transitions).
 
 Data-dependent (IDA) TOF acquisitions, positive or negative: one period, experiment 1 TOF MS, experiments
 2..n TOF product ion, a `DDE` method storage with an empty `SWATHMethod` table, each sample's precursors in
@@ -81,8 +85,7 @@ not reproduced exactly; on unit-resolution ion-trap scans the reader is held to 
 (lead's call, 2026-12-21), everything else exact. Measured: **E5** = PXD009850 `B5801_rep2.wiff`
 (+ scan, 4.3 MB; Analyst 1.6.2, QTRAP 5500, 3 samples; PRIDE, CC0): max 1.1e-13; **E6** = PXD022088
 `Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3, QTRAP 6500+; PRIDE, CC0): max 0.0010 (every EPI m/z
-0.001 below the grid, and two SRM transitions whose Q1/Q3 pwiz reports in a form other than the f32's
-shortest decimal, e.g. stored 751.30145263671875, pwiz 751.3015).
+0.001 below the grid).
 
 Files of several acquisition methods (each sample names its own in `SampleSubtree/SampleTable`:
 u16 method and sample counts at 0x28, 30-byte records from 0x30, method number at +0x16): each run
@@ -209,9 +212,17 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   e's previous record to the midpoint with its next (open at the run's ends); it is in a transition's SIC
   when that span meets the stored window, both ends included. This gives every SIC of S (where the record's
   own time inside the window gives the same points) and of P (where the record's own time misses one
-  point on 27 of 80). Without stored windows (only `SampleDAMEx` dwell tables) no rule from the file
-  reproduces pwiz (ZEN7845394 `QC-1.wiff`: method windows 76/434, half-span on method windows 359/431;
-  MTBLS14273), so such files fail closed.
+  point on 27 of 80). Files whose samples store no windows follow the next rule.
+- **Scheduled SIC without stored windows (M1, M2, M3).** `sMRMEX` u32 at 0x24 is 0, or the stream is absent;
+  it is 1 on S and P, which store them. The window is the expected time -+ half the transition's own width
+  (`MassRangeExEx`, else the `sMRM` window), and the SIC runs from the first to the last record that meets it
+  (span rule above) or holds counts for the transition. A transition without any count starts at the first
+  record (4 of the 1627 scheduled ones). A record at time 0 is left out (M3, 2 transitions). The id's start and end always
+  use the `sMRM` window, even where the transition's own differs (M3: 300 s own, 40 s in the id). `sMRMEX`
+  above 1, or stored windows without the flag, are refused. An unscheduled experiment may follow (M3).
+- **Q1, Q3 and expected times (all MRM).** pwiz reports the stored f32 to floor(log10(2^24 / x)) decimals, rounded
+  half up one decimal at a time from two further. Exact on all 4100 Q1/Q3 and 1872 windows of six files; the
+  shortest decimal used until 2026-12-21 was up to one unit off in the 4th or 5th decimal.
 - **SWATH base peak m/z: the one known difference (W5, W6).** Records that store base-peak position 0
   have their largest count at the first point. pwiz mostly reports that point's m/z, as the decoder does
   (W6 slices: 125 of 189 such spectra; W5: 317 of 341), but on the rest it reports (a * t0)^2, the m/z of
@@ -230,9 +241,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   and mass-range spreads are not reported.
 - **Instruments.** Component ID `TripleTOF 5600+` (D5), `TripleTOF 5600` (D8) and `Triple TOF 5600` (W5) -> TripleTOF 5600,
   `TripleTOF 6600` -> TripleTOF 6600 (D6, W6), `ZenoTOF 7600+ system` -> ZenoTOF 7600 (D7), `QTRAP 6500+`
-  -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), as pwiz names them. `QTRAP 4500` (PXD005017) and
-  `SCIEX Triple Quad 7500` (MTBLS14273) are not mapped: no oracle diff reads a file of either, so they
-  fail closed at the Component ID.
+  -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), `QTRAP 4500` -> QTRAP 4500 (M2), `SCIEX Triple Quad
+  7500` -> Triple Quad 7500 (M3), as pwiz names them.
 - **Scheduled MRM targets (S).** `sMRM` u32 at 0x24 = 1, detection window (s) u32 at 0x28 (120). The
   `MassRangeEx` fourth value is the expected retention time; pwiz reports start/end = expected time -+ half
   the window ("start=6.7 end=8.7" for 7.7) and dwell time -1 (`MS_dwell_time` -0.001).

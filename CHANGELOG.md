@@ -28,6 +28,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **SCIEX: scheduled MRM without stored windows.** Files whose samples
+  store no acquisition windows are read, on the QTRAP 6500+, QTRAP 4500 and Triple Quad 7500 (new
+  instruments), with polarity switching and `--srmAsSpectra` as before. Every chromatogram of
+  ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
+  are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
+  docs/differences/reader-sciex.md.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

@@ -82,6 +82,9 @@ pub(crate) struct Experiment {
     pub targets: Vec<Target>,
     /// Scheduled MRM (`sMRM` flag set): each transition is acquired only inside its window.
     pub scheduled: bool,
+    /// Scheduled MRM whose samples store no windows: each transition's window (start ms, end
+    /// ms) from the method; empty when the samples store them or nothing is scheduled.
+    pub method_windows: Vec<(f64, f64)>,
     /// A scanning experiment whose data are grid scans (no targets then): a data-dependent
     /// enhanced product ion (EPI) scan after an MRM survey, or a method's single Q1 or product
     /// ion scan; `None` for an MRM experiment.
@@ -272,7 +275,7 @@ impl Sample {
             .and_then(t)
             .map_or(f64::NEG_INFINITY, |prev| (prev + here) / 2.0);
         let to = t(i + n_exp).map_or(f64::INFINITY, |next| (here + next) / 2.0);
-        from <= f64::from(end) && to >= f64::from(start)
+        from <= end && to >= start
     }
 }
 
@@ -290,9 +293,9 @@ pub(crate) struct Sample {
     /// slot per cycle and product-ion experiment.
     dependent_precursors: Vec<u8>,
     /// Scheduled MRM: per experiment, each transition's acquisition window (start ms, end ms)
-    /// from `SampleDAM/sMRMPro_adw<experiment>/sMRMPro_adw_Times`; empty for an unscheduled
-    /// experiment.
-    scheduled_windows: Vec<Vec<(u32, u32)>>,
+    /// from `SampleDAM/sMRMPro_adw<experiment>/sMRMPro_adw_Times`, else the method's; empty for
+    /// an unscheduled experiment.
+    scheduled_windows: Vec<Vec<(f64, f64)>>,
     scan_base: u64,
     rows: OnceLock<std::result::Result<Vec<Vec<f32>>, String>>,
     /// Why the sample cannot be read as this method's run: it follows another acquisition
@@ -563,7 +566,7 @@ fn open_swath(
             let ce = param("CE")
                 .filter(|v| v.is_finite())
                 .ok_or_else(|| malformed(format!("experiment {}: no collision energy", i + 1)))?;
-            (None, (ce != 0.0).then(|| decimal(ce.abs() as f32)))
+            (None, (ce != 0.0).then(|| shortest(ce.abs() as f32)))
         } else {
             // The window's collision energy as an absolute value: fixed, or the per-window value
             // that rolling collision energy stores (PXD066161: 22.079 on window 1, as pwiz); the
@@ -697,13 +700,30 @@ fn has_entry(cfb: &Cfb, path: &str) -> bool {
         .any(|e| e.path.eq_ignore_ascii_case(path))
 }
 
-/// The shortest decimal form of a method f32, as the vendor API reports Q1/Q3 (580.31, not
-/// 580.3099975585938; every transition of the earlier fixtures and of PXD009850). On PXD022088
-/// two transitions differ from pwiz in the 4th decimal (stored 751.30145263671875, pwiz
-/// 751.3015; 855.39953613, pwiz 855.3995), within the QTRAP m/z bound of
-/// docs/differences/reader-sciex.md.
-pub(crate) fn decimal(x: f32) -> f64 {
+/// The shortest decimal form of a method f32.
+fn shortest(x: f32) -> f64 {
     x.to_string().parse().unwrap_or(f64::from(x))
+}
+
+/// A method f32 as pwiz reports Q1, Q3 and the expected retention time: to the decimals single
+/// precision resolves at its size, floor(log10(2^24 / x)), so 5 below 167.77 and 4 from there to
+/// 1677.7. It is rounded half up one decimal at a time from two decimals further, which is not
+/// one rounding: 430.2408447 gives .240845, .24085, then 430.2409. This gives all 4100 Q1 and Q3
+/// and all 1872 scheduled windows of PXD005017, PXD022088, MTBLS14720, MTBLS6084, MTBLS14273
+/// and ZEN7845394.
+pub(crate) fn decimal(x: f32) -> f64 {
+    let wide = f64::from(x);
+    let decimals = (f64::from(1u32 << 24) / wide.abs()).log10().floor();
+    // Outside this range the product below would not be exact (or x is 0 or not finite).
+    if !(0.0..=10.0).contains(&decimals) {
+        return wide;
+    }
+    let scale = 10f64.powi(decimals as i32);
+    let mut v = (wide.abs() * scale * 100.0 + 0.5).floor();
+    for _ in 0..2 {
+        v = ((v + 5.0) / 10.0).floor();
+    }
+    (v / scale).copysign(wide)
 }
 
 /// The `.wiff.scan` beside `wiff` whose name matches case-insensitively (the pwiz corpus pairs
@@ -753,6 +773,10 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "Triple TOF 5600" => Some(InstrumentModel::API5600TripleTOF),
         // ZEN22807392, MTBLS15115, MTBLS143 SGN/SGP: "QTRAP 5500"
         "QTRAP 5500" => Some(InstrumentModel::API5500QTrap),
+        // PXD005017 Mix-moss_..._01.wiff: "QTRAP 4500"
+        "QTRAP 4500" => Some(InstrumentModel::API4500QTrap),
+        // MTBLS14273 001_Blank_1.wiff: "Triple Quad 7500"
+        "SCIEX Triple Quad 7500" => Some(InstrumentModel::TripleQuad7500),
         _ => None,
     }
 }
@@ -1009,7 +1033,9 @@ impl WiffFile {
                     && ["DDERealTimeData", "DDERealTimeDataEx"]
                         .iter()
                         .any(|c| c.eq_ignore_ascii_case(child));
-                let scheduled_child = scheduled_child || dependent_child;
+                // SCIEX OS names the sample's .wiff2 (MTBLS14273; also in its TOF files).
+                let wiff2_child = any_scheduled && child.eq_ignore_ascii_case("Wiff2SampleInfo");
+                let scheduled_child = scheduled_child || dependent_child || wiff2_child;
                 if !scheduled_child && !allowed.iter().any(|c| c.eq_ignore_ascii_case(child)) {
                     return Err(unsupported(format!(
                         "sample {n} holds {sdir}/{child}, which is not part of a verified acquisition (e.g. DAD data or scheduled-MRM windows)"
@@ -1122,20 +1148,27 @@ impl WiffFile {
                     scheduled_windows.push(Vec::new());
                     continue;
                 }
-                let w = read_stream(
-                    &cfb,
-                    &mut f,
-                    path,
-                    &format!("{sdir}/SampleDAM/sMRMPro_adw{}/sMRMPro_adw_Times", e.number),
-                )
-                .map(|b| parse_windows(&b))
-                .unwrap_or_default();
-                // Without stored windows pwiz's SIC follows no rule found from the file (method
-                // windows, the record's or its neighbours' times: ZEN7845394 QC-1.wiff,
-                // MTBLS14273 001_Blank_1.wiff), so such files are refused.
+                let stored = format!("{sdir}/SampleDAM/sMRMPro_adw{}/sMRMPro_adw_Times", e.number);
+                if !e.method_windows.is_empty() {
+                    // No fixture has both, so which one pwiz would follow is unknown.
+                    if has_entry(&cfb, &stored) {
+                        return Err(unsupported(format!(
+                            "sample {n} experiment {}: stored scheduled windows in a method that does not announce them (sMRMEX) are not verified",
+                            e.number
+                        )));
+                    }
+                    scheduled_windows.push(e.method_windows.clone());
+                    continue;
+                }
+                let w: Vec<(f64, f64)> = read_stream(&cfb, &mut f, path, &stored)
+                    .map(|b| parse_windows(&b))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(a, b)| (f64::from(a), f64::from(b)))
+                    .collect();
                 if w.len() != e.targets.len() {
                     return Err(unsupported(format!(
-                        "sample {n} experiment {}: {} scheduled windows for {} transitions (windows derived from the method are not verified)",
+                        "sample {n} experiment {}: {} stored scheduled windows for {} transitions",
                         e.number,
                         w.len(),
                         e.targets.len()
@@ -1188,22 +1221,30 @@ impl WiffFile {
         }
 
         // Negative MRM: verified on the QTRAP 5500 (ZEN22807392, MTBLS15115) and 6500
-        // (MTBLS14720); polarity switching between experiments on the QTRAP 6500 (MTBLS14720).
+        // (MTBLS14720); both, and polarity switching between experiments, on the QTRAP 6500
+        // (MTBLS14720) and the Triple Quad 7500 (MTBLS14273).
         let negative = mrm.iter().any(|e| e.polarity == Polarity::Negative);
         let switching = mrm.windows(2).any(|w| w[0].polarity != w[1].polarity);
         if negative
             && !matches!(
                 instrument_model,
-                InstrumentModel::API5500QTrap | InstrumentModel::API6500QTrap
+                InstrumentModel::API5500QTrap
+                    | InstrumentModel::API6500QTrap
+                    | InstrumentModel::TripleQuad7500
             )
         {
             return Err(unsupported(format!(
-                "negative-polarity MRM on {component_id:?} is not verified (QTRAP 5500 and 6500 are)"
+                "negative-polarity MRM on {component_id:?} is not verified (QTRAP 5500 and 6500 and Triple Quad 7500 are)"
             )));
         }
-        if switching && instrument_model != InstrumentModel::API6500QTrap {
+        if switching
+            && !matches!(
+                instrument_model,
+                InstrumentModel::API6500QTrap | InstrumentModel::TripleQuad7500
+            )
+        {
             return Err(unsupported(format!(
-                "polarity switching on {component_id:?} is not verified (QTRAP 6500 is)"
+                "polarity switching on {component_id:?} is not verified (QTRAP 6500 and Triple Quad 7500 are)"
             )));
         }
 
@@ -1241,7 +1282,13 @@ impl WiffFile {
             )));
         }
         let mrm_only: Vec<&Experiment> = mrm.iter().filter(|e| e.product_ion.is_none()).collect();
-        if mrm_only.len() > 1 && mrm_only.iter().any(|e| !e.scheduled) {
+        // Unscheduled experiments after scheduled ones: MTBLS14273 (experiments 1 and 2
+        // scheduled by the method's windows, 3 not).
+        let scheduled_first = mrm_only[..].is_sorted_by_key(|e| !e.scheduled)
+            && mrm_only
+                .first()
+                .is_some_and(|e| !e.method_windows.is_empty());
+        if mrm_only.len() > 1 && mrm_only.iter().any(|e| !e.scheduled) && !scheduled_first {
             return Err(unsupported(
                 "several MRM experiments, not all scheduled, are not verified",
             ));
@@ -1514,6 +1561,7 @@ fn open_mrm(
                 polarity,
                 targets: Vec::new(),
                 scheduled: false,
+                method_windows: Vec::new(),
                 product_ion: Some(ProductIon {
                     ms_level,
                     scan_window: (f64::from(lo), f64::from(hi)),
@@ -1621,13 +1669,36 @@ fn open_mrm(
             }
             _ => Vec::new(),
         };
+        // `sMRMEX` u32 at 0x24: 1 where the samples store their windows and pwiz reports each
+        // transition's own (MTBLS6084, MTBLS14720); 0 (ZEN7845394, MTBLS14273) or no stream
+        // (PXD005017) where neither holds. There pwiz reports the experiment's window even for
+        // a transition with its own, though the own window decides the chromatogram's extent.
+        let stored_windows = match optional_stream(cfb, f, path, &format!("{dir}/sMRMEX"))? {
+            Some(b) if window_s.is_some() => match le_u32(&b, 0x24) {
+                Some(1) => true,
+                Some(0) => false,
+                other => {
+                    return Err(unsupported(format!(
+                        "experiment {number}: scheduled MRM (sMRMEX) with flag {other:?} is not verified"
+                    )));
+                }
+            },
+            _ => false,
+        };
+        let mut method_windows = Vec::new();
         let targets = ranges
             .iter()
             .enumerate()
             .map(|(k, r)| match window_s {
                 Some(w) => {
+                    let w = f64::from(w);
                     let own = own_windows.get(k).copied().filter(|v| *v > 0.0);
-                    scheduled_target(r, own.unwrap_or(f64::from(w)))
+                    let own = own.unwrap_or(w);
+                    if !stored_windows {
+                        let rt = decimal(r.expected_rt_min) * 60_000.0;
+                        method_windows.push((rt - own * 500.0, rt + own * 500.0));
+                    }
+                    scheduled_target(r, if stored_windows { own } else { w })
                 }
                 None => target(this_layout, r),
             })
@@ -1642,6 +1713,7 @@ fn open_mrm(
             polarity,
             targets,
             scheduled: window_s.is_some(),
+            method_windows,
             product_ion: None,
         });
     }
@@ -1717,7 +1789,7 @@ fn scheduled_target(r: &MassRange, window_s: f64) -> Result<Target> {
             r.first_mz, r.second_mz
         ))
     })?;
-    let rt = f64::from(r.expected_rt_min);
+    let rt = decimal(r.expected_rt_min);
     if !rt.is_finite() || rt <= 0.0 {
         return Err(unsupported(format!(
             "scheduled transition {}/{} has no expected retention time (unscheduled transitions in a scheduled method are not verified)",
@@ -1906,9 +1978,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decimal_is_shortest_f32_form() {
-        assert_eq!(decimal(580.31), 580.31);
-        assert_eq!(decimal(487.257), 487.257);
+    fn decimal_is_the_vendor_rounding() {
+        for (stored, reported) in [
+            (580.31, 580.31),
+            (487.257, 487.257),
+            (751.301_45, 751.3015),
+            (430.240_84, 430.2409),
+            (1_002.485_05, 1002.4851),
+            (130.1, 130.10001),
+            (159.076_42, 159.07642),
+            (20.241_344, 20.24135),
+            (12.794_949, 12.794949),
+            (0.0, 0.0),
+            (-430.240_84, -430.2409),
+        ] {
+            assert_eq!(decimal(stored), reported, "{stored}");
+        }
+        assert!(decimal(f32::NAN).is_nan());
+        assert_eq!(decimal(f32::INFINITY), f64::INFINITY);
+        assert_eq!(decimal(1e-30), f64::from(1e-30f32));
     }
 
     #[test]
