@@ -174,7 +174,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
     let first_scan = raw.run_header.sample_info.first_scan_number;
     let scan_number = first_scan.checked_add(idx)?;
     let entry = raw.scan_index.get(idx as usize)?;
-    let event = raw.scan_events.get(idx as usize);
+    let event = raw.scan_event_at(idx as usize);
     // The trailer values this scan needs, taken out of its record while the
     // file was opened, so the records themselves need not be kept.
     let trailer = raw.scan_trailer(scan_number);
@@ -188,11 +188,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
             .map(ms_level)
             .unwrap_or(1)
     };
-    let polarity = if is_srm {
-        None
-    } else {
-        event.and_then(|e| e.preamble.polarity())
-    };
+    let polarity = event.and_then(|e| e.preamble.polarity());
     let scan_mode = if is_srm {
         Some(crate::ScanMode::Centroid)
     } else {
@@ -202,25 +198,16 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
     let is_ms1 = !is_srm && level == 1;
     let is_dia = event.is_some_and(|e| e.preamble.is_dia());
     let is_wideband = event.is_some_and(|e| e.preamble.is_wideband());
-    let srm_q1 = if is_srm {
-        raw.srm_q1_by_event.get(&entry.scan_event).copied()
-    } else {
-        None
-    };
-    let srm_ce = if is_srm {
-        raw.srm_ce_by_event.get(&entry.scan_event).copied()
-    } else {
-        None
-    };
+    let srm_reaction = event.filter(|_| is_srm).and_then(|e| e.reactions.first());
 
     let precursor = if level > 1 {
-        let info = if let Some(q1) = srm_q1 {
+        let info = if let Some(reaction) = srm_reaction {
             PrecursorInfo {
-                target_mz: Some(q1),
-                selected_mz: Some(q1),
+                target_mz: Some(reaction.precursor_mz),
+                selected_mz: Some(reaction.precursor_mz),
                 isolation_width: None,
                 charge: None,
-                collision_energy: srm_ce,
+                collision_energy: (reaction.energy > 0.0).then_some(reaction.energy),
                 ce_is_nce: false,
                 master_scan_number: None,
                 activation: event.and_then(|e| e.qualified_activation(raw.version)),
@@ -467,23 +454,30 @@ fn decode_context(raw: &RawFileReader, idx: u32) -> crate::ErrorContext {
     context
 }
 
-pub(crate) fn validate_scan_event(raw: &RawFileReader, idx: u32) -> Result<()> {
-    if !raw.flat_peaks {
-        let event = raw
-            .scan_events
-            .get(idx as usize)
-            .ok_or(crate::Error::CorruptData("missing scan event"))?;
-        match event.preamble.ms_power() {
-            None => {
-                return Err(crate::Error::UnsupportedLayout(
-                    "unknown scan event MS level",
-                ))
-            }
-            Some(MsPower::Undefined) => {
-                return Err(crate::Error::CorruptData("undefined scan event MS level"))
-            }
-            _ => {}
+/// Whether the scan at scan-index `idx` has a scan event this reader understands: a known MS level,
+/// and for flat-peak (TSQ) data an SRM scan. [`scan_metadata`] cannot report this: without it such
+/// a scan reads as MS1 (or as an SRM scan without a precursor). Decoding a spectrum checks it.
+pub fn check_scan_event(raw: &RawFileReader, idx: u32) -> Result<()> {
+    let event = raw
+        .scan_event_at(idx as usize)
+        .ok_or(crate::Error::CorruptData("missing scan event"))?;
+    match event.preamble.ms_power() {
+        None => {
+            return Err(crate::Error::UnsupportedLayout(
+                "unknown scan event MS level",
+            ))
         }
+        Some(MsPower::Undefined) => {
+            return Err(crate::Error::CorruptData("undefined scan event MS level"))
+        }
+        _ => {}
+    }
+    if raw.flat_peaks
+        && (event.preamble.scan_type() != Some(crate::ScanType::Srm) || event.reactions.is_empty())
+    {
+        return Err(crate::Error::UnsupportedOperation(
+            "flat-peak (TSQ) scan data other than SRM scans",
+        ));
     }
     Ok(())
 }
@@ -527,8 +521,8 @@ fn fill_arrays<R: Read + Seek, I: PeakIntensity>(
     scratch: &mut Vec<u8>,
 ) -> Result<(ScanMetadata, Option<crate::ScanMode>, usize)> {
     let meta = scan_metadata(raw, idx).ok_or(crate::Error::InvalidScanIndex(idx))?;
-    validate_scan_event(raw, idx)?;
-    let event = raw.scan_events.get(idx as usize);
+    check_scan_event(raw, idx)?;
+    let event = raw.scan_event_at(idx as usize);
     mz.clear();
     intensity.clear();
     let (scan_mode, dropped_peaks) = fill_scan_arrays(
@@ -601,7 +595,12 @@ fn ms_level(power: MsPower) -> u32 {
     }
 }
 
-fn validate_profile_calibration(coeffs: &[f64], analyzer: Option<crate::Analyzer>) -> Result<()> {
+/// Whether a profile with these conversion coefficients can be put on an m/z axis. Without any, only
+/// an ion-trap profile is one already; elsewhere its axis holds frequencies.
+pub fn validate_profile_calibration(
+    coeffs: &[f64],
+    analyzer: Option<crate::Analyzer>,
+) -> Result<()> {
     let valid_shape = matches!(coeffs.len(), 4 | 5 | 7)
         || (coeffs.is_empty() && analyzer == Some(crate::Analyzer::ITMS));
     if coeffs.iter().any(|value| !value.is_finite()) {

@@ -290,6 +290,33 @@ fn row_str(row: &MetadataRow, name: &str) -> Option<String> {
     row.get(name).and_then(SqlValue::as_str).map(str::to_owned)
 }
 
+/// A nullable number of a table pwiz reads with SQLite: NULL is 0, as `sqlite3_column_double`
+/// gives it. A missing column (pwiz's query fails) or a value of another type is an error.
+pub(crate) fn nullable_f64(row: &MetadataRow, table: &str, name: &str) -> Result<f64> {
+    match row.get(name) {
+        Some(SqlValue::Null) => Some(0.0),
+        Some(v) => v.as_f64().filter(|x| x.is_finite()),
+        None => None,
+    }
+    .ok_or_else(|| not_a_number(table, name))
+}
+
+/// [`nullable_f64`] for an integer column.
+pub(crate) fn nullable_i64(row: &MetadataRow, table: &str, name: &str) -> Result<i64> {
+    match row.get(name) {
+        Some(SqlValue::Null) => Some(0),
+        Some(v) => v.as_i64(),
+        None => None,
+    }
+    .ok_or_else(|| not_a_number(table, name))
+}
+
+fn not_a_number(table: &str, name: &str) -> Error {
+    Error::Malformed(format!(
+        "[Reader_Bruker] {table}.{name} is missing or not a number"
+    ))
+}
+
 fn optional_table(db: &MetadataDatabase, name: &str) -> Result<Vec<MetadataRow>> {
     if !db.has_table(name).map_err(tdf_err)? {
         return Ok(Vec::new());
@@ -313,8 +340,8 @@ fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
                 "[Reader_Bruker] FrameMsMsInfo frame {frame} has no TriggerMass"
             ))
         })?;
-        let width = row_f64(&row, "IsolationWidth").unwrap_or(0.0);
-        let charge = row_i64(&row, "PrecursorCharge").unwrap_or(0) as i32;
+        let width = nullable_f64(&row, "FrameMsMsInfo", "IsolationWidth")?;
+        let charge = nullable_i64(&row, "FrameMsMsInfo", "PrecursorCharge")? as i32;
         map.insert(
             frame,
             Isolation {
@@ -476,7 +503,7 @@ fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
         let target = row_i64(&row, "Target")
             .and_then(|t| targets.get(&t))
             .ok_or_else(|| bad(&format!("frame {frame} has no PrmTargets row")))?;
-        let mono = row_f64(target, "MonoisotopicMz").unwrap_or(0.0);
+        let mono = nullable_f64(target, "PrmTargets", "MonoisotopicMz")?;
         out.push((
             frame,
             Window {
@@ -488,7 +515,7 @@ fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
                     isolation_width: width,
                     collision_energy: ce,
                     intensity: 0.0,
-                    charge: row_i64(target, "Charge").unwrap_or(0) as i32,
+                    charge: nullable_i64(target, "PrmTargets", "Charge")? as i32,
                     precursor_scan: Some(0.0),
                 },
             },
@@ -592,17 +619,24 @@ impl Tdf {
                     row.frame
                 )));
             };
-            let p = row.precursor.and_then(|id| precursors.get(&id));
+            // `JOIN Precursors p ON p.id=f.precursor`: a row without a precursor (the column
+            // may be NULL) is not an isolation, and its scans carry no precursor.
+            let Some(p) = row.precursor.and_then(|id| precursors.get(&id)) else {
+                continue;
+            };
             let isolation = Isolation {
+                // TimsSpectrum::getFragmentationData: MonoisotopicMz, or IsolationMz when it is
+                // NULL or not positive.
                 selected_mz: p
-                    .map(|p| p.monoisotopic_mz.unwrap_or(p.largest_peak_mz))
+                    .monoisotopic_mz
+                    .filter(|mz| *mz > 0.0)
                     .unwrap_or(row.isolation_mz),
                 isolation_mz: row.isolation_mz,
                 isolation_width: row.isolation_width,
                 collision_energy: row.collision_energy,
-                intensity: p.map(|p| p.intensity).unwrap_or(0.0),
-                charge: p.and_then(|p| p.charge).unwrap_or(0) as i32,
-                precursor_scan: p.and_then(|p| p.scan_number),
+                intensity: p.intensity,
+                charge: p.charge.unwrap_or(0) as i32,
+                precursor_scan: p.scan_number,
             };
             frames[pos as usize].windows.push(Window {
                 begin: row.scan_num_begin,
@@ -631,7 +665,12 @@ impl Tdf {
             dia_windows.push((w.window_group, window.clone()));
             groups.entry(w.window_group).or_default().push(window);
         }
-        let dia_info = reader.dia_frame_msms_info().map_err(tdf_err)?;
+        // Not used when there are ddaPASEF rows (`isDiaPasef = !isDdaPasef && ...`).
+        let dia_info = if is_dda_pasef {
+            Vec::new()
+        } else {
+            reader.dia_frame_msms_info().map_err(tdf_err)?
+        };
         let has_dia_info = !dia_info.is_empty();
         for info in dia_info {
             let Some(&pos) = frame_pos.get(&info.frame) else {
@@ -1128,23 +1167,31 @@ impl Tsf {
                 maldi.insert(frame as u64, (chip, spot));
             }
         }
+        // The SDK refuses a TSF whose flag is missing ("Query result unexpectedly empty") or not
+        // a number ("Query result has wrong type"); reading only the other kind of spectrum
+        // would drop data without a word.
+        let flag = |key: &str| match reader.global_metadata().integer(key) {
+            Ok(v @ (0 | 1)) => Ok(v == 1),
+            _ => Err(Error::Unsupported(format!(
+                "[Reader_Bruker] TSF GlobalMetadata {key} is missing or not 0 or 1"
+            ))),
+        };
+        let has_profile = flag("HasProfileSpectra")?;
+        let has_line = flag("HasLineSpectra")?;
+        // TsfDataImpl skips frames whose NumPeaks is 0 or NULL. NumPeaks counts the line
+        // spectrum, so without line spectra a NULL says nothing and the profile is read.
         let spectra = frames
             .iter()
             .enumerate()
+            .filter(|(_, f)| match f.peak_count {
+                Some(n) => n > 0,
+                None => !has_line,
+            })
             .filter(|(_, f)| {
                 prefer_only_ms_level <= 0 || i32::from(f.ms_level()) == prefer_only_ms_level
             })
             .map(|(i, _)| i as u32)
             .collect();
-        let flag = |key: &str| {
-            reader
-                .global_metadata()
-                .integer(key)
-                .map(|v| v == 1)
-                .unwrap_or(false)
-        };
-        let has_profile = flag("HasProfileSpectra");
-        let has_line = flag("HasLineSpectra");
         if !has_profile && !has_line {
             return Err(Error::Unsupported(
                 "[Reader_Bruker] TSF GlobalMetadata declares neither line (HasLineSpectra) nor profile (HasProfileSpectra) spectra".into(),
@@ -1349,6 +1396,27 @@ mod tests {
             Err(Error::Unsupported(m)) => assert!(m.contains(needle), "{m}"),
             other => panic!("expected refusal containing {needle:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nullable_numbers_default_only_for_null() {
+        let row = |v: SqlValue| MetadataRow::new(vec!["X".into()], vec![v]).unwrap();
+        assert_eq!(nullable_f64(&row(SqlValue::Null), "T", "X").unwrap(), 0.0);
+        assert_eq!(
+            nullable_f64(&row(SqlValue::Real(2.5)), "T", "X").unwrap(),
+            2.5
+        );
+        assert_eq!(nullable_i64(&row(SqlValue::Null), "T", "X").unwrap(), 0);
+        assert_eq!(
+            nullable_i64(&row(SqlValue::Integer(3)), "T", "X").unwrap(),
+            3
+        );
+        let text = row(SqlValue::Text("2.5".into()));
+        assert!(nullable_f64(&text, "T", "X").is_err());
+        assert!(nullable_i64(&text, "T", "X").is_err());
+        assert!(nullable_f64(&row(SqlValue::Real(f64::NAN)), "T", "X").is_err());
+        let error = nullable_f64(&text, "T", "Y").unwrap_err().to_string();
+        assert!(error.contains("T.Y is missing or not a number"), "{error}");
     }
 
     #[test]

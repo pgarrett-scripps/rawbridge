@@ -7,6 +7,11 @@ Pure-Rust readers for mass spectrometry vendor files (Thermo, Bruker, Waters, SC
 
 Output is checked cell by cell against the pwiz oracle (`parity/`). Every known difference, and every mode that fails closed instead of writing unverified output, is listed in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
+## Install
+
+Prebuilt binaries for Linux x86_64, Windows x86_64 and macOS (Apple silicon and Intel) are on the
+[releases page](https://github.com/pgarrett-scripps/rawbridge/releases) from v0.1.0 on.
+
 ## Build
 
 Rust 1.97 or newer.
@@ -68,11 +73,12 @@ rawbridge convert sample.d -c options.txt
 
 Writers: mzML (indexed or `--noindex`), mzXML, MGF, MS1/CMS1, MS2/CMS2, pwiz text, mz5 and mzMLb, with zlib, zstd, numpress, truncation and delta/linear prediction as in pwiz. Spectrum and chromatogram filters are ported one module per pwiz filter (`crates/filters`, rawbridge-filters).
 
-Vendor peak picking is not supported; use `peakPicking true` (local maximum, window 3).
-`--filter "peakPicking vendor ..."` still runs, with the local maximum picker and one warning on
-stderr. On a 1-file Orbitrap HCD comparison searched with sage (1% FDR; run by hand, not in the repository), local maximum gave 113
-PSMs and 68 peptides in 14 s; CWT gave 0 PSMs in 89 s
-([docs/DIFFERENCES.md](docs/DIFFERENCES.md#vendor-peak-picking)).
+`--filter "peakPicking vendor ..."` returns the centroids the instrument software stored in the file
+(Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF, Agilent TOF/Q-TOF), equal to msconvert's. No vendor
+algorithm is run: where the file stores none (Thermo ion-trap profiles, Waters, SCIEX, Bruker BAF),
+the local maximum picker runs, with one warning on stderr and under its own name in the output.
+`peakPicking true` always runs the local maximum picker. See
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md#vendor-peak-picking).
 
 ## Extras (not in pwiz)
 
@@ -157,7 +163,8 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 
 | Vendor | Mode | Status | Test or fixture |
 | --- | --- | --- | --- |
-| all | `peakPicking vendor` | unsupported: runs local maximum, one warning on stderr; output differs from pwiz by design | `crates/app/tests/peak_picking_vendor.rs` |
+| Thermo FT, Bruker TDF/TSF, Shimadzu Q-TOF, Agilent TOF/Q-TOF | `peakPicking vendor` | returns the stored centroids, matches pwiz | `parity/fixtures.toml` (cells `peakPicking-vendor*`), `crates/app/tests/stored_centroids.rs` |
+| all others | `peakPicking vendor` | no stored centroids: runs local maximum, one warning on stderr; output differs from pwiz by design | `crates/app/tests/peak_picking_vendor.rs`, `crates/app/tests/stored_centroids.rs` |
 | Thermo | Orbitrap and ion-trap DDA (HCD, CID, ETD), MSX, SPS-MS3, turbo and rapid ion trap | reads and matches pwiz | `crates/rawbridge/tests/thermo_pwiz_fixtures.rs`, `crates/rawbridge/tests/thermo_public_data.rs`, `parity/fixtures.toml` |
 | Thermo | DIA (Fusion Lumos; Orbitrap Astral with FAIMS) | reads and matches pwiz | `parity/fixtures.toml` (`local-thermo-lumos-dia`, `local-thermo-astral-dia`) |
 | Thermo | EThcD, ETciD | reads and matches pwiz | `crates/rawbridge/tests/thermo_public_data.rs`, `crates/rawbridge-thermo/tests/ethcd_shared_precursor.rs` |

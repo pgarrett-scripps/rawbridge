@@ -3,7 +3,7 @@
 All notable changes to this crate. It merges two crates that kept their own changelogs; their
 histories follow, unchanged, below the merge.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-22
 
 - `tdf::MetadataDatabase` can visit a table row by row and read one row by its rowid (hidden from the docs, for
   rawbridge's UIMF reader). Existing functions are unchanged.
@@ -32,6 +32,14 @@ histories follow, unchanged, below the merge.
 
 ### BAF (formerly rawbridge-bruker-baf)
 
+- Breaking (behaviour): m/z are refused, not guessed, when the calibration's inputs are missing or
+  unexpected: no `TOF_SwitchTempCompensation` (read as off before), a spectrum with another kind,
+  delay, time base or t0 than the first (it got the first one's drift reference and recalibration),
+  a recalibration without temperatures or header reference whose K is not the first spectrum's
+  (scaled with the segments' gradients or a ratio of stored K before), and a `Calibrator.ami` that is there but cannot be read. A precursor
+  list that does not fill its record (read as MS1) and a centroid block without a position or
+  intensity array (read shifted) are corrupt data. `Mode_ScanBegin`/`Mode_ScanEnd` of a scan type
+  no segment list has are given only when all lists agree.
 - Forked from OpenReadout `v0.5.0` (`f529b57`): the `baf` module of `openreadout-bruker-tims` and
   the parts of `openreadout-core` it uses, with their history. Standalone crate `sage-plus-baf`;
   `BafDataset` offers OpenReadout's `Dataset` methods as inherent methods (`read_plane` dropped;
@@ -133,4 +141,4 @@ First crates.io release.
 
 ## History of rawbridge-bruker-baf (sage-plus-baf), before the merge
 
-Unreleased only; its entries are under BAF in [Unreleased] above.
+Never released; its entries are under BAF in 0.1.0 above.

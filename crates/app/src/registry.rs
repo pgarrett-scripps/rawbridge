@@ -23,6 +23,7 @@ pub fn readers() -> ReaderList {
     list.push(Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu));
     list.push(Box::new(rawbridge::adapters::thermo::ReaderThermo));
     list.push(Box::new(rawbridge::adapters::uimf::ReaderUimf));
+    rawbridge::adapters::register_stored_centroids();
     rawbridge::adapters::waters::register_lockmass_downcast();
     list.push(Box::new(rawbridge::adapters::waters::ReaderWaters));
     list.push(Box::new(rawbridge::adapters::bruker_baf::ReaderBrukerBaf));

@@ -147,7 +147,8 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     Some(&tag[i..i + j])
 }
 
-/// `(name, type)` of every `xs:element` of complex type `ty`, in schema order.
+/// `(name, type)` of every `xs:element` of complex type `ty`, in schema order; the type is empty
+/// when the element names none (its width is then unknown, which [`flatten`] refuses).
 fn complex_type(xsd: &str, ty: &str) -> Option<Vec<(String, String)>> {
     // A reference may carry the target namespace's prefix (`type="mstns:SpectrumParamsType"`);
     // the definition is named without it.
@@ -162,9 +163,8 @@ fn complex_type(xsd: &str, ty: &str) -> Option<Vec<(String, String)>> {
     while let Some(i) = rest.find("<xs:element ") {
         let tag_end = rest[i..].find('>').map_or(rest.len(), |j| i + j);
         let tag = &rest[i..tag_end];
-        if let (Some(n), Some(t)) = (attr(tag, "name"), attr(tag, "type")) {
-            out.push((n.to_string(), t.to_string()));
-        }
+        let text = |a: &str| attr(tag, a).unwrap_or_default().to_string();
+        out.push((text("name"), text("type")));
         rest = &rest[tag_end..];
     }
     Some(out)
@@ -778,8 +778,13 @@ pub fn decode_profile(
             body.len()
         ));
     }
-    let first_x = le_f64(body, 0).unwrap_or(0.0);
-    let step_x = le_f64(body, 8).unwrap_or(0.0);
+    let first_x = le_f64(body, 0).ok_or("profile header cut short")?;
+    let step_x = le_f64(body, 8).ok_or("profile header cut short")?;
+    if !(first_x.is_finite() && step_x.is_finite() && step_x > 0.0) {
+        return Err(format!(
+            "profile grid {first_x} + k * {step_x} is not usable"
+        ));
+    }
     let counts = (0..n)
         .map(|k| le_i32(body, 16 + 4 * k).unwrap_or(0))
         .collect();
@@ -977,7 +982,7 @@ pub fn read_frames(
                 .and_then(|i| values.get(i).copied())
                 .unwrap_or(f64::NAN),
             base_abundance: get("FrameBaseAbund").unwrap_or(0.0),
-            mass_cal_offset: get("MassCalOffset").map(|v| v as i64).filter(|&o| o > 0),
+            mass_cal_offset: get("MassCalOffset").map(|v| v as i64).filter(|&o| o != 0),
             ims_field: get("ImsField"),
             ims_pressure: get("ImsPressure"),
             ims_temperature: get("ImsTemperature"),
@@ -1049,12 +1054,14 @@ pub fn frame_methods(xml: &str) -> Vec<FrameMethod> {
                 let tail = &r[i..];
                 let end = tail.find('>').unwrap_or(tail.len());
                 let tag = &tail[..end];
-                if let (Some(db), Some(e)) = (
-                    attr(tag, "db").and_then(|v| v.trim().parse().ok()),
-                    attr(tag, "e").and_then(|v| v.trim().parse().ok()),
-                ) {
-                    ramp.push((db, e));
-                }
+                // an unreadable end point stays in the ramp as NaN: dropping it would make
+                // another one the last
+                let num = |a: &str| {
+                    attr(tag, a)
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(f64::NAN)
+                };
+                ramp.push((num("db"), num("e")));
                 r = &tail[end..];
             }
         }
@@ -1100,9 +1107,21 @@ pub struct Calibration {
 
 impl Calibration {
     /// Build from the stored coefficient list (`[a, t0, lo, hi, c1, …]`) and the polynomial
-    /// step's use flags.
+    /// step's use flags. `None` unless every value is finite and the flags name exactly the
+    /// coefficients in use (unused trailing ones are 0 in every corpus file): evaluating what is
+    /// left of a calibration that does not fit would give wrong m/z.
     pub fn from_values(values: &[f64], flags: u32) -> Option<Self> {
         let (&a, &t0) = (values.first()?, values.get(1)?);
+        let used = flags.count_ones() as usize;
+        let coefficients = values.get(4..).unwrap_or_default();
+        if a <= 0.0
+            || values.len() == 3
+            || values.iter().any(|v| !v.is_finite())
+            || used > coefficients.len()
+            || coefficients[used..].iter().any(|&c| c != 0.0)
+        {
+            return None;
+        }
         let mut c = Calibration {
             a,
             t0,
@@ -1159,6 +1178,15 @@ pub struct DefaultCalibration {
     pub formulas: Vec<String>,
 }
 
+impl DefaultCalibration {
+    /// Whether the steps are the ones [`Calibration`] evaluates: `Traditional`, then at most a
+    /// `Polynomial` (every corpus file).
+    pub fn is_known(&self) -> bool {
+        let f: Vec<&str> = self.formulas.iter().map(String::as_str).collect();
+        matches!(f[..], ["Traditional"] | ["Traditional", "Polynomial"])
+    }
+}
+
 fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<(&'a str, &'a str)> {
     let i = s.find(open)? + open.len();
     let j = s[i..].find(close)?;
@@ -1193,7 +1221,8 @@ pub fn default_calibrations(xml: &str) -> Vec<DefaultCalibration> {
             let mut vals = step;
             while let Some((v, after_v)) = between(vals, "<Value ", "</Value>") {
                 let text = v.split_once('>').map_or("", |(_, t)| t);
-                cal.values.push(text.trim().parse().unwrap_or(0.0));
+                // NaN, not 0: `Calibration::from_values` refuses it
+                cal.values.push(text.trim().parse().unwrap_or(f64::NAN));
                 vals = after_v;
             }
             steps = after;
@@ -1605,6 +1634,50 @@ mod tests {
         assert_eq!(m[0].min_ms_bin, Some(36930));
         assert_eq!(m[0].frag_energy_ramp, vec![(0.0, 20.0), (280.0, 30.0)]);
         assert!((m[0].drift_period_ms.unwrap() - 0.169_491_525_423_729).abs() < 1e-15);
+    }
+
+    /// Coefficients and use flags that do not fit each other, a NaN or a missing step are refused
+    /// instead of evaluated without the terms that did not fit.
+    #[test]
+    fn calibration_that_does_not_fit_its_flags_is_refused() {
+        let ok = |v: &[f64], flags| Calibration::from_values(v, flags).is_some();
+        assert!(ok(&[0.001, 1000.0], 0));
+        assert!(ok(&[0.001, 1000.0, 0.0, 0.0, 0.0, 0.0], 0));
+        assert!(ok(&[0.001, 1000.0, 2e3, 3e3, 1e-4, 0.0], 0b10));
+        assert!(!ok(&[0.001, 1000.0, 2e3, 3e3, 1e-4], 0));
+        assert!(!ok(&[0.001, 1000.0, 2e3, 3e3, 1e-4, 1e-9], 0b10));
+        assert!(!ok(&[0.001, 1000.0, 2e3, 3e3, 1e-4], 0b110));
+        assert!(!ok(&[0.001, 1000.0], 0b10));
+        assert!(!ok(&[0.001, 1000.0, 2e3], 0));
+        assert!(!ok(&[0.001, 1000.0, 2e3, 3e3, f64::NAN], 0b10));
+        assert!(!ok(&[0.0, 1000.0], 0));
+    }
+
+    /// A schema element without a name or type has an unknown width: every later field would shift.
+    #[test]
+    fn schema_element_without_a_type_is_refused() {
+        let bad = FALLBACK_XSD_V6.replace(
+            r#"<xs:element name="TIC" type="xs:double"/>"#,
+            r#"<xs:element name="TIC"/>"#,
+        );
+        assert_ne!(bad, FALLBACK_XSD_V6);
+        assert!(scan_layout_from_xsd(&bad).is_err());
+    }
+
+    /// A dense profile whose bin width is 0 or not finite would put every bin at one m/z.
+    #[test]
+    fn profile_with_an_unusable_grid_is_refused() {
+        for (step, ok) in [
+            (0.5f64, true),
+            (0.0, false),
+            (-0.5, false),
+            (f64::NAN, false),
+        ] {
+            let mut b = 1000.0f64.to_le_bytes().to_vec();
+            b.extend_from_slice(&step.to_le_bytes());
+            b.extend_from_slice(&7i32.to_le_bytes());
+            assert_eq!(decode_profile(&b, 1, None).is_ok(), ok, "step {step}");
+        }
     }
 
     #[test]

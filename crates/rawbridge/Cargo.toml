@@ -171,6 +171,10 @@ required-features = ["uimf"]
 name = "waters_reference"
 required-features = ["waters"]
 
+[[test]]
+name = "waters_silent_defaults"
+required-features = ["waters"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

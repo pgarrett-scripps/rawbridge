@@ -13,8 +13,11 @@ repository, commit and SPDX licence.
   ProteoWizard pwiz/data/msdata/MSNumpress.cpp at ed8dc8a; the Zstandard codecs follow
   pwiz/utility/misc/mzd.hpp at ed8dc8a (no per-file licence header; pwiz repository, Apache-2.0)
 - crates/cv/src/generated.rs (rawbridge-cv): CV term data from pwiz cv.hpp/cv.cpp at ed8dc8a (pwiz cvgen output);
-  see crates/cv/tools/PROVENANCE.txt. UNIMOD rows carry accession, name and is_a only (no definitions or
+  see crates/cv/tools/PROVENANCE.txt. UNIMOD rows carry accession, name and relations only (no definitions or
   property values).
+- Unimod (https://www.unimod.org), Copyright (C) 2002-2006 Unimod, Design Science License: the UNIMOD rows of
+  crates/cv/src/generated.rs. Unimod's notice, what was changed, and the licence text are in
+  crates/cv/LICENSE-unimod.txt; the rows stay under that licence.
 - PSI-MS CV 4.1.232 (HUPO-PSI), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/HUPO-PSI/psi-ms-CV
 - Units of Measurement Ontology releases/2026-01-16, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/bio-ontology-research-group/unit-ontology
 - crates/msdata/src/model/lexical.rs (rawbridge-msdata): real-number formatting reimplemented from boost::spirit::karma real_inserter
@@ -26,9 +29,6 @@ repository, commit and SPDX licence.
 - crates/filters/src/spectrum/demultiplex/nnls.rs: Eigen NNLS (unsupported/Eigen/NNLS), Copyright (C) 2013 Hannes Matuschek,
   MPL-2.0, as carried in ProteoWizard libraries/Eigen/nnls.h at ed8dc8a. This file remains under MPL-2.0
   (https://mozilla.org/MPL/2.0/); its source is this file.
-- crates/filters/src/spectrum/demultiplex/spline.rs: cubic spline written from the textbook algorithm (Burden & Faires
-  Alg. 3.4); its input checks follow ProteoWizard libraries/CSpline at ed8dc8a, Copyright James Bremner,
-  modified BSD licence with attribution.
 - crates/filters/src/spectrum/charge_state_predictor/libsvm.rs: prediction code of LIBSVM 3.0
   (https://www.csie.ntu.edu.tw/~cjlin/libsvm/) as bundled in ProteoWizard libraries/libsvm-3.0/svm.cpp at
   ed8dc8a, Copyright (c) 2000-2010 Chih-Chung Chang and Chih-Jen Lin, BSD-3-Clause (full text in that file);

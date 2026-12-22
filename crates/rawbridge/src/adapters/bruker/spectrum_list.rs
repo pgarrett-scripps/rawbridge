@@ -5,6 +5,8 @@
 //! `SpectrumList_Bruker` for TDF and TSF.
 
 use crate::adapters::bruker::tims::{Backend, CompassData, ccs_to_one_over_k0, one_over_k0_to_ccs};
+use rawbridge_filters::IntegerSet;
+use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::sync::{Arc, OnceLock};
@@ -114,6 +116,29 @@ impl SpectrumListBruker {
     }
     pub(crate) fn default_ic(&self) -> Option<InstrumentConfigurationPtr> {
         self.default_ic.clone()
+    }
+}
+
+impl StoredCentroids for SpectrumListBruker {
+    fn processing_method_name(&self) -> &'static str {
+        "Bruker/Agilent/CompassXtract peak picking"
+    }
+
+    /// TDF stores centroids only; TSF declares its line spectra for the whole file.
+    fn coverage(&self, _ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        match &self.data.backend {
+            Backend::Tsf(t) if !t.has_line => StoredCentroidCoverage::None,
+            _ => StoredCentroidCoverage::All,
+        }
+    }
+
+    fn spectrum_with_stored_centroids(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels: &IntegerSet,
+    ) -> Result<SpectrumPtr> {
+        self.spectrum_centroided(index, detail_level, &|level| ms_levels.contains(level))
     }
 }
 

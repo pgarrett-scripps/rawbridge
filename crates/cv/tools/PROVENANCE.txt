@@ -13,7 +13,8 @@ Vocabularies embedded by pwiz at that commit:
   unit.obo    data-version releases/2026-01-16
               origin https://raw.githubusercontent.com/bio-ontology-research-group/unit-ontology/master/uo.obo
   unimod.obo  date 17:06:2025; pwiz version string 2025-06-17 (max date_time_modified);
-              only accession, name and relations are embedded (licence unconfirmed)
+              only accession, name and relations are embedded; Copyright (C) 2002-2006 Unimod,
+              Design Science License, see crates/cv/LICENSE-unimod.txt
               origin http://www.unimod.org/obo/unimod.obo
 
 SHA-256 of the inputs are in the header of generated.rs. Regenerate with:

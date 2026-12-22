@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-22
 
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-sciex` as the crate `sage-plus-sciex`, with the `openreadout-core` modules it needs vendored as `sage_plus_sciex::openreadout_core`.
 - An unscheduled MRM experiment in the `MassRangeEx` layout reports each transition's 4th value as the `dwell_ms` parameter, not as `expected_rt_min`: it is the dwell time (PressureTrace1.wiff: 33 transitions x (20 ms + 5 ms pause) = the measured 0.825 s cycle). Scheduled experiments are unchanged. The older `MassRange` layout keeps upstream's `dwell_ms` reading, which the cycle time also confirms (Enolase_repeats: 6 x (100 + 5) ms = 0.630 s); ProteoWizard reports that value as a target time.

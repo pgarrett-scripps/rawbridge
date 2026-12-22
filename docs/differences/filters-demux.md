@@ -55,11 +55,11 @@ matrices, where the non-negative optimum is not unique and each solver returns a
 `nnls.rs` with a clean-room solver would therefore lose tier A wherever a block's design matrix is
 rank-deficient, and would differ at the 1e-16 level everywhere else.
 
-`demultiplex/spline.rs` takes only its input checks (`IsInputSane`) from pwiz's `libraries/CSpline`
-(James Bremner, modified BSD with an attribution clause); the file header carries that notice. The spline
-coefficients and the evaluation are written from the textbook natural cubic spline (Burden & Faires,
-Algorithm 3.4), not from CSpline's constructor, which came from a Stack Overflow answer under cc-wiki
-(CC BY-SA). Two expressions use an operation order matched to the reference output for bit-identity: the
+`demultiplex/spline.rs` takes no code from pwiz's `libraries/CSpline` (James Bremner, modified BSD with an
+attribution clause). Its input check is written from the behaviour: the same inputs are refused with the same
+message. The spline coefficients and the evaluation are written from the textbook natural cubic spline (Burden
+& Faires, Algorithm 3.4), not from CSpline's constructor, which came from a Stack Overflow answer under
+cc-wiki (CC BY-SA). Two expressions use an operation order matched to the reference output for bit-identity: the
 right-hand side `3·Δa/h` (the textbook writes `3/h·Δa`) and `d = Δc/3/h` (the textbook writes `Δc/(3h)`).
 With the textbook order, 5 OverlapTest cells with `optimization=overlap_only` and RT interpolation fell below
 tier A: up to 1.0 relative error at near-zero points, where a value lands on the other side of `max(0, y)`.

@@ -8,9 +8,7 @@
 use crate::adapters::sciex::detail::{
     ExperimentType, translate_as_spectrum_type, translate_polarity,
 };
-use crate::adapters::sciex::wiff::{
-    DEPENDENT_ISOLATION_OFFSET, GridScan, PRODUCT_ION_ISOLATION_OFFSET, Sample, WiffFile,
-};
+use crate::adapters::sciex::wiff::{GridScan, Sample, WiffFile};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::sync::Arc;
@@ -182,7 +180,7 @@ impl SpectrumListABI {
     }
 
     /// An EPI spectrum: ion-trap MS2 in profile, the grid scan's points, the precursor from
-    /// DDERealTimeData with pwiz's 0.5 isolation offsets, beam-type CID at the method CE.
+    /// DDERealTimeData with pwiz's isolation offsets, beam-type CID at the method CE.
     fn build_product_ion(
         &self,
         index: usize,
@@ -230,19 +228,19 @@ impl SpectrumListABI {
 
         match (pi.scan, pi.fixed_precursor) {
             // Precursor ion scan (MTBLS143 SGN): the fixed product ion as a product's
-            // isolation window target +-0.5, no precursor.
+            // isolation window target, no precursor.
             (GridScan::PrecursorIon, Some(product)) => {
                 let mut p = Product::default();
                 p.isolation_window
                     .set(MS_isolation_window_target_m_z, product, MS_m_z);
                 p.isolation_window.set(
                     MS_isolation_window_lower_offset,
-                    PRODUCT_ION_ISOLATION_OFFSET,
+                    pi.isolation_offset,
                     MS_m_z,
                 );
                 p.isolation_window.set(
                     MS_isolation_window_upper_offset,
-                    PRODUCT_ION_ISOLATION_OFFSET,
+                    pi.isolation_offset,
                     MS_m_z,
                 );
                 result.products.push(p);
@@ -266,7 +264,7 @@ impl SpectrumListABI {
                 )));
             }
             // Product ion and EPI scans: the precursor (fixed, or DDERealTimeData's),
-            // isolation +-0.5 (PXD009850, PXD022088, MTBLS15115), beam-type CID at the
+            // isolation by the Q1 resolution setting, beam-type CID at the
             // method CE.
             (GridScan::Other, fixed) => {
                 let target = if pi.data_dependent {
@@ -281,12 +279,12 @@ impl SpectrumListABI {
                         .set(MS_isolation_window_target_m_z, target, MS_m_z);
                     precursor.isolation_window.set(
                         MS_isolation_window_lower_offset,
-                        PRODUCT_ION_ISOLATION_OFFSET,
+                        pi.isolation_offset,
                         MS_m_z,
                     );
                     precursor.isolation_window.set(
                         MS_isolation_window_upper_offset,
-                        PRODUCT_ION_ISOLATION_OFFSET,
+                        pi.isolation_offset,
                         MS_m_z,
                     );
                     let mut ion = SelectedIon::default();
@@ -416,7 +414,7 @@ impl SpectrumListABI {
         ));
 
         if ms_level == 2 && swath.data_dependent {
-            // Data-dependent: the precursor of this cycle's slot, isolation +-0.5 m/z, beam-type
+            // Data-dependent: the precursor of this cycle's slot, isolation by the Q1 resolution, beam-type
             // CID and the method collision energy when it is not rolling (IDA oracle slices).
             let target = swath.dependent_precursor(sample, ie.record)?;
             let mut precursor = Precursor::default();
@@ -425,12 +423,12 @@ impl SpectrumListABI {
                 .set(MS_isolation_window_target_m_z, target, MS_m_z);
             precursor.isolation_window.set(
                 MS_isolation_window_lower_offset,
-                DEPENDENT_ISOLATION_OFFSET,
+                exp.isolation_offset,
                 MS_m_z,
             );
             precursor.isolation_window.set(
                 MS_isolation_window_upper_offset,
-                DEPENDENT_ISOLATION_OFFSET,
+                exp.isolation_offset,
                 MS_m_z,
             );
             let mut ion = SelectedIon::default();

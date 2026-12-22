@@ -21,3 +21,19 @@ pub mod thermo;
 pub mod uimf;
 #[cfg(feature = "waters")]
 pub mod waters;
+
+/// Registers the reader lists whose files store centroids with `peakPicking vendor`: Thermo,
+/// Bruker TDF/TSF, Shimadzu and Agilent. Call once at start-up; later calls change nothing.
+#[cfg(all(
+    feature = "agilent",
+    feature = "bruker",
+    feature = "shimadzu",
+    feature = "thermo-msconvert"
+))]
+pub fn register_stored_centroids() {
+    use rawbridge_filters::spectrum::peak_picking::register_stored_centroids as register;
+    register::<agilent::SpectrumListAgilent>();
+    register::<bruker::SpectrumListBruker>();
+    register::<shimadzu::SpectrumListShimadzu>();
+    register::<thermo::SpectrumListThermo>();
+}

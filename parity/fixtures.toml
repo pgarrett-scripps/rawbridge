@@ -374,6 +374,30 @@ cellsets = ["vendor"]
 tags = ["pwiz-corpus"]
 
 [[fixture]]
+id = "public-agilent-tof-g6230b"
+path = "~/Data/public/rawbridge/agilent/PXD073416/240725 BP42568-1.d"
+sha256 = "5bb8e2db5e5a354712ff40bbc8bf95754ecbada6bda095e50dcc91fa4a77636e"
+size = 42938318
+vendor = "agilent"
+input_format = "agilent-d"
+mode = "TOF, profile + stored centroids"
+licence = "PRIDE PXD073416 (CC0); local copy, never committed"
+cellsets = ["vendor-peakpicking-slice"]
+tags = ["public"]
+
+[[fixture]]
+id = "public-agilent-qtof-targeted"
+path = "~/Data/public/rawbridge/agilent/MTBLS1334/STD_neg_MSMS_1min0069.d"
+sha256 = "d55edc006543cc8c11904b8dc316478718720bec0766e76c22e3c51b3dd83f4e"
+size = 8824305
+vendor = "agilent"
+input_format = "agilent-d"
+mode = "Q-TOF targeted MS/MS, profile + stored centroids"
+licence = "MetaboLights MTBLS1334 (EMBL-EBI terms of use); local copy, never committed"
+cellsets = ["vendor-peakpicking-slice"]
+tags = ["public"]
+
+[[fixture]]
 id = "pwiz-sciex-enolase-srm"
 path = "${PWIZ}/pwiz/data/vendor_readers/ABI/Reader_ABI_Test.data/Enolase_repeats_AQv1.4.2.wiff"
 sha256 = "c8bf5e3ce4dc323446aaa862d93afae5600db07a13c8846715fed13a3f390ea3"
@@ -690,6 +714,13 @@ cells = [
   { id = "peakPicking-vendor-msLevel1-", kind = "filter", args = ["--filter", "peakPicking vendor msLevel=1-"] },
   { id = "peakPicking-vendor-msLevel2-", kind = "filter", args = ["--filter", "peakPicking vendor msLevel=2-"] },
   { id = "peakPicking-vendor-true", kind = "filter", args = ["--filter", "peakPicking true 1-"] },
+]
+
+# Stored centroids of files whose whole conversion is large: the first 200 spectra.
+[cellset.vendor-peakpicking-slice]
+cells = [
+  { id = "peakPicking-vendor-first200", kind = "filter", args = ["--filter", "peakPicking vendor msLevel=1-", "--filter", "index 0-199"] },
+  { id = "peakPicking-vendor-msLevel2-first200", kind = "filter", args = ["--filter", "peakPicking vendor msLevel=2-", "--filter", "index 0-199"] },
 ]
 
 # Local timsTOF files: a full default conversion writes one spectrum per frame and scan. Measured on
