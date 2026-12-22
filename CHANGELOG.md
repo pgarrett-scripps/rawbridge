@@ -5,6 +5,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Fixed
+
+- **Waters: no silent defaults (branch `rb/waters-silent-defaults`).** A file is refused when a value that
+  decides m/z, intensity, drift time or precursor is missing or unexpected, instead of being read with a
+  default (for example, a calibration line that could not be parsed left the m/z uncalibrated). No file on
+  hand is affected. See docs/differences/reader-waters.md, "Missing or unexpected values".
+
 ### Added
 
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**

@@ -6,6 +6,13 @@ All notable changes to sage-plus-waters are recorded here. Versions follow seman
 
 ### Fixed
 
+- Values that decide m/z, intensity or precursor no longer fall back to a default when they are missing or
+  unexpected; opening the directory (or reading the scan) is an unsupported-feature error: a calibration
+  line that cannot be applied or is missing for a TOF function, mixed index flags, an index that does not
+  step through the data, unreadable sidecars or scan statistics, a TOF MS/MS function without Set Mass,
+  a function type without a known MS level, value bits of unknown meaning.
+- Quadrupole "MS2" functions (type 11) are MS2 with the function's set mass, not MS1.
+
 - `_CHROMS.INF`: the analog channel count is the number of records that tile the file after
   the header, not the u16 at byte 2. QC_LCMS2-2_23_268-1-1.raw (pwiz test data) has 1 there
   and four records, so channels 2-4 were named `CHRO002`-`CHRO004` with no unit. A table whose
