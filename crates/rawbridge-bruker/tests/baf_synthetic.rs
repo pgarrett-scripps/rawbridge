@@ -233,7 +233,8 @@ fn spectrum_with_other_time_constants_is_refused() {
 }
 
 /// Without a header reference of the spectra's t0 the recalibration cannot be brought to a
-/// spectrum's temperatures: the ratio of stored K is accepted only when nothing has to change.
+/// spectrum's temperatures, unless its K is the first spectrum's (micrOTOF-Q II MTBLS2): the
+/// spectra's own K, which hold the drift, then apply.
 #[test]
 fn recalibration_without_temperatures_is_refused() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
@@ -242,9 +243,27 @@ fn recalibration_without_temperatures_is_refused() {
     let mut ami = std::fs::read(&p).unwrap();
     let at = all(&ami, &[0xA0, 0xCF]);
     ami[at[0]] = 0;
-    std::fs::write(&p, ami).unwrap();
-    assert_eq!(read_code(&d, 0), 0);
+    std::fs::write(&p, &ami).unwrap();
+    assert_eq!(read_code(&d, 0), 6);
     assert_eq!(read_code(&d, 1), 6);
+    // K of the two spectra (their calibrations are the second and third in the file).
+    let cals = all(&baf, &0xBFA0_0006u32.to_le_bytes());
+    let k = |n: usize| {
+        let at = cals[n] + 36;
+        f64::from_le_bytes(baf[at..at + 8].try_into().unwrap())
+    };
+    let (k1, k2) = (k(1), k(2));
+    assert!(k1 > 0.0 && k2 > 0.0 && !close(k1, k2));
+    // The marker cleared above follows 136 bytes of its payload; K is at byte 28.
+    let start = at[0] - 136;
+    assert_eq!(ami[start..start + 2], 3u16.to_le_bytes());
+    ami[start + 28..start + 36].copy_from_slice(&k1.to_le_bytes());
+    std::fs::write(&p, &ami).unwrap();
+    let mut ds = BrukerBafReader.open(&d).unwrap();
+    let c = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
+    assert!(close(c.mz[0], mz(7.0, k1, 0.01)));
+    let s = ds.read_spectrum(0, 1).unwrap();
+    assert!(close(s.mz[0], mz(11.25, k2, 0.01 * k1 / k2)));
 }
 
 /// A Calibrator.ami that is there but not read is not the same as none.

@@ -440,6 +440,7 @@ impl BafDataset {
     }
 
     /// The calibration that gives spectrum `k`'s m/z.
+    // Whether the recalibration has the first spectrum's K is an exact comparison.
     #[allow(clippy::float_cmp)]
     fn calibration_of(&self, k: usize) -> Result<Calibration> {
         let s = &self.spectra[k].record;
@@ -491,10 +492,11 @@ impl BafDataset {
                     (self.drift, own.temperatures, cal.temperatures)
                 {
                     d.factor(ti) / d.factor(ta)
-                } else if own.k == first.k {
-                    // Nothing to compensate: every spectrum has the first one's K (micrOTOF-Q
-                    // II MTBLS2, which stores no temperatures).
-                    1.0
+                } else if cal.k == first.k {
+                    // The recalibration has the first spectrum's K, so its K for this spectrum
+                    // is the spectrum's own, which holds the drift (micrOTOF-Q II MTBLS2: no
+                    // temperatures, 551 K values within 0.45 ppm, K Q constant).
+                    own.k / first.k
                 } else {
                     return Err(doubt(
                         "the recalibration cannot be brought to its temperatures (none stored, or no header reference with its t0)".into(),

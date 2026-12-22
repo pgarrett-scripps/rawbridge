@@ -340,8 +340,8 @@ fn refusal(d: &Path) -> String {
 #[test]
 fn lost_index_entries_are_refused() {
     for (tag, record, nth) in [
-        ("profile", 0xBFA0_1001, 3),
-        ("last spectrum", 0xBFA0_2002, 57),
+        ("lost profile", 0xBFA0_1001, 3),
+        ("lost last spectrum", 0xBFA0_2002, 57),
     ] {
         let Some(d) = edited_maxis_plus(&tag.replace(' ', "-"), |b| {
             let p = trailer_entry(b, record, nth);
@@ -416,12 +416,13 @@ fn unknown_compensation_switch_is_refused_on_open() {
 #[test]
 fn disagreeing_scan_ranges_are_refused() {
     let Some(d) = edited_maxis_plus("window", |b| {
-        // Mode_ScanEnd (1500) of the last list of the segment.
-        let pat = 1500.0f64.to_le_bytes();
+        // Mode_ScanEnd (variable 1189, 1500) of the last list of the segment.
+        let mut pat = 1189u16.to_le_bytes().to_vec();
+        pat.extend(1500.0f64.to_le_bytes());
         let s = u32_at(b, trailer_entry(b, 0xBFA0_2001, 0) + 4);
         let e = s + u32_at(b, s);
-        let at = (s..e - 8).rfind(|&i| b[i..i + 8] == pat).unwrap();
-        b[at..at + 8].copy_from_slice(&1600.0f64.to_le_bytes());
+        let at = (s..e - 10).rfind(|&i| b[i..i + 10] == pat).unwrap();
+        b[at + 2..at + 10].copy_from_slice(&1600.0f64.to_le_bytes());
     }) else {
         return;
     };

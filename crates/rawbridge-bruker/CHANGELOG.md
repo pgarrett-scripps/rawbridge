@@ -33,8 +33,8 @@ histories follow, unchanged, below the merge.
 - Breaking (behaviour): m/z are refused, not guessed, when the calibration's inputs are missing or
   unexpected: no `TOF_SwitchTempCompensation` (read as off before), a spectrum with another kind,
   delay, time base or t0 than the first (it got the first one's drift reference and recalibration),
-  a recalibration without temperatures or header reference (scaled with the segments' gradients or
-  a ratio of stored K before), and a `Calibrator.ami` that is there but cannot be read. A precursor
+  a recalibration without temperatures or header reference whose K is not the first spectrum's
+  (scaled with the segments' gradients or a ratio of stored K before), and a `Calibrator.ami` that is there but cannot be read. A precursor
   list that does not fill its record (read as MS1) and a centroid block without a position or
   intensity array (read shifted) are corrupt data. `Mode_ScanBegin`/`Mode_ScanEnd` of a scan type
   no segment list has are given only when all lists agree.
