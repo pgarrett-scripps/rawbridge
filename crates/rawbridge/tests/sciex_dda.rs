@@ -11,6 +11,8 @@
 //   3.4.5, positive, 1 + 45 experiments, rolling collision energy)
 // - MTBLS11360 `Col-0-1_N.wiff` (TripleTOF 6600, Analyst TF 1.8.1, negative, 1 + 12
 //   experiments, CE -30 with spread 15)
+// - PXD028735 `LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 6600, positive; its
+//   ExperimentHeaderEx holds 1 at 0x3A, 0 in the others; oracle slices in `6600-index-A-B/`)
 
 #![allow(missing_docs)]
 
@@ -174,6 +176,37 @@ fn zenotof_7600_dda_mid_gradient() {
         20000,
         20299,
     );
+}
+
+/// PXD028735 holds several files, so its slices are named by instrument.
+fn pxd028735_6600(first: usize, last: usize, last_slice: bool) {
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    let dir = root.join("PXD028735");
+    assert_slice_matches(
+        &dir.join("LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff"),
+        &dir.join(format!("oracle/6600-index-{first}-{last}")),
+        first,
+        last_slice,
+    );
+}
+
+/// The bin step is a u16: read as a u32 it was rejected, and every m/z was silently compressed.
+#[test]
+fn tripletof_6600_positive_dda_start() {
+    pxd028735_6600(0, 299, false);
+}
+
+#[test]
+fn tripletof_6600_positive_dda_mid_gradient() {
+    pxd028735_6600(30000, 30299, false);
+}
+
+#[test]
+fn tripletof_6600_positive_dda_end() {
+    pxd028735_6600(61200, 61999, true);
 }
 
 #[test]

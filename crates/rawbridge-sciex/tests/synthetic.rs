@@ -174,6 +174,12 @@ fn tof_data_dependent() {
     dde.extend_from_slice(&0f64.to_le_bytes());
     dde.extend_from_slice(&[0u8; 32]);
     let mut streams = sample_streams();
+    // one TDC bin per stored step
+    let mut header_ex = vec![0u8; 0x40];
+    header_ex[0x38] = 1;
+    let header_ex_paths: Vec<String> = (0..3)
+        .map(|i| format!("{base}/Experiment{i}/ExperimentHeaderEx"))
+        .collect();
     let owned: Vec<(String, Vec<u8>)> = vec![
         (
             format!("{base}/Experiment0/ExperimentHeader"),
@@ -199,6 +205,36 @@ fn tof_data_dependent() {
     streams.push(("SampleSubtree/Sample1/TOFCalibrationData", cal));
     streams.push(("SampleSubtree/Sample1/TDCInfo", tdc));
     streams.push(("SampleSubtree/Sample1/DDERealTimeData", dde));
+    // Without a known step the m/z would be wrong, so the scan is refused.
+    let stepless = tmp.path().join("stepless.wiff");
+    std::fs::write(&stepless, compound_file(&streams)).unwrap();
+    std::fs::write(tmp.path().join("stepless.wiff.scan"), &scan).unwrap();
+    let e = SciexWiffReader
+        .open(&stepless)
+        .unwrap()
+        .read_spectrum(0, 0)
+        .unwrap_err();
+    assert!(e.to_string().contains("bin step"), "{e}");
+    for p in &header_ex_paths {
+        streams.push((p.as_str(), header_ex.clone()));
+    }
+    // Nor is the head's default calibration used for a scan without its own: every scan with
+    // data has one in every file seen, so its absence means the stream is not understood.
+    let mut uncalibrated = streams.clone();
+    for (path, b) in &mut uncalibrated {
+        if path.ends_with("/TOFCalibrationData") {
+            b.truncate(0x38);
+        }
+    }
+    let nocal = tmp.path().join("nocal.wiff");
+    std::fs::write(&nocal, compound_file(&uncalibrated)).unwrap();
+    std::fs::write(tmp.path().join("nocal.wiff.scan"), &scan).unwrap();
+    let e = SciexWiffReader
+        .open(&nocal)
+        .unwrap()
+        .read_spectrum(0, 0)
+        .unwrap_err();
+    assert!(e.to_string().contains("calibration"), "{e}");
     let wiff = tmp.path().join("tof.wiff");
     std::fs::write(&wiff, compound_file(&streams)).unwrap();
     std::fs::write(tmp.path().join("tof.wiff.scan"), scan).unwrap();
