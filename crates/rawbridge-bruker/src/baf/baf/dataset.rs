@@ -20,10 +20,10 @@ use super::calibration::{
     parse_payload, parse_reference,
 };
 use super::records::{
-    AcquisitionHeader, Pointers, Segment, SummaryEntry, TAG_ACQUISITION, TAG_COMPRESSOR, TAG_LINES,
-    TAG_POINTERS, TAG_PROFILE, TAG_SEGMENT, TAG_SPECTRUM, TAG_SUMMARY, TAG_TRAILER, TAG_WRITER,
-    bad, bad_at, cstr, parse_acquisition, parse_pointers, parse_segment, parse_summary,
-    parse_trailer,
+    AcquisitionHeader, Pointers, Segment, SegmentList, SummaryEntry, TAG_ACQUISITION,
+    TAG_COMPRESSOR, TAG_LINES, TAG_POINTERS, TAG_PROFILE, TAG_SEGMENT, TAG_SPECTRUM, TAG_SUMMARY,
+    TAG_TRAILER, TAG_WRITER, bad, bad_at, cstr, parse_acquisition, parse_pointers, parse_segment,
+    parse_summary, parse_trailer,
 };
 use super::spectrum::{SpectrumRecord, parse_lines, parse_profile, parse_spectrum, variable};
 
@@ -53,7 +53,7 @@ pub struct SpectrumEntry {
 /// Which calibration gives m/z.
 #[derive(Debug, Clone, PartialEq)]
 enum MzSource {
-    /// `Calibrator.ami`'s payload scaled to each spectrum's temperatures (or K ratio).
+    /// `Calibrator.ami`'s payload scaled to each spectrum's temperatures.
     Recalibration(TofCalibration),
     /// Each spectrum's own calibration, K and Q recomputed from the header reference.
     Acquisition,
@@ -73,6 +73,10 @@ pub struct BafDataset {
     spectra: Vec<SpectrumEntry>,
     references: Vec<ReferenceCalibration>,
     drift: Option<DriftSettings>,
+    /// Why the drift compensation's settings are not known, when they are not.
+    drift_doubt: Option<String>,
+    /// Why a `Calibrator.ami` that is there was not read.
+    ami_doubt: Option<String>,
     mz_source: MzSource,
     index_source: &'static str,
     has_sqlite: bool,
@@ -311,6 +315,8 @@ impl BafDataset {
             spectra,
             references,
             drift: None,
+            drift_doubt: None,
+            ami_doubt: None,
             mz_source: MzSource::Acquisition,
             index_source,
             profile_coding: None,
@@ -333,7 +339,7 @@ impl BafDataset {
             let h = read_exact(&ds.file, &ds.baf, off, 24)?;
             ds.element_code = le_u32(&h, 20);
         }
-        ds.drift = ds.drift_settings();
+        (ds.drift, ds.drift_doubt) = ds.drift_settings();
         ds.mz_source = ds.recalibration(fs);
         match &ds.mz_source {
             MzSource::Recalibration(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
@@ -351,44 +357,59 @@ impl BafDataset {
     }
 
     /// Drift compensation settings: the header reference whose t0 matches the first
-    /// spectrum's, then the segment variables for what it lacks.
+    /// spectrum's, and the segments' switches; with why the switches are not known, when they
+    /// are not. The segments' own `TOF_DeviceTempGradient1/2` are not a substitute for the
+    /// reference: they differ from its gradients in every public file (MTBLS7727 35.8 and 17.3
+    /// for 43.4 and -8.8), whose m/z the reference gives.
     // The reference is the one written with exactly the spectra's t0: an exact comparison.
     #[allow(clippy::float_cmp)]
-    fn drift_settings(&self) -> Option<DriftSettings> {
-        let first = self.first_tof()?;
-        let mut s = DriftSettings::default();
-        let mut have = false;
-        if let Some(r) = self.references.iter().find(|r| r.t0_ns == first.t0_ns) {
-            s.reference = r.reference;
-            s.gradient = r.gradient;
-            have = true;
-        }
+    fn drift_settings(&self) -> (Option<DriftSettings>, Option<String>) {
+        let Some(r) = self
+            .first_tof()
+            .and_then(|first| self.references.iter().find(|r| r.t0_ns == first.t0_ns))
+        else {
+            return (None, None);
+        };
+        // A switch every segment list that has it agrees on, 0 or 1.
         let h = &self.header;
-        let seg_value = |name: &str| -> Option<f64> {
-            let id = h.variable_id(name)?;
-            let def = h.variables.get(&id)?;
-            self.segments
+        let switch = |name: &str| -> std::result::Result<Option<bool>, String> {
+            let Some((id, def)) = h
+                .variable_id(name)
+                .and_then(|id| Some((id, h.variables.get(&id)?)))
+            else {
+                return Ok(None);
+            };
+            let mut found = None;
+            for raw in self
+                .segments
                 .iter()
                 .flat_map(|g| &g.lists)
-                .find_map(|l| l.values.get(&id).and_then(|raw| def.decode(*raw)))
-        };
-        if !have {
-            match (
-                seg_value("TOF_DeviceReferenceTemp1"),
-                seg_value("TOF_DeviceReferenceTemp2"),
-                seg_value("TOF_DeviceTempGradient1"),
-                seg_value("TOF_DeviceTempGradient2"),
-            ) {
-                (Some(r1), Some(r2), Some(g1), Some(g2)) => {
-                    s.reference = (r1, r2);
-                    s.gradient = (g1, g2);
+                .filter_map(|l| l.values.get(&id))
+            {
+                let on = match def.decode(*raw) {
+                    Some(0.0) => false,
+                    Some(1.0) => true,
+                    v => return Err(format!("{name} is {v:?}, not 0 or 1")),
+                };
+                if *found.get_or_insert(on) != on {
+                    return Err(format!("{name} differs between segment lists"));
                 }
-                _ => return None,
             }
+            Ok(found)
+        };
+        let settings = switch("TOF_SwitchTempCompensation").and_then(|enabled| {
+            Ok(DriftSettings {
+                reference: r.reference,
+                gradient: r.gradient,
+                enabled: enabled.ok_or("no TOF_SwitchTempCompensation in the segments")?,
+                // Files without the variable (maXis 4G PXD013039) use both sensors.
+                one_sensor: switch("TOF_UseOnlyOneTemperature")?.unwrap_or(false),
+            })
+        });
+        match settings {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
         }
-        s.enabled = seg_value("TOF_SwitchTempCompensation").is_some_and(|v| v != 0.0);
-        s.one_sensor = seg_value("TOF_UseOnlyOneTemperature").is_some_and(|v| v != 0.0);
-        Some(s)
     }
 
     fn recalibration(&mut self, fs: &Fs) -> MzSource {
@@ -400,14 +421,13 @@ impl BafDataset {
         };
         let size = fs.metadata(&p).map_or(0, |m| m.len());
         if size > MAX_AMI {
-            self.problems
-                .push(format!("Calibrator.ami of {size} bytes was not read"));
+            self.ami_doubt = Some(format!("Calibrator.ami of {size} bytes was not read"));
             return MzSource::Acquisition;
         }
         let a = match fs.read(&p) {
             Ok(a) => a,
             Err(e) => {
-                self.problems.push(format!("Calibrator.ami: {e}"));
+                self.ami_doubt = Some(format!("Calibrator.ami: {e}"));
                 return MzSource::Acquisition;
             }
         };
@@ -440,14 +460,45 @@ impl BafDataset {
         let Calibration::Tof(own) = own else {
             return Ok(own);
         };
+        let doubt = |what: String| {
+            Error::unsupported(
+                FORMAT_ID,
+                format!("spectrum {}: {what}", s.id),
+                "Its m/z would be a guess; send the file so its calibration can be checked.",
+            )
+        };
+        if let Some(e) = self.drift_doubt.as_ref().or(self.ami_doubt.as_ref()) {
+            return Err(doubt(e.clone()));
+        }
+        // The drift reference and the recalibration were chosen for the first spectrum. (Two
+        // spectra of MTBLS7727 differ from it in the last bit of the delay.)
+        let first = self
+            .first_tof()
+            .ok_or_else(|| doubt("the first spectrum has another calibration".into()))?;
+        let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+        if own.kind != first.kind
+            || !same(own.delay_ns, first.delay_ns)
+            || !same(own.timebase_ns, first.timebase_ns)
+            || !same(own.t0_ns, first.t0_ns)
+        {
+            return Err(doubt(
+                "its calibration has another kind, delay, time base or t0 than the first spectrum's (a polarity-switching run?)".into(),
+            ));
+        }
         match &self.mz_source {
             MzSource::Recalibration(cal) => {
                 let r = if let (Some(d), Some(ti), Some(ta)) =
                     (self.drift, own.temperatures, cal.temperatures)
                 {
                     d.factor(ti) / d.factor(ta)
+                } else if own.k == first.k {
+                    // Nothing to compensate: every spectrum has the first one's K (micrOTOF-Q
+                    // II MTBLS2, which stores no temperatures).
+                    1.0
                 } else {
-                    own.k / self.first_tof().map_or(own.k, |f| f.k)
+                    return Err(doubt(
+                        "the recalibration cannot be brought to its temperatures (none stored, or no header reference with its t0)".into(),
+                    ));
                 };
                 let mut c = cal.clone();
                 c.k = cal.k * r;
@@ -499,14 +550,29 @@ impl BafDataset {
         let h = &self.header;
         let (b, e) = (h.variable_id(begin)?, h.variable_id(end)?);
         let seg = self.segments.iter().find(|g| g.number == s.segment)?;
-        let list = seg
+        let lists = seg
             .lists
             .iter()
             .find(|l| l.scan_type == s.scan_type)
-            .or_else(|| seg.lists.first())?;
-        let lo = h.variables.get(&b)?.decode(*list.values.get(&b)?)?;
-        let hi = h.variables.get(&e)?.decode(*list.values.get(&e)?)?;
-        Some([lo, hi])
+            .map_or(&seg.lists[..], std::slice::from_ref);
+        // No list has the scan type of MS/MS spectra: the lists must then agree.
+        let window = |l: &SegmentList| -> Option<[f64; 2]> {
+            Some([
+                h.variables.get(&b)?.decode(*l.values.get(&b)?)?,
+                h.variables.get(&e)?.decode(*l.values.get(&e)?)?,
+            ])
+        };
+        let first = window(lists.first()?)?;
+        lists
+            .iter()
+            .all(|l| window(l) == Some(first))
+            .then_some(first)
+    }
+
+    /// Fail when any spectrum's m/z calibration is not known, as reading that spectrum would.
+    #[doc(hidden)]
+    pub fn check_calibrations(&self) -> Result<()> {
+        (0..self.spectra.len()).try_for_each(|k| self.calibration_of(k).map(drop))
     }
 
     /// The header fields of spectrum `k` (no peaks).
