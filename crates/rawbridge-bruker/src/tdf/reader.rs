@@ -4,7 +4,7 @@ use crate::tdf::{
     DiaFrameMsMsWindowGroup, Error, ErrorContext, Frame, FrameInfo, FrameTruncation,
     GlobalMetadata, Limits, LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel,
     MzCalibration, MzModel, PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression,
-    invalid, limit, schema::TdfMetadata,
+    invalid, limit, recalibration::no_linear_scale, schema::TdfMetadata,
 };
 use std::{
     collections::BTreeMap,
@@ -165,8 +165,9 @@ impl TdfReader {
     }
 
     /// The uncalibrated m/z scale timsrust 0.6 uses: GlobalMetadata
-    /// `MzAcqRange*` (widened by 5 for `Bruker otofControl`) over `DigitizerNumSamples`.
+    /// `MzAcqRange*` (widened by 5 for `Bruker otofControl`) over `DigitizerNumSamples`. An error if a [`CalibrationState`] applies.
     pub fn linear_mz_scale(&self) -> Result<LinearMzScale> {
+        no_linear_scale(self.state.as_ref(), "mz_model")?;
         let (mut lower, mut upper) = self.global.mz_acq_range()?;
         if self.global.acquisition_software() == Some("Bruker otofControl") {
             lower -= 5.0;
@@ -176,8 +177,10 @@ impl TdfReader {
     }
 
     /// The uncalibrated mobility scale timsrust 0.6 uses: GlobalMetadata
-    /// `OneOverK0AcqRange*` over scans 0 to `max_scan_count() - 1`.
+    /// `OneOverK0AcqRange*` over scans 0 to `max_scan_count() - 1`. An error if a
+    /// [`CalibrationState`] applies.
     pub fn linear_mobility_scale(&self) -> Result<LinearMobilityScale> {
+        no_linear_scale(self.state.as_ref(), "mobility_model")?;
         let (lower, upper) = self.global.one_over_k0_acq_range()?;
         let last = self
             .max_scan_count()

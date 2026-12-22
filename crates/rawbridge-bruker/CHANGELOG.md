@@ -29,6 +29,8 @@ histories follow, unchanged, below the merge.
   same). A state that cannot be applied, or a `calibration.sqlite` with a journal, makes `open`
   fail. `mz_calibrations` and `tims_calibrations` still return the rows of the acquisition. New:
   `CalibrationState`, `TdfReader::calibration_state`, `TsfReader::calibration_state`.
+- Breaking (behaviour): `linear_mz_scale` and `linear_mobility_scale` return an error when a
+  calibration state applies, because they do not know it. Use `mz_model` and `mobility_model`.
 - `MobilityModel::one_over_k0` equals Bruker's library bit for bit, and accepts rows with negative
   voltages (timsTOF HT, negative mode), for which it returned negative values.
 - m/z ModelType 2 follows Bruker's library within 1 Th outside the calibrated range too (up to

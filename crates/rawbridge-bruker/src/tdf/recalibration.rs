@@ -187,6 +187,19 @@ impl CalibrationState {
     }
 }
 
+/// The linear scales come from the acquisition ranges and know nothing of a recalibration, so
+/// they are refused when a state applies. `model` is the method to use instead.
+pub(crate) fn no_linear_scale(state: Option<&CalibrationState>, model: &str) -> Result<()> {
+    match state {
+        None => Ok(()),
+        Some(state) => Err(Error::Unsupported(format!(
+            "a linear scale for a recalibrated acquisition: calibration state {} ({}) of {FILE} \
+             applies (see calibration_state); use {model}",
+            state.id, state.source
+        ))),
+    }
+}
+
 /// The mobility model of a `TimsCalibration` row.
 pub(crate) fn mobility_model(row: &TimsCalibration) -> Result<MobilityModel> {
     if row.model_type != 2 {

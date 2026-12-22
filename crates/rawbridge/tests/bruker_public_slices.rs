@@ -427,6 +427,41 @@ fn the_calibration_state_is_chosen_as_the_sdk_does() {
     }
 }
 
+/// The linear scales ignore a recalibration, so the reader refuses them when one applies.
+#[test]
+fn linear_scales_are_refused_on_a_recalibrated_run() {
+    use rawbridge::bruker::tdf::{ErrorKind, TdfReader, TsfReader};
+    let open = |name: &str| TdfReader::open(fixtures().join(format!("{name}.d"))).unwrap();
+    let reader = open("MSV000098263_recalibrated_frames_163-172");
+    let state = reader.calibration_state().unwrap();
+    assert_eq!((state.id(), state.source()), (3, "nupf"));
+    let mz = reader.linear_mz_scale().unwrap_err();
+    let mobility = reader.linear_mobility_scale().unwrap_err();
+    assert_eq!(mz.kind(), ErrorKind::Unsupported);
+    assert_eq!(mobility.kind(), ErrorKind::Unsupported);
+    let (mz, mobility) = (mz.to_string(), mobility.to_string());
+    assert!(
+        mz.contains("calibration_state") && mz.contains("mz_model"),
+        "{mz}"
+    );
+    assert!(
+        mobility.contains("calibration_state") && mobility.contains("mobility_model"),
+        "{mobility}"
+    );
+
+    let reader = open("PXD036134_EV1106_frames_327-343");
+    assert!(reader.calibration_state().is_none());
+    assert!(reader.linear_mz_scale().is_ok() && reader.linear_mobility_scale().is_ok());
+
+    let d = public().join("synthetic/recal_MSV000094039_1-12.d");
+    if !d.exists() {
+        require_fixtures::skip(d.display());
+        return;
+    }
+    let reader = TsfReader::open(d).unwrap();
+    assert!(reader.linear_mz_scale().is_err());
+}
+
 /// A chosen state that cannot be applied is refused. The oracle writes m/z of 0 for both.
 #[test]
 fn unusable_calibration_states_fail_closed() {

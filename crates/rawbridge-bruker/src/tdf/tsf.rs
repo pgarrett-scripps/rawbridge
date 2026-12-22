@@ -7,7 +7,8 @@
 use crate::tdf::{
     CalibrationState, DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum,
     LinearMzScale, MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
-    TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at, schema::TdfMetadata,
+    TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at,
+    recalibration::no_linear_scale, schema::TdfMetadata,
 };
 use std::{
     collections::BTreeMap,
@@ -156,8 +157,10 @@ impl TsfReader {
         })
     }
 
-    /// The uncalibrated scale timsrust 0.6 applies to TSF, as for TDF.
+    /// The uncalibrated scale timsrust 0.6 applies to TSF, as for TDF. An error if a
+    /// [`CalibrationState`] applies.
     pub fn linear_mz_scale(&self) -> Result<LinearMzScale> {
+        no_linear_scale(self.state.as_ref(), "mz_model")?;
         let (mut lower, mut upper) = self.global.mz_acq_range()?;
         if self.global.acquisition_software() == Some("Bruker otofControl") {
             lower -= 5.0;
