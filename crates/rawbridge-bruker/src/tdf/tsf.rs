@@ -5,8 +5,8 @@
 //! The line spectrum layout follows MannLabs TimsRust `timsrust-tsf`; the
 //! `FrameMsMsInfo` precursor table follows ProteoWizard's Bruker TSF reader.
 use crate::tdf::{
-    DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum, LinearMzScale,
-    MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
+    CalibrationState, DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum,
+    LinearMzScale, MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
     TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at, schema::TdfMetadata,
 };
 use std::{
@@ -25,6 +25,7 @@ pub struct TsfReader {
     binary_length: u64,
     frames: BTreeMap<u64, TsfFrameInfo>,
     limits: Limits,
+    state: Option<CalibrationState>,
 }
 
 impl TsfReader {
@@ -56,6 +57,8 @@ impl TsfReader {
         let binary = File::open(directory.join("analysis.tsf_bin"))?;
         let binary_length = binary.metadata()?.len();
         let frames = metadata.tsf_frames(limits, binary_length)?;
+        let state =
+            CalibrationState::open(&directory, limits.metadata, frames.keys().copied(), false)?;
         Ok(Self {
             directory,
             metadata,
@@ -64,11 +67,17 @@ impl TsfReader {
             binary_length,
             frames,
             limits,
+            state,
         })
     }
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+    /// The recalibration applied to m/z: the state of `calibration.sqlite` that Bruker's
+    /// library applies (see [`CalibrationState`]). `None` if there is none.
+    pub fn calibration_state(&self) -> Option<&CalibrationState> {
+        self.state.as_ref()
     }
     /// Untyped access to every table and view.
     pub fn metadata(&self) -> &MetadataDatabase {
@@ -133,7 +142,10 @@ impl TsfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|f| self.metadata.mz_model_for(f.mz_calibration_id, f.t1, f.t2));
+            .and_then(|f| match &self.state {
+                Some(state) => state.mz_model(frame),
+                None => self.metadata.mz_model_for(f.mz_calibration_id, f.t1, f.t2),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tsf")),

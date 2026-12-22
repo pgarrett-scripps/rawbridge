@@ -1,10 +1,10 @@
 //! File-backed acquisition access over validated TDF metadata and raw frame decoding.
 use crate::tdf::{
-    AcquisitionType, DecodeBuffers, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup,
-    Error, ErrorContext, Frame, FrameInfo, FrameTruncation, GlobalMetadata, Limits,
-    LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel, MzCalibration, MzModel,
-    PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression, invalid, limit,
-    schema::TdfMetadata,
+    AcquisitionType, CalibrationState, DecodeBuffers, DiaFrameMsMsInfo, DiaFrameMsMsWindow,
+    DiaFrameMsMsWindowGroup, Error, ErrorContext, Frame, FrameInfo, FrameTruncation,
+    GlobalMetadata, Limits, LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel,
+    MzCalibration, MzModel, PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression,
+    invalid, limit, schema::TdfMetadata,
 };
 use std::{
     collections::BTreeMap,
@@ -24,6 +24,7 @@ pub struct TdfReader {
     frames: BTreeMap<u64, FrameInfo>,
     compression: u32,
     limits: Limits,
+    state: Option<CalibrationState>,
 }
 impl TdfReader {
     /// Open the `.d` acquisition directory itself. A file inside it, or any
@@ -63,6 +64,8 @@ impl TdfReader {
         let binary = File::open(directory.join("analysis.tdf_bin"))?;
         let binary_length = binary.metadata()?.len();
         let frames = metadata.frames(limits, binary_length)?;
+        let state =
+            CalibrationState::open(&directory, limits.metadata, frames.keys().copied(), true)?;
         Ok(Self {
             directory,
             metadata,
@@ -72,11 +75,17 @@ impl TdfReader {
             frames,
             compression,
             limits,
+            state,
         })
     }
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+    /// The recalibration applied to m/z and 1/K0: the state of `calibration.sqlite` that
+    /// Bruker's library applies (see [`CalibrationState`]). `None` if there is none.
+    pub fn calibration_state(&self) -> Option<&CalibrationState> {
+        self.state.as_ref()
     }
     /// Untyped access to every table and view, including vendor extensions.
     pub fn metadata(&self) -> &MetadataDatabase {
@@ -388,7 +397,10 @@ impl TdfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|frame| self.metadata.mobility_model(frame));
+            .and_then(|info| match &self.state {
+                Some(state) => state.mobility_model(frame),
+                None => self.metadata.mobility_model(info),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tdf")),
@@ -406,7 +418,10 @@ impl TdfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|frame| self.metadata.mz_model(frame));
+            .and_then(|info| match &self.state {
+                Some(state) => state.mz_model(frame),
+                None => self.metadata.mz_model(info),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tdf")),

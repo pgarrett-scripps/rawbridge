@@ -26,8 +26,10 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   `Frames.MaxIntensity`. Every point of diaPASEF.d (100.008 ms), the timsTOF HT (100.008 ms) and SCP
   (179.96 ms, stored 1054 -> 586) cells matches. LZF frames (TimsCompressionType 1) of schema 1.x/2.x
   (Hela_QC_PASEF, 107.256 ms; ThyroglobMRM) are reported as stored. Only these combinations are accepted,
-  and the zstd rule only when every frame has the same positive AccumulationTime; anything else fails
-  closed with the reason. RampTime is not part of the rule: on the timsTOF fleX file MassIVE iprm
+  and the zstd rule only when every frame has a positive AccumulationTime; anything else fails
+  closed with the reason. Each frame is scaled by its own time: every point of eight public runs whose time
+  varies from frame to frame matches (MassIVE MSV000094038, MSV000095216, MSV000096291, MSV000096293,
+  MSV000098263, MSV000100513, MSV000100748, MSV000101494; slices in `recalibrated_runs_match_the_oracle`). RampTime is not part of the rule: on the timsTOF fleX file MassIVE iprm
   250321_JB182_Pen12.d (AccumulationTime 201.872 ms, RampTime 200.024 ms in every frame) the first
   5000 spectra match the oracle at tier A, which dividing by RampTime would not (0.9% on 27,836 points
   of intensity >= 200).
@@ -45,8 +47,25 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
 - **Public timsTOF Ultra and SCP slices.** Committed CC0 slices of PRIDE PXD070049 (timsTOF Ultra
   ddaPASEF), PXD039066 (timsTOF SCP ddaPASEF) and PXD036134 (timsTOF Pro 2) match the oracle per-scan and
   combined (`tests/fixtures/README.md`). A 2 MB local slice of the timsTOF Ultra 2 diaPASEF run in PXD070049 also
-  matches. The text of its `WindowGroup` userParams differs from the oracle in the last bits of 1/K0, as for
-  `pwiz-bruker-diapasef`.
+  matches.
+- **Recalibrated runs (`calibration.sqlite`).** DataAnalysis, MetaboScape, TASQ and timsControl (online lock
+  mass) store a recalibration as a calibration state in this database, beside `analysis.tdf` or `analysis.tsf`,
+  which keep the calibration of the acquisition. pwiz asks the SDK for the recalibrated data. The SDK applies the
+  state with the highest `Id` (not the latest `DateTime`) that has `HasFrameCalibrators` = 1 and covers every
+  frame, for m/z and, in TDF, for mobility; it supplies both. States that do not cover the run are passed over;
+  without one that does, the calibration of the acquisition applies. m/z comes from the frame's
+  `FrameMzCalibration` row and the state's `DigitizerConstants`, without a temperature term. Precursor and
+  isolation m/z from `analysis.tdf` are not changed, as in pwiz. As pwiz does, 1/K0 is read with the first
+  frame of each `Frames.TimsCalibration` value. The state chosen must be readable: another m/z ModelType than 1
+  or 2, missing rows, or an SQLite journal with content (`-wal`) fails closed. The oracle must be run on a
+  writable copy: the SDK ignores the database in a read-only folder, without a message. Tests:
+  `recalibrated_runs_match_the_oracle`, `the_calibration_state_is_chosen_as_the_sdk_does`.
+- **1/K0.** Every value equals the SDK's bit for bit: the voltage ramp is the line through (C0, C2) and
+  (C0 + C1, C3), evaluated as `(C3 - C2) / C1 * (scan - C4) + (C2 * (C0 + C1) - C3 * C0) / C1`, and
+  1/K0 is `1 / (C6 + C7 / V)` of its magnitude (a timsTOF HT in negative mode records negative voltages).
+- **m/z ModelType 2.** The correction polynomial belongs to the corrected m/z; the SDK takes one step from the
+  uncorrected one and iterates only if that leaves 1e-5 Th or more. Corrections above 0.8 Th (real ones are a
+  few mTh) are refused.
 - **Truncated frames.** The pwiz copy of Hela_QC_PASEF cuts `analysis.tdf_bin` inside frame 6 (MS1, LZF,
   `NumScans` 100): the frame declares 1697220 bytes at offset 249856 of a 400000-byte file. sage-plus-tdf's
   `read_frame_allow_truncation` decodes its first 312 whole scans; the reference lists the first 100 (1391
@@ -101,7 +120,7 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   MSVC's `std::sort` over their indices (rawbridge-filters `msvc_sort`, so equal m/z values keep the order
   pwiz's build gives them), then each run of equal m/z values is spread by 1e-8 steps. Matches pwiz's
   `-combineIMS` references (Hela_QC_PASEF, ThyroglobMRM; the pwiz test writes them with sortAndJitter on)
-  in every array; their `ion mobility lower/upper limit` text differs in the last bits as above.
+  exactly, the text of `ion mobility lower/upper limit` included.
 - **Precursors.** ddaPASEF: selected ion = `Precursors.MonoisotopicMz` (`IsolationMz` when it is NULL
   or not positive), charge, intensity, isolation from `PasefFrameMsMsInfo`. A row whose `Precursor` is NULL
   or names no `Precursors` row is not an isolation (pwiz's JOIN), and `DiaFrameMsMsInfo` rows are not used
@@ -124,31 +143,19 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   pwiz's TraceUnit of the same number (µL/min, bar, %, °C, counts, none; urine TSF, Ultra 2, SCP oracles);
   Unit 0 takes the unit from the description's `[unit]` suffix (urine `Pressure - [psi]` is written in psi).
 - **Metadata.** startTimeStamp is the local acquisition time truncated to seconds with `Z` (the offset is not
-  applied). Source from GlobalMetadata `InstrumentSourceType` (1/6/13 ESI, 3/4/9/11 nanoESI, 2/12/14 APCI,
-  5 APPI, 18 MALDI; others fail closed). Scan window = GlobalMetadata `MzAcqRange*`. sourceFile ids use the Windows separator
+  applied). Source from GlobalMetadata `InstrumentSourceType` (1/6/13/18 ESI, 3/4/9/11 nanoESI, 2/12/14 APCI,
+  5 APPI; others fail closed); a TSF whose first frame has ScanMode 20 is MALDI, whatever the code. Scan window = GlobalMetadata `MzAcqRange*`. sourceFile ids use the Windows separator
   (`X.d\Analysis.tdf`), and the reader hashes `analysis.tdf` itself when the pwiz name differs only in case.
 
 ## Cells below tier A
-
-| Cell | Measured difference | Cause |
-| --- | --- | --- |
-| `pwiz-bruker-diapasef::*` | 1 of 64 numbers in the `WindowGroup` text userParams differs by 1 ulp (`1.0971682470976498` vs `1.0971682470976496`, group 12, scan 488) | the SDK's last-bit arithmetic for 1/K0 is unknown; the closed form used matches 63/64 (sage-plus-tdf's form 48/64). Spectra, arrays and chromatograms match. |
 
 The pasef-6frames, TSF urine and TSF MALDI cells (all six cell kinds each) are tier A or B since sage-plus-tdf
 0.3.0 (parity run of 2026-12-17, `~/.cache/msconvert-rs/e2e-tdf03`).
 
 All local timsTOF cells (HT, Ultra 2, SCP; default and `--32 --zlib --noindex` on the first 50000 spectra,
-and full `--combineIonMobilitySpectra`) are tier A. Under `msdiff --strict` the combined cells still differ
-in the text of the `ion mobility lower/upper limit` userParams: 1/K0 differs from the SDK by 1-4 ulp
-(relative 4e-16) for about half the scans. No evaluation order tried reproduces the SDK on every file (best
-82% on the HT file, 91% on diaPASEF.d, with different forms winning on each); exact rational arithmetic
-is worse, so the SDK does not compute the closed form exactly.
+and full `--combineIonMobilitySpectra`) are tier A.
 
 ## Not detected
-
-pwiz opens TDF and TSF with "DA re-calibration shall be used if available". No file with a DataAnalysis
-recalibration is available here, so where it is stored and how it changes m/z are unknown: the reader always
-uses the calibration row `Frames.MzCalibration` names and cannot warn about a recalibrated file.
 
 A TSF without line spectra (HasLineSpectra 0) and with NULL `NumPeaks` is read from its profile spectra;
 pwiz skips every frame whose `NumPeaks` is 0 or NULL and would list none. No such file is available.

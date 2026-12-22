@@ -12,6 +12,9 @@
 //   per-point isolation arrays in combined mode.
 // - PXD036594 timsTOF Pro prm-PASEF (MsMsType 10), frames 3204-3224, cut from the first
 //   445 MB of the run's analysis.tdf_bin.
+// - MSV000098263 (MassIVE, CC0) timsTOF Pro 2 ddaPASEF, frames 163-172, with the run's
+//   calibration.sqlite: three calibration states written after the acquisition. The state that
+//   applies moves m/z by a median of 18 ppm (at most 734) and 1/K0 by 4%.
 //
 // The committed .tsv files are per-frame digests of the oracle's mzML
 // (tests/bruker_tools/oracle_digest.py); the slices were cut by tests/bruker_tools/slice_tdf.py. Sources,
@@ -37,6 +40,7 @@ const FIXTURES: &[&str] = &[
     "PXD039066_SCP_ddaPASEF_frames_12033-12049",
     "PXD037766_SyS_frames_601-611",
     "PXD036594_prm_frames_3204-3224",
+    "MSV000098263_recalibrated_frames_163-172",
 ];
 
 fn fixtures() -> PathBuf {
@@ -193,45 +197,14 @@ fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
         reference.display(),
         cab.chromatograms.first().map(|c| c.id().to_string()),
     );
-    // Text of 1/K0 values may differ from the SDK in the last bits; nothing else may.
-    let ulp_only = ab.spectra.len() == ba.spectra.len()
-        && ab.spectra.len() == ba.spectra.len()
-        && ab
-            .spectra
-            .iter()
-            .zip(&ba.spectra)
-            .all(|(x, y)| last_bits_only(x, y));
     assert!(
-        ulp_only || (ab.spectra.is_empty() && ba.spectra.is_empty()),
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
         "{}: {} spectra differ, first ours={:?} reference={:?}",
         reference.display(),
         ab.spectra.len(),
         ab.spectra.first().map(|s| s.id().to_string()),
         ba.spectra.first().map(|s| s.id().to_string()),
     );
-}
-
-/// True if two diff residues are equal except for numbers that agree to 1e-14 relative: the
-/// text of 1/K0 values (ion mobility limits, diaPASEF WindowGroup) differs from the SDK in
-/// the last bits (docs/differences/reader-bruker.md). Binary arrays are not involved: a
-/// residue with an array differs by more than text.
-fn last_bits_only(x: &SpectrumPtr, y: &SpectrumPtr) -> bool {
-    if !x.binary_data_array_ptrs.is_empty() || !y.binary_data_array_ptrs.is_empty() {
-        return false;
-    }
-    let split = |s: &SpectrumPtr| -> Vec<String> {
-        format!("{s:?}")
-            .split([',', ' ', '"', '{', '}'])
-            .map(str::to_owned)
-            .collect()
-    };
-    let (a, b) = (split(x), split(y));
-    a.len() == b.len()
-        && a.iter().zip(&b).all(|(u, v)| {
-            u == v
-                || matches!((u.parse::<f64>(), v.parse::<f64>()),
-                    (Ok(p), Ok(q)) if (p - q).abs() <= 1e-14 * q.abs())
-        })
 }
 
 /// (input .d under ~/Data/public/rawbridge/tdf, oracle directory name). The synthetic files
@@ -388,6 +361,87 @@ fn public_slices_match_the_oracle() {
                 .join(format!("{name}.mzML"));
             assert_matches_oracle(&d, &reference, &cfg);
         }
+    }
+}
+
+/// 11-frame slices of seven more public runs with a calibration.sqlite (MassIVE), each frame with
+/// its own AccumulationTime: m/z ModelType 1 with all terms (MSV000095216) and ModelType 2 (the
+/// others), states by DataAnalysis and MetaboScape, and negative TIMS voltages (MSV000100748, a
+/// timsTOF HT in negative mode).
+#[test]
+fn recalibrated_runs_match_the_oracle() {
+    for name in [
+        "recal_MSV000094038_5019-5030",
+        "recal_MSV000095216_171-182",
+        "recal_MSV000096291_1597-1608",
+        "recal_MSV000096293_864-875",
+        "recal_MSV000100513_2507-2518",
+        "recal_MSV000100748_2264-2275",
+        "recal_MSV000101494_173-184",
+    ] {
+        assert_synthetic(name, false);
+        assert_synthetic(name, true);
+    }
+}
+
+fn assert_synthetic(name: &str, combine: bool) {
+    let mode = if combine { "combined" } else { "perscan" };
+    let cfg = ReaderConfig {
+        combine_ion_mobility_spectra: combine,
+        ..ReaderConfig::default()
+    };
+    assert_matches_oracle(
+        &public().join(format!("synthetic/{name}.d")),
+        &public().join(format!("oracle/{name}/{mode}/{name}.mzML")),
+        &cfg,
+    );
+}
+
+/// Which calibration state applies: edited copies of the MSV000098263 slice, each converted by
+/// the oracle on a writable copy (the SDK ignores calibration.sqlite in a read-only folder).
+/// The state with the highest Id that has HasFrameCalibrators = 1 and covers every frame, for
+/// m/z and mobility, supplies both; without one the calibration of the acquisition applies.
+#[test]
+fn the_calibration_state_is_chosen_as_the_sdk_does() {
+    for case in [
+        "removed",         // no calibration.sqlite
+        "empty",           // of 0 bytes
+        "nostate",         // no rows
+        "flag0",           // HasFrameCalibrators = 0 on state 3, whose C1 is changed
+        "nomap2",          // state 3 lacks frame 3 for m/z; states 1 and 2 are changed
+        "nomap3",          // every state lacks frame 3
+        "incomplete_mz",   // state 3 lacks frame 4 for m/z; its mobility is changed
+        "incomplete_tims", // state 3 lacks frame 4 for mobility; its m/z is changed
+        "mz2",             // m/z rows only in states 1 and 2, state 2 changed
+        "tims2",           // mobility rows only in states 1 and 2, state 2 changed
+        "tims1",           // mobility rows only in state 1, changed
+        "tims0",           // no mobility rows
+        "digitizer",       // DigitizerDelay of state 3 changed
+        "c4",              // C4 of state 3 changed
+        "acctime",         // AccumulationTime of one frame changed
+    ] {
+        assert_synthetic(&format!("recal_edge_{case}"), true);
+    }
+}
+
+/// A chosen state that cannot be applied is refused. The oracle writes m/z of 0 for both.
+#[test]
+fn unusable_calibration_states_fail_closed() {
+    for (case, message) in [
+        ("model9", "m/z ModelType 9"),
+        ("nodigitizer", "missing rows of the calibration state"),
+    ] {
+        let d = public().join(format!("synthetic/recal_edge_{case}.d"));
+        if !d.exists() {
+            require_fixtures::skip(d.display());
+            continue;
+        }
+        let err = ReaderBruker
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .err()
+            .unwrap_or_else(|| panic!("{case} was read"))
+            .to_string();
+        assert!(err.contains(message), "{case}: {err}");
     }
 }
 

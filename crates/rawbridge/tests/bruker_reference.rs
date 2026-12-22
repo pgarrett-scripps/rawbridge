@@ -108,8 +108,7 @@ fn prm_ms2_only() {
 /// pwiz's `-combineIMS` references are written with the test's base config, sortAndJitter on:
 /// each combined spectrum is sorted by m/z (with its intensities and 1/K0 values) and equal m/z
 /// values from different scans are spread by 1e-8 steps (`TimsSpectrum::getCombinedSpectrumData`).
-/// Arrays must match exactly; the text of the `ion mobility lower/upper limit` userParams may
-/// differ from the SDK's 1/K0 in the last bits (docs/differences/reader-bruker.md).
+/// Everything must match exactly, the text of the 1/K0 limits included.
 fn assert_combined_sort_and_jitter(name: &str, level: i32, suffix: &str) {
     let mut cfg = config();
     cfg.combine_ion_mobility_spectra = true;
@@ -130,35 +129,14 @@ fn assert_combined_sort_and_jitter(name: &str, level: i32, suffix: &str) {
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
     diff_spectrum_list(a.as_ref(), b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
     assert_eq!(ab.spectra.len(), ba.spectra.len());
-    for (x, y) in ab.spectra.iter().zip(&ba.spectra) {
-        assert!(
-            last_bits_only(x, y),
-            "{}: {} differs beyond the last bits of 1/K0 text: ours={x:?} reference={y:?}",
-            reference.display(),
-            x.id()
-        );
-    }
-}
-
-/// True if two diff residues hold no binary arrays and are equal except for numbers that
-/// agree to 1e-14 relative.
-fn last_bits_only(x: &SpectrumPtr, y: &SpectrumPtr) -> bool {
-    if !x.binary_data_array_ptrs.is_empty() || !y.binary_data_array_ptrs.is_empty() {
-        return false;
-    }
-    let split = |s: &SpectrumPtr| -> Vec<String> {
-        format!("{s:?}")
-            .split([',', ' ', '"', '{', '}'])
-            .map(str::to_owned)
-            .collect()
-    };
-    let (a, b) = (split(x), split(y));
-    a.len() == b.len()
-        && a.iter().zip(&b).all(|(u, v)| {
-            u == v
-                || matches!((u.parse::<f64>(), v.parse::<f64>()),
-                    (Ok(p), Ok(q)) if (p - q).abs() <= 1e-14 * q.abs())
-        })
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{}: {} spectra differ, first ours={:?} reference={:?}",
+        reference.display(),
+        ab.spectra.len(),
+        ab.spectra.first(),
+        ba.spectra.first(),
+    );
 }
 
 #[test]
