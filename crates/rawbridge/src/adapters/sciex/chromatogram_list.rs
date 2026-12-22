@@ -168,15 +168,24 @@ impl ChromatogramListABI {
             ));
         }
         if self.config.global_chromatograms_are_ms1_only {
-            // The only experiment is MRM.
+            if self
+                .wiff
+                .experiments
+                .iter()
+                .any(|e| e.product_ion.as_ref().is_some_and(|p| p.ms_level == 1))
+            {
+                return Err(rawbridge_msdata::io::Error::Unsupported(
+                    "[ChromatogramList_ABI] globalChromatogramsAreMs1Only on Q1, EMS or ER scans is not verified".into(),
+                ));
+            }
+            // No MS1 experiment: MRM, product, precursor ion or neutral loss scans.
             return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let times: Vec<f64> = s.index.iter().map(|r| r.time_ms / 60000.0).collect();
-        let n_exp = self.wiff.experiments.len().max(1);
         let is_epi = |i: usize| {
             self.wiff
                 .experiments
-                .get(i % n_exp)
+                .get(self.wiff.place(i).1)
                 .is_some_and(|e| e.product_ion.is_some())
         };
         let values: Vec<f64> = if bpc {
@@ -211,7 +220,7 @@ impl ChromatogramListABI {
                 .map(|&i| {
                     self.wiff
                         .experiments
-                        .get(i % n_exp)
+                        .get(self.wiff.place(i).1)
                         .and_then(|e| e.product_ion.as_ref())
                         .map_or(1, |p| i64::from(p.ms_level))
                 })

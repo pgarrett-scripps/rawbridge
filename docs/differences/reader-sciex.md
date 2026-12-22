@@ -78,14 +78,26 @@ experiments 2..n enhanced product ion (EPI) ion-trap scans, each sample's precur
 the stored TIC, the scan's largest intensity as BPC, MS level 2), and one profile MS2 spectrum per EPI
 record with data and a non-zero TIC, ordered by time: scan window = smallest mass-range start to largest
 end, precursor = DDERealTimeData slot (cycle - 1) x EPI experiments + position, isolation +-0.5, no
-charge state (refused if `DDERealTimeDataEx` yields one), beam-type CID at the method CE. Points: the
+charge state after an MRM survey (refused if `DDERealTimeDataEx` yields one), beam-type CID at the method CE. Points: the
 grid scan's counts x segment scale, each segment ending where the next starts, m/z = grid value
-rounded to 0.01, one zero point either side of every run. **m/z bound:** pwiz's QTRAP grid m/z is
-not reproduced exactly; on unit-resolution ion-trap scans the reader is held to |m/z - pwiz| <= 0.002
-(lead's call, 2026-12-21), everything else exact. Measured: **E5** = PXD009850 `B5801_rep2.wiff`
-(+ scan, 4.3 MB; Analyst 1.6.2, QTRAP 5500, 3 samples; PRIDE, CC0): max 1.1e-13; **E6** = PXD022088
-`Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3, QTRAP 6500+; PRIDE, CC0): max 0.0010 (every EPI m/z
-0.001 below the grid).
+rounded to 0.01, one zero point either side of every run. If the first
+segment's start is stored just below a multiple of 0.001 (607.4399999999999), pwiz cuts it to three
+decimals and the whole scan lies 0.001 low; the reader does the same (every EPI scan of E6, 112881 of
+the 1062432 points of E9). **E5** = PXD009850 `B5801_rep2.wiff` (+ scan, 4.3 MB; Analyst 1.6.2, QTRAP
+5500, 3 samples; PRIDE, CC0); **E6** = PXD022088 `Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3,
+QTRAP 6500+; PRIDE, CC0). Every value strict.
+
+**Enhanced MS and enhanced resolution survey** (scan type codes 15 and 12), read in one method shape:
+EMS, ER, then EPI experiments, positive, on the 4000 QTRAP. EMS and ER are profile MS1 spectra without
+a precursor; ER's scan window is that of its method (0-7) though its points lie around the ions it
+selected. ER takes the first `DDERealTimeData` slot and `DDERealTimeDataEx` position of each cycle,
+the EPI experiments the next ones; an EPI precursor has the charge state stored there, if any. ER
+segments, one per ion, may overlap, coincide or lie apart; the segment rule above holds. pwiz takes the
+next segment's intensity scale once a point lies above that segment's stored start, but moves on by one
+segment per point only, so 145 points on 103 of 816 ER spectra have the scale of an earlier segment;
+the reader does the same (`rawbridge-sciex` itself gives each point its own segment's scale). **E9** =
+PXD001824 `02222013_Ecoli_MP_standardCond_chymo_wash2.wiff` (+ scan, 1.9 MB; Analyst, 4000 QTRAP, 8
+experiments; PRIDE): 4287 spectra and both chromatograms strict.
 
 Files of several acquisition methods (each sample names its own in `SampleSubtree/SampleTable`:
 u16 method and sample counts at 0x28, 30-byte records from 0x30, method number at +0x16): each run
@@ -99,7 +111,7 @@ method shape. **E7** = MTBLS15115 `C13-AKG-NEG.wiff` (+ scan; Analyst, QTRAP 550
 methods: 3 Q1, 2 product ion, 2 MRM; MetaboLights, CC0): every run strict, m/z exact.
 
 **Precursor ion and neutral loss scans** (scan type codes 5 and 7), read as methods of those scans
-alone, negative, on the QTRAP 5500, from the same grid-scan decode. A precursor ion scan is pwiz's
+alone, in either polarity, on the QTRAP 5500, from the same grid-scan decode. A precursor ion scan is pwiz's
 "precursor ion spectrum", MS level 2, with no precursor: the `ExperimentHeader` fixed m/z (the
 product ion) is the isolation window target, +-0.5, of a product. A neutral loss scan is a
 "constant neutral loss spectrum", MS level 2, whose precursor has the fixed m/z (the loss) as its
@@ -107,7 +119,14 @@ selected ion m/z and beam-type CID, with no isolation window or collision energy
 the two spectrum types. **E8** = MTBLS143 `51803_R014_SGN_PL_20121126.wiff` (+ scan; Analyst,
 QTRAP 5500, negative; 66 samples on 3 methods of 50 precursor ion experiments then one neutral loss;
 MetaboLights, CC0): every run strict, m/z exact; samples 2 and 34 have no scan index and fail, as in
-pwiz. The positive SGP file of the same study (several periods) stays refused.
+pwiz. **E10** = `51803_R014_SGP_PL_20121126.wiff` of the same study: positive, three periods of 1, 2 and
+27 experiments, 65 samples (sample 65 has no scan index and fails, as in pwiz); 64 runs strict.
+
+**Periods** are read for methods of precursor ion and neutral loss scans only (E10). The scan index
+holds one period after the other; `PeriodStream` gives each one's planned cycles (u32 at 0x34) and
+experiments (u32 at 0x4A). pwiz calls every period 1, numbers the experiments through all of them
+(period 2 starts at experiment 2) and restarts the cycles; it leaves out a cut last cycle. A run that ends
+before its last period has one whole cycle is refused.
 
 `.wiff2` (SCIEX OS 2 and later, e.g. the `.wiff2` beside D7 on PRIDE) is encrypted and stays unsupported:
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
@@ -255,15 +274,15 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | --- | --- |
 | `.wiff2` (identified as "Sciex WIFF2") | encrypted, not read |
 | `.wiff` without `.wiff.scan` (single-file Analyst QS layout) | missing companion |
-| more than one period | period count |
+| more than one period, except of precursor ion and neutral loss scans; a run without a whole cycle of the last period | period count / scan type / sample |
 | a file holding more than one acquisition method (each sample names its own in `SampleTable`; MTBLS15115, MTBLS143 SGN/SGP) | acquisition methods |
 | more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
-| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, MRM then EPI, or precursor ion and neutral loss scans alone (Q3, EMS, ER, SIM; ER's segment layout is unknown) | scan type code |
-| Q1 / product ion / precursor ion / neutral loss scans on instruments other than the QTRAP 5500, or in positive polarity (only negative is verified, E7, E8); precursor ion or neutral loss scans mixed with other scan types | instrument / polarity / method shape |
-| EPI in negative polarity (only positive is verified, E5 and E6) | polarity |
-| EPI after a scheduled MRM survey; more than one EPI experiment; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |
+| a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, MRM then EPI, precursor ion and neutral loss scans alone, or EMS, ER, then EPI (Q3, SIM; other methods with EMS or ER) | scan type code |
+| Q1 / product ion / precursor ion / neutral loss scans on instruments other than the QTRAP 5500; Q1 and product ion scans in positive polarity (only negative is verified, E7); precursor ion or neutral loss scans mixed with other scan types | instrument / polarity / method shape |
+| EPI, EMS and ER in negative polarity (only positive is verified, E5, E6, E9) | polarity |
+| EPI after a scheduled MRM survey; more than one EPI experiment after an MRM survey; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |
 | negative MRM on instruments other than the QTRAP 5500 / 6500 / 6500+; MRM polarity switching on instruments other than the QTRAP 6500 / 6500+ (MTBLS14720) | instrument |
-| EPI on instruments other than QTRAP 5500 / 6500 / 6500+ (4000 QTRAP: other isolation offsets); EPI precursor charge states; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
+| EPI after MRM on instruments other than QTRAP 5500 / 6500 / 6500+, after EMS and ER on others than the 4000 QTRAP; EPI precursor charge states after MRM; `globalChromatogramsAreMs1Only` with Q1, EMS or ER scans; EPI mass ranges with different CE or a spread; `srmAsSpectra` with EPI | instrument / sample / setting |
 | SWATH: window count not one per product-ion experiment, a stored CE of 0, no mass range | the experiment / window |
 | SWATH: `ignoreZeroIntensityPoints`, `acceptZeroLengthSpectra`, `globalChromatogramsAreMs1Only` | the setting |
 | TOF: experiments of different polarities (polarity switching), mass ranges with different CE; IDA: no `DDERealTimeData`, no whole cycle | the experiment / sample |
@@ -283,13 +302,16 @@ pwiz's `read(results)` logs a failing sample and continues; here a failing sampl
 
 ## Parity
 
+QTRAP scans, 2026-12-22: `sciex_round2.rs` diffs every run of E5, E6, E9 and E10 strictly, with no m/z allowance (the
+0.002 allowed until then is gone); `rawbridge-robustness` mutates E9 and E10.
+
 Round 2 batch 2, 2026-12-21: `sciex_round2.rs` also diffs every run of E7 (7 methods) strictly, and tested then that MTBLS143 SGN (precursor ion / neutral loss methods of 51 experiments) failed closed; it is read since the precursor ion / neutral loss change below.
 
-Precursor ion / neutral loss, 2026-12-21: `sciex_round2.rs` diffs every run of E8 (64 runs) strictly, checks samples 2 and 34 fail, and that the SGP file is refused; `rawbridge-robustness` mutates E8.
+Precursor ion / neutral loss, 2026-12-21: `sciex_round2.rs` diffs every run of E8 (64 runs) strictly, checks samples 2 and 34 fail, and tested then that the SGP file was refused; `rawbridge-robustness` mutates E8.
 
 Round 2 batch 2, 2026-12-21: `sciex_round2.rs` diffs every chromatogram and spectrum of E5 (3 samples)
-and E6 against the default conversion with the m/z bound above (largest |m/z diff| printed: E5
-1.1e-13, E6 0.0010); PXD001824 (4000 QTRAP, EMS/ER/EPI) is tested to fail closed.
+and E6 against the default conversion with an m/z bound of 0.002 (largest |m/z diff| printed: E5
+1.1e-13, E6 0.0010); PXD001824 (4000 QTRAP, EMS/ER/EPI) was tested then to fail closed.
 
 Round 2, 2026-12-21: `crates/rawbridge/tests/sciex_round2.rs` diffs, strict as below, oracle slices of W6
 (`index 0-299`, `40000-40299`, `87570-87869`, the tail: 87870 spectra) and W5 (`0-299`, `30000-30299`,
