@@ -114,6 +114,18 @@ Every rule below was observed on the fixture against the oracle's output. Stream
     wall-clock value truncated to seconds with `Z`: 2017-11-20T10:21:42Z.
   - Polarity is negative and the MS level is 1 (codes above, `DDA` stream empty).
 
+## Post-acquisition mass correction (2026-12-22)
+
+LabSolutions can recalibrate a Q-TOF run after acquisition, from calibrants in the run or in another run. It writes
+the result into the same `.lcd`: the settings to `Mass Data Processing/Mass Correction Parameter`, and the
+coefficients, next to a copy of the settings, to `Mass Data Load Format/Mass Correction Cache`. pwiz applies the
+cached coefficients and nothing else, and so does this reader. Checked with pwiz 3.0.26121 on edited copies of the
+MTBLS13204 positive run (first 4 spectra, m/z equal to pwiz on each):
+
+- `c1` changed in the cache: m/z moves by up to 40.9 ppm, in both.
+- Mode changed or switched off in the settings, in the cached copy, or in both: m/z does not move, in either.
+- pwiz gives the same m/z from a read-only mount and from a writable folder, and does not change the file.
+
 ## Differences from pwiz
 
 - **startTimeStamp time zone.** pwiz passes `adjustUnknownTimeZonesToHostTimeZone` to the SDK. The oracle ran on
@@ -199,6 +211,8 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
   - PDA-only files.
+- Single- and triple-quadrupole files with a post-acquisition mass correction (`Mass Correction Cache` with
+  coefficients, or `Mass Data Processing/Mass Correction Parameter` with a mode or calibrants).
 - Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
 - SRM: srmAsSpectra, negative polarity, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
