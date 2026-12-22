@@ -7,6 +7,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`--chromatogramFilter lockmassRefiner` (branch `rb/chrom-lockmass`).** Was ignored with a warning;
+  now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
+  chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
+  Invalid values now stop the conversion, as in pwiz. The spectrum filter is unchanged. See
+  docs/differences/filters-lockmass.md.
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**
   Whole diaPASEF frames (Synchro-PASEF by the SDK's DiagonalPASEF heuristic, or
   `--passEntireDiaPasefFrame`) with per-point isolation bound arrays; prm-PASEF (MsMsType 10);

@@ -247,6 +247,6 @@ fn usage_text() {
     let c = chromatogram_usage(false, None, 80);
     assert_eq!(
         c,
-        "\nChromatogram List Filters\n=========================\nindex <index_value_set>\n\n"
+        "\nChromatogram List Filters\n=========================\nindex <index_value_set>\nlockmassRefiner mz=<real> mzNegIons=<real (mz)> tol=<real (1.0 Daltons)>\n\n"
     );
 }
