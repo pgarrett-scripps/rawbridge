@@ -221,6 +221,12 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **Scheduled MRM Pro windows (P).** Each transition's own detection window (s) is an f64 at offset 2 of
   its 30-byte `MassRangeExEx` record (P: 60 to 1200 s; pwiz "start=0.6 end=1.6" for RT 1.1 and 60 s,
   "start=-0.05 end=1.95" for 0.95 and 120 s). 0 there (S) means the experiment's `sMRM` window.
+- **TOF calibration, own or file-level.** `TOFCalibrationData` holds a file-level (a, t0) at 0x20, a flag
+  (u32 at 0x30), a record count (u32 at 0x34) and per index record its own (a, t0) and a flag. The own pair counts
+  only if both flags are 0, the record is within the count and its a is positive; else the file-level pair
+  does. Until 2026-12-22 the reader used the own pair always, so a file with a flag set would have been read with its
+  original m/z and no warning. Found by editing D6 and converting it with pwiz (`sciex_dda.rs`
+  `file_level_tof_calibration`). In the 15 TOF files at hand no scan with data has a flag, and only one, in a cut last cycle, lacks its own pair.
 - **SWATH collision energy (W5, W6).** The window's CE parameter as stored, magnitude for negative mode
   (W5: -45 -> 45; W6: rolling CE stores 22.079311 for window 1, which pwiz writes as the f32 widened, 22.07931137085). The `SWATHMethod`
   and mass-range spreads are not reported.
