@@ -177,7 +177,9 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **TOF bin step (all TOF fixtures).** TDC bins per stored step: u16 at 0x38 of `ExperimentHeaderEx` (4 on
   the TripleTOFs, 8 on D7). The u16 at 0x3A is 0, or 1 on D9; its meaning is unknown. Until 2026-12-21 the
   two were read as one u32, D9's 65540 was taken as implausible and replaced by 1, and every m/z of D9 was
-  silently compressed. An absent or unseen value now refuses the file.
+  silently compressed. Any step from 1 to 256 is now accepted, of which 4 and 8 are
+  checked against pwiz; the file is refused when the step is absent, 0 or above 256, or the u16 at 0x3A is
+  above 1.
 - **Isolation width (IDA, EPI, product ion and precursor ion scans).** pwiz's offsets follow the quadrupole's
   resolution setting in `ExperimentHeader`, a u16 for Q1 at 0x3A and Q3 at 0x3C: 0.5 at 1 (every other
   fixture), 1.0 at 0 (**D10** = PXD015129 `naive_esp_f28.wiff`, + scan, 82 MB; Analyst TF 1.6, TripleTOF 5600,
