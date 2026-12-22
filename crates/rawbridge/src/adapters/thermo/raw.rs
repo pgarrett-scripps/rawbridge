@@ -359,6 +359,11 @@ impl RawFile {
                 };
                 {
                     if !centroid {
+                        rawbridge_thermo::validate_profile_calibration(
+                            &event.coefficients,
+                            event.preamble.analyzer(),
+                        )
+                        .map_err(|e| raw_error(&format!("scan {scan}"), e))?;
                         return pad_profile(profile, &event.coefficients, scan);
                     }
                     // Vendor centroiding returns the stored centroid list (verified against
