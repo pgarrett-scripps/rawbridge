@@ -6,6 +6,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Agilent Q-TOF profiles are read faster**, with the same output: the mass calibration runs only on
+  the flight-time bins that are written, not on the empty ones between peaks.
+
 ### Fixed
 
 - **Thermo: five silent defaults that could give wrong data.**

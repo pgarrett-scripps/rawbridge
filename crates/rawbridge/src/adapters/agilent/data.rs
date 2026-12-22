@@ -867,8 +867,10 @@ impl MassHunterData {
     /// flight-time bin of the MSProfile.bin block calibrated to m/z, zeros included, plus one more
     /// zero-intensity bin past the last stored one. On 3T3-L1_LD.d the oracle's scan window is
     /// m/z(bin 0) to m/z(bin n) for n stored bins (equal to the block's MaxX), and a scan whose last
-    /// stored bin is non-zero ends with that extra zero point.
-    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+    /// stored bin is non-zero ends with that extra zero point. The m/z values are computed on
+    /// demand ([`XAxis::Grid`]): the callers drop most of the zero bins (92% of the bins of
+    /// MTBLS8088 P_UV2_2_allions.d), and the calibration is the largest cost of reading a scan.
+    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(XAxis, Vec<f32>)> {
         let r = &self.rows[i].rec;
         let blk = r
             .blocks
@@ -912,9 +914,13 @@ impl MassHunterData {
         // non-zero and reach m/z(bin n), 96 end at m/z(bin n-1); Q-TOF 3T3-L1_LD.d, MTBLS1334,
         // MTBLS8088)
         let extra = prof.counts.last().is_some_and(|&c| c != 0);
-        let x: Vec<f64> = (0..n + usize::from(extra))
-            .map(|k| cal.profile_mz(prof.first_x + prof.step_x * k as f64))
-            .collect();
+        let x = XAxis::Grid {
+            calibration: cal,
+            first: prof.first_x,
+            step: prof.step_x,
+            len: n + usize::from(extra),
+            last: std::cell::Cell::new(None),
+        };
         let mut y: Vec<f32> = prof.counts.iter().map(|&c| c as f32).collect();
         if extra {
             y.push(0.0);
@@ -1007,6 +1013,58 @@ impl MassHunterData {
 
     pub fn non_ms_scan_count(&self) -> usize {
         self.dad.as_ref().map_or(0, |d| d.records.len())
+    }
+}
+
+/// The m/z values of a spectrum.
+pub enum XAxis {
+    Values(Vec<f64>),
+    /// The flight-time bins `first + step * k` for `k` in `0..len`, calibrated when asked for.
+    Grid {
+        calibration: rawbridge_agilent::layout::Calibration,
+        first: f64,
+        step: f64,
+        len: usize,
+        /// see [`rawbridge_agilent::layout::Calibration::profile_mz_after`]
+        last: std::cell::Cell<Option<(f64, f64)>>,
+    },
+}
+
+impl XAxis {
+    pub fn len(&self) -> usize {
+        match self {
+            XAxis::Values(x) => x.len(),
+            XAxis::Grid { len, .. } => *len,
+        }
+    }
+
+    /// The m/z of point `k`, which must be below [`XAxis::len`].
+    pub fn at(&self, k: usize) -> f64 {
+        match self {
+            XAxis::Values(x) => x[k],
+            XAxis::Grid {
+                calibration,
+                first,
+                step,
+                last,
+                ..
+            } => {
+                let mut l = last.get();
+                let mz = calibration.profile_mz_after(first + step * k as f64, &mut l);
+                last.set(l);
+                mz
+            }
+        }
+    }
+
+    /// The first and last m/z, `None` without points.
+    pub fn ends(&self) -> Option<(f64, f64)> {
+        let last = self.len().checked_sub(1)?;
+        Some((self.at(0), self.at(last)))
+    }
+
+    pub fn to_vec(&self) -> Vec<f64> {
+        (0..self.len()).map(|k| self.at(k)).collect()
     }
 }
 

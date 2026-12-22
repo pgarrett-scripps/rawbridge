@@ -1176,7 +1176,10 @@ impl Calibration {
     }
     /// m/z of flight time `t`.
     pub fn mz(&self, t: f64) -> f64 {
-        self.mz_corrected_at(t, |lo, hi| t.clamp(lo, hi))
+        match self.ordered_range() {
+            Some((lo, hi)) => self.traditional(t) - self.polynomial(t.clamp(lo, hi)),
+            None => self.traditional(t),
+        }
     }
 
     /// m/z of the profile bin at flight time `t`. MHDAC and MIDAC evaluate the polynomial of a
@@ -1184,33 +1187,49 @@ impl Calibration {
     /// next to that end on. This gives their float64 values (up to 6e-10 relative away from
     /// [`Calibration::mz`]) but for the last bit of some, where the power function differs.
     pub fn profile_mz(&self, t: f64) -> f64 {
-        let whole = |t: f64| (t + 0.5).floor();
-        self.mz_corrected_at(t, |lo, hi| {
-            if t <= whole(lo) {
-                lo
-            } else if t >= whole(hi) {
-                hi
-            } else {
-                whole(t)
-            }
-        })
+        self.profile_mz_after(t, &mut None)
     }
 
-    /// The traditional step at `t`, minus the polynomial at the time `at` gives for its range.
-    fn mz_corrected_at(&self, t: f64, at: impl Fn(f64, f64) -> f64) -> f64 {
+    /// [`Calibration::profile_mz`], reusing the polynomial of the last call when it is needed at the
+    /// same time again: `last` holds that time and value (`None` before the first call). Neighbouring
+    /// bins of one spectrum share it, and it is most of the work.
+    pub fn profile_mz_after(&self, t: f64, last: &mut Option<(f64, f64)>) -> f64 {
+        let whole = |t: f64| (t + 0.5).floor();
+        let Some((lo, hi)) = self.ordered_range() else {
+            return self.traditional(t);
+        };
+        let at = if t <= whole(lo) {
+            lo
+        } else if t >= whole(hi) {
+            hi
+        } else {
+            whole(t)
+        };
+        let correction = match *last {
+            Some((time, value)) if time == at => value,
+            _ => self.polynomial(at),
+        };
+        *last = Some((at, correction));
+        self.traditional(t) - correction
+    }
+
+    fn ordered_range(&self) -> Option<(f64, f64)> {
+        self.range.map(|[lo, hi]| (lo.min(hi), hi.max(lo)))
+    }
+
+    fn traditional(&self, t: f64) -> f64 {
         let r = self.a * (t - self.t0);
-        let mut m = r * r;
-        if let Some([lo, hi]) = self.range {
-            let tc = at(lo.min(hi), hi.max(lo));
-            // Sum the correction first, then subtract it once: this order reproduces the
-            // depositors' float64 exports bit for bit.
-            let mut corr = 0.0;
-            for &(p, c) in &self.terms {
-                corr += c * tc.powf(f64::from(p));
-            }
-            m -= corr;
+        r * r
+    }
+
+    /// The polynomial at `t`. Summed first, then subtracted once: this order reproduces the
+    /// depositors' float64 exports bit for bit.
+    fn polynomial(&self, t: f64) -> f64 {
+        let mut sum = 0.0;
+        for &(p, c) in &self.terms {
+            sum += c * t.powf(f64::from(p));
         }
-        m
+        sum
     }
 }
 
