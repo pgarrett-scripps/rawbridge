@@ -16,6 +16,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   decides m/z, intensity, drift time or precursor is missing or unexpected, instead of being read with a
   default (for example, a calibration line that could not be parsed left the m/z uncalibrated). No file on
   hand is affected. See docs/differences/reader-waters.md, "Missing or unexpected values".
+- **Bruker BAF: guessed values are refused (branch `rb/baf-silent-defaults`).** Files whose m/z
+  calibration, spectrum index, scan mode or scan range would have come from a default no oracle
+  verified now fail with a message instead of converting: for example a polarity-switching Q-TOF
+  run, whose second polarity was given the first one's calibration reference, or a broad-band CID
+  scan reported as MS1. Every acquisition that matched pwiz still does. See
+  docs/differences/reader-bruker-baf.md.
 
 ### Added
 

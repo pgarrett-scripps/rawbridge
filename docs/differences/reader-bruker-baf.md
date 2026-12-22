@@ -152,6 +152,14 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
   other than positive solariX XR and negative solariX 2xR), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
   block), ids not 1..N.
 - No trailer index (unfinished acquisition), chromatography-data.sqlite present.
+- Values that would otherwise be guessed (silent-default check, 2026-12-21): `TOF_SwitchTempCompensation`
+  missing, not 0 or 1, or different between segment lists; a TOF spectrum whose calibration kind, delay, time
+  base or t0 is not the first spectrum's (polarity switching: the temperature reference and the recalibration
+  are chosen for the first spectrum); a recalibration that cannot be brought to a spectrum's temperatures; a
+  `Calibrator.ami` that is present but not read; a trailer index entry that leads nowhere, or an index that
+  disagrees with the spectra's block flags or the summary table's count; Q-TOF scan modes other than full scan
+  (0) and MS/MS (2), broad-band CID included; segment lists with different scan ranges when none has the
+  spectrum's scan type.
 - BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):
