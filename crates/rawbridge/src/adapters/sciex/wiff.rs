@@ -358,9 +358,10 @@ impl Swath {
     }
 
     /// The decoder's spectrum `decoder_index` of sample `sample` (0-based), which must be index
-    /// record `record`, with the empty step the decoder adds before the first point and after
-    /// the last one removed: the vendor library leaves them out (observed on every spectrum of
-    /// the T24_WT_1_cj.wiff oracle slices).
+    /// record `record`, without the zero counts before its first non-zero point and after its
+    /// last one: the vendor library leaves them out (observed on every spectrum of the oracle
+    /// slices of seven TOF files). There can be two: the empty step the decoder adds, and a zero
+    /// count stored before it (PXD028735, TripleTOF 5600 and 6600).
     pub(crate) fn scan(&self, sample: usize, decoder_index: u64, record: usize) -> Result<TofScan> {
         let mut ds = self
             .decoder
@@ -376,14 +377,15 @@ impl Swath {
         }
         let mut mz = sp.mz;
         let mut intensity: Vec<f64> = sp.intensity.iter().map(|&v| f64::from(v)).collect();
-        if intensity.last() == Some(&0.0) {
-            mz.pop();
-            intensity.pop();
-        }
-        if intensity.first() == Some(&0.0) {
-            mz.remove(0);
-            intensity.remove(0);
-        }
+        let end = intensity
+            .iter()
+            .rposition(|&v| v != 0.0)
+            .map_or(0, |i| i + 1);
+        mz.truncate(end);
+        intensity.truncate(end);
+        let start = intensity.iter().position(|&v| v != 0.0).unwrap_or(0);
+        mz.drain(..start);
+        intensity.drain(..start);
         Ok(TofScan {
             mz,
             intensity,
@@ -521,6 +523,13 @@ fn open_swath(
             &format!("{mdir}/Period0/Experiment{i}/ExperimentHeaderEx"),
         )
         .ok_or_else(|| malformed(format!("experiment {} has no ExperimentHeaderEx", i + 1)))?;
+        // Every m/z depends on it, so an unknown value is refused before anything is read.
+        if rawbridge_sciex::layout::tdc_step(&header_ex) == 0 {
+            return Err(unsupported(format!(
+                "experiment {}: the number of TDC bins per step in ExperimentHeaderEx is not verified, so m/z cannot be computed",
+                i + 1
+            )));
+        }
         let scan_window = match (le_f64(&header_ex, 0x42), le_f64(&header_ex, 0x4A)) {
             (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && 0.0 < lo && lo < hi => {
                 (lo, hi)
@@ -1061,7 +1070,7 @@ impl WiffFile {
                 // DDERealTimeDataEx) are unverified: pwiz reports none on PXD009850, whose
                 // DDERealTimeDataEx yields none either.
                 if let Some(ex) =
-                    read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeDataEx"))
+                    optional_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeDataEx"))?
                     && !dependent_charges(&ex).is_empty()
                 {
                     return Err(unsupported(format!(
@@ -1496,7 +1505,7 @@ fn open_mrm(
         }
         // Scheduled MRM: sMRM flag (u32 at 0x24) 1 with a detection window in seconds at 0x28
         // (MTBLS6084 SL_ST_Blank2.wiff: 120 s). Any other set flag is refused, as is DynaMRM.
-        let smrm = read_stream(cfb, f, path, &format!("{dir}/sMRM"));
+        let smrm = optional_stream(cfb, f, path, &format!("{dir}/sMRM"))?;
         let window_s = smrm.as_deref().and_then(parse_smrm_window_s);
         if window_s.is_none()
             && let Some(b) = &smrm
@@ -1506,7 +1515,7 @@ fn open_mrm(
                 "experiment {number}: scheduled MRM (sMRM) with this flag or without a detection window is not verified"
             )));
         }
-        if let Some(b) = read_stream(cfb, f, path, &format!("{dir}/DynaMRM"))
+        if let Some(b) = optional_stream(cfb, f, path, &format!("{dir}/DynaMRM"))?
             && le_u32(&b, 0x20) != Some(0)
         {
             return Err(unsupported(format!(
@@ -1551,24 +1560,27 @@ fn open_mrm(
         // Scheduled MRM Pro: each transition's own detection window (s), an f64 at offset 2 of
         // its 30-byte `MassRangeExEx` record (MTBLS14720 e11.wiff: 60 to 1200 s, pwiz
         // "start=0.6 end=1.6" for 1.1 and 60 s); 0 there (MTBLS6084) means the experiment's.
-        let own_windows: Vec<f64> =
-            read_stream(cfb, f, path, &format!("{dir}/MassRangeExEx/MassRangeExEx"))
-                .filter(|b| b.len() == 32 + 30 * ranges.len())
-                .map(|b| {
-                    (0..ranges.len())
-                        .map(|k| le_f64(&b, 32 + 30 * k + 2).unwrap_or(0.0))
-                        .collect()
-                })
-                .unwrap_or_default();
+        let own_windows = match optional_stream(
+            cfb,
+            f,
+            path,
+            &format!("{dir}/MassRangeExEx/MassRangeExEx"),
+        )? {
+            Some(b) if window_s.is_some() => {
+                transition_windows(&b, ranges.len()).ok_or_else(|| {
+                    unsupported(format!(
+                        "experiment {number}: the transitions' own detection windows (MassRangeExEx) are not in the verified layout"
+                    ))
+                })?
+            }
+            _ => Vec::new(),
+        };
         let targets = ranges
             .iter()
             .enumerate()
             .map(|(k, r)| match window_s {
                 Some(w) => {
-                    let own = own_windows
-                        .get(k)
-                        .copied()
-                        .filter(|v| v.is_finite() && *v > 0.0);
+                    let own = own_windows.get(k).copied().filter(|v| *v > 0.0);
                     scheduled_target(r, own.unwrap_or(f64::from(w)))
                 }
                 None => target(this_layout, r),
@@ -1683,6 +1695,32 @@ fn scheduled_target(r: &MassRange, window_s: f64) -> Result<Target> {
         end_time: rt + half,
         compound_id: r.name.clone(),
     })
+}
+
+/// Each transition's own detection window (s) in `MassRangeExEx`, 0 where the experiment's
+/// applies; `None` if the stream is not one 30-byte record per transition or holds a value that
+/// is no window, so that the experiment's window is never used in place of one not understood.
+fn transition_windows(b: &[u8], transitions: usize) -> Option<Vec<f64>> {
+    if b.len() != 32 + 30 * transitions {
+        return None;
+    }
+    (0..transitions)
+        .map(|k| le_f64(b, 32 + 30 * k + 2).filter(|v| v.is_finite() && *v >= 0.0))
+        .collect()
+}
+
+/// A stream a file may lack: `None` only when it does. One that is there but cannot be read is
+/// an error, not an absent setting.
+fn optional_stream(
+    cfb: &Cfb,
+    f: &mut std::fs::File,
+    path: &Path,
+    name: &str,
+) -> Result<Option<Vec<u8>>> {
+    match read_stream(cfb, f, path, name) {
+        None if has_entry(cfb, name) => Err(malformed(format!("{name} cannot be read"))),
+        b => Ok(b),
+    }
 }
 
 /// The decoder's transitions of experiment 1 and each sample's start (`SciexDataset` keeps
@@ -1860,6 +1898,19 @@ mod tests {
         let t = target(Layout::MassRangeEx, &r).unwrap();
         assert_eq!(t.compound_id, "643.9 / 561.4");
         assert_eq!(t.dwell_time, 100.0);
+    }
+
+    #[test]
+    fn transition_window_table() {
+        let mut b = vec![0u8; 32 + 30 * 2];
+        b[34..42].copy_from_slice(&60f64.to_le_bytes());
+        assert_eq!(transition_windows(&b, 2), Some(vec![60.0, 0.0]));
+        assert_eq!(transition_windows(&b, 3), None);
+        assert_eq!(transition_windows(&b[..b.len() - 1], 2), None);
+        b[34..42].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert_eq!(transition_windows(&b, 2), None);
+        b[34..42].copy_from_slice(&(-1f64).to_le_bytes());
+        assert_eq!(transition_windows(&b, 2), None);
     }
 
     #[test]

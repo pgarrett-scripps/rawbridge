@@ -217,13 +217,19 @@ pub fn decode_tdc(b: &[u8], step: u64) -> Result<Vec<(u64, u32)>, String> {
     Ok(out)
 }
 
-/// The TDC bins per stored step of an experiment: u32 at 0x38 of `ExperimentHeaderEx`
-/// (4 in the TOF experiments of the corpus, 1 in the MRM experiment); 1 when absent or
-/// implausible.
+/// The TDC bins per stored step of an experiment: u16 at 0x38 of `ExperimentHeaderEx` (4 or 8 in
+/// the TOF experiments of the corpus, 1 in the MRM experiment). 0, meaning unknown, when absent
+/// or implausible: a TOF scan cannot be given m/z values then and must be refused, never read
+/// with a guessed step. The u16 at 0x3A is 0 or, in a TripleTOF 6600 file (PXD028735), 1; its
+/// meaning is not known and any other value is also unknown.
 pub fn tdc_step(experiment_header_ex: &[u8]) -> u64 {
-    le_u32(experiment_header_ex, 0x38)
-        .filter(|v| (1..=256).contains(v))
-        .map_or(1, u64::from)
+    match (
+        le_u16(experiment_header_ex, 0x38),
+        le_u16(experiment_header_ex, 0x3A),
+    ) {
+        (Some(step @ 1..=256), Some(0 | 1)) => u64::from(step),
+        _ => 0,
+    }
 }
 
 /// One transition or mass range of an experiment (`MassRangeEx`).
@@ -719,7 +725,17 @@ mod tests {
         let mut ex = vec![0u8; 0x40];
         ex[0x38] = 4;
         assert_eq!(tdc_step(&ex), 4);
-        assert_eq!(tdc_step(&[0u8; 8]), 1);
+        // TripleTOF 6600 (PXD028735): u16 4, u16 1
+        ex[0x3A] = 1;
+        assert_eq!(tdc_step(&ex), 4);
+        // unknown: an unseen second value, an implausible step, a short stream
+        ex[0x3A] = 2;
+        assert_eq!(tdc_step(&ex), 0);
+        ex[0x38..0x3C].copy_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(tdc_step(&ex), 0);
+        ex[0x38..0x3C].copy_from_slice(&[1, 1, 0, 0]);
+        assert_eq!(tdc_step(&ex), 0);
+        assert_eq!(tdc_step(&[0u8; 8]), 0);
     }
 
     #[test]
