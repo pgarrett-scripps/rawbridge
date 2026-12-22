@@ -29,6 +29,9 @@ pub enum Format {
     SciexWiff2,
     /// Shimadzu LabSolutions `.lcd` (an OLE compound file with Shimadzu raw-data storages).
     Shimadzu,
+    /// UIMF, the ion mobility TOF format of Pacific Northwest National Laboratory (an SQLite
+    /// file with a `Frame_Scans` table).
+    Uimf,
     /// mzML (plain XML, `<mzML` or `<indexedmzML`).
     MzML,
     /// mzMLb (HDF5 with an `mzML` dataset).
@@ -49,6 +52,7 @@ impl Format {
             Format::Agilent => "agilent",
             Format::SciexWiff | Format::SciexWiff2 => "sciex",
             Format::Shimadzu => "shimadzu",
+            Format::Uimf => "uimf",
             Format::MzML => "mzml",
             Format::MzMLb | Format::Mz5 => "mzmlb",
             Format::Mgf => "mgf",
@@ -64,7 +68,7 @@ impl Format {
             Format::Agilent => Some("agilent"),
             Format::SciexWiff | Format::SciexWiff2 => Some("sciex"),
             Format::Shimadzu => Some("shimadzu"),
-            Format::MzML | Format::MzMLb | Format::Mz5 | Format::Mgf => None,
+            Format::Uimf | Format::MzML | Format::MzMLb | Format::Mz5 | Format::Mgf => None,
         }
     }
 }
@@ -81,6 +85,7 @@ impl fmt::Display for Format {
             Format::SciexWiff => "SCIEX WIFF",
             Format::SciexWiff2 => "SCIEX WIFF2",
             Format::Shimadzu => "Shimadzu LCD",
+            Format::Uimf => "UIMF",
             Format::MzML => "mzML",
             Format::MzMLb => "mzMLb",
             Format::Mz5 => "mz5",
@@ -91,6 +96,7 @@ impl fmt::Display for Format {
 
 const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const HDF5_MAGIC: [u8; 8] = [0x89, b'H', b'D', b'F', b'\r', b'\n', 0x1A, b'\n'];
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// Bytes read from the start of a file to sniff text formats.
 const TEXT_HEAD: usize = 64 * 1024;
 
@@ -134,7 +140,8 @@ pub(crate) fn normalise(path: &Path) -> PathBuf {
 /// Bruker (also accepted as the file itself, bare or with a directory); otherwise `AcqData/`
 /// holding `MSPeak.bin` or `MSProfile.bin` is Agilent. Files: the Finnigan header is Thermo; an
 /// OLE compound file is SCIEX WIFF or Shimadzu LCD by its storages; an HDF5 file is mzMLb when it
-/// has an `mzML` dataset and mz5 when it has mz5's datasets; `<mzML`/`<indexedmzML` is mzML;
+/// has an `mzML` dataset and mz5 when it has mz5's datasets; an SQLite file with a `Frame_Scans`
+/// table is UIMF; `<mzML`/`<indexedmzML` is mzML;
 /// `BEGIN IONS` is MGF. Only `.wiff2`, which has no fixed signature, is recognised by its
 /// extension.
 pub fn detect(path: impl AsRef<Path>) -> Result<Format> {
@@ -208,6 +215,9 @@ fn detect_file(path: &Path, head: &[u8]) -> Result<Format> {
     if head.starts_with(&HDF5_MAGIC) || head.get(512..520) == Some(&HDF5_MAGIC[..]) {
         return detect_hdf5(path, head);
     }
+    if head.starts_with(SQLITE_MAGIC) {
+        return detect_sqlite(path, head);
+    }
     if head.starts_with(&[0x1F, 0x8B]) {
         return Err(Error::Unsupported {
             path: path.to_path_buf(),
@@ -229,6 +239,25 @@ fn detect_file(path: &Path, head: &[u8]) -> Result<Format> {
         return Ok(Format::SciexWiff2);
     }
     Err(unknown(path, "no known signature in the first 64 KiB"))
+}
+
+/// An SQLite file: UIMF when the schema, stored as SQL text in the first pages, creates its
+/// `Frame_Scans` table, or by its extension when the schema lies further into the file.
+fn detect_sqlite(path: &Path, head: &[u8]) -> Result<Format> {
+    let table = b"create table frame_scans";
+    if head
+        .windows(table.len())
+        .any(|w| w.eq_ignore_ascii_case(table))
+        || path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("uimf"))
+    {
+        return Ok(Format::Uimf);
+    }
+    Err(unknown(
+        path,
+        "an SQLite file without UIMF's Frame_Scans table",
+    ))
 }
 
 const NOT_MZMLB_OR_MZ5: &str =
@@ -339,6 +368,22 @@ mod tests {
             detect_file(p, b"hello"),
             Err(Error::UnknownFormat { .. })
         ));
+    }
+
+    #[test]
+    fn sqlite_with_frame_scans_is_uimf() {
+        let mut head = SQLITE_MAGIC.to_vec();
+        head.resize(4096, 0);
+        assert!(matches!(
+            detect_file(Path::new("x.db"), &head),
+            Err(Error::UnknownFormat { .. })
+        ));
+        assert_eq!(
+            detect_file(Path::new("x.UIMF"), &head).unwrap(),
+            Format::Uimf
+        );
+        head.extend_from_slice(b"CREATE TABLE Frame_Scans ( FrameNum INT(4)");
+        assert_eq!(detect_file(Path::new("x.db"), &head).unwrap(), Format::Uimf);
     }
 
     #[test]

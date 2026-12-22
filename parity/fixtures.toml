@@ -574,6 +574,53 @@ tags = ["pwiz-corpus"]
 # ---------------------------------------------------------------- cell sets
 # A cell is (fixture, msconvert args). The oracle runs `wine msconvert in/<name> -o out <args>`.
 
+# UIMF (feature `uimf`): the pwiz test file and three PNNL files. pwiz fails on the last (frame type 0).
+[[fixture]]
+id = "pwiz-uimf-bsa-cid"
+archive = "${PWIZ}/pwiz/data/vendor_readers/UIMF/Reader_UIMF_Test.data.tar.bz2"
+member = "BSA_10ugml_CID.UIMF"
+sha256 = "6715be726247eb3473a62253daf0e9c81bbaef82f54cff13f3a66640c0fe7cfa"
+size = 90112
+vendor = "uimf"
+input_format = "uimf"
+mode = "legacy tables, MS1 and MS2 frames"
+licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/vendors, provenance unstated; fetched/extracted locally, never committed"
+cellsets = ["vendor", "vendor-peakpicking"]
+tags = ["pwiz-corpus"]
+
+[[fixture]]
+id = "pnnl-uimf-9pep-encoded"
+url = "https://raw.githubusercontent.com/PNNL-Comp-Mass-Spec/UIMF-Library/0ee1ca3fa2ebda0e1b3780c43eb4ab66ecf9ebc7/Test_Data/9pep_mix_1uM_4bit_50_12Dec11_encoded.uimf"
+sha256 = "33f2a18e73b6167b2508976d364414abd28ba660cfd215800ee3b4c79eff90f4"
+size = 1230848
+vendor = "uimf"
+input_format = "uimf"
+mode = "legacy tables, multiplexed"
+licence = "ECL-2.0 (PNNL UIMF-Library at 0ee1ca3, Test_Data); fetched locally, never committed"
+cellsets = ["vendor"]
+
+[[fixture]]
+id = "pnnl-uimf-qcshew-2016"
+url = "https://raw.githubusercontent.com/PNNL-Comp-Mass-Spec/UIMF-Library/0ee1ca3fa2ebda0e1b3780c43eb4ab66ecf9ebc7/Test_Data/QC_Shew_16_01_Run-3_25Jul16_Oak_16-03-14_Excerpt.uimf"
+sha256 = "439d16897c3f14af98ac1c77d0454d25fd45b50ec99bd082cea81f6f59e26d40"
+size = 4842496
+vendor = "uimf"
+input_format = "uimf"
+mode = "Frame_Params tables"
+licence = "ECL-2.0 (PNNL UIMF-Library at 0ee1ca3, Test_Data); fetched locally, never committed"
+cellsets = ["vendor"]
+
+[[fixture]]
+id = "pnnl-uimf-sarc-frametype0"
+url = "https://raw.githubusercontent.com/PNNL-Comp-Mass-Spec/UIMF-Library/0ee1ca3fa2ebda0e1b3780c43eb4ab66ecf9ebc7/Test_Data/Sarc_MS2_90_6Apr11_Cheetah_11-02-19_Excerpt.uimf"
+sha256 = "41f77c59c1855bb02d4537931e6d1b9e42be6d89e1a696e92d6e99a6573e6082"
+size = 2882560
+vendor = "uimf"
+input_format = "uimf"
+mode = "frame type 0"
+licence = "ECL-2.0 (PNNL UIMF-Library at 0ee1ca3, Test_Data); fetched locally, never committed"
+cellsets = ["vendor"]
+
 # Precursor m/z recalculation maths on pwiz's own test inputs (the generic filter cells rarely exercise it).
 [cellset.precursor]
 cells = [

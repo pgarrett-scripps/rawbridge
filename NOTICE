@@ -72,6 +72,13 @@ repository, commit and SPDX licence.
     pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp and TimsData.hpp at ed8dc8a (Copyright 2017
     Matt Chambers, Apache-2.0), together with pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp and
     Reader_Bruker.cpp at ed8dc8a (Copyright 2009 Vanderbilt University, Apache-2.0).
+  - crates/rawbridge/src/adapters/uimf: pwiz/data/vendor_readers/UIMF/{Reader,SpectrumList,ChromatogramList}_UIMF.cpp
+    (Copyright 2009 Vanderbilt University, Apache-2.0) and
+    pwiz_aux/msrc/utility/vendor_api/UIMF/UIMFReader.cpp and UIMFReader.hpp (Copyright 2009 University of
+    Washington, Copyright 2014 Vanderbilt University, Apache-2.0) at ed8dc8a. The formulas for m/z, bin spacing
+    and drift time, and the parameter numbers, are those documented by the source of PNNL's UIMF-Library
+    (https://github.com/PNNL-Comp-Mass-Spec/UIMF-Library at 0ee1ca3, Copyright 2016 Pacific Northwest National
+    Laboratory, ECL-2.0); no code was copied from it.
   - crates/rawbridge-bruker/src/tdf (TSF): the FrameMsMsInfo precursor mapping follows
     pwiz_aux/msrc/utility/vendor_api/Bruker (see crates/rawbridge-bruker/NOTICE.md).
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a

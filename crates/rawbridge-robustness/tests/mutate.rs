@@ -240,6 +240,7 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io:
         F::SciexWiff => Box::new(rawbridge::adapters::sciex::ReaderABI),
         F::Agilent => Box::new(rawbridge::adapters::agilent::ReaderAgilent),
         F::Shimadzu => Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu),
+        F::Uimf => Box::new(rawbridge::adapters::uimf::ReaderUimf),
         F::MzMLb => Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb),
         F::Mz5 => Box::new(rawbridge_formats::hdf5fmt::ReaderMz5),
         _ => return None,
@@ -1151,6 +1152,30 @@ fn shimadzu_single_quad_lcd() {
         return;
     }
     mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
+}
+
+/// Public UIMF files under `~/Data/public/rawbridge/uimf`, skipped when absent: MS1 and MS2
+/// frames in the legacy tables, and the `Frame_Params` tables.
+fn mutate_uimf(name: &str, default_cases: usize) {
+    let Some(p) = home().map(|h| h.join("Data/public/rawbridge/uimf").join(name)) else {
+        require_fixtures::skip(format!("UIMF {name}: no HOME or USERPROFILE"));
+        return;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
+    mutate_source("UIMF", name, &p, &[""], default_cases);
+}
+
+#[test]
+fn uimf_legacy_tables() {
+    mutate_uimf("BSA_10ugml_CID.UIMF", 96);
+}
+
+#[test]
+fn uimf_frame_params_tables() {
+    mutate_uimf("QC_Shew_16_01_Run-3_25Jul16_Oak_16-03-14_Excerpt.uimf", 24);
 }
 
 #[test]

@@ -5,6 +5,8 @@ histories follow, unchanged, below the merge.
 
 ## [Unreleased]
 
+- `tdf::MetadataDatabase` can visit a table row by row and read one row by its rowid (hidden from the docs, for
+  rawbridge's UIMF reader). Existing functions are unchanged.
 - Merge `rawbridge-bruker-tdf` and `rawbridge-bruker-baf` into this crate, which until now only
   re-exported them. The TDF/TSF/miniTDF decoder is the module `rawbridge_bruker::tdf` (feature
   `tdf`, default; `minitdf` implies `tdf`) and the BAF decoder the module `rawbridge_bruker::baf`

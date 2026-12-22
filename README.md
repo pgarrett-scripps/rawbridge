@@ -139,6 +139,7 @@ The statistics come from the spectra the writer pulls (a pass-through spectrum l
 | Waters MassLynx `.raw` | `crates/rawbridge-waters` |
 | SCIEX `.wiff` | `crates/rawbridge-sciex` |
 | Shimadzu `.lcd` | `crates/rawbridge-shimadzu` |
+| UIMF (PNNL ion mobility TOF) | `crates/rawbridge/src/adapters/uimf`, on the SQLite reader of `crates/rawbridge-bruker` |
 
 The vendor readers were imported from sage-plus-raw, sage-plus-tdf and the OpenReadout-derived sage-plus forks; [docs/rawbridge/IMPORT.md](docs/rawbridge/IMPORT.md) records where each came from.
 
@@ -202,6 +203,8 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Shimadzu | LCMS-9030 DDA MS/MS, positive and negative (public MTBLS13204, MTBLS14820) | reads and matches pwiz, except no TIC chromatogram (warning) and missing precursor charges (13 of 484 and 194 of 3645 MS2 scans) | `crates/rawbridge/tests/shimadzu_dda.rs` |
 | Shimadzu | single quadrupole (LCMS-2020, public MTBLS1960) | reads and matches pwiz, except no TIC chromatogram (warning) | `crates/rawbridge/tests/shimadzu_round2.rs` |
 | Shimadzu | IT-TOF, GC-MS, triple quadrupole, PDA only | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (triple quadrupole; the others hit the same no-`QTFL RawData`, no-`Mass Raw Data` check, untested) |
+| UIMF | ADC data: MS1, MS2, calibration and prescan frames, legacy and `Frame_Params` tables | reads and matches pwiz (public pwiz and PNNL files, and variants derived from them) | `crates/rawbridge/tests/uimf_public_data.rs` |
+| UIMF | frame type 0 (pwiz fails too), no `Frame_Parameters` table, TDC or folded intensities, pressures in mTorr | fails closed | `crates/rawbridge/tests/uimf_public_data.rs` (frame type 0; the others untested) |
 
 ## Crates
 

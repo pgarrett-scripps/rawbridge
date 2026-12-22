@@ -336,6 +336,57 @@ impl Pager {
         }
         Ok(())
     }
+
+    /// The record of one row of the rowid table at `root`, or `None` when no
+    /// row has this rowid.
+    pub(crate) fn find(
+        &mut self,
+        root: u32,
+        rowid: i64,
+        budget: &mut Budget,
+    ) -> Result<Option<Vec<u8>>> {
+        // The depth bound stops a cycle of interior pages, and the payload
+        // length one of overflow pages.
+        let mut seen = Seen::untracked();
+        let mut page = self.page_in_range(u64::from(root), "root")?;
+        for _ in 0..MAX_DEPTH {
+            let node = self.node(page, Kind::Table, &mut seen, budget)?;
+            // First cell whose key is not below `rowid`.
+            let (mut low, mut high) = (0, node.cells);
+            while low < high {
+                let middle = low + (high - low) / 2;
+                if self.key(&node, middle)? < rowid {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            if node.right.is_some() {
+                page = self.child(&node, low)?;
+                continue;
+            }
+            if low == node.cells || self.key(&node, low)? != rowid {
+                return Ok(None);
+            }
+            let (_, record) = self.payload(&node, low, Kind::Table, &mut seen, budget)?;
+            return Ok(Some(record));
+        }
+        Err(corrupt("b-tree too deep"))
+    }
+
+    /// The rowid key of cell `i` of a table page.
+    fn key(&self, node: &Node, i: usize) -> Result<i64> {
+        let bytes = self.cell(node, i)?;
+        let truncated = || corrupt(format!("page {} cell {i} truncated", node.page));
+        let mut pos = if node.right.is_some() {
+            4
+        } else {
+            let mut pos = 0;
+            varint(bytes, &mut pos).ok_or_else(truncated)?;
+            pos
+        };
+        Ok(varint(bytes, &mut pos).ok_or_else(truncated)? as i64)
+    }
 }
 
 struct Node {
@@ -355,15 +406,21 @@ struct Node {
 
 /// Pages already read by one scan. A page reached twice means a cycle or a
 /// shared subtree, both corrupt.
-struct Seen(Vec<u64>);
+struct Seen(Option<Vec<u64>>);
 impl Seen {
     fn new(page_count: u32) -> Self {
-        Self(vec![0; page_count as usize / 64 + 1])
+        Self(Some(vec![0; page_count as usize / 64 + 1]))
+    }
+    /// No tracking, for a single lookup: its bitmap would cost more than the read.
+    fn untracked() -> Self {
+        Self(None)
     }
     fn visit(&mut self, page: u32) -> Result<()> {
+        let Some(bits) = &mut self.0 else {
+            return Ok(());
+        };
         let (word, bit) = (page as usize / 64, page % 64);
-        let slot = self
-            .0
+        let slot = bits
             .get_mut(word)
             .ok_or_else(|| corrupt(format!("page {page} out of range")))?;
         if *slot & (1 << bit) != 0 {
