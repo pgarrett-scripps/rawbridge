@@ -62,7 +62,9 @@ repository): **D5** = PXD069939 `20221129_DDA_PBQC_HF75_9_uL.wiff` (+ scan, 286 
 TripleTOF 5600+, 1 + 30 experiments); **D7** = PXD070374
 `20260311_RD_CID_C1RB57_ClassI_CID_acc30ms_rep2.wiff` (+ scan, 256 MB; SCIEX OS 3.4.5, ZenoTOF 7600,
 1 + 45 experiments, rolling collision energy); **D6** = MTBLS11360 `Col-0-1_N.wiff` (+ scan, 53 MB;
-Analyst TF 1.8.1, TripleTOF 6600, negative, 1 + 12 experiments).
+Analyst TF 1.8.1, TripleTOF 6600, negative, 1 + 12 experiments); **D8** = PXD028735
+`LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff` (+ scan, 475 MB; Analyst TF 1.7,
+TripleTOF 5600, positive).
 
 MRM-triggered EPI (QTRAP IDA) on the QTRAP 5500 and 6500/6500+: experiment 1 MRM (the survey),
 experiments 2..n enhanced product ion (EPI) ion-trap scans, each sample's precursors in
@@ -206,7 +208,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **SWATH collision energy (W5, W6).** The window's CE parameter as stored, magnitude for negative mode
   (W5: -45 -> 45; W6: rolling CE stores 22.079311 for window 1, which pwiz writes as the f32 widened, 22.07931137085). The `SWATHMethod`
   and mass-range spreads are not reported.
-- **Instruments.** Component ID `TripleTOF 5600+` (D5) and `Triple TOF 5600` (W5) -> TripleTOF 5600,
+- **Instruments.** Component ID `TripleTOF 5600+` (D5), `TripleTOF 5600` (D8) and `Triple TOF 5600` (W5) -> TripleTOF 5600,
   `TripleTOF 6600` -> TripleTOF 6600 (D6, W6), `ZenoTOF 7600+ system` -> ZenoTOF 7600 (D7), `QTRAP 6500+`
   -> QTRAP 6500 (S, P), `QTRAP 5500` -> QTRAP 5500 (N5), as pwiz names them. `QTRAP 4500` (PXD005017) and
   `SCIEX Triple Quad 7500` (MTBLS14273) are not mapped: no oracle diff reads a file of either, so they
@@ -246,7 +248,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 | `srmAsSpectra` on several MRM experiments | srmAsSpectra on several MRM experiments |
 | several MRM experiments in the `MassRange` layout; an empty record of an unscheduled experiment | the layout / record |
 | sample storages outside the verified set (e.g. DAD data -> pwiz TWC chromatogram) | the storage path |
-| unknown instrument Component ID (mapped: 4000 Q TRAP, QTRAP 5500, QTRAP 6500, QTRAP 6500+, Triple TOF 5600, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 System and 7600+ system), or samples naming different instruments | the ID |
+| unknown instrument Component ID (mapped: 4000 Q TRAP, QTRAP 5500, QTRAP 6500, QTRAP 6500+, Triple TOF 5600, TripleTOF 5600, TripleTOF 5600+, TripleTOF 6600, ZenoTOF 7600 System and 7600+ system), or samples naming different instruments | the ID |
 | LC channels in other units or rates than psi / nL/min at 2 Hz | channel, unit, rate |
 | single-experiment MRM cycles with no data, truncated index, sample block not where expected in `.wiff.scan` | sample / cycle |
 | unnamed `MassRangeEx` transitions, transitions without CE | the transition |
@@ -287,7 +289,8 @@ slices, `msc-msdiff --strict`: no spectrum or chromatogram differences on any sl
 few spectra, and the m/z of the empty steps at the 1e-10 relative level (within tier A precision).
 
 IDA and scheduled MRM, 2026-12-20: the oracle on slices of D5 (`index 0-299`, `30000-30299`), D7 (`0-299`,
-`20000-20299`), D6 (`0-299`, `3000-3299`, `8190-8499`, the tail: 8489 spectra in both) and the default
+`20000-20299`), D6 (`0-299`, `3000-3299`, `8190-8499`, the tail: 8489 spectra in both), D8 (2026-12-21:
+`0-299`, `15000-15299`, `29200-29499`, the tail: 29486 spectra in both) and the default
 conversion of S. `crates/rawbridge/tests/sciex_dda.rs` and `sciex_scheduled_mrm.rs` diff the reader's
 `MSData` against each oracle file with `msc-diff` in strict mode (versions and data processing ignored):
 run id, start time, instrument configuration, every chromatogram (TIC, BPC, LC traces, 165 SRM) and every

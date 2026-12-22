@@ -706,6 +706,8 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "QTRAP 6500+" => Some(InstrumentModel::API6500QTrap),
         // PXD069939 20221129_DDA_PBQC_HF75_9_uL.wiff: "TripleTOF 5600"
         "TripleTOF 5600+" => Some(InstrumentModel::API5600TripleTOF),
+        // PXD028735 LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff: "TripleTOF 5600"
+        "TripleTOF 5600" => Some(InstrumentModel::API5600TripleTOF),
         // MTBLS11360 Col-0-1_N.wiff: "TripleTOF 6600"
         "TripleTOF 6600" => Some(InstrumentModel::API6600TripleTOF),
         // T24_WT_1_cj.wiff (SCIEX OS 3.0): "ZenoTOF 7600"
@@ -1839,7 +1841,11 @@ mod tests {
             instrument_model_from_component_id(&id),
             Some(InstrumentModel::API4000QTrap)
         );
-        assert_eq!(instrument_model_from_component_id("TripleTOF 5600"), None);
+        assert_eq!(
+            instrument_model_from_component_id("TripleTOF 5600"),
+            Some(InstrumentModel::API5600TripleTOF)
+        );
+        assert_eq!(instrument_model_from_component_id("QTRAP 4500"), None);
     }
 
     #[test]

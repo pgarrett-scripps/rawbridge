@@ -11,6 +11,8 @@
 //   3.4.5, positive, 1 + 45 experiments, rolling collision energy)
 // - MTBLS11360 `Col-0-1_N.wiff` (TripleTOF 6600, Analyst TF 1.8.1, negative, 1 + 12
 //   experiments, CE -30 with spread 15)
+// - PXD028735 `LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 5600, Analyst TF 1.7,
+//   positive)
 
 #![allow(missing_docs)]
 
@@ -154,6 +156,24 @@ fn tripletof_5600_dda_mid_gradient() {
         30000,
         30299,
     );
+}
+
+const TTOF5600: &str = "LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff";
+
+/// Component ID `TripleTOF 5600`, without the plus of PXD069939.
+#[test]
+fn tripletof_5600_without_plus_dda_start() {
+    case("PXD028735", TTOF5600, 0, 299);
+}
+
+#[test]
+fn tripletof_5600_without_plus_dda_mid_gradient() {
+    case("PXD028735", TTOF5600, 15000, 15299);
+}
+
+#[test]
+fn tripletof_5600_without_plus_dda_end() {
+    case_ending("PXD028735", TTOF5600, 29200, 29499, true);
 }
 
 #[test]
