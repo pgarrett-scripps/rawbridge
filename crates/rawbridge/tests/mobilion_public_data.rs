@@ -225,3 +225,22 @@ fn open_detects_mobilion() {
     assert_eq!(format.unwrap(), rawbridge::Format::Mobilion);
     assert_eq!(rawbridge::open(&path).unwrap().len(), 11773);
 }
+
+/// `Settings::mobilion`: drift scans by default, whole frames when combined.
+#[test]
+fn settings_combine_ion_mobility_spectra() {
+    let Some(path) = fixture("ccs.mbi") else {
+        return;
+    };
+    let scans = rawbridge::open(&path).unwrap();
+    assert_eq!(scans.len(), 11773);
+    let scan = scans.get(0).unwrap();
+    assert!(scan.scan_ion_mobility.is_some() && scan.ion_mobility.is_none());
+
+    let settings: rawbridge::Settings =
+        serde_json::from_str(r#"{"mobilion": {"combine_ion_mobility_spectra": true}}"#).unwrap();
+    let frames = rawbridge::open_with(&path, &settings).unwrap();
+    assert_eq!(frames.len(), 15);
+    let frame = frames.get(0).unwrap();
+    assert!(!frame.mz.is_empty() && frame.ion_mobility.is_some());
+}

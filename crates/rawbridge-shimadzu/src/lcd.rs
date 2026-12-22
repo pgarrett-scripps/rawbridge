@@ -30,6 +30,10 @@ pub(crate) fn malformed(msg: impl std::fmt::Display) -> Error {
     Error::Malformed(format!("{WHO} {msg}"))
 }
 
+/// Post-acquisition mass corrections.
+const MASS_CORRECTIONS: &str = "/Mass Data Load Format/Mass Correction Cache";
+/// Tuning results; the instrument serial number in them picks the calibration table.
+const TUNING_RESULTS: &str = "/LCMSQTOF Tuning/Tuning Results";
 /// Size of a `Profile Index` / `Centroid Index` record.
 const INDEX_RECORD_SIZE: usize = 24;
 /// Size of a `Retention Time` record: rt (ms), scan number, scan number.
@@ -299,6 +303,20 @@ fn pb_varints(fields: &[(u64, PbValue<'_>)], field: u64) -> Vec<u64> {
         .collect()
 }
 
+/// The value of an optional varint field: `Ok(None)` when absent, `Err(())` when it is repeated
+/// or has another wire type (which must not read as absent).
+fn pb_optional_varint(
+    fields: &[(u64, PbValue<'_>)],
+    field: u64,
+) -> std::result::Result<Option<u64>, ()> {
+    let mut found = fields.iter().filter(|(f, _)| *f == field);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((_, PbValue::Varint(v))), None) => Ok(Some(*v)),
+        _ => Err(()),
+    }
+}
+
 /// A scan event of `QTFL RawData/Mass Parameters`.
 #[derive(Clone, Copy, Debug)]
 struct ScanEvent {
@@ -385,9 +403,9 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
                 )));
             }
         };
-        let polarity = match pb_varints(&ev, 20).as_slice() {
-            [] => Polarity::Negative,
-            [1] => Polarity::Positive,
+        let polarity = match pb_optional_varint(&ev, 20) {
+            Ok(None) => Polarity::Negative,
+            Ok(Some(1)) => Polarity::Positive,
             v => {
                 return Err(unsupported(format!(
                     "scan event {number} has polarity field {v:?}; only absent (negative) and 1 (positive) were verified"
@@ -421,19 +439,28 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
     Ok(events)
 }
 
-/// Whether `LCMSQTOF Tuning/Tuning Results` names the instrument serial number as
-/// `NotDecided` (field 5). Of the files checked against the oracle, only the pwiz fixture does
-/// (written by a `5.XX (DEBUG)` LabSolutions build), and only it is reproduced by the third
-/// calibration table; release-build files (5.97 SP1, 5.114) are reproduced by the first.
-/// An unreadable stream counts as a decided serial.
-fn instrument_undecided(b: &[u8]) -> bool {
-    pb_fields(b).is_some_and(|f| pb_messages(&f, 5) == [b"NotDecided".as_slice()])
+/// Which of the three calibration tables of a polarity to use, from the instrument serial
+/// number (field 5 of `LCMSQTOF Tuning/Tuning Results`). Of the files checked against the
+/// oracle, only the pwiz fixture has `NotDecided` there (written by a `5.XX (DEBUG)`
+/// LabSolutions build), and only it is reproduced by the third table; release-build files
+/// (5.97 SP1, 5.114) name a serial number and are reproduced by the first. Every one of them
+/// names exactly one, so a file that does not is refused: the wrong table shifts every m/z.
+fn calibration_table(tuning_results: &[u8]) -> Result<usize> {
+    let fields = pb_fields(tuning_results)
+        .ok_or_else(|| malformed("LCMSQTOF Tuning/Tuning Results is not a parameter record"))?;
+    match pb_messages(&fields, 5).as_slice() {
+        [b"NotDecided"] => Ok(2),
+        [serial] if !serial.is_empty() => Ok(0),
+        _ => Err(unsupported(
+            "LCMSQTOF Tuning/Tuning Results names no single instrument serial number (field 5), so the calibration table to use is unknown",
+        )),
+    }
 }
 
 /// TOF calibrations by polarity. `LCMSQTOF Tuning/TOF Calibration Table` holds three tables
 /// of calibrant points per polarity (field 10 positive, field 20 negative; each table's
 /// field 20: {10: m/z * 1e9, 20: time * 1e12, 30: name}). `table` picks one of the three
-/// (see `instrument_undecided`). `None` when a polarity does not have exactly three tables.
+/// (see `calibration_table`). `None` when a polarity does not have exactly three tables.
 fn parse_calibrations(
     b: &[u8],
     corrections: Corrections,
@@ -448,7 +475,12 @@ fn parse_calibrations(
         }
         let table = pb_fields(tables[table]).ok_or_else(bad)?;
         let mut points = Vec::new();
-        for p in pb_messages(&table, 20) {
+        for (f, p) in &table {
+            let (20, PbValue::Bytes(p)) = (*f, p) else {
+                return Err(unsupported(format!(
+                    "field {f} in a table of LCMSQTOF Tuning/TOF Calibration Table; only calibrant points (field 20) were observed"
+                )));
+            };
             let p = pb_fields(p).ok_or_else(bad)?;
             match (pb_varints(&p, 10).as_slice(), pb_varints(&p, 20).as_slice()) {
                 ([mz], [t]) => points.push((*mz, *t)),
@@ -464,31 +496,40 @@ fn parse_calibrations(
 
 /// `Mass Data Load Format/Mass Correction Cache`: field 30 holds the correction of each
 /// polarity (field 10 positive, 20 negative), whose field 10 is {10: c0, 20: c1} as doubles,
-/// applied to raw times as c0 + c1 * t. An empty or absent entry means no correction.
+/// applied to raw times as c0 + c1 * t. An empty polarity entry means no correction (the pwiz
+/// fixture and MTBLS14820). Every file checked against the oracle has the stream and both
+/// entries, so a missing one is refused rather than read as no correction.
 fn parse_mass_corrections(b: &[u8]) -> Result<Corrections> {
     let bad = || malformed("Mass Data Load Format/Mass Correction Cache is not a parameter record");
     let top = pb_fields(b).ok_or_else(bad)?;
+    let missing = |what: &str| {
+        unsupported(format!(
+            "Mass Data Load Format/Mass Correction Cache has no single {what}, so whether m/z values are corrected is unknown"
+        ))
+    };
     let section = match pb_messages(&top, 30).as_slice() {
-        [] => return Ok((None, None)),
         [s] => pb_fields(s).ok_or_else(bad)?,
-        _ => return Err(bad()),
+        _ => return Err(missing("correction section (field 30)")),
     };
     let one = |field: u64| -> Result<Option<Correction>> {
         let polarity = match pb_messages(&section, field).as_slice() {
-            [] => return Ok(None),
+            [[]] => return Ok(None),
             [p] => pb_fields(p).ok_or_else(bad)?,
-            _ => return Err(bad()),
+            _ => return Err(missing(&format!("polarity entry (field {field})"))),
         };
         let coefficients = match pb_messages(&polarity, 10).as_slice() {
-            [] => return Ok(None),
             [c] => pb_fields(c).ok_or_else(bad)?,
-            _ => return Err(bad()),
+            _ => {
+                return Err(missing(&format!(
+                    "coefficient pair in polarity entry {field}"
+                )));
+            }
         };
         let mut c = [None, None];
         for (f, v) in &coefficients {
             match (f, v) {
-                (10, PbValue::Fixed64(x)) => c[0] = Some(f64::from_bits(*x)),
-                (20, PbValue::Fixed64(x)) => c[1] = Some(f64::from_bits(*x)),
+                (10, PbValue::Fixed64(x)) if c[0].is_none() => c[0] = Some(f64::from_bits(*x)),
+                (20, PbValue::Fixed64(x)) if c[1].is_none() => c[1] = Some(f64::from_bits(*x)),
                 _ => {
                     return Err(unsupported(format!(
                         "mass correction term {f} in Mass Data Load Format/Mass Correction Cache; only the linear c0 + c1 * t was observed"
@@ -533,11 +574,7 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
                 [p] => pb_fields(p).ok_or_else(bad)?,
                 _ => return Err(bad()),
             };
-            let survey_peak_intensity = match pb_varints(&precursor, 20).as_slice() {
-                [] => None,
-                [v] => Some(*v),
-                _ => return Err(bad()),
-            };
+            let survey_peak_intensity = pb_optional_varint(&precursor, 20).map_err(|()| bad())?;
             out.push(DdaRecord {
                 event: u32::try_from(one(&d, 10)?).map_err(|_| bad())?,
                 rt_ms: one(&d, 20)?,
@@ -586,6 +623,31 @@ pub(crate) fn parse_system_name(b: &[u8]) -> Option<String> {
     let start = text.find("<IN>")? + 4;
     let end = start + text[start..].find("</IN>")?;
     Some(text[start..end].to_string())
+}
+
+/// Largest distance (m/z) between a DDA record's precursor m/z and the survey peak it names.
+/// The largest in the three verified DDA runs is 0.0019; a peak of equal raw intensity farther
+/// away is another ion.
+const MAX_SURVEY_DISTANCE: f64 = 0.01;
+
+/// The m/z of `candidates` nearest `target`; `None` when two are equally near or none is within
+/// [`MAX_SURVEY_DISTANCE`].
+fn nearest_survey_mz(candidates: impl Iterator<Item = f64>, target: f64) -> Option<f64> {
+    let mut best: Option<(f64, f64)> = None; // (distance, m/z)
+    let mut tie = false;
+    for mz in candidates {
+        let dist = (mz - target).abs();
+        match best {
+            Some((b, _)) if dist > b => {}
+            Some((b, _)) if dist == b => tie = true,
+            _ => {
+                best = Some((dist, mz));
+                tie = false;
+            }
+        }
+    }
+    best.filter(|&(dist, _)| !tie && dist <= MAX_SURVEY_DISTANCE)
+        .map(|(_, mz)| mz)
 }
 
 /// Per-scan entry of the index.
@@ -682,20 +744,20 @@ impl LcdFile {
             )));
         }
         let events = parse_mass_parameters(&read_stream(&mut c, "/QTFL RawData/Mass Parameters")?)?;
-        let corrections = if c.exists("/Mass Data Load Format/Mass Correction Cache") {
-            parse_mass_corrections(&read_stream(
-                &mut c,
-                "/Mass Data Load Format/Mass Correction Cache",
-            )?)?
-        } else {
-            (None, None)
-        };
-        let undecided = c.exists("/LCMSQTOF Tuning/Tuning Results")
-            && instrument_undecided(&read_stream(&mut c, "/LCMSQTOF Tuning/Tuning Results")?);
+        for stream in [MASS_CORRECTIONS, TUNING_RESULTS] {
+            if !c.is_stream(stream) {
+                return Err(unsupported(format!(
+                    "no {} stream; every verified file has it and the m/z calibration depends on it",
+                    &stream[1..]
+                )));
+            }
+        }
+        let corrections = parse_mass_corrections(&read_stream(&mut c, MASS_CORRECTIONS)?)?;
+        let table = calibration_table(&read_stream(&mut c, TUNING_RESULTS)?)?;
         let calibrations = parse_calibrations(
             &read_stream(&mut c, "/LCMSQTOF Tuning/TOF Calibration Table")?,
             corrections,
-            if undecided { 2 } else { 0 },
+            table,
         )?;
         for e in &events {
             let (cal, name) = match e.polarity {
@@ -1069,30 +1131,17 @@ impl LcdFile {
         };
         let (_, ch) = self.headers(survey)?;
         let cal = self.calibration_for(&self.events[self.scans[survey - 1].event]);
-        let mut best: Option<(f64, f64)> = None; // (distance, m/z)
-        let mut tie = false;
-        for (x, y) in self.centroid_raw(survey, &ch)? {
-            if u64::from(y) != want {
-                continue;
-            }
-            let mz = cal.time_mz(x);
-            let dist = (mz - target).abs();
-            match best {
-                Some((b, _)) if dist > b => {}
-                Some((b, _)) if dist == b => tie = true,
-                _ => {
-                    best = Some((dist, mz));
-                    tie = false;
-                }
-            }
-        }
-        match best {
-            Some((_, mz)) if !tie => Ok(mz),
-            _ => Err(unsupported(format!(
-                "scan {}: survey scan {survey} has no single centroid peak of raw intensity {want} for precursor m/z {target}",
+        let peaks = self.centroid_raw(survey, &ch)?;
+        let candidates = peaks
+            .iter()
+            .filter(|&&(_, y)| u64::from(y) == want)
+            .map(|&(x, _)| cal.time_mz(x));
+        nearest_survey_mz(candidates, target).ok_or_else(|| {
+            unsupported(format!(
+                "scan {}: survey scan {survey} has no single centroid peak of raw intensity {want} within {MAX_SURVEY_DISTANCE} of precursor m/z {target}",
                 d.scan
-            ))),
-        }
+            ))
+        })
     }
 
     /// pwiz `getSpectrum(scan)` with both data kinds decoded.
@@ -1436,6 +1485,25 @@ mod tests {
         assert!(matches!(f[0], (10, PbValue::Fixed64(x)) if f64::from_bits(x) == 1.0));
         assert!(pb_fields(&[0x55, 0, 0, 0, 0]).is_none());
         assert!(pb_fields(&[0x51, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn optional_varint_of_another_kind_is_not_absent() {
+        let read = |b: &[u8]| pb_optional_varint(&pb_fields(b).unwrap(), 20);
+        assert_eq!(read(&[0x50, 1]), Ok(None));
+        assert_eq!(read(&[0xA0, 0x01, 1]), Ok(Some(1)));
+        // a length-delimited and a repeated field 20
+        assert_eq!(read(&[0xA2, 0x01, 1, 1]), Err(()));
+        assert_eq!(read(&[0xA0, 0x01, 1, 0xA0, 0x01, 1]), Err(()));
+    }
+
+    #[test]
+    fn survey_peak_must_be_near_the_precursor() {
+        let near = |c: &[f64]| nearest_survey_mz(c.iter().copied(), 500.0);
+        assert_eq!(near(&[300.0, 500.001, 500.004]), Some(500.001));
+        assert_eq!(near(&[499.5, 500.5]), None); // equally near
+        assert_eq!(near(&[300.0]), None); // same intensity, another ion
+        assert_eq!(near(&[]), None);
     }
 
     #[test]

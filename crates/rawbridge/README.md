@@ -149,8 +149,9 @@ detected vendor's section matters (`Format::vendor()`).
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
+| `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below). |
-| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`, also what `peakPicking vendor` runs. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
+| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
 
 ### Centroiding profile spectra (`peak_picking`)
@@ -168,8 +169,9 @@ conversion with:
 
 `PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
 it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. This is
-pwiz's own peak picking. Vendor peak picking is not supported: `peakPicking vendor` runs the
-local maximum picker and warns (see docs/DIFFERENCES.md for the PSM comparison).
+pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
+are what `rawbridge convert --filter "peakPicking vendor"` writes (see docs/DIFFERENCES.md, also for
+the PSM comparison).
 Thermo is read directly and centroided by `thermo.centroid`; `peak_picking` does not apply to it.
 
 Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Waters MSe_Short,
@@ -207,7 +209,7 @@ Thermo defaults differ from msconvert, and why, is measured in `docs/rawbridge/P
   policy, it is not what msconvert does, and moving it would change sage-plus's output for no
   gain. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
   with `combine_ion_mobility_spectra`, else per TIMS scan.
-- **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Bruker BAF/TSF, mzML, mzMLb, MGF, and
+- **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Mobilion, Bruker BAF/TSF, mzML, mzMLb, MGF, and
   the Bruker spectra view): msconvert-rs's `SpectrumList` adapters, which are parity-tested against
   ProteoWizard (tier A on the vendor corpus). The adapter builds each spectrum on request through
   `&self`; rawbridge only reads the PSI-MS terms off it. The per-vendor conversion logic exists

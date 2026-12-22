@@ -50,6 +50,18 @@ fn msdata_ships_the_boost_licence_text() {
     assert!(text.contains("THE SOFTWARE IS PROVIDED \"AS IS\""));
 }
 
+/// The UNIMOD rows of rawbridge-cv are under the Design Science License, which asks for Unimod's
+/// notice and the licence text with every copy. `scripts/release.py` puts every `LICENSE*` file of a
+/// linked crate into the release archives' THIRD-PARTY-LICENSES.txt.
+#[test]
+fn cv_ships_the_unimod_notice_and_licence() {
+    let p = root().join("crates/cv/LICENSE-unimod.txt");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    assert!(text.contains("Copyright (C) 2002-2006 Unimod"));
+    assert!(text.contains("DESIGN SCIENCE LICENSE"));
+    assert!(text.contains("END OF TERMS AND CONDITIONS"));
+}
+
 /// Every `crates/...` path the root NOTICE names exists, so the notice points at real files.
 #[test]
 fn notice_paths_exist() {

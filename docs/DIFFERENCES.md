@@ -8,7 +8,7 @@ Every parity cell below tier C, with its cause, and every mode that fails closed
 
 ## Last full matrix
 
-Matrix of 2026-12-20 (candidate `d40321bf034e`: `msconvert` built from ff4c35f with `msconvert-bin,hdf5-c-write,pwiz-zlib-bytes`, 1084 cells): 42 C, 821 B, 27 A, 106 E, 12 UB, 76 fail. Against the matrix of 2026-12-16/17 (42 C, 835 B, 48 A, 106 E, 12 UB, 41 fail): 37 cells moved down, all of them `peakPicking` cells on vendor input (21 A to fail: Bruker TDF/TSF/BAF and Shimadzu; 16 B to fail: Thermo FT), because every `peakPicking` now runs the local maximum picker instead of pwiz's vendor centroider (decision of 2026-12-19, [Vendor peak picking](#vendor-peak-picking)). 19 `peakPicking` cells that failed closed (Thermo LTQ Velos and IT-HCD-SPS, Waters MSe and DDA, Bruker BAF) now convert and differ for the same reason, and the 4 Waters HDMSe `peakPicking` cells now fail closed (F2). The 2 IT-HCD-SPS conversion cells moved from fail to B (turbo scans read since 2026-12-19). No cell got worse for any other reason.
+Matrix of 2026-12-21 (candidate `9e098788856d`: `msconvert` built from bda14226 with `msconvert-bin,hdf5-c-write,pwiz-zlib-bytes`, 1088 cells): 42 C, 839 B, 49 A, 106 E, 12 UB, 40 fail. Against the matrix of bd25247 (1084 cells: 42 C, 823 B, 31 A, 106 E, 12 UB, 70 fail): 30 `peakPicking vendor` cells moved from fail to A or B, because that filter now returns the centroids stored in the file ([Vendor peak picking](#vendor-peak-picking)); 4 new Agilent cells pass; no cell got worse. 38 of the 40 failing cells use `peakPicking`.
 
 **zlib bytes.** The matrix candidate is built with `pwiz-zlib-bytes` (C zlib), as release binaries are. Since branch `rb/c-features`, `rawbridge-cli` (crates/app) enables flate2's C zlib backend only with its cargo feature `pwiz-zlib-bytes` (off by default, on in release binaries and in the parity harness build). With it, `rawbridge` and `msconvert` (`--features msconvert-bin`) reproduce pwiz's zlib streams byte for byte and zlib cells reach B/C. Without it (a plain `cargo install rawbridge-cli`, rawbridge_msdata::numcodec alone, the fuzz targets) flate2 uses zlib-rs, whose streams differ from pwiz (same values; `encodedLength` differs), so those cells are tier A. The CI mini parity test masks zlib payloads for this reason.
 
@@ -16,55 +16,74 @@ Matrix of 2026-12-20 (candidate `d40321bf034e`: `msconvert` built from ff4c35f w
 
 | Cause | Tier | Cells | Why | Detail |
 | --- | --- | --- | --- | --- |
-| Input location | B | 773 | `sourceFile/@location` names the input directory: `file:///Z:\in` under the oracle's Wine, the real directory natively. Index offsets and checksums shift with it. Everything else is byte-identical, zlib streams included. | [parity README](../parity/README.md#tiers) |
+| Input location | B | 791 | `sourceFile/@location` names the input directory: `file:///Z:\in` under the oracle's Wine, the real directory natively. Index offsets and checksums shift with it. Everything else is byte-identical, zlib streams included. | [parity README](../parity/README.md#tiers) |
 | `CreationDate` header | B | 48 | MS1/MS2/CMS1/CMS2 headers hold the conversion time. | [ms12](differences/ms12.md) |
-| Array values, last bits | A | 15 | Vendor calibration arithmetic is reconstructed, not ported, so some m/z or intensity values differ in the last bits (for example 1464.872770320205 vs 1464.8727703202057). Payloads and `encodedLength` change with them. Within the fixture tolerance. | [thermo](differences/reader-thermo.md), [bruker](differences/reader-bruker.md), [bruker-baf](differences/reader-bruker-baf.md), [waters](differences/reader-waters.md), [agilent](differences/reader-agilent.md), [shimadzu](differences/reader-shimadzu.md) |
-| Metadata value, last digit | A | 12 | A float metadata value (CCS, ion mobility limits, lowest observed m/z, msprefix score) prints with a different last digit (1-4 ulp). | [bruker](differences/reader-bruker.md), [thermo](differences/reader-thermo.md), [precursor](differences/filters-precursor.md) |
+| Array values, last bits | A | 29 | Vendor calibration arithmetic is reconstructed, not ported, so some m/z or intensity values differ in the last bits (for example 1464.872770320205 vs 1464.8727703202057). Payloads and `encodedLength` change with them. Within the fixture tolerance. | [thermo](differences/reader-thermo.md), [bruker](differences/reader-bruker.md), [bruker-baf](differences/reader-bruker-baf.md), [waters](differences/reader-waters.md), [agilent](differences/reader-agilent.md), [shimadzu](differences/reader-shimadzu.md) |
+| Metadata value, last digit | A | 20 | A float metadata value (CCS, ion mobility limits, lowest observed m/z, msprefix score) prints with a different last digit (1-4 ulp). | [bruker](differences/reader-bruker.md), [thermo](differences/reader-thermo.md), [precursor](differences/filters-precursor.md) |
 | Oracle error reproduced | E | 106 | The oracle exits non-zero without output; the candidate gives the same exit code and stderr. A pass. | [parity README](../parity/README.md#tiers) |
 | Oracle undefined behaviour | UB | 12 | The oracle crashes or writes uninitialised memory (turbocharger divide by zero, MS2Denoise on ion mobility data, zeroSamples `addMissing` heap reads, demux `overlap_only` on MSX). The candidate fails cleanly. | [fixtures.toml](../parity/fixtures.toml), [demux](differences/filters-demux.md) |
-| `peakPicking` on vendor input | fail | 64 | Every form of `peakPicking` runs the local maximum picker, not pwiz's vendor centroider, so the processing method and the picked peaks differ by design (decision of 2026-12-19). | [Vendor peak picking](#vendor-peak-picking) |
-| Thermo: fails closed on source CID | fail | 2 | Source CID energy was refused in the matrix build. Read since branch `rb/thermo-round2` (source fragmentation value of the scan event), not yet re-measured in a full matrix. | [thermo](differences/reader-thermo.md) |
-| Thermo: non-MS controller chromatograms | fail | 4 | The matrix build read only the MS controller, so `Pump Pressure` chromatograms were missing. Written since branch `rb/thermo-round2` (qehf-dda and lumos-dda tier A), not yet re-measured in a full matrix. | [thermo](differences/reader-thermo.md) |
-| Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2e-7 relative, so local maximum picking differs. In this matrix any `peakPicking` on profile drift-bin data failed closed (F2); since 2026-12-20 it runs the open local maximum picker (one open picker for every vendor) and the picked peaks differ from pwiz on some spectra, not yet re-measured in a full matrix. | [waters](differences/reader-waters.md) |
+| `peakPicking` on vendor input | fail | 34 | The open local maximum picker ran where pwiz used a vendor algorithm: `peakPicking true` (open by design) and `peakPicking vendor` on files without stored centroids (Thermo ion trap, Bruker BAF, Waters). 3 are diaPASEF `peakPicking vendor` cells whose spectra match (`WindowGroup` digit). | [Vendor peak picking](#vendor-peak-picking) |
+| Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2e-7 relative, so the local maximum picker, which both programs use here, picks other peaks on some spectra. | [waters](differences/reader-waters.md) |
 | Bruker diaPASEF: `WindowGroup` last digit | fail | 2 | 1 of 64 numbers in a text userParam differs by 1 ulp. Spectra match. (The 4 diaPASEF `peakPicking` cells are counted under `peakPicking`.) | [bruker](differences/reader-bruker.md) |
 
 ## Vendor peak picking
 
-**Decision (2026-12-19): one open picker, no vendor picking.** Every form of `peakPicking` on vendor
-input runs the local maximum picker, so `peakPicking` output differs from pwiz's, and the parity
-cells that pick peaks on vendor profile data are expected to stay below tier A.
+**Decision (2026-12-21): `peakPicking vendor` returns the centroids stored in the file.** It replaces
+the decision of 2026-12-19 (one open picker, no vendor picking) for the spelling `vendor` only.
+`peakPicking true`, `false`, a bare `peakPicking` and the library setting `peak_picking.enabled` run
+the open local maximum picker on every file, as before (pwiz uses the vendor DLL for `true` and bare).
 
-Vendor peak picking is not supported; use `peakPicking true` (local maximum, window 3). pwiz's
-`peakPicking vendor` calls the vendor DLLs; `rawbridge convert` uses no vendor centroider for any format (the Agilent and
-Shimadzu adapters can return pwiz's vendor centroids through `spectrum_centroided`, oracle-tested, but
-msconvert does not call it).
-`--filter "peakPicking vendor ..."`, the most common msconvert invocation, still works: it runs
-the local maximum picker, prints `vendor peak picking is not supported; using local maximum peak
-picker` once on stderr, and records `local maximum peak picker` (not a vendor name) in the
-processing method. `peakPicking true` and a bare `peakPicking` (pwiz: vendor when available) also
-run the local maximum picker, without the warning. The output therefore differs from pwiz's
-`peakPicking vendor` on every vendor file with profile data (Thermo FT scans: pwiz returns the
-stored centroid list; rawbridge picks local maxima from the profile).
-Waters drift-bin (ion mobility) and SONAR-block profile spectra are picked the same way (since
+pwiz's `peakPicking vendor` calls the vendor DLLs. rawbridge has none, so it can only return
+centroids that the instrument software wrote to the file. An algorithm inside a vendor SDK is not
+"stored" and is not imitated.
+
+| Vendor | Centroids | `peakPicking vendor` | Evidence (msconvert 3.0.26121) |
+| --- | --- | --- | --- |
+| Thermo, FT scans | stored: the centroid list beside the profile | returns them | tier B: bsa-ft-hcd, bsa-ft-etd, ft-hcd-msx, isolation-offset, source-cid |
+| Thermo, ion-trap profile scans | not stored (RawFileReader computes them) | open picker, warning | below tier A: it-hcd-sps, ltqvelos |
+| Bruker TDF | stored: the file holds only centroids | returns them | tier A: pasef-6frames, prm-pasef; diapasef differs only in one `WindowGroup` digit, as without picking |
+| Bruker TSF | stored: line spectra (`HasLineSpectra`) | returns them; open picker, warning if the file has none | tier A: tsf-urine-neg, tsf-maldi |
+| Shimadzu Q-TOF | stored: `Centroid Data` | returns them | tier A: qtof-neg |
+| Agilent TOF and Q-TOF | stored: the peak list in `MSPeak.bin` | returns them; an empty list stays empty, as in pwiz | tier A or B: 3T3-L1_LD, PXD073416 (G6230B TOF), MTBLS1334 targeted MS/MS, MTBLS8088 all-ions |
+| Agilent triple quadrupole, ion mobility | not stored for profile scans | open picker, warning (pwiz also falls back on triple quadrupole) | not in the matrix |
+| Bruker BAF | not available: reading the line spectra is unverified | open picker, warning | below tier A: baf-csi |
+| Waters | not stored (MassLynx computes them) | open picker, warning | below tier A: mse-short, dda-isolationwindow, hdmse-short |
+| SCIEX | not available: unverified | open picker, warning | no cell |
+
+- **What is recorded.** The processing method names what ran: the vendor's name as pwiz writes it
+  (`Thermo/Xcalibur peak picking`), or `local maximum peak picker`. If only some of the selected
+  profile spectra have stored centroids, it names both, stderr says so, and each open-picked spectrum
+  has the userParam `peak picker` = `local maximum peak picker`. Formats without a place for it (MGF,
+  MS2) keep only the stderr line.
+- **Without stored centroids** stderr says `no stored vendor centroids available to this filter; using local maximum
+  peak picker`, once.
+- **Filter order.** As in pwiz, `peakPicking vendor` has to be the first filter. After another filter
+  it runs the open picker, with the warning.
+- **Lock mass.** `peakPicking vendor` after `lockmassRefiner` (pwiz's mode 8) runs the open picker.
+
+Waters drift-bin (ion mobility) and SONAR-block profile spectra run the open picker too (since
 2026-12-20; before, they failed closed): their m/z differ from MassLynx by up to 2e-7 relative, so
 some picked peaks differ from pwiz's even where pwiz uses its own local maximum picker
 ([waters](differences/reader-waters.md)).
 
-The default open picker was chosen on one file (2026-12-19): PXD007058
-`SF_200217_pPeptideLibrary_pool1_HCDOT_rep1.raw` (Orbitrap HCD, profile MS1 and 3097 profile
-MS2), converted with `msLevel=1-` and searched with sage 0.14.6 against human Swiss-Prot (20420
-entries, reversed decoys; trypsin, 2 missed cleavages, carbamidomethyl C, phospho STY variable,
-10 ppm precursor, 20 ppm fragment). Summary: `~/.cache/msconvert-rs/pp-compare/summary.txt`.
+The default open picker was chosen on one small file (2026-12-19): PXD007058
+`SF_200217_pPeptideLibrary_pool1_HCDOT_rep1.raw` (Orbitrap HCD of a synthetic phosphopeptide library,
+3097 profile MS2 spectra), converted with `msLevel=1-` and searched with sage 0.14.6 against human
+Swiss-Prot (20420 entries, reversed decoys; trypsin, 2 missed cleavages, carbamidomethyl C, phospho
+STY variable, 10 ppm precursor, 20 ppm fragment).
 
-| Picker | PSMs at 1% FDR | Peptides (incl. modified forms) | Conversion (s) | mzML (MB) |
+| Picker | Target PSMs before the first decoy | PSMs at 1% FDR | Conversion (s) | mzML (MB) |
 | --- | ---: | ---: | ---: | ---: |
-| local maximum (`peakPicking true`) | 113 | 68 | 14.3 | 201 |
-| CWT (`peakPicking cwt`, snr 1, peakSpace 0.1) | 0 | 0 | 88.7 | 59 |
-| pwiz-style vendor (stored Thermo centroids, previous build, reference only) | 117 | 68 | 2.9 | 60 |
+| local maximum (`peakPicking true`) | 113 | 113 | 14.3 | 201 |
+| CWT (`peakPicking cwt`, snr 1, peakSpace 0.1) | 83 | 0 | 88.7 | 59 |
+| stored Thermo centroids (`peakPicking vendor`) | 117 | 117 | 2.9 | 60 |
 
-Conversions ran side by side under `ajs`, not on an idle machine: times are indicative. CWT with
-its defaults lost every PSM at 1% FDR on this file and was 6x slower, so local maximum is the
-default. One file; a wider comparison may revisit the choice.
+The first column is the one to compare. The 0 for CWT does not mean that it finds nothing: only about
+100 spectra of this file can be identified, and sage's q-value is (decoys + 1) / targets, so no PSM
+reaches 1% with fewer than 100 targets before the first decoy. CWT had 83. Conversions ran side by
+side on a busy machine: the times are indicative.
+
+One file; a wider comparison may revisit the choice.
 
 ## Extras (not in pwiz)
 
@@ -94,7 +113,7 @@ cell; its round trip, what it does not keep and the reader's limits are in
 
 Each of these fails with an error naming the mode; none writes unverified output. Detail and the full list
 per reader are in the linked file. One case does not fail: `peakPicking vendor` runs the local maximum picker
-for every vendor with one warning on stderr ([Vendor peak picking](#vendor-peak-picking)).
+where the file stores no centroids, with one warning on stderr ([Vendor peak picking](#vendor-peak-picking)).
 
 | Reader or filter | Fails closed on | Unlocked by |
 | --- | --- | --- |

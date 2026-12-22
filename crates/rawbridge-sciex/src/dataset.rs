@@ -29,8 +29,7 @@ use crate::layout::{
     SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan, decode_tdc, dependent_charges,
     expand_zero_runs, index_trailing, log_fields, parse_device_channels, parse_device_data,
     parse_experiment_header, parse_index, parse_mass_ranges, parse_smrm_window_s, parse_windows,
-    precursor_slot, sample_strings, tdc_step, tof_calibration, tof_default_calibration, tof_mz,
-    utf16_runs,
+    precursor_slot, sample_strings, tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
 use crate::{FORMAT_ID, SciexWiffReader};
 
@@ -50,7 +49,8 @@ pub struct Experiment {
     pub header: Option<ExperimentHeader>,
     /// Transitions or mass ranges (`MassRangeEx`).
     pub ranges: Vec<MassRange>,
-    /// TDC bins per stored step of the experiment's TOF data (`ExperimentHeaderEx`).
+    /// TDC bins per stored step of the experiment's TOF data (`ExperimentHeaderEx`); 0 when
+    /// unknown, and the experiment's TOF scans are then refused.
     pub tdc_step: u64,
     /// Detection window (s) of a scheduled MRM experiment (`sMRM`), when it is scheduled.
     pub scheduled_window_s: Option<u32>,
@@ -402,7 +402,7 @@ impl SciexDataset {
                 ));
             }
             let tdc_step = read_stream(&cfb, &mut f, &path, &format!("{dir}/ExperimentHeaderEx"))
-                .map_or(1, |b| tdc_step(&b));
+                .map_or(0, |b| tdc_step(&b));
             let scheduled_window_s = read_stream(&cfb, &mut f, &path, &format!("{dir}/sMRM"))
                 .and_then(|b| parse_smrm_window_s(&b));
             // sage-plus: an MRM experiment that is not scheduled stores each transition's dwell
@@ -906,16 +906,24 @@ impl SciexDataset {
                         "The bin width (TDCInfo stream) is missing, so m/z cannot be computed.",
                     )
                 })?;
-                let (a, t0) = tof_calibration(&s.tof_calibration, record as usize)
-                    .or_else(|| tof_default_calibration(&s.tof_calibration))
-                    .ok_or_else(|| {
+                // The scan's own calibration only: every scan with data has one in every file
+                // seen, and the default at the stream's head differs from it.
+                let (a, t0) =
+                    tof_calibration(&s.tof_calibration, record as usize).ok_or_else(|| {
                         Error::unsupported(
                             FORMAT_ID,
                             "TOF data without a calibration",
                             "The TOFCalibrationData stream holds no calibration for this scan.",
                         )
                     })?;
-                let st = exp.tdc_step.max(1);
+                let st = exp.tdc_step;
+                if st == 0 {
+                    return Err(Error::unsupported(
+                        FORMAT_ID,
+                        "TOF data without a known bin step",
+                        "ExperimentHeaderEx holds no verified number of TDC bins per step, so m/z cannot be computed.",
+                    ));
+                }
                 let bins = if decode {
                     decode_tdc(&bytes, st).map_err(|e| {
                         Error::corrupt_at(FORMAT_ID, SCAN_FILE_HEADER + u64::from(rec.offset), e)

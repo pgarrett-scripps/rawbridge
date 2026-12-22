@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 /// All reader settings. Only the section of the detected vendor is used;
 /// [`crate::Run::settings_used`] returns the whole struct as it was applied.
+///
+/// Fields may be added in 0.1.x releases, here and in the sections. Build it with
+/// `..Default::default()` or by assigning fields to `Settings::default()`, never by naming every
+/// field.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -23,6 +27,8 @@ pub struct Settings {
     pub agilent: AgilentSettings,
     /// Shimadzu `.lcd`.
     pub shimadzu: ShimadzuSettings,
+    /// Mobilion `.mbi`.
+    pub mobilion: MobilionSettings,
     /// Centroiding of profile spectra with msconvert's `peakPicking` filter, for every format
     /// read through the msconvert-rs adapters (all but Thermo, which has
     /// [`ThermoSettings::centroid`]). Off by default.
@@ -34,10 +40,10 @@ pub struct Settings {
 /// reader exactly as `msconvert --filter` applies it. Spectra already centroided pass through
 /// unchanged, as do spectra whose MS level is not in [`PeakPickingSettings::ms_levels`].
 ///
-/// This is pwiz's own (open) peak picking. rawbridge has no vendor peak picking:
-/// `peakPicking vendor` runs the default local maximum picker and warns.
+/// This is pwiz's own (open) peak picking on every file. It never returns the centroids a file
+/// stores; `rawbridge convert --filter "peakPicking vendor"` does.
 ///
-/// Applies to Waters, Agilent, SCIEX, Shimadzu, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
+/// Applies to Waters, Agilent, SCIEX, Shimadzu, Mobilion, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
 /// Thermo `.raw` is read directly and centroided by [`ThermoSettings::centroid`] instead.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -58,8 +64,7 @@ pub struct PeakPickingSettings {
 #[non_exhaustive]
 pub enum PeakPickingAlgorithm {
     /// pwiz's local maximum picker (window 3): `--filter "peakPicking false <ms_levels>"`
-    /// (the same picker as rawbridge's `peakPicking true`; the pwiz-equal spelling), the default,
-    /// and the picker `peakPicking vendor` runs.
+    /// (the same picker as rawbridge's `peakPicking true`; the pwiz-equal spelling), the default.
     #[default]
     LocalMaximum,
     /// pwiz's CantWaiT wavelet picker with its defaults (snr 1.0, peak spacing 0.1):
@@ -99,7 +104,8 @@ pub struct ThermoSettings {
     /// Return the instrument's centroid peak list for profile scans (the centroids the
     /// instrument stores beside the profile). Default `true`: sage-plus reads with
     /// `include_profile = false`; this is also what pwiz msconvert's `peakPicking vendor` gives
-    /// for FT scans (rawbridge's `peakPicking vendor` runs the local maximum picker instead). `false` returns profile scans as msconvert writes them without peak picking:
+    /// for FT scans, and rawbridge's. `false` returns profile scans as msconvert writes them without
+    /// peak picking:
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,
     /// Decode the peaks of MS1 scans. Default `true`. sage-plus sets this from
@@ -215,6 +221,16 @@ pub struct ShimadzuSettings {
     pub srm_as_spectra: bool,
 }
 
+/// Mobilion `.mbi`. Defaults are msconvert's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MobilionSettings {
+    /// One spectrum per frame with a per-peak drift time array, instead of one per drift scan.
+    /// Default `false` (msconvert's default); per-scan output is over a million spectra on a real
+    /// run.
+    pub combine_ion_mobility_spectra: bool,
+}
+
 #[cfg(feature = "msc")]
 impl Settings {
     /// The msconvert `ReaderConfig` these settings mean for `format`.
@@ -242,12 +258,10 @@ impl Settings {
                 c.combine_ion_mobility_spectra = self.agilent.combine_ion_mobility_spectra;
             }
             Format::Shimadzu => c.srm_as_spectra = self.shimadzu.srm_as_spectra,
-            Format::Thermo
-            | Format::Mobilion
-            | Format::MzML
-            | Format::MzMLb
-            | Format::Mz5
-            | Format::Mgf => {}
+            Format::Mobilion => {
+                c.combine_ion_mobility_spectra = self.mobilion.combine_ion_mobility_spectra;
+            }
+            Format::Thermo | Format::MzML | Format::MzMLb | Format::Mz5 | Format::Mgf => {}
         }
         c
     }

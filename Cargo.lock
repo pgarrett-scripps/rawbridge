@@ -1053,6 +1053,7 @@ version = "0.1.0"
 dependencies = [
  "cfb",
  "rawbridge",
+ "rawbridge-filters",
  "rawbridge-formats",
  "rawbridge-msdata",
  "tempfile",
