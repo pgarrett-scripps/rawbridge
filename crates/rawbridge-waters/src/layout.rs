@@ -206,6 +206,18 @@ pub fn decode_value12(b: &[u8]) -> Option<(f64, f64)> {
     Some((decode_mass27(m), decode_intensity12(i)))
 }
 
+/// Whether a 12-byte value sets one of the two point-flag bits (0x100, 0x200) that no known file
+/// sets: were they exponent bits, the intensity would be wrong by a power of two.
+pub(crate) fn value12_has_unknown_bits(b: &[u8]) -> bool {
+    value12_flags(b) & 0x300 != 0
+}
+
+/// Whether an 8-byte value sets the bit between intensity exponent and mantissa, which no known
+/// file sets.
+pub(crate) fn value8_has_unknown_bits(b: &[u8]) -> bool {
+    le_u32(b, 0).is_some_and(|w| w & (1 << 21) != 0)
+}
+
 /// A 6-byte value (rainbow documentation, "FUNC .DAT 6-byte"): 48 bits read little-endian;
 /// from the top, 23 bits mass base, 5 bits mass power (mass = base × 2^(power − 23)), 4 bits
 /// intensity power, a signed 16-bit intensity base (intensity = base × 4^power).
@@ -302,6 +314,13 @@ pub const FUNCTION_TOF_MS: u16 = 0x12;
 pub const FUNCTION_TOF_MSMS: u16 = 0x10;
 /// Function type: quadrupole product-ion ("daughter") scan of the block's set mass.
 pub const FUNCTION_DAUGHTER: u16 = 0x06;
+/// Function type: quadrupole full scan.
+pub const FUNCTION_SCAN: u16 = 0x00;
+/// Function type: selected ion recording.
+pub const FUNCTION_SIR: u16 = 0x01;
+/// Function type: quadrupole "MS2" scan (public MTBLS209 QC10.raw function 10), a product-ion
+/// scan of the block's set mass like [`FUNCTION_DAUGHTER`].
+pub const FUNCTION_MS2: u16 = 0x0B;
 /// Function type: multiple reaction monitoring.
 pub const FUNCTION_MRM: u16 = 0x09;
 /// Function type: photodiode-array (UV/Vis) detector; 6-byte values hold (wavelength in nm,
@@ -367,6 +386,12 @@ impl Calibration {
             .iter()
             .enumerate()
             .all(|(i, &c)| if i == 1 { c == 1.0 } else { c == 0.0 })
+    }
+
+    /// Whether the polynomial maps masses to masses: it has a linear coefficient and that is not
+    /// zero. `0.0,T0` (written for an absent static calibration) does not.
+    pub(crate) fn is_usable(&self) -> bool {
+        self.coefficients.get(1).is_some_and(|&c| c != 0.0)
     }
 
     fn poly(&self, x: f64) -> f64 {
@@ -471,6 +496,14 @@ impl StatsLayout {
     /// file, and the only field, unnamed, of files the MassLynx SDK writes).
     pub fn field_by_id(&self, id: u16) -> Option<&StatField> {
         self.fields.iter().find(|f| f.id == id)
+    }
+    /// The `Set Mass` field: by name, or the unnamed field [`STAT_SET_MASS`] of files the
+    /// MassLynx SDK writes.
+    pub fn set_mass_field(&self) -> Option<&StatField> {
+        self.field("Set Mass").or_else(|| {
+            self.field_by_id(STAT_SET_MASS)
+                .filter(|f| f.name.is_empty())
+        })
     }
     /// Value of field `f` in record `scan` of the file bytes `b`.
     pub fn value(&self, b: &[u8], scan: usize, f: &StatField) -> Option<f64> {

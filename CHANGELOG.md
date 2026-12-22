@@ -12,6 +12,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
   TSQ peak layout. An undecodable scan event stream, a missing trailer schema, an unknown MS level
   and profile data without calibration are now refused. See `crates/rawbridge-thermo/CHANGELOG.md`.
+- **Waters: no silent defaults (branch `rb/waters-silent-defaults`).** A file is refused when a value that
+  decides m/z, intensity, drift time or precursor is missing or unexpected, instead of being read with a
+  default (for example, a calibration line that could not be parsed left the m/z uncalibrated). No file on
+  hand is affected. See docs/differences/reader-waters.md, "Missing or unexpected values".
 
 ### Added
 
