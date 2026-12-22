@@ -31,6 +31,9 @@ VENDOR_PRECISION = {"thermo": 1e-2, "waters": 1e-5}
 DEFAULT_PRECISION = 1e-6
 
 # Mount points inside the oracle container. Never change these: sourceFile/@location embeds them.
+# Vendor formats whose older read-only oracle results are still used: writable and read-only runs gave identical
+# output for every local run of the format (docs/differences/oracle-read-only.md).
+READ_ONLY_SAFE_FORMATS: frozenset[str] = frozenset()
 CONTAINER_IN = "/in"
 CONTAINER_OUT = "/out"
 

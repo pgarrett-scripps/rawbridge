@@ -23,7 +23,15 @@ from pathlib import Path
 
 from . import config
 from .fixtures import Cell, ensure_local, input_sha256
-from .oracle import SIDE_OUTPUT_GLOB, cell_key_hash, docker_argv, rmtree_any, run_container, wine_argv
+from .oracle import (
+    SIDE_OUTPUT_GLOB,
+    cell_key_hash,
+    docker_argv,
+    rmtree_any,
+    run_container,
+    stage_writable,
+    wine_argv,
+)
 
 ORACLE_CANDIDATE = "docker-oracle"
 
@@ -118,7 +126,10 @@ def run_candidate(binary: str, cell: Cell, timeout: float = 3 * 3600, cpus: floa
     (staging / "in").symlink_to(in_dir, target_is_directory=True)
     inner = wine_argv(path.name, cell.args)
     if binary == ORACLE_CANDIDATE:
-        argv = docker_argv(in_dir, staging / "out", "msconvert", inner, cpus)
+        writable = not cell.fixture.is_open_format  # as run_oracle does
+        if writable:
+            in_dir = stage_writable(path, staging / "in-rw")
+        argv = docker_argv(in_dir, staging / "out", "msconvert", inner, cpus, writable=writable)
         cwd = None
     else:
         argv = [str(Path(binary).resolve()), *inner]
