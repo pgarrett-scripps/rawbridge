@@ -256,6 +256,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   zstd arrays are read with ruzstd (pure Rust, values equal to libzstd's on every fixture), and the
   `rawbridge` library's default features build no C. See docs/rawbridge/C-DEPS.md.
 
+- **Local maximum peak picking is faster on spectra with many gaps.** Filling in missing zero samples now
+  takes time linear in the number of samples, not quadratic. The output is the same bit for bit.
+
 - **Thermo EThcD scans report EThcD, not ETD.** Scans flagged EThcD now carry ETD plus a
   supplemental beam-type CID activation, the supplemental collision energy from the HCD reaction and
   `sa` in the filter string, as pwiz does. ETciD scans are read the same way with CID as the
