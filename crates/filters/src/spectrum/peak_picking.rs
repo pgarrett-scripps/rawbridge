@@ -5,13 +5,18 @@
 //! `peakPicking`: replaces profile data with picked peaks (centroiding).
 //!
 //! Picker types: no type or legacy `true`/`false` (local maximum, window 3)
-//! and `cwt` (CantWaiT wavelet picker). rawbridge has no vendor peak picking
-//! (pwiz calls the vendor DLLs): `vendor`, msconvert's most common spelling,
-//! runs the default open picker ([`DEFAULT_PICKER`]) and prints one warning
-//! naming it; the processing method records that picker.
+//! and `cwt` (CantWaiT wavelet picker). `vendor`, msconvert's most common
+//! spelling, returns the centroids the file stores, for the reader lists
+//! registered with [`register_stored_centroids`]; pwiz calls the vendor DLLs,
+//! which rawbridge does not have. Where the file stores none, `vendor` runs
+//! the default open picker ([`DEFAULT_PICKER`]) and prints one warning naming
+//! it. The processing method names what ran: the vendor's centroids, the open
+//! picker, or both; with both, every open-picked spectrum carries a
+//! [`OPEN_PICKED_PARAM`] userParam.
 
 mod cwt;
 mod local_maximum;
+mod stored;
 mod zero_sample_filler;
 
 #[cfg(test)]
@@ -19,6 +24,7 @@ mod tests;
 
 pub use cwt::CwtPeakDetector;
 pub use local_maximum::LocalMaximumPeakDetector;
+pub use stored::{StoredCentroidCoverage, StoredCentroids, register_stored_centroids};
 
 use crate::args::parse_key_value_pair;
 use crate::error::{FilterError, Result};
@@ -78,22 +84,96 @@ pub struct SpectrumListPeakPicker {
     ms_levels_to_peak_pick: IntegerSet,
     /// pwiz `mutable minDetailLevel_`.
     min_detail_level: AtomicU8,
+    /// `peakPicking vendor` over a list with stored centroids (pwiz `mode_` 1-7).
+    stored: Option<StoredMode>,
 }
 
+/// How a [`SpectrumListPeakPicker`] gets stored centroids.
+struct StoredMode {
+    downcast: stored::Downcast,
+    /// Some selected profile spectra store none: the open picker runs on those.
+    mixed: bool,
+}
+
+/// userParam on a spectrum the open picker centroided in a file whose other spectra have
+/// stored vendor centroids; its value is the picker's name.
+pub const OPEN_PICKED_PARAM: &str = "peak picking";
+
 impl SpectrumListPeakPicker {
-    /// pwiz constructor, pwiz algorithm mode (`mode_` 0) only: rawbridge has no
-    /// vendor centroiding.
+    /// pwiz constructor, pwiz algorithm mode (`mode_` 0): `algorithm` picks every profile
+    /// spectrum at the selected levels.
     pub fn new(
         inner: SpectrumListPtr,
         algorithm: Option<PeakDetectorPtr>,
         ms_levels_to_peak_pick: IntegerSet,
     ) -> Self {
+        let names = algorithm.iter().map(|a| a.name()).collect::<Vec<_>>();
+        Self::build(
+            inner,
+            algorithm.clone(),
+            ms_levels_to_peak_pick,
+            &names,
+            None,
+        )
+    }
+
+    /// `peakPicking vendor`: the stored centroids of the list directly below (pwiz's
+    /// `dynamic_cast` on `&*inner`; lists further down are not searched), and `algorithm` for
+    /// the profile spectra that store none. Second value: for which spectra centroids are
+    /// stored, [`StoredCentroidCoverage::None`] when the list is not registered.
+    pub fn with_stored_centroids(
+        inner: SpectrumListPtr,
+        algorithm: PeakDetectorPtr,
+        ms_levels_to_peak_pick: IntegerSet,
+    ) -> (Self, StoredCentroidCoverage) {
+        let found = stored::detect(inner.as_ref()).and_then(|downcast| {
+            let list = downcast(inner.as_ref())?;
+            Some((
+                downcast,
+                list.processing_method_name(),
+                list.coverage(&ms_levels_to_peak_pick),
+            ))
+        });
+        let (names, mode, coverage) = match found {
+            Some((downcast, vendor, StoredCentroidCoverage::All)) => (
+                vec![vendor],
+                Some(StoredMode {
+                    downcast,
+                    mixed: false,
+                }),
+                StoredCentroidCoverage::All,
+            ),
+            Some((downcast, vendor, StoredCentroidCoverage::Some)) => (
+                vec![vendor, algorithm.name()],
+                Some(StoredMode {
+                    downcast,
+                    mixed: true,
+                }),
+                StoredCentroidCoverage::Some,
+            ),
+            Some((_, _, StoredCentroidCoverage::None)) | None => {
+                (vec![algorithm.name()], None, StoredCentroidCoverage::None)
+            }
+        };
+        (
+            Self::build(inner, Some(algorithm), ms_levels_to_peak_pick, &names, mode),
+            coverage,
+        )
+    }
+
+    fn build(
+        inner: SpectrumListPtr,
+        algorithm: Option<PeakDetectorPtr>,
+        ms_levels_to_peak_pick: IntegerSet,
+        names: &[&'static str],
+        stored: Option<StoredMode>,
+    ) -> Self {
         let mut base = SpectrumListWrapper::new(inner);
         let ms_levels_str = ms_levels_to_peak_pick.to_string();
         append_processing_method(base.dp_mut(), |method| {
             method.set_cv(MS_peak_picking);
-            if let Some(a) = &algorithm {
-                method.user_params.push(UserParam::named(a.name()));
+            for name in names {
+                method.user_params.push(UserParam::named(*name));
             }
             if ms_levels_str != "1-" {
                 method.user_params.push(UserParam::new(
@@ -110,6 +190,7 @@ impl SpectrumListPeakPicker {
             algorithm,
             ms_levels_to_peak_pick,
             min_detail_level: AtomicU8::new(detail_to_u8(DetailLevel::InstantMetadata)),
+            stored,
         }
     }
 
@@ -118,13 +199,22 @@ impl SpectrumListPeakPicker {
         true
     }
 
-    /// pwiz `spectrum(index, detailLevel)` source, mode 0.
+    /// pwiz `spectrum(index, detailLevel)` source switch on `mode_`.
     fn fetch(
         &self,
         index: usize,
-        _detail_level: DetailLevel,
+        detail_level: DetailLevel,
     ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
-        // pwiz notes "you'd think this would be detailLevel instead of true but
+        if let Some(mode) = &self.stored
+            && let Some(list) = (mode.downcast)(self.base.inner.as_ref())
+        {
+            return list.spectrum_with_stored_centroids(
+                index,
+                detail_level,
+                &self.ms_levels_to_peak_pick,
+            );
+        }
+        // mode 0; pwiz notes "you'd think this would be detailLevel instead of true but
         // that breaks SpectrumListFactoryTest"
         self.base.inner.spectrum(index, true)
     }
@@ -249,7 +339,7 @@ impl SpectrumList for SpectrumListPeakPicker {
         // cvParams (a write to a released object). Here the term is looked up
         // again in the re-fetched spectrum.
         if s.get_mz_array().is_none() || s.get_intensity_array().is_none() {
-            s = self.base.inner.spectrum(index, true)?;
+            s = self.fetch(index, DetailLevel::FullData)?;
             if spec_rep_param_group.is_none() {
                 itr = if is_profile {
                     s.cv_params.iter().position(|p| *p == MS_profile_spectrum)
@@ -297,6 +387,15 @@ impl SpectrumList for SpectrumListPeakPicker {
             spectrum.cv_params[i] = CVParam::new(MS_centroid_spectrum);
         }
         spectrum.data_processing_ptr = Some(self.base.dp.clone());
+        if let (Some(StoredMode { mixed: true, .. }), Some(a)) = (&self.stored, &self.algorithm) {
+            // the processing method names both; say which one this spectrum got
+            spectrum.user_params.push(UserParam::new(
+                OPEN_PICKED_PARAM,
+                a.name(),
+                "xsd:string",
+                Default::default(),
+            ));
+        }
 
         if detail_level < DetailLevel::FullMetadata {
             return Ok(s);
@@ -381,11 +480,14 @@ impl SpectrumList for SpectrumListPeakPicker {
     }
 
     fn benefits_from_worker_threads(&self) -> bool {
-        true
+        match self.stored {
+            Some(_) => self.base.inner_benefits_from_worker_threads(),
+            None => true,
+        }
     }
 }
 
-/// The open picker `peakPicking vendor` runs: rawbridge has no vendor peak picking.
+/// The open picker `peakPicking vendor` runs on profile spectra without stored centroids.
 /// Chosen on a 1-file PSM comparison (docs/DIFFERENCES.md, "Peak picking").
 pub const DEFAULT_PICKER: OpenPicker = OpenPicker::LocalMaximum;
 
@@ -398,7 +500,7 @@ pub enum OpenPicker {
     Cwt,
 }
 
-/// pwiz `filterCreator_nativeCentroid`, without vendor centroiding.
+/// pwiz `filterCreator_nativeCentroid`, with stored centroids in place of the vendor DLLs.
 fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<SpectrumListPtr> {
     // by default assume we are using the low-quality localMax code unless explicitly told otherwise
 
@@ -462,6 +564,7 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
     } else {
         // pwiz lexical_cast<bool> (false only for "0" and "false", so "" is true) picks
         // vendor or not; both run the local maximum picker here
+        // (stored centroids are for the spelling `vendor` only)
         bool::lexical_cast(picker_type)?;
         if let Some(t) = tokens.next() {
             ms_level_sets = t.to_string();
@@ -480,17 +583,26 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
     } else {
         Arc::new(LocalMaximumPeakDetector::new(3))
     };
-    if vendor_requested {
-        eprintln!(
-            "vendor peak picking is not supported; using {}",
-            algorithm.name()
-        );
+    if !vendor_requested {
+        return Ok(Arc::new(SpectrumListPeakPicker::new(
+            inner,
+            Some(algorithm),
+            ms_levels_to_centroid,
+        )));
     }
-    Ok(Arc::new(SpectrumListPeakPicker::new(
-        inner,
-        Some(algorithm),
-        ms_levels_to_centroid,
-    )))
+    let name = algorithm.name();
+    let (list, coverage) =
+        SpectrumListPeakPicker::with_stored_centroids(inner, algorithm, ms_levels_to_centroid);
+    match coverage {
+        StoredCentroidCoverage::All => {}
+        StoredCentroidCoverage::Some => eprintln!(
+            "some spectra have no stored vendor centroids; using {name} for those (marked in the output)"
+        ),
+        StoredCentroidCoverage::None => {
+            eprintln!("vendor peak picking is not supported; using {name}");
+        }
+    }
+    Ok(Arc::new(list))
 }
 
 /// Name and pwiz help text (verbatim; checked against tests/fixtures/pwiz_usage.json).

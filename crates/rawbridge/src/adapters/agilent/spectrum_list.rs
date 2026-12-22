@@ -6,6 +6,9 @@
 
 use crate::adapters::agilent::data::{BlockKind, MassHunterData};
 use crate::adapters::agilent::detail::*;
+use rawbridge_agilent::FORMAT_PEAK;
+use rawbridge_filters::IntegerSet;
+use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
@@ -701,6 +704,66 @@ fn trim_zero_runs(x: &[f64], y: &[f32]) -> (Vec<f64>, Vec<f64>) {
         }
     }
     (mz, it)
+}
+
+impl SpectrumListAgilent {
+    /// MS level as reported (All Ions MS1 scans with a collision energy are MS2), and whether the
+    /// file stores centroids for the spectrum: `None` if it is not a profile spectrum.
+    fn stores_centroids(&self, ie: &IndexEntry) -> Option<(i32, Option<bool>)> {
+        if ie.ims.is_none() && ie.scan_id < 0 {
+            return None; // not a mass spectrum
+        }
+        let row = self.data.rows.get(ie.row_number)?;
+        let rec = &row.rec;
+        let all_ions = rec.ms_level == 1 && rec.collision_energy.unwrap_or(0.0) > 0.0;
+        let ms_level = if all_ions { 2 } else { rec.ms_level };
+        let stored = match row.block {
+            // ion mobility: pwiz has no vendor centroids for it either
+            _ if ie.ims.is_some() => Some(false),
+            // MHDAC cannot centroid triple-quadrupole profiles, and the file has no centroids
+            BlockKind::QuadProfile => Some(false),
+            BlockKind::TofProfile => Some(rec.blocks.iter().any(|b| b.format_id == FORMAT_PEAK)),
+            BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
+                None
+            }
+        };
+        Some((ms_level, stored))
+    }
+}
+
+impl StoredCentroids for SpectrumListAgilent {
+    fn processing_method_name(&self) -> &'static str {
+        "Agilent/MassHunter peak picking"
+    }
+
+    fn coverage(&self, ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        if self.data.ims.is_some() {
+            return StoredCentroidCoverage::None;
+        }
+        StoredCentroidCoverage::of(
+            self.index
+                .iter()
+                .filter_map(|ie| self.stores_centroids(ie))
+                .filter(|(level, _)| ms_levels.contains(*level))
+                .filter_map(|(_, stored)| stored),
+        )
+    }
+
+    fn spectrum_with_stored_centroids(
+        &self,
+        index: usize,
+        detail_level: DetailLevel,
+        ms_levels: &IntegerSet,
+    ) -> Result<SpectrumPtr> {
+        let stored = self
+            .index
+            .get(index)
+            .and_then(|ie| self.stores_centroids(ie))
+            .is_some_and(|(_, stored)| stored == Some(true));
+        self.spectrum_centroided(index, detail_level, &|level| {
+            stored && ms_levels.contains(level)
+        })
+    }
 }
 
 impl SpectrumList for SpectrumListAgilent {
