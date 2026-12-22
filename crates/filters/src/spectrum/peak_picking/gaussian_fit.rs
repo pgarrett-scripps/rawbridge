@@ -17,10 +17,11 @@
 
 use super::PeakDetector;
 
-/// Default `snr`. A starting value, not tuned.
-pub(super) const DEFAULT_SNR: f64 = 1.0;
-/// Default `valley`. A starting value, not tuned.
-pub(super) const DEFAULT_VALLEY: f64 = 0.9;
+/// Default `snr`: no noise floor. Selected with the other defaults on one TripleTOF 6600 file, where
+/// every higher value lost PSMs (docs/differences/filters-peakpicking.md).
+pub(super) const DEFAULT_SNR: f64 = 0.0;
+/// Default `valley`: maxima never merge.
+pub(super) const DEFAULT_VALLEY: f64 = 1.0;
 /// Width of an m/z block sharing one noise estimate.
 const NOISE_STEP: f64 = 50.0;
 /// The noise window reaches this far beyond the block on both sides (200 m/z in all).
@@ -37,9 +38,9 @@ const GAP_NEIGHBOURS: usize = 4;
 #[non_exhaustive]
 pub enum PeakIntensity {
     /// Sum of the profile samples of the peak.
-    #[default]
     Area,
     /// Highest profile sample of the peak.
+    #[default]
     Apex,
 }
 
@@ -51,13 +52,13 @@ pub struct GaussianFitPeakDetector {
     intensity: PeakIntensity,
 }
 
-/// `snr` 1.0, `valley` 0.9, area intensities (starting values, not tuned).
+/// `snr` 0 (no noise floor), `valley` 1 (no merging), apex intensities.
 impl Default for GaussianFitPeakDetector {
     fn default() -> Self {
         GaussianFitPeakDetector {
             snr: DEFAULT_SNR,
             valley: DEFAULT_VALLEY,
-            intensity: PeakIntensity::Area,
+            intensity: PeakIntensity::default(),
         }
     }
 }

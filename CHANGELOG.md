@@ -9,7 +9,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - **Opt-in Gaussian fit peak picker (branch `rb/open-picker`; not in pwiz).** `peakPicking gaussian
   [snr=] [valley=] [intensity=area|apex] [msLevel=]`, or `peak_picking.algorithm = "gaussian"` in the
-  library: fitted m/z, area intensities, local noise floor. Every other `peakPicking` form is
+  library: fitted m/z, optional area intensities and noise floor. Every other `peakPicking` form is
   unchanged. See docs/differences/filters-peakpicking.md.
 
 - **Bruker TDF/TSF: modes that failed closed now read as pwiz does (branch `rb/tdf-round2`).**

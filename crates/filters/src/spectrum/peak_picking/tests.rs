@@ -362,7 +362,7 @@ fn gaussian_filter_arguments() {
     wrap(&mut msd, "peakPicking gaussian").unwrap();
     wrap(
         &mut msd,
-        "peakPicking Gaussian snr=2.5 valley=0.5 intensity=apex msLevel=2-",
+        "peakPicking Gaussian snr=2.5 valley=0.5 intensity=area msLevel=2-",
     )
     .unwrap();
     let dps = msd.all_data_processing_ptrs();
@@ -383,9 +383,9 @@ fn gaussian_filter_arguments() {
         params(2),
         own(&[
             ("Gaussian fit peak picker", ""),
-            ("snr", "1"),
-            ("valley", "0.9"),
-            ("intensity", "area"),
+            ("snr", "0"),
+            ("valley", "1"),
+            ("intensity", "apex"),
         ])
     );
     assert_eq!(
@@ -394,7 +394,7 @@ fn gaussian_filter_arguments() {
             ("Gaussian fit peak picker", ""),
             ("snr", "2.5"),
             ("valley", "0.5"),
-            ("intensity", "apex"),
+            ("intensity", "area"),
             ("ms levels", "2-"),
         ])
     );

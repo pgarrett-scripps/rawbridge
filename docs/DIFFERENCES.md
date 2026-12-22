@@ -66,8 +66,7 @@ Conversions ran side by side under `ajs`, not on an idle machine: times are indi
 its defaults lost every PSM at 1% FDR on this file and was 6x slower, so local maximum is the
 default. One file; a wider comparison may revisit the choice.
 
-An opt-in picker that pwiz does not have, `peakPicking gaussian` (fitted m/z, area intensities, noise
-floor), is described in [peakPicking](differences/filters-peakpicking.md#gaussian-fit-picker-extension).
+An opt-in picker that pwiz does not have, `peakPicking gaussian` (fitted m/z), is described in [peakPicking](differences/filters-peakpicking.md#gaussian-fit-picker-extension).
 
 ## Extras (not in pwiz)
 

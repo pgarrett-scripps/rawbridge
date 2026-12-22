@@ -65,7 +65,7 @@ pub enum PeakPickingAlgorithm {
     /// pwiz's CantWaiT wavelet picker with its defaults (snr 1.0, peak spacing 0.1):
     /// `--filter "peakPicking cwt msLevel=<ms_levels>"`.
     Cwt,
-    /// rawbridge's own Gaussian fit picker with its defaults (fitted m/z, area intensities, noise
+    /// rawbridge's own Gaussian fit picker with its defaults (fitted m/z, no noise
     /// floor): `--filter "peakPicking gaussian msLevel=<ms_levels>"`. Not in pwiz.
     Gaussian,
 }

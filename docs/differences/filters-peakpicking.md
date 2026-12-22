@@ -23,15 +23,29 @@ runs its local maximum picker for it. The pwiz help text is unchanged. In the li
 - **m/z**: apex of the Gaussian through the highest sample of a peak and its two neighbours (Cox and
   Mann 2008, Nat Biotechnol 26:1367). A peak with no nonzero neighbour on one side gets the
   intensity-weighted mean of the samples there are; a flat top of three or more equal samples its middle.
-- **`intensity`** (default `area`): `area` is the sum of the peak's profile samples, `apex` the highest
+- **`intensity`** (default `apex`): `area` is the sum of the peak's profile samples, `apex` the highest
   sample. A sample between two peaks counts half for each.
-- **`snr`** (default 1): peaks whose highest sample is below `snr` times the noise are dropped. Noise is
+- **`snr`** (default 0): peaks whose highest sample is below `snr` times the noise are dropped. Noise is
   the median of the nonzero samples in a 200 m/z window. 0 keeps every peak.
-- **`valley`** (default 0.9, range 0 to 1): two neighbouring maxima merge when the lowest sample between
+- **`valley`** (default 1, range 0 to 1): two neighbouring maxima merge when the lowest sample between
   them is above `valley` times the lower maximum. 1 never merges.
 
-The processing method records `Gaussian fit peak picker` and the three settings. The defaults are
-starting values, not tuned, and no search benchmark has been run yet, so it is not the default picker.
+The processing method records `Gaussian fit peak picker` and the three settings.
+
+It is not the default picker: it did not beat local maximum on every held-out file. Benchmark
+(2026-12-21, sage-plus branch `bench/peak-picker`, `benchmarks/peak_picking/README.md`; rule and
+18-setting grid fixed before the first run, defaults selected on the tuning file, held-out files
+searched once; target PSMs at 1% FDR against local maximum, 95% interval):
+
+| File | Use | PSMs, difference | Peptides, difference |
+| --- | --- | ---: | ---: |
+| SCIEX TripleTOF 6600 | tuning | -13 (-85 to +63) | |
+| Q Exactive | held out | +102 (+43 to +164) | +42 (+1 to +56) |
+| Waters Xevo | held out | -11 (-26 to +27) | -7 (-11 to +6) |
+
+On the Q Exactive file it is level with the centroids the instrument stored (20939 and 20933 PSMs).
+A noise floor lost PSMs on the tuning file: `snr=1 valley=0.9 intensity=area` 253, `snr=3` 1095 to
+2070.
 
 m/z check (2026-12-21, run by hand, not in the repository): PXD007058
 `SF_200217_pPeptideLibrary_pool1_HCDOT_rep1.raw`, every fifth scan, picked peaks against the centroids
@@ -40,10 +54,10 @@ the instrument stored (nearest within 10 ppm):
 | Picker | MS level | Stored | Picked | Stored peaks found | Median absolute m/z error (ppm) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | local maximum | 1 | 499691 | 499691 | 100.00% | 1.534 |
-| gaussian `snr=0 valley=1` | 1 | 499691 | 499691 | 100.00% | 0.071 |
-| gaussian, defaults | 1 | 499691 | 404561 | 80.98% | 0.067 |
+| gaussian, defaults | 1 | 499691 | 499691 | 100.00% | 0.071 |
+| gaussian `snr=1 valley=0.9` | 1 | 499691 | 404561 | 80.98% | 0.067 |
 | local maximum | 2 | 66968 | 66968 | 99.98% | 2.330 |
-| gaussian `snr=0 valley=1` | 2 | 66968 | 66968 | 100.00% | 0.111 |
-| gaussian, defaults | 2 | 66968 | 53385 | 79.72% | 0.105 |
+| gaussian, defaults | 2 | 66968 | 66968 | 100.00% | 0.111 |
+| gaussian `snr=1 valley=0.9` | 2 | 66968 | 53385 | 79.72% | 0.105 |
 
-The default noise floor drops about 20% of the peaks this instrument stores.
+`snr=1` drops about 20% of the peaks this instrument stores.
