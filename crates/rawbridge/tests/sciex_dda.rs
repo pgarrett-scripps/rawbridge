@@ -282,3 +282,21 @@ fn tripletof_6600_negative_dda_mid_gradient() {
 fn tripletof_6600_negative_dda_end_drops_partial_cycle() {
     case_ending("MTBLS11360", "Col-0-1_N.wiff", 8190, 8499, true);
 }
+
+// Low Q1 resolution: PXD015129 `naive_esp_f28.wiff` (TripleTOF 5600, Analyst TF 1.6; + scan, 82 MB;
+// 6268 spectra), whose MS2 isolation windows are +-1.0. The setting was not read and every
+// file's reported as +-0.5.
+#[test]
+fn low_q1_resolution_dda_start() {
+    case("PXD015129", "naive_esp_f28.wiff", 0, 99);
+}
+
+#[test]
+fn low_q1_resolution_dda_mid_gradient() {
+    case("PXD015129", "naive_esp_f28.wiff", 3000, 3299);
+}
+
+#[test]
+fn low_q1_resolution_dda_end() {
+    case_ending("PXD015129", "naive_esp_f28.wiff", 5968, 6267, true);
+}
