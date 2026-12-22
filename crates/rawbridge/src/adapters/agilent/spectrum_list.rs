@@ -411,30 +411,7 @@ impl SpectrumListAgilent {
                 result.set(MS_highest_observed_m_z, hi, MS_m_z);
             }
         } else {
-            // Agilent profile mode data returns all zero-intensity samples, so we filter out
-            // samples that aren't adjacent to a non-zero-intensity sample value.
-            let (mut lowest, mut highest) = (f64::MAX, 0.0_f64);
-            let mut n = 0usize;
-            let y = &y_array;
-            if y[0] > 0.0 || y[1] > 0.0 {
-                n += 1;
-                lowest = x_array[0];
-            }
-            let last = y.len() - 1;
-            for i in 1..last {
-                if y[i - 1] > 0.0 || y[i] > 0.0 || y[i + 1] > 0.0 {
-                    n += 1;
-                    lowest = lowest.min(x_array[i]);
-                    highest = highest.max(x_array[i]);
-                }
-            }
-            if y[last - 1] > 0.0 || y[last] > 0.0 {
-                n += 1;
-                highest = x_array[last];
-            }
-            result.default_array_length = n;
-            result.set(MS_lowest_observed_m_z, lowest, MS_m_z);
-            result.set(MS_highest_observed_m_z, highest, MS_m_z);
+            set_profile_metadata(&mut result, &x_array, &y_array);
         }
         finish(result, scan)
     }
@@ -536,10 +513,18 @@ impl SpectrumListAgilent {
             precursor.selected_ions.push(selected_ion);
         }
         result.set_cv(MS_profile_spectrum);
-        if detail_level != DetailLevel::FullData {
-            return Err(runtime(
-                "[SpectrumList_Agilent::spectrum] ion-mobility spectra below DetailLevel_FullData are not verified",
-            ));
+        let full_data = detail_level == DetailLevel::FullData;
+        if let (false, Some((x, y))) = (full_data, &arrays) {
+            if x.len() >= 3 {
+                set_profile_metadata(result, x, y);
+            } else {
+                result.default_array_length = y.len();
+                if let (Some(&lo), Some(&hi)) = (x.first(), x.last()) {
+                    result.set(MS_lowest_observed_m_z, lo, MS_m_z);
+                    result.set(MS_highest_observed_m_z, hi, MS_m_z);
+                }
+            }
+            return Ok(());
         }
         let (mz, intensity, mobility) = match arrays {
             // Agilent profile mode data returns all zero-intensity samples, so we filter out
@@ -566,10 +551,12 @@ impl SpectrumListAgilent {
                 (mz, it, Some(mob))
             }
         };
-        result
-            .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
-            .map_err(read_err)?;
-        if let Some(mob) = mobility {
+        if full_data {
+            result
+                .set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
+                .map_err(read_err)?;
+        }
+        if let Some(mob) = mobility.filter(|_| full_data) {
             let mut arr = BinaryDataArray::default();
             arr.set(MS_raw_ion_mobility_array, "", UO_millisecond);
             arr.data = mob;
@@ -597,8 +584,11 @@ impl SpectrumListAgilent {
                     frame_index + 1
                 )));
             }
-            result.set(MS_base_peak_intensity, base_y, MS_number_of_detector_counts);
-            result.set(MS_base_peak_m_z, base_x, MS_m_z);
+            // a combined frame has no base peak below DetailLevel_FullData, as in pwiz
+            if full_data {
+                result.set(MS_base_peak_intensity, base_y, MS_number_of_detector_counts);
+                result.set(MS_base_peak_m_z, base_x, MS_m_z);
+            }
             result.set(MS_lowest_observed_m_z, lowest, MS_m_z);
             result.set(MS_highest_observed_m_z, highest, MS_m_z);
         }
@@ -649,6 +639,33 @@ impl SpectrumListAgilent {
         result.default_array_length = wl.len();
         Ok(())
     }
+}
+
+/// The array length and observed m/z range `SpectrumList_Agilent::spectrum` gives a profile of at
+/// least 3 points below DetailLevel_FullData: Agilent profile data holds all zero-intensity
+/// samples, and only those next to a non-zero one are counted.
+fn set_profile_metadata(result: &mut Spectrum, x: &[f64], y: &[f32]) {
+    let (mut lowest, mut highest) = (f64::MAX, 0.0_f64);
+    let mut n = 0usize;
+    if y[0] > 0.0 || y[1] > 0.0 {
+        n += 1;
+        lowest = x[0];
+    }
+    let last = y.len() - 1;
+    for i in 1..last {
+        if y[i - 1] > 0.0 || y[i] > 0.0 || y[i + 1] > 0.0 {
+            n += 1;
+            lowest = lowest.min(x[i]);
+            highest = highest.max(x[i]);
+        }
+    }
+    if y[last - 1] > 0.0 || y[last] > 0.0 {
+        n += 1;
+        highest = x[last];
+    }
+    result.default_array_length = n;
+    result.set(MS_lowest_observed_m_z, lowest, MS_m_z);
+    result.set(MS_highest_observed_m_z, highest, MS_m_z);
 }
 
 fn finish(mut result: Spectrum, scan: Scan) -> Result<SpectrumPtr> {

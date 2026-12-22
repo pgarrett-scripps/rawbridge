@@ -118,7 +118,7 @@ ImsSynth*.d (pwiz fixtures) and MTBLS427 `20150813_1_pos_GC.d` (G6560A, 12480 dr
 | drift scan | MSScan drift-bin records (`DriftBin` > 0) | listed when stored (non-empty) in drift order; drift time (bin - 1) * `FrameDtPeriod` |
 | drift-scan array | the stored bins of the MSProfile.bin block | bin 0 at zero intensity (not when the first stored bin is 0 or 1), every stored bin (stored zeros included), a zero before and after each run of non-zero bins where at least two bins are missing, nothing after the last stored bin; then pwiz's zero-run filter. A one-bin gap between non-zero bins gets no zero (MTBLS427) |
 | scan window | that array | its first and last m/z |
-| combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero at the bin after its last stored bin; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin` |
+| combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero at the bin after its last stored bin; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin`. The m/z of that closing zero differs from MIDAC's by up to 1.1e-9 relative and every other point is exact on ImsSynth*; on MTBLS427 all m/z agree within 1.2e-10 relative |
 | TIC, base peak, lowest and highest m/z | the written arrays | pwiz's `calculatePeakMetadata` (points of non-zero intensity) |
 | MS level, collision energy | frame `FragClass`, method `FragEnergySegments` | `FragClass` 2: MS2 all-ions, collision energy = the ramp's last (and largest) energy (ImsSynthAllIons: 20, 20, 30 eV gives 30), precursor CID with a window over the scan window; 0 or 1: MS1, no energy allowed |
 | TIC chromatogram | frame `FrameScanTime`, `FrameTic` | one point per frame; `FrameTic` as stored (NaN when unset, as pwiz writes it); ms level 1 for every frame; MS1-only keeps the low-energy frames (pwiz reference ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML) |
@@ -151,6 +151,12 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
   observed m/z loop reads indexes 0..9 regardless of the array size, so the value it writes is undefined (MRM
   Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra, nothing for 13, 2.2e-308 for 2). Same for DAD spectra.
 - Ion-mobility data outside the verified frame modes (see "Ion mobility (6560)").
+- Values the reader would have to guess: a scan whose `MassCalOffset` is not 0 but names no readable
+  MSMassCal.bin record (0 means the default calibration); a calibration with other steps than Traditional and
+  Polynomial, an unreadable number, or use flags that do not fit its coefficients; time-of-flight centroids
+  without a calibration; 8-byte point lists that match MaxY neither as i32 nor as f32; no MSScan.xsd, or one
+  without a field the scans are written from; an MSScan.bin that ends inside a record; targeted IM-MS/MS
+  (IMSFrame `IsolationMz` set); DAD or VWD signals in a unit other than abs or mAU, or with a scale.
 - Devices.xml type codes other than 4, 5, 6, 14, 15, 21, 22, 30, 31, 35, 40 (single quadrupole, ion trap,
   other pumps and detectors); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
