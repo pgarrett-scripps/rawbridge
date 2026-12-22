@@ -299,7 +299,8 @@ few spectra, and the m/z of the empty steps at the 1e-10 relative level (within 
 
 IDA and scheduled MRM, 2026-12-20: the oracle on slices of D5 (`index 0-299`, `30000-30299`), D7 (`0-299`,
 `20000-20299`), D6 (`0-299`, `3000-3299`, `8190-8499`, the tail: 8489 spectra in both), D9 (2026-12-21:
-`0-299`, `30000-30299`) and the default
+`0-299`, `30000-30299`, `61200-61999`, the tail: 61444 spectra in both; and by a script 2100 spectra, 100
+from every 3000 of the run, 174 of them MS1: same points and intensities, m/z within 1e-10 relative) and the default
 conversion of S. `crates/rawbridge/tests/sciex_dda.rs` and `sciex_scheduled_mrm.rs` diff the reader's
 `MSData` against each oracle file with `msc-diff` in strict mode (versions and data processing ignored):
 run id, start time, instrument configuration, every chromatogram (TIC, BPC, LC traces, 165 SRM) and every

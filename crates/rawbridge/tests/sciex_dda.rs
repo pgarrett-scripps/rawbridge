@@ -179,7 +179,7 @@ fn zenotof_7600_dda_mid_gradient() {
 }
 
 /// PXD028735 holds several files, so its slices are named by instrument.
-fn pxd028735_6600(first: usize, last: usize) {
+fn pxd028735_6600(first: usize, last: usize, last_slice: bool) {
     let Some(root) = root() else {
         require_fixtures::skip("no HOME or USERPROFILE");
         return;
@@ -189,19 +189,24 @@ fn pxd028735_6600(first: usize, last: usize) {
         &dir.join("LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff"),
         &dir.join(format!("oracle/6600-index-{first}-{last}")),
         first,
-        false,
+        last_slice,
     );
 }
 
 /// The bin step is a u16: read as a u32 it was rejected, and every m/z was silently compressed.
 #[test]
 fn tripletof_6600_positive_dda_start() {
-    pxd028735_6600(0, 299);
+    pxd028735_6600(0, 299, false);
 }
 
 #[test]
 fn tripletof_6600_positive_dda_mid_gradient() {
-    pxd028735_6600(30000, 30299);
+    pxd028735_6600(30000, 30299, false);
+}
+
+#[test]
+fn tripletof_6600_positive_dda_end() {
+    pxd028735_6600(61200, 61999, true);
 }
 
 #[test]
