@@ -177,6 +177,250 @@ fn cwt_small_inputs_and_errors() {
     );
 }
 
+fn gaussian(snr: f64, valley: f64, i: PeakIntensity, x: &[f64], y: &[f64]) -> Vec<(f64, f64)> {
+    let d = GaussianFitPeakDetector::new(snr, valley, i).unwrap();
+    let (mut xo, mut yo) = (Vec::new(), Vec::new());
+    d.detect(x, y, &mut xo, &mut yo).unwrap();
+    xo.into_iter().zip(yo).collect()
+}
+
+/// Samples every 0.01 from `from`, a sum of Gaussians `(center, apex, sigma)`, 0 below 1.
+fn profile(from: f64, n: usize, peaks: &[(f64, f64, f64)]) -> (Vec<f64>, Vec<f64>) {
+    (0..n)
+        .map(|i| {
+            let x = from + i as f64 * 0.01;
+            let y: f64 = peaks
+                .iter()
+                .map(|(c, a, s)| a * (-(x - c).powi(2) / (2.0 * s * s)).exp())
+                .sum();
+            (x, if y < 1.0 { 0.0 } else { y })
+        })
+        .unzip()
+}
+
+#[test]
+fn gaussian_fit_recovers_center_and_area() {
+    use PeakIntensity::{Apex, Area};
+    // the center lies between two samples; every other interval is stretched, as m/z axes are not even
+    let (mut x, _) = profile(500.0, 40, &[]);
+    for (i, v) in x.iter_mut().enumerate() {
+        *v += 1e-4 * (i * i % 7) as f64;
+    }
+    let y: Vec<f64> = x
+        .iter()
+        .map(|x| 1e5 * (-(x - 500.2037f64).powi(2) / (2.0 * 0.02 * 0.02)).exp())
+        .collect();
+    let p = gaussian(0.0, 1.0, Area, &x, &y);
+    assert_eq!(p.len(), 1);
+    assert_close(p[0].0, 500.2037, 1e-8);
+    assert_close(p[0].1, y.iter().sum(), 1e-6);
+    let p = gaussian(0.0, 1.0, Apex, &x, &y);
+    assert_eq!(p[0].1, y.iter().copied().fold(0.0, f64::max));
+}
+
+#[test]
+fn gaussian_valley_merges_and_splits() {
+    use PeakIntensity::{Apex, Area};
+    let x: Vec<f64> = (0..9).map(|i| 100.0 + i as f64 * 0.01).collect();
+    // maxima 100 and 90 with 60 between them (0.67 of the lower)
+    let y = [0.0, 50.0, 100.0, 80.0, 60.0, 90.0, 40.0, 0.0, 0.0];
+    let split = gaussian(0.0, 0.7, Area, &x, &y);
+    // the valley sample is shared: 50+100+80+30, 30+90+40
+    assert_eq!(
+        split.iter().map(|p| p.1).collect::<Vec<_>>(),
+        [260.0, 160.0]
+    );
+    let merged = gaussian(0.0, 0.6, Area, &x, &y);
+    assert_eq!(merged.iter().map(|p| p.1).collect::<Vec<_>>(), [420.0]);
+    assert!((merged[0].0 - 100.02).abs() < 0.005, "{merged:?}");
+    // 100, 70, 95, 90, 200: the last maximum takes over 95 (valley 90) but not 100 (valley 70)
+    let y = [0.0, 100.0, 70.0, 95.0, 90.0, 200.0, 50.0, 0.0, 0.0];
+    let p = gaussian(0.0, 0.8, Apex, &x, &y);
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [100.0, 200.0]);
+    let p = gaussian(0.0, 0.8, Area, &x, &y);
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [135.0, 470.0]);
+    // 100, 95, 98, 60, 90: 98 merges into 100, the valley to 90 is still 60
+    let y = [0.0, 100.0, 95.0, 98.0, 60.0, 90.0, 10.0, 0.0, 0.0];
+    let p = gaussian(0.0, 0.8, Area, &x, &y);
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [323.0, 130.0]);
+}
+
+#[test]
+fn gaussian_edges_gaps_and_flat_tops() {
+    use PeakIntensity::Area;
+    let g = |x: &[f64], y: &[f64]| gaussian(0.0, 1.0, Area, x, y);
+    assert!(g(&[], &[]).is_empty());
+    assert!(g(&[1.0, 2.0, 3.0], &[0.0; 3]).is_empty());
+    // lone sample; maximum at the edge of the data: weighted mean of what there is
+    assert_eq!(g(&[5.0], &[7.0]), [(5.0, 7.0)]);
+    let p = g(&[1.0, 2.0, 3.0], &[0.0, 1.0, 3.0]);
+    assert_eq!(p.len(), 1);
+    assert_close(p[0].0, 2.75, 1e-12);
+    // zeros left out between two peaks: the gap separates them
+    let p = g(
+        &[1.0, 1.1, 1.2, 1.5, 1.6, 1.7],
+        &[1.0, 5.0, 2.0, 2.0, 5.0, 1.0],
+    );
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [8.0, 8.0]);
+    // one interval much shorter than the sample spacing (two profile chunks meet) splits nothing
+    let p = g(
+        &[1.0, 1.1, 1.2, 1.3, 1.4, 1.41, 1.5, 1.6, 1.7],
+        &[1.0, 5.0, 20.0, 30.0, 20.0, 19.0, 5.0, 2.0, 1.0],
+    );
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [103.0]);
+    // flat top
+    let p = g(&[1.0, 1.1, 1.2, 1.3, 1.4], &[1.0, 9.0, 9.0, 9.0, 1.0]);
+    assert_eq!(p.len(), 1);
+    assert_close(p[0].0, 1.2, 1e-12);
+    // two scans in one spectrum: m/z starts again
+    let p = g(
+        &[1.0, 1.1, 1.2, 1.0, 1.1, 1.2],
+        &[1.0, 5.0, 1.0, 1.0, 6.0, 1.0],
+    );
+    assert_eq!(p.iter().map(|p| p.1).collect::<Vec<_>>(), [7.0, 8.0]);
+}
+
+#[test]
+fn gaussian_noise_floor_is_local() {
+    use PeakIntensity::Apex;
+    // 20 peaks of 100 and one of 600 near m/z 200, two peaks of 20 near m/z 1000
+    let mut peaks: Vec<(f64, f64, f64)> =
+        (0..20).map(|i| (200.0 + i as f64, 100.0, 0.02)).collect();
+    peaks.push((220.5, 600.0, 0.02));
+    let (mut x, mut y) = profile(199.0, 2500, &peaks);
+    let (x2, y2) = profile(999.0, 1000, &[(1000.0, 20.0, 0.02), (1005.0, 20.0, 0.02)]);
+    x.extend(x2);
+    y.extend(y2);
+    let count = |snr: f64| {
+        let p = gaussian(snr, 0.9, Apex, &x, &y);
+        let low = p.iter().filter(|p| p.0 < 300.0).count();
+        (low, p.len() - low)
+    };
+    assert_eq!(count(0.0), (21, 2));
+    // noise of the whole spectrum would drop the two weak peaks here
+    assert_eq!(count(1.5), (21, 2));
+    assert_eq!(count(5.0), (1, 0));
+}
+
+#[test]
+fn gaussian_rejects_bad_values() {
+    let d = GaussianFitPeakDetector::default();
+    let e = |x: &[f64], y: &[f64]| {
+        d.detect(x, y, &mut Vec::new(), &mut Vec::new())
+            .unwrap_err()
+    };
+    assert!(e(&[1.0, 2.0], &[1.0]).contains("same size"));
+    assert!(e(&[1.0, f64::NAN], &[1.0, 1.0]).contains("finite"));
+    assert!(e(&[1.0, 2.0], &[1.0, f64::INFINITY]).contains("finite"));
+    // extreme but finite values
+    let p = gaussian(
+        1.0,
+        0.9,
+        PeakIntensity::Area,
+        &[-1e300, 0.0, 1e300],
+        &[5e-324, 1e300, 5e-324],
+    );
+    assert!(p.iter().all(|p| p.0.is_finite()), "{p:?}");
+}
+
+/// Peaks stay inside the data, in m/z order, and split areas add up to the samples.
+#[test]
+fn gaussian_invariants_on_random_profiles() {
+    let mut state = 1u64;
+    let mut random = move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as f64 / (1u64 << 31) as f64
+    };
+    for case in 0..500 {
+        let n = 1 + (random() * 200.0) as usize;
+        let mut mz = 100.0;
+        let (x, y): (Vec<f64>, Vec<f64>) = (0..n)
+            .map(|_| {
+                mz += if random() < 0.05 {
+                    1.0
+                } else {
+                    0.01 + 0.002 * random()
+                };
+                (mz, (random() * 8.0 - 2.0).floor().max(0.0))
+            })
+            .unzip();
+        for valley in [0.3, 0.8, 1.0] {
+            let p = gaussian(0.0, valley, PeakIntensity::Area, &x, &y);
+            let total: f64 = p.iter().map(|p| p.1).sum();
+            assert_close(total, y.iter().sum(), 1e-6);
+            assert!(p.windows(2).all(|w| w[0].0 < w[1].0), "case {case}: {p:?}");
+            assert!(p.iter().all(|p| p.0 >= x[0] && p.0 <= x[n - 1]));
+        }
+    }
+}
+
+#[test]
+fn gaussian_filter_arguments() {
+    let mut msd = tiny();
+    wrap(&mut msd, "peakPicking gaussian").unwrap();
+    wrap(
+        &mut msd,
+        "peakPicking Gaussian snr=2.5 valley=0.5 intensity=apex msLevel=2-",
+    )
+    .unwrap();
+    let dps = msd.all_data_processing_ptrs();
+    let methods = &dps.last().unwrap().processing_methods;
+    let params = |i: usize| -> Vec<(String, String)> {
+        methods[methods.len() - i]
+            .user_params
+            .iter()
+            .map(|u| (u.name.clone(), u.value.clone()))
+            .collect()
+    };
+    let own = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        params(2),
+        own(&[
+            ("Gaussian fit peak picker", ""),
+            ("snr", "1"),
+            ("valley", "0.9"),
+            ("intensity", "area"),
+        ])
+    );
+    assert_eq!(
+        params(1),
+        own(&[
+            ("Gaussian fit peak picker", ""),
+            ("snr", "2.5"),
+            ("valley", "0.5"),
+            ("intensity", "apex"),
+            ("ms levels", "2-"),
+        ])
+    );
+    for (arg, message) in [
+        ("snr", "= sign required after keyword argument: snr"),
+        ("snr=x", "expected a number: snr=x"),
+        (
+            "snr=-1",
+            "snr must be a finite number greater than or equal to zero.",
+        ),
+        (
+            "snr=nan",
+            "snr must be a finite number greater than or equal to zero.",
+        ),
+        ("valley=0", "valley must be greater than 0 and at most 1."),
+        ("valley=1.1", "valley must be greater than 0 and at most 1."),
+        ("intensity=sum", "intensity must be area or apex."),
+        ("SNR=1", "Invalid keyword argument: SNR"),
+        ("peakSpace=0.1", "Invalid keyword argument: peakSpace"),
+    ] {
+        let e = wrap(&mut tiny(), &format!("peakPicking gaussian {arg}")).unwrap_err();
+        assert!(e.is_user_error(), "{arg}");
+        assert_eq!(e.what(), format!("[SpectrumList_PeakPicker] {message}"));
+    }
+}
+
 #[test]
 fn factory_wrap() {
     // SpectrumListFactoryTest.cpp testWrap (peakPicking part)

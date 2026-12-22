@@ -12,3 +12,38 @@ Parity measured 2026-12-16 on the 12 pwiz-corpus mzML fixtures (`pwiz-mzml-*`) x
 - **m/z or intensity array after the second binary data array is an error.** pwiz erases extra arrays of the m/z array's length from index 2 on, which can erase the array it then picks from (dangling reference). Here that layout fails the spectrum with a runtime error. Arrays at index 0 and 1 (every mzML writer's layout) are handled as in pwiz.
 - **Several profile terms on a centroid spectrum.** For a spectrum declared centroid, pwiz runs `remove_if` and then a single-element `erase`, which leaves stale elements behind if there is more than one profile term. Here only the first profile term is removed. Effect: none for real data, which has at most one such term.
 - **Vendor cells (`vendor-peakpicking` cell set, measured 2026-12-16 with the vendor centroiding since removed; these cells now differ from pwiz by design, 17 fixtures x 4 cells).** Tier A/B: Thermo bsa-ft-hcd, bsa-ft-etd, ft-hcd-msx, isolation-offset; Bruker prm-pasef; Shimadzu qtof-neg (all 4 cells each), Bruker tsf-maldi (3), Bruker baf-csi `msLevel=2-` (no MS2, nothing centroided). Since sage-plus-tdf 0.3.0 (rerun 2026-12-17) Bruker pasef-6frames, tsf-urine-neg and tsf-maldi `msLevel=2-` are tier A as well (profile MS1, the truncated frame, and the `Pressure` unit fixed in 7a89689). Every other cell fails for a reader cause that the same fixture's `default` cell shares or that the reader fails closed on: Thermo it-hcd-sps, source-cid and ltqvelos (reader fails closed on the whole file); Bruker diapasef (`WindowGroup` userParam last digit, also in `default`); Bruker BAF and Waters MSe/DDA (vendor centroiding of profile spectra unverified, reader fails closed). Waters HDMSe: pwiz falls back to the local maximum picker for ion mobility spectra (warning printed by both); the picked peaks differ on 150 of 400 spectra because the Waters reader's profile m/z values differ from pwiz's by up to 1e-7 relative (inside the 1e-5 Waters tolerance, so `default` is tier A), and the zero-sample filler in the local maximum picker depends on m/z spacing. Feeding pwiz's own profile output through the clone's local maximum picker reproduces the oracle's peaks on all 400 spectra, so the picker is exact; the fix belongs to the Waters reader.
+
+## Gaussian fit picker (extension)
+
+`--filter "peakPicking gaussian [snr=<x>] [valley=<x>] [intensity=area|apex] [msLevel=<ms_levels>]"`
+runs rawbridge's own picker. It is opt-in and not in pwiz: pwiz does not know the name `gaussian` and
+runs its local maximum picker for it. The pwiz help text is unchanged. In the library:
+`peak_picking.algorithm = "gaussian"`, with the defaults below.
+
+- **m/z**: apex of the Gaussian through the highest sample of a peak and its two neighbours (Cox and
+  Mann 2008, Nat Biotechnol 26:1367). A peak with no nonzero neighbour on one side gets the
+  intensity-weighted mean of the samples there are; a flat top of three or more equal samples its middle.
+- **`intensity`** (default `area`): `area` is the sum of the peak's profile samples, `apex` the highest
+  sample. A sample between two peaks counts half for each.
+- **`snr`** (default 1): peaks whose highest sample is below `snr` times the noise are dropped. Noise is
+  the median of the nonzero samples in a 200 m/z window. 0 keeps every peak.
+- **`valley`** (default 0.9, range 0 to 1): two neighbouring maxima merge when the lowest sample between
+  them is above `valley` times the lower maximum. 1 never merges.
+
+The processing method records `Gaussian fit peak picker` and the three settings. The defaults are
+starting values, not tuned, and no search benchmark has been run yet, so it is not the default picker.
+
+m/z check (2026-12-21, run by hand, not in the repository): PXD007058
+`SF_200217_pPeptideLibrary_pool1_HCDOT_rep1.raw`, every fifth scan, picked peaks against the centroids
+the instrument stored (nearest within 10 ppm):
+
+| Picker | MS level | Stored | Picked | Stored peaks found | Median absolute m/z error (ppm) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| local maximum | 1 | 499691 | 499691 | 100.00% | 1.534 |
+| gaussian `snr=0 valley=1` | 1 | 499691 | 499691 | 100.00% | 0.071 |
+| gaussian, defaults | 1 | 499691 | 404561 | 80.98% | 0.067 |
+| local maximum | 2 | 66968 | 66968 | 99.98% | 2.330 |
+| gaussian `snr=0 valley=1` | 2 | 66968 | 66968 | 100.00% | 0.111 |
+| gaussian, defaults | 2 | 66968 | 53385 | 79.72% | 0.105 |
+
+The default noise floor drops about 20% of the peaks this instrument stores.

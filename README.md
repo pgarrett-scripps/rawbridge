@@ -90,6 +90,12 @@ whose filters need neighbouring spectra or shared state (`precursorRecalculation
 `demultiplex`, `turbocharger`, `diaUmpire`) stay on one thread. The option is removed before
 pwiz's option parsing, so it is not recorded in the output's command-line parameters.
 
+### `peakPicking gaussian`: fitted peak picker
+
+`--filter "peakPicking gaussian [snr=<x>] [valley=<x>] [intensity=area|apex] [msLevel=<ms_levels>]"`
+gives fitted m/z values, area intensities and a noise floor. Not the default and not yet compared by
+database search ([details](docs/differences/filters-peakpicking.md#gaussian-fit-picker-extension)).
+
 ### `--mzPeak`: mzPeak output (experimental)
 
 | Extra | What it does | Status |
