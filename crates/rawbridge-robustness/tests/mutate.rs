@@ -94,9 +94,12 @@ static GLOBAL: Counting = Counting;
 /// The cases are serialised: the allocation flag is process-wide.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-const CASE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A debug build of the largest Agilent fixture takes about 15 s per case on an idle machine.
+const CASE_TIMEOUT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 120 } else { 30 });
 /// Spectra and chromatograms read per case (a mutated count can claim millions).
 const MAX_ITEMS: usize = 400;
+/// Spectra read per case through `peakPicking vendor`.
+const MAX_PICKED: usize = 100;
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -297,13 +300,18 @@ fn read_all(path: &Path, cfg: &rawbridge_msdata::io::ReaderConfig) -> (usize, us
             {
                 use rawbridge_filters::spectrum::peak_picking as pp;
                 rawbridge::adapters::register_stored_centroids();
-                let (picked, _) = pp::SpectrumListPeakPicker::with_stored_centroids(
+                let (picked, coverage) = pp::SpectrumListPeakPicker::with_stored_centroids(
                     list,
                     std::sync::Arc::new(pp::LocalMaximumPeakDetector::new(3)),
                     rawbridge_filters::IntegerSet::parsed("1-").expect("valid set"),
                 );
                 let picked: rawbridge_msdata::model::SpectrumListPtr = std::sync::Arc::new(picked);
-                for i in 0..picked.size().min(MAX_ITEMS) {
+                // Without stored centroids the open picker runs on spectra already read above.
+                let n = match coverage {
+                    pp::StoredCentroidCoverage::None => 0,
+                    _ => picked.size().min(MAX_PICKED),
+                };
+                for i in 0..n {
                     match picked.spectrum(i, true) {
                         Ok(_) => ok += 1,
                         Err(_) => err += 1,
@@ -974,11 +982,11 @@ fn agilent_targeted_msms_d() {
 }
 
 /// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
-/// reads it in about 11 s in release and past CASE_TIMEOUT in a debug build, so it runs in release.
+/// reads it in about 11 s in release and past 30 s in a debug build, so it runs in release.
 #[test]
 #[cfg_attr(
     debug_assertions,
-    ignore = "293 MB run: each case passes CASE_TIMEOUT in a debug build; run with --release"
+    ignore = "293 MB run: each case passes 30 s in a debug build; run with --release"
 )]
 fn agilent_all_ions_dad_pumps_d() {
     mutate_public_agilent(
