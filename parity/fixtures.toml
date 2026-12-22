@@ -406,7 +406,7 @@ vendor = "mobilion"
 input_format = "mobilion-mbi"
 mode = "MS1, mz_residual_terms"
 licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/vendors, provenance unstated; fetched/extracted locally, never committed"
-cellsets = ["vendor"]
+cellsets = ["vendor", "vendor-peakpicking"]
 tags = ["pwiz-corpus"]
 
 [[fixture]]
@@ -418,7 +418,7 @@ vendor = "mobilion"
 input_format = "mobilion-mbi"
 mode = "MS1, stored zeros, older residual_terms"
 licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/vendors, provenance unstated; fetched/extracted locally, never committed"
-cellsets = ["vendor"]
+cellsets = ["vendor", "vendor-peakpicking"]
 tags = ["pwiz-corpus"]
 
 [[fixture]]

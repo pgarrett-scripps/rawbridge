@@ -17,6 +17,11 @@ code, header or binary was used.
 | pwiz `ExampleTuneMix_binned5.mbi` (6545, 2020) | all 29 frames and all 19570 drift scans, each also with no zeros | older `residual_terms`; stored zeros |
 | PRIDE PXD068773 `2024-11-09_17.47.05-50fmolQQ_200S-updated.mbi` (6545, CC0) | 64 of 829 frames, 4000 of 1603611 drift scans | alternating MS1 and MS2 frames |
 
+`peakPicking` gives the same peaks as pwiz on every spectrum compared (2026-12-21): `vendor`, `true 1-`, `false 1-`
+and `cwt msLevel=1-` on both pwiz files, as drift scans and combined frames, and `vendor` on the first 10 combined
+frames of the PXD068773 file. pwiz has no vendor centroiding for Mobilion, so its `vendor` is the local maximum picker
+too. The peaks can depend on the last bit of m/z, so the order of operations in `Calibration::mz` matters.
+
 ## Format
 
 - Frame N (from 1) is `/data-cubes/frame-N-data`, with its metadata as string attributes of
