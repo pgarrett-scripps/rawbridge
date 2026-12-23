@@ -98,7 +98,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// pwiz's reader types, less the ones rawbridge does not read (T2D, UIMF, UNIFI, Mobilion,
+    /// pwiz's reader types, less the ones rawbridge does not read (T2D, UIMF, UNIFI,
     /// Bruker Data Exchange XML), plus mzPeak. One reader answers for the Bruker TDF and TSF types
     /// and one for BAF, YEP, FID and U2.
     #[test]
@@ -119,6 +119,7 @@ mod tests {
             "Sciex WIFF2",
             "Agilent MassHunter",
             "Shimadzu LCD",
+            "Mobilion MBI",
             "Thermo RAW",
             "Waters RAW",
             "Bruker BAF",
