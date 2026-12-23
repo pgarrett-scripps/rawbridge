@@ -427,6 +427,20 @@ fn the_calibration_state_is_chosen_as_the_sdk_does() {
     }
 }
 
+/// A MALDI TDF (ScanMode 20) of a timsTOF fleX, frames 5001-5006 of MassIVE's iprm
+/// 250321_JB182_Pen12.d, and a copy with InstrumentSourceType 18 instead of 1: the oracle writes
+/// electrospray ionization for both, since TimsDataImpl looks at the code only.
+#[test]
+fn maldi_tdf_matches_the_oracle() {
+    for name in [
+        "iprm_JB182_Pen12_5001-5006",
+        "iprm_JB182_Pen12_5001-5006_source18",
+    ] {
+        assert_synthetic(name, false);
+        assert_synthetic(name, true);
+    }
+}
+
 /// The linear scales ignore a recalibration, so the reader refuses them when one applies.
 #[test]
 fn linear_scales_are_refused_on_a_recalibrated_run() {

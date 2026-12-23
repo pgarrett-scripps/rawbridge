@@ -144,7 +144,9 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   Unit 0 takes the unit from the description's `[unit]` suffix (urine `Pressure - [psi]` is written in psi).
 - **Metadata.** startTimeStamp is the local acquisition time truncated to seconds with `Z` (the offset is not
   applied). Source from GlobalMetadata `InstrumentSourceType` (1/6/13/18 ESI, 3/4/9/11 nanoESI, 2/12/14 APCI,
-  5 APPI; others fail closed); a TSF whose first frame has ScanMode 20 is MALDI, whatever the code. Scan window = GlobalMetadata `MzAcqRange*`. sourceFile ids use the Windows separator
+  5 APPI; others fail closed); a TSF whose first frame has ScanMode 20 is MALDI, whatever the code.
+  A TDF of a MALDI run is labelled electrospray, as pwiz labels it (TimsDataImpl looks at the code only; oracle:
+  frames of a timsTOF fleX imaging run, `maldi_tdf_matches_the_oracle`). Scan window = GlobalMetadata `MzAcqRange*`. sourceFile ids use the Windows separator
   (`X.d\Analysis.tdf`), and the reader hashes `analysis.tdf` itself when the pwiz name differs only in case.
 
 ## Cells below tier A
