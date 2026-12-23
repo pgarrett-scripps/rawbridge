@@ -456,18 +456,20 @@ fn with_calibration(d: &Path, tag: &str, calibration: &Path) -> PathBuf {
 fn assert_decoder_matches(d: &Path, reference: &Path) {
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
-    assert_eq!(theirs.size(), 10);
+    assert!(theirs.size() >= 5);
     let mut ds = rawbridge_bruker::baf::BrukerBafReader.open(d).unwrap();
     let mut points = 0;
     for i in 0..theirs.size() {
         let b = theirs.spectrum(i, true).unwrap();
-        let a = ds.read_spectrum(0, i as u64).unwrap();
+        // Ids are scan=1.., which the decoder counts from 0.
+        let scan: u64 = b.identity.id["scan=".len()..].parse().unwrap();
+        let a = ds.read_spectrum(0, scan - 1).unwrap();
         let mz = &b.get_mz_array().unwrap().data;
         let intensity = &b.get_intensity_array().unwrap().data;
         assert_eq!((a.mz.len(), a.intensity.len()), (mz.len(), intensity.len()));
         for (x, y) in a.mz.iter().zip(mz) {
             assert!(
-                (x - y).abs() <= 1e-10 * y,
+                (x - y).abs() <= 1e-13 * y,
                 "{}: spectrum {i}: m/z {x}, pwiz {y}",
                 reference.display()
             );
@@ -511,6 +513,26 @@ fn recalibrated_impact_matches_oracle() {
     let reference = public(&format!("{name}.{PWIZ}"));
     if present(&[&d, &reference]) {
         assert_oracle_spectra_match(&d, &reference, 10);
+    }
+}
+
+/// `Calibrator.ami` alone (GNPS MassIVE): one calibration per spectrum (MSV000083777,
+/// MSV000087224), a lock-mass calibration that found none (MSV000084322), another kind than the
+/// spectra's (MSV000092553), and one temperature only (MSV000092141).
+#[test]
+fn calibrator_ami_matches_pwiz() {
+    for name in [
+        "MSV000083777/PD25_T24_GC9_01_20773",
+        "MSV000084322/Blank_RA1_01_26915",
+        "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
+        "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
+        "MSV000092553/Quinic acid ESI neg",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_decoder_matches(&d, &reference);
+        }
     }
 }
 

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::FORMAT_ID;
 use super::calibration::{
-    Calibration, DriftSettings, ReferenceCalibration, TofCalibration, find_recalibration,
-    parse_payload, parse_reference,
+    Calibration, DriftSettings, PolarityCalibration, Recalibration, ReferenceCalibration,
+    TofCalibration, parse_calibrator, parse_payload, parse_reference,
 };
 use super::records::{
     AcquisitionHeader, Pointers, Segment, SegmentList, SummaryEntry, TAG_ACQUISITION,
@@ -57,8 +57,11 @@ enum MzSource {
     /// spectrum, used as it is. It takes precedence over `Calibrator.ami`.
     #[cfg(feature = "tdf")]
     State(crate::tdf::CalibrationState),
-    /// `Calibrator.ami`'s payload scaled to each spectrum's temperatures.
-    Recalibration(TofCalibration),
+    /// `Calibrator.ami`'s calibration of each spectrum, used as it is.
+    PerSpectrum(Vec<TofCalibration>),
+    /// `Calibrator.ami`'s calibration of each polarity, at each spectrum's temperatures, with
+    /// its drift settings.
+    PerPolarity(Vec<(PolarityCalibration, DriftSettings)>),
     /// Each spectrum's own calibration, K and Q recomputed from the header reference.
     Acquisition,
 }
@@ -381,7 +384,8 @@ impl BafDataset {
                 s.id(),
                 s.source()
             )),
-            MzSource::Recalibration(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
+            MzSource::PerSpectrum(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami, one calibration per spectrum (a lock-mass calibration by the vendor's processing software); vendor exports of recalibrated runs use it".into()),
+            MzSource::PerPolarity(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
             MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, with K and Q recomputed from the header's reference calibration and the spectrum's detector temperatures".into()),
         }
         Ok(ds)
@@ -409,6 +413,22 @@ impl BafDataset {
         else {
             return (None, None);
         };
+        match self.drift_switches() {
+            Ok((enabled, one_sensor)) => (
+                Some(DriftSettings {
+                    reference: r.reference,
+                    gradient: r.gradient,
+                    enabled,
+                    one_sensor,
+                }),
+                None,
+            ),
+            Err(e) => (None, Some(e)),
+        }
+    }
+
+    /// Whether drift compensation is on, and whether it uses only the first temperature.
+    fn drift_switches(&self) -> std::result::Result<(bool, bool), String> {
         // A switch every segment list that has it agrees on, 0 or 1.
         let h = &self.header;
         let switch = |name: &str| -> std::result::Result<Option<bool>, String> {
@@ -436,19 +456,12 @@ impl BafDataset {
             }
             Ok(found)
         };
-        let settings = switch("TOF_SwitchTempCompensation").and_then(|enabled| {
-            Ok(DriftSettings {
-                reference: r.reference,
-                gradient: r.gradient,
-                enabled: enabled.ok_or("no TOF_SwitchTempCompensation in the segments")?,
-                // Files without the variable (maXis 4G PXD013039) use both sensors.
-                one_sensor: switch("TOF_UseOnlyOneTemperature")?.unwrap_or(false),
-            })
-        });
-        match settings {
-            Ok(s) => (Some(s), None),
-            Err(e) => (None, Some(e)),
-        }
+        Ok((
+            switch("TOF_SwitchTempCompensation")?
+                .ok_or("no TOF_SwitchTempCompensation in the segments")?,
+            // Files without the variable (maXis 4G PXD013039) use both sensors.
+            switch("TOF_UseOnlyOneTemperature")?.unwrap_or(false),
+        ))
     }
 
     /// The state of `calibration.sqlite` to apply, by the rule of
@@ -480,13 +493,13 @@ impl BafDataset {
         let Some(p) = fs.find_in_dir(&self.dir, "Calibrator.ami") else {
             return MzSource::Acquisition;
         };
-        let Some(first) = self.first_tof() else {
+        if self.first_tof().is_none() {
             self.ami_doubt = Some(
                 "whether Calibrator.ami applies to a calibration other than time of flight is unverified"
                     .into(),
             );
             return MzSource::Acquisition;
-        };
+        }
         let size = fs.metadata(&p).map_or(0, |m| m.len());
         if size > MAX_AMI {
             self.ami_doubt = Some(format!("Calibrator.ami of {size} bytes was not read"));
@@ -499,16 +512,54 @@ impl BafDataset {
                 return MzSource::Acquisition;
             }
         };
-        if let Some(c) = find_recalibration(&a, &first) {
-            MzSource::Recalibration(c)
-        } else {
-            self.notes.push("Calibrator.ami holds no calibration matching the spectra's; the acquisition calibration is used".into());
-            MzSource::Acquisition
+        match parse_calibrator(&a) {
+            Ok(Recalibration::PerSpectrum(list)) if list.len() == self.spectra.len() => {
+                MzSource::PerSpectrum(list)
+            }
+            Ok(Recalibration::PerSpectrum(list)) => {
+                self.ami_doubt = Some(format!(
+                    "Calibrator.ami holds calibrations for {} spectra of {}",
+                    list.len(),
+                    self.spectra.len()
+                ));
+                MzSource::Acquisition
+            }
+            Ok(Recalibration::PerPolarity(list)) if list.is_empty() => {
+                self.notes
+                    .push("Calibrator.ami holds no calibration".into());
+                MzSource::Acquisition
+            }
+            Ok(Recalibration::PerPolarity(list)) => match self.drift_switches() {
+                Ok((enabled, one_sensor)) => {
+                    let with_settings = |p: PolarityCalibration| {
+                        let settings = DriftSettings {
+                            reference: p.reference,
+                            gradient: p.gradient,
+                            enabled,
+                            one_sensor,
+                        };
+                        (p, settings)
+                    };
+                    MzSource::PerPolarity(list.into_iter().map(with_settings).collect())
+                }
+                Err(e) => {
+                    self.ami_doubt = Some(e);
+                    MzSource::Acquisition
+                }
+            },
+            Ok(Recalibration::Text) => {
+                self.notes.push("Calibrator.ami holds an older form of recalibration, which vendor exports do not use; the acquisition calibration applies".into());
+                MzSource::Acquisition
+            }
+            Err(e) => {
+                self.ami_doubt = Some(e.to_string());
+                MzSource::Acquisition
+            }
         }
     }
 
     /// The calibration that gives spectrum `k`'s m/z.
-    // Whether the recalibration has the first spectrum's K is an exact comparison.
+    // The reference is the one written with exactly the spectrum's t0: an exact comparison.
     #[allow(clippy::float_cmp)]
     fn calibration_of(&self, k: usize) -> Result<IndexToMz> {
         let s = &self.spectra[k].record;
@@ -569,25 +620,44 @@ impl BafDataset {
         if let Some(e) = self.drift_doubt.as_ref().or(self.ami_doubt.as_ref()) {
             return Err(doubt(e.clone()));
         }
+        // Calibrator.ami recalibrates the samples of this digitizer setting only.
+        let same_samples = |c: &TofCalibration| {
+            same(c.delay_ns, own.delay_ns) && same(c.timebase_ns, own.timebase_ns)
+        };
+        let other_samples =
+            || doubt("Calibrator.ami has another delay or time base than the spectrum".into());
         let calibration = match &self.mz_source {
-            MzSource::Recalibration(cal) => {
-                let r = if let (Some(d), Some(ti), Some(ta)) =
-                    (self.drift, own.temperatures, cal.temperatures)
-                {
-                    d.factor(ti) / d.factor(ta)
-                } else if cal.k == first.k {
-                    // The recalibration has the first spectrum's K, so its K for this spectrum
-                    // is the spectrum's own, which holds the drift (micrOTOF-Q II MTBLS2: no
-                    // temperatures, 551 K values within 0.45 ppm, K Q constant).
-                    own.k / first.k
-                } else {
-                    return Err(doubt(
-                        "the recalibration cannot be brought to its temperatures (none stored, or no header reference with its t0)".into(),
-                    ));
+            MzSource::PerSpectrum(list) => {
+                let c = &list[k];
+                if !same_samples(c) {
+                    return Err(other_samples());
+                }
+                c.clone()
+            }
+            MzSource::PerPolarity(list) => {
+                let negative = s.scan_type[0] == 1;
+                let (p, settings) = list
+                    .iter()
+                    .find(|(p, _)| p.negative == negative)
+                    .ok_or_else(|| {
+                        doubt("Calibrator.ami holds no calibration for its polarity".into())
+                    })?;
+                if !same_samples(&p.constants) {
+                    return Err(other_samples());
+                }
+                let f = match own.temperatures {
+                    Some(t) => settings.factor(t),
+                    None if !settings.enabled => 1.0,
+                    None => f64::NAN,
                 };
-                let mut c = cal.clone();
-                c.k = cal.k * r;
-                c.q = cal.q / r;
+                if !(f.is_finite() && f > 0.0) {
+                    return Err(doubt(
+                        "the recalibration cannot be brought to its temperatures, which are not stored".into(),
+                    ));
+                }
+                let mut c = p.constants.clone();
+                c.k *= f;
+                c.q /= f;
                 c
             }
             _ => {
@@ -826,7 +896,7 @@ impl BafDataset {
             json!(match self.mz_source {
                 #[cfg(feature = "tdf")]
                 MzSource::State(_) => "calibration.sqlite",
-                MzSource::Recalibration(_) => "Calibrator.ami",
+                MzSource::PerSpectrum(_) | MzSource::PerPolarity(_) => "Calibrator.ami",
                 MzSource::Acquisition => "acquisition",
             }),
         );

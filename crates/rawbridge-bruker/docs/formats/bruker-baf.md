@@ -39,12 +39,21 @@ A profile block (`parse_profile`): u32 header size (44), id, id, four coding byt
 
 `parse_payload` → `Calibration` { `Tof`, `Ft` } (`mz`, `name`); `CalibrationIssue` { `Unknown`, `Damaged` }.
 
-- **Time of flight, kind 3** (`TofCalibration` { `kind`, `delay_ns`, `timebase_ns`, `t0_ns`, `k`, `q`, `poly`, `poly_range`, `shift`, `temperatures` }): t = delay + timebase · index; k1 = 10⁶ / √K; √(m/z) = (−k1 + √(k1² − 4Q(t0 − t))) / 2Q (or (t − t0) / k1 when Q = 0); then m/z −= p(clamp(m, lo, hi)) · exp(−d²) with d the distance outside [lo, hi] in Da; when that one step leaves an error of 1e-5 Th or more (it can near the ends of the range) the equation is iterated, as the vendor library does. The detector temperatures follow the polynomial.
+- **Time of flight, kind 3** (`TofCalibration` { `kind`, `delay_ns`, `timebase_ns`, `t0_ns`, `k`, `q`, `poly`, `poly_range`, `shift`, `temperatures` }): t = delay + timebase · index; k1 = 10⁶ / √K; √(m/z) = 2 (t − t0) / (k1 + √(k1² + 4Q(t − t0))), the form without a difference of nearly equal terms, as the vendor library computes it; then m/z −= p(clamp(m, lo, hi)) · exp(−d²) with d the distance outside [lo, hi] in Da; when that one step leaves an error of 1e-5 Th or more (it can near the ends of the range) the equation is iterated, as the vendor library does. The word after the kind is 1 when the payload has a polynomial block and 0 when it has none. The two detector temperatures follow; files of otofControl 3.2 hold only the first (at byte 48).
 - **Kind 10** (maXis): the same quadratic, then m/z −= a mass shift; a non-zero sixth constant exits 6.
 - **FT-ICR** (u32 type 4) (`FtCalibration` { `c2`, `c3`, `n_fft`, `f_high` }): f = f_high · (1 − index / N), m/z = c3 / (f + c2).
 - **Drift compensation** (`DriftSettings` { `reference`, `gradient`, `enabled`, `one_sensor` }, `factor`; `ReferenceCalibration` { `t0_ns`, `k`, `q`, `reference`, `gradient` }, `parse_reference`): the header's reference calibration with the spectra's t0 gives K and Q at the reference temperatures and the gradients; at a spectrum's temperatures T, f = 1 − 10⁻⁶ (g1 (T1 − r1) + g2 (T2 − r2)) (the second term left out when `TOF_UseOnlyOneTemperature` is set, no compensation when `TOF_SwitchTempCompensation` is 0, refused when it is missing or another value; the segments' own `TOF_DeviceTempGradient1/2` differ from the reference's gradients and are not used), K = K_ref · f, Q = Q_ref / f. The reader recomputes them rather than taking the stored values, a few of which are stale.
 - **Calibration states**: when the directory holds `calibration.sqlite` with a state that covers every spectrum, that state's calibration of the spectrum applies as it is (`rawbridge_bruker::tdf::CalibrationState`; needs feature `tdf`, without which such a directory is refused).
-- **Recalibration** (`find_recalibration`): otherwise, when the directory holds `Calibrator.ami`, the first payload in it of the first spectrum's kind, delay and time base replaces each spectrum's, with K multiplied and Q divided by f(T spectrum) / f(T recalibration) (when temperatures are missing: by the ratio of the spectrum's stored K to the first spectrum's, accepted only when the recalibration has the first spectrum's K, refused otherwise). Vendor exports of such runs use it; `info` → `extra.mz_calibration_source` says which calibration applies.
+- **Recalibration** (`Calibrator.ami`, otherwise; `parse_calibrator` → `Recalibration` { `PerSpectrum`, `PerPolarity`, `Text` }). A list with one calibration per spectrum (written by a lock-mass calibration) is used as it is, in the order of the spectra. Without one, or when no spectrum had a lock mass, the calibration of the spectrum's polarity (`PolarityCalibration` { `negative`, `constants`, `reference`, `gradient` }) applies with K · f and Q / f at the spectrum's temperatures, f from this calibration's own reference temperatures and gradients. Its kind may differ from the spectra's; its delay and time base must be theirs. A file without calibrations changes nothing. Anything else is refused: another number of spectra, some spectra without a lock mass, an unknown layout. The older form of the file, with the calibration in force as text (micrOTOFcontrol 3.0, MTBLS2), is not applied: vendor exports use the acquisition's calibration, as if the file were not there.
+
+### Calibrator.ami
+
+Little-endian; the parts the reader uses (public files of otofControl 3.2 to 6.x):
+
+- u32 2, u32 0, u32 length of the rest, u32 `0xBFA070CD`, version (`01 00 02 00`; `01 00 00 00` in the text form), one byte, u32 `0xBFA36DF5`, version;
+- a list (u32 `0xBFA00001`, u32 count), one entry per polarity: u32 `0xBFA1F2D3`, u32 0x30000, u32 polarity (0 positive, 1 negative), u32 1, u32 `0xBFA1F2D3`, u32 1, then the payload (u32 `0xBFA00001`, u32 size, bytes). Payload kind 2 is kind 3 at its reference temperatures, and kind 12 is kind 10: the same constants, with 4 more bytes before the first temperature and the polynomial block 12 bytes later (kind 2), then `2, 2`, two reference temperatures and two gradients. The 92-byte form of otofControl 3.2 has one temperature (byte 52) and one gradient (byte 60). In the text form the second version word is 0x20000 and a string follows;
+- a history of the calibrations made, not read;
+- after a lock-mass calibration a list whose entries are u32 `0xBFA41C49`, u32 0x30001, u32 1 and a payload of kind 3 or 10, or u32 0 and nothing for a spectrum without a lock mass; one entry per spectrum, in their order.
 
 ## Integrity checks (`check`)
 
@@ -64,7 +73,8 @@ A profile block (`parse_profile`): u32 header size (44), id, id, four coding byt
 | `SpectrumRecord` { `segment`, `id`, `flags`, `rt_ms`, `scan_type`, `variables`, `precursors`, `calibration` }, `ms_level`, `parse_spectrum`, `SpectrumEntry` { `record`, `offset`, `lines`, `profile`, `summary` } | spectra |
 | `LineBlock` { `id`, `element_code`, `stats`, `position`, `intensity`, `width` }, `parse_lines`, `parse_profile`, `decode_packed`, `PACKED_MARKER`, `ZLIB_CODING`, `MAX_SAMPLES` | centroid and profile blocks |
 | `Calibration` { `Tof`, `Ft` }, `TofCalibration` { `kind`, `delay_ns`, `timebase_ns`, `t0_ns`, `k`, `q`, `poly`, `poly_range`, `shift`, `temperatures` }, `FtCalibration` { `c2`, `c3`, `n_fft`, `f_high` }, `CalibrationIssue` { `Unknown`, `Damaged` }, `parse_payload`, `mz`, `name` | calibrations |
-| `DriftSettings` { `reference`, `gradient`, `enabled`, `one_sensor` }, `factor`, `ReferenceCalibration` { `t0_ns`, `k`, `q`, `reference`, `gradient` }, `parse_reference`, `find_recalibration` | drift compensation and recalibration |
+| `DriftSettings` { `reference`, `gradient`, `enabled`, `one_sensor` }, `factor`, `ReferenceCalibration` { `t0_ns`, `k`, `q`, `reference`, `gradient` }, `parse_reference` | drift compensation |
+| `Recalibration` { `PerSpectrum`, `PerPolarity`, `Text` }, `PolarityCalibration` { `negative`, `constants`, `reference`, `gradient` }, `parse_calibrator` | recalibration in `Calibrator.ami` |
 | `baf`, `calibration`, `dataset`, `records`, `spectrum` | modules |
 
 `info` → `spectra[0].extra`: `acquired_utc`, `utc_offset_minutes`, `method`, `sample_name`, `analysis_name`, `writer`, `compressor`, `segments`, `profile_spectra`, `calibration`, `mz_calibration_source`, `index_source`, `analysis_sqlite`, `profile_coding`, `centroid_element_code`, `polarities`. Per spectrum `extra`: `segment`, `scan_mode_code`, `precursors`.
@@ -75,6 +85,6 @@ A profile block (`parse_profile`): u32 header size (44), id, id, four coding byt
 
 ## Known gaps
 
-- `Calibrator.ami`'s container is not decoded: its payload is found by scanning. Without the file, m/z are the acquisition calibration's.
+- Of `Calibrator.ami` only the calibration in force is read, not the history.
 - `analysis.baf_xtr` (where the vendor library finds a refined precursor m/z for some instruments), the integer and real list sub-records and the third centroid array are not decoded.
 - Calibration kinds, profile codings and code tables other than the ones above exit 6.

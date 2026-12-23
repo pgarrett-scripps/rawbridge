@@ -46,6 +46,13 @@ histories follow, unchanged, below the merge.
 
 - m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
   0.02 ppm off in the run where this was seen.
+- `Calibrator.ami` is decoded instead of searched for the first calibration that looks like the spectra's. After a
+  lock-mass calibration it holds one calibration per spectrum, of which only the first was used (up to 1.1 ppm off in
+  MSV000083777); a calibration of another kind than the spectra's was ignored (110 ppm off in MSV000092553). Both gave no
+  error. A file whose calibration cannot be used is now refused. New: `parse_calibrator`, `Recalibration`,
+  `PolarityCalibration`; they replace `find_recalibration`. Payloads with one detector temperature (otofControl 3.2) are read.
+- m/z of time-of-flight spectra equal the vendor library's to rounding: the quadratic is solved without cancellation (it
+  was up to 4e-9, relative, off for a small Q).
 - A recalibration in `calibration.sqlite` is applied, as pwiz applies it; it was ignored, which gave m/z several ppm off
   with no error. It takes precedence over `Calibrator.ami`. Without feature `tdf`, for a source that is not a local
   directory, or for an FT-ICR run, such a directory is refused; so is an FT-ICR run with a `Calibrator.ami`.

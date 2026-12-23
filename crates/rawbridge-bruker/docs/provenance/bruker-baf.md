@@ -30,7 +30,7 @@ Rules: `docs/legal/clean-room-policy.md`. Each entry: date, who, corpus files, p
 - Profile block, float32 coding: apex and solariX against their mzML. Packed coding (the file names it a "Variable VLI2 based compressor"): a prefix-coded stream of deltas found in the timsTOF stream (runs of 9 zero bits before 32-bit run lengths, then the class widths by scoring which ones parse every block to its declared sample count, the sign rule from tokens around known profile values) and validated on all 3 166 464 samples of the maXis file. It is compression, not a protection measure.
 - TOF calibration (`t = delay + timebase · index`, a quadratic in √(m/z), a residual polynomial inside [lo, hi] fading as exp(−d²) outside): least-squares fits of index against mzML m/z, then matching the fitted constants to payload doubles; calibrant masses in the timsTOF `calibration.sqlite` reproduced to 4e-11; the fade from peaks just beyond `hi`. Kind 10 (maXis): a mass shift subtracted instead of the polynomial.
 - Temperature drift: ratios of per-spectrum constants to the header reference against the two detector temperatures and the gradients (timsTOF, micrOTOF-Q, maXis).
-- Recalibration in `Calibrator.ami`: the doubles of its payload equal the timsTOF `calibration.sqlite` rows; applied with the drift ratio it reproduces the mzML m/z of five files.
+- Recalibration in `Calibrator.ami`: layout from hex dumps of 24 public files (GNPS MassIVE, PRIDE, MetaboLights); which calibration applies from pwiz 3.0.26121 output of 11 of those runs without a `calibration.sqlite`, which it reproduces to 2e-15 (relative).
 - FT-ICR calibration `m/z = c3 / (f + c2)`, `f = f_high · (1 − index / N)`: apex profile m/z against index, confirmed on solariX.
 
 ## 2026-10-12 — fuzzing

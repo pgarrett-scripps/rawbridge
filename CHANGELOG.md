@@ -21,6 +21,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   negative or missing.
 - **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
   a timsTOF fleX MALDI 2 run with LC).
+- **Bruker BAF: `Calibrator.ami` is read as pwiz reads it.** After a lock-mass calibration it holds one calibration per
+  spectrum, but the first was used for all: up to 1.1 ppm off in one public run, without a warning. A calibration of
+  another form than the spectra's was ignored (110 ppm in one run that `rawbridge convert` refuses for its writer). m/z
+  now equal pwiz's to rounding; a file that cannot be used is refused.
 - **Bruker BAF: recalibrated runs are read with `calibration.sqlite`,** as pwiz reads them. The reader crate ignored it
   (median 4.4 ppm, at most 59 ppm off on one public run). `rawbridge convert` refused the affected public runs tested,
   or found the same recalibration in `Calibrator.ami`. See docs/differences/reader-bruker-baf.md.
