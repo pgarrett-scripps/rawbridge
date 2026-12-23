@@ -47,6 +47,9 @@ These follow msconvert and may surprise a user of the data:
 
 ## Differences from pwiz
 
+- m/z is computed with the formula above, not with the SDK's code: 0.1 to 0.2% of the 64-bit m/z values of the two
+  pwiz files differ, by at most 1e-15 relative (the last bits). This is why their 64-bit parity cells are tier A; the
+  32-bit ones are tier B. Intensities and everything else are equal.
 - pwiz refuses paths with characters outside ASCII (a limit of the SDK); they are read here.
 
 ## Fails closed
