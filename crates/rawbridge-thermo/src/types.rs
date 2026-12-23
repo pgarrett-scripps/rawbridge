@@ -108,13 +108,16 @@ pub enum Activation {
     /// Renders as "cid" on ITMS analyzers, "hcd" on FTMS analyzers.
     CID,
     /// Electron transfer dissociation. Never decoded from byte 24, which does
-    /// not distinguish it: only from a qualified v66 reaction tag or the
-    /// preamble electron-transfer flag.
+    /// not distinguish it: only from a qualified reaction tag.
     ETD,
     /// Electron transfer dissociation with supplemental activation, from the
     /// same qualified sources as [`Activation::ETD`].
     /// Filter string: `@etd@hcd<se>` - two activation clauses.
     EThcD,
+    /// Electron transfer dissociation with supplemental CID: a second CID reaction, or one ETD
+    /// reaction with the supplemental activation flag.
+    /// Filter string: `@etd@cid<se>`, or `sa` and `@etd` with one reaction.
+    ETciD,
     /// A non-zero byte-24 code with no established meaning. Holds the raw byte.
     Unknown(u8),
 }
@@ -297,6 +300,7 @@ impl Activation {
             Self::CID => "cid",
             Self::ETD => "etd",
             Self::EThcD => "ethcd",
+            Self::ETciD => "etcid",
             Self::Unknown(_) => "unknown",
         }
     }

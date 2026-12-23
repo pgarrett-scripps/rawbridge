@@ -196,6 +196,12 @@ pub(crate) fn build_filter_with_activation_into(
         out.push_str("d ");
     }
 
+    // Supplemental activation with one stored reaction: nothing else in the filter shows it
+    let single_step = event.reactions.len() == 1;
+    if activation == Some(Activation::ETciD) && single_step {
+        out.push_str("sa ");
+    }
+
     // Scan type
     match p.scan_type() {
         Some(ScanType::Full) => out.push_str("Full"),
@@ -259,9 +265,18 @@ pub(crate) fn build_filter_with_activation_into(
                         let _ = write!(out, "{energy:.2}");
                     }
                 }
+                Some(Activation::ETciD) if !single_step => {
+                    out.push_str("@etd@cid");
+                    if let Some(energy) = supplemental_energy.filter(usable) {
+                        let _ = write!(out, "{energy:.2}");
+                    }
+                }
                 Some(method) => {
                     out.push('@');
-                    out.push_str(method.as_str());
+                    out.push_str(match method {
+                        Activation::ETciD => "etd",
+                        other => other.as_str(),
+                    });
                     if let Some(energy) = activation_energy.filter(usable) {
                         let _ = write!(out, "{energy:.2}");
                     }
@@ -504,13 +519,13 @@ mod tests {
     }
 
     /// v66 MS2 preamble of an electron-transfer event: dependent, a named
-    /// code at byte 24, and the electron-transfer flag at byte 120.
+    /// code at byte 24, and the supplemental activation flag at byte 120.
     fn etd_preamble(analyzer: u8) -> ScanEventPreamble {
         let mut pre = make_preamble(1, 0, 2, 0);
         pre.bytes[10] = 1; // dependent
         pre.bytes[40] = analyzer;
         pre.bytes[24] = 4; // named code, identical on MS1 and MS2 events
-        pre.bytes[120] = 1; // electron transfer
+        pre.bytes[120] = 1; // supplemental activation
         pre
     }
 
@@ -535,9 +550,9 @@ mod tests {
     }
 
     #[test]
-    fn etd_flag_renders_a_single_etd_clause() {
+    fn single_reaction_supplemental_activation_renders_sa() {
         let ev = event(etd_preamble(0), vec![reaction(467.1021, 0)]);
-        assert_eq!(ev.qualified_activation(66), Some(Activation::ETD));
+        assert_eq!(ev.qualified_activation(66), Some(Activation::ETciD));
         let idx = make_index(50.0, 1415.0);
         assert_eq!(
             build_filter_with_activation(
@@ -549,8 +564,27 @@ mod tests {
                 ev.qualified_activation(66),
                 None,
             ),
-            "ITMS + c NSI d Full ms2 467.1021@etd130.00 [50.0000-1415.0000]"
+            "ITMS + c NSI d sa Full ms2 467.1021@etd130.00 [50.0000-1415.0000]"
         );
+    }
+
+    #[test]
+    fn supplemental_activation_flag_separates_etd_from_etcid() {
+        // one ETD reaction: flag 0 in PXD070496 (66), 1 in PXD000474 (64) and PXD000192 (63)
+        for (version, length) in [(63, 128), (64, 128), (66, 136)] {
+            for (flag, expected) in [(0, Activation::ETD), (1, Activation::ETciD)] {
+                let mut pre = etd_preamble(4);
+                pre.bytes.resize(length, 0);
+                pre.bytes[120] = flag;
+                let ev = event(pre, vec![reaction(467.1021, 9)]);
+                assert_eq!(ev.qualified_activation(version), Some(expected));
+            }
+        }
+        // other tags of versions 63 and 64, and versions without the byte, stay unresolved
+        let ev = event(etd_preamble(4), vec![reaction(467.1021, 1)]);
+        assert_eq!(ev.qualified_activation(64), None);
+        let ev = event(etd_preamble(4), vec![reaction(467.1021, 9)]);
+        assert_eq!(ev.qualified_activation(62), None);
     }
 
     #[test]
@@ -609,19 +643,18 @@ mod tests {
         assert_eq!(ev.qualified_activation(66), Some(Activation::EThcD));
 
         // Every other shape keeps its previous answer.
-        // No electron-transfer flag: unresolved.
+        // No supplemental activation flag: unresolved.
         let mut pre = etd_preamble(4);
         pre.bytes[120] = 0;
         assert_eq!(
             event(pre, vec![rx(9, 150.0), rx(11, 27.0)]).qualified_activation(66),
             None
         );
-        // HCD first, ETciD (tag 1 second), and a differing m/z stay ETD.
+        // HCD first and a differing m/z stay ETD.
         let mut other = rx(11, 27.0);
         other.precursor_mz = 449.3023;
         for reactions in [
             vec![rx(11, 27.0), rx(9, 150.0)],
-            vec![rx(9, 150.0), rx(1, 35.0)],
             vec![rx(9, 150.0), other],
             vec![rx(9, 150.0), rx(11, 27.0), rx(11, 27.0)],
         ] {
@@ -630,14 +663,26 @@ mod tests {
             assert_eq!(ev.qualified_activation(66), Some(Activation::ETD));
         }
         // PXD070496 (ProteomeTools, Fusion Lumos) scan 416: the supplemental HCD tag carries
-        // flag 0x1000 (4107; instrument filter `766.3613@etd123.04@hcd28.00`): EThcD. ETciD's
-        // flagged CID tag (4097, scan 417) stays ETD, as tag 1 does.
+        // flag 0x1000 (4107; instrument filter `766.3613@etd123.04@hcd28.00`): EThcD. A
+        // CID tag second, 1 or 4097 with the flag (scan 417), is ETciD.
         let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(0x100B, 28.0)]);
         assert!(ev.has_supplemental_reaction());
         assert_eq!(ev.qualified_activation(66), Some(Activation::EThcD));
-        let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(0x1001, 35.0)]);
-        assert!(!ev.has_supplemental_reaction());
-        assert_eq!(ev.qualified_activation(66), Some(Activation::ETD));
+        for tag in [1, 0x1001] {
+            let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(tag, 35.0)]);
+            assert!(!ev.has_supplemental_reaction());
+            assert_eq!(ev.qualified_activation(66), Some(Activation::ETciD));
+            let filter = build_filter_with_activation(
+                &ev,
+                &make_index(110.0, 1026.0),
+                None,
+                Some(123.04),
+                Some(35.0),
+                ev.qualified_activation(66),
+                None,
+            );
+            assert!(filter.contains("449.3022@etd@cid35.00"), "{filter}");
+        }
         // A non-zero second tag word is not the qualified shape either.
         let mut flagged = rx(11, 27.0);
         flagged.unknown_long2 = 1;
@@ -839,7 +884,7 @@ mod tests {
         let mut pre = make_preamble(1, 0, 2, 0);
         pre.bytes[10] = 1;
         pre.bytes[24] = 4;
-        pre.bytes[120] = 1; // electron transfer
+        pre.bytes[120] = 1; // supplemental activation
         let ethcd = ScanEvent {
             preamble: pre,
             reactions: vec![reaction(507.8661), reaction(0.0)],

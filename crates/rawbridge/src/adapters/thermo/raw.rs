@@ -774,22 +774,28 @@ pub struct ScanInfo<'a> {
 /// Observed (Peng2021 Herceptin lysC/chymo, format 66, filter
 /// `... d sa Full ms2 449.3022@etd150.00 449.3022@hcd27.00 [...]`): the event has two
 /// reactions with the same precursor m/z, ETD (word 9) first and the supplemental HCD
-/// (word 11) second, and the electron-transfer flag set. The oracle writes one precursor with
+/// (word 11) second, and the supplemental activation flag set. The oracle writes one precursor with
 /// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
 /// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
-/// the same pwiz path. The supplemental word may carry the `CHAINED` flag (PXD070496:
+/// the same pwiz path. An ion trap stores one ETD reaction and the flag alone: the oracle writes
+/// "sa" and a supplemental CID step of energy 0 (PXD000312, format 63; the method says
+/// "Supplemental Activation: Enabled"). The supplemental word may carry the `CHAINED` flag (PXD070496:
 /// `766.3613@etd123.04@hcd28.00`, the same oracle activation). Any other shape is not a
 /// supplemental activation.
 pub fn supplemental_reaction(
     reactions: &[rawbridge_thermo::scan_event::Reaction],
     ms_order: i32,
-    electron_transfer: bool,
+    flagged: bool,
 ) -> Option<(u32, f64)> {
+    if let [only] = reactions {
+        let etd = only.unknown_long1 == 9 && only.unknown_long2 == 0;
+        return (ms_order == 2 && flagged && etd).then_some((activation::CID, 0.0));
+    }
     let [primary, supplemental] = reactions else {
         return None;
     };
     if ms_order != 2
-        || !electron_transfer
+        || !flagged
         || primary.unknown_long1 != 9
         || primary.unknown_long2 != 0
         || supplemental.unknown_long2 != 0
@@ -925,12 +931,6 @@ impl<'a> ScanInfo<'a> {
         let scan_type = scan_type(event, scan)?;
         check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
         check_analyzer_byte(event, scan_type, scan)?;
-        // byte 45: 0 on the 869 enhanced scans of PXD000312 ("NSI E Full ms"), 1 or 2 elsewhere
-        if event.preamble.bytes.get(45) == Some(&0) {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: enhanced scans (filter token \"E\") are not supported"
-            )));
-        }
         if scan_type == ScanType::Srm {
             check_srm_scan(raw, event, scan)?;
         }
@@ -990,7 +990,7 @@ impl<'a> ScanInfo<'a> {
         let reactions = match supplemental_reaction(
             reactions,
             self.ms_order,
-            self.event.preamble.is_electron_transfer(),
+            event.preamble.has_supplemental_activation(),
         ) {
             Some((kind, energy)) => {
                 self.supplemental_activation_type = kind;
@@ -1048,9 +1048,8 @@ impl<'a> ScanInfo<'a> {
                 });
                 continue;
             }
-            // An LTQ XL writes "sa" and a supplemental CID step for its ETD scans (PXD000312), and
-            // where the file says so is not known.
-            if activation_type == activation::ETD && self.raw.raw.version < 64 {
+            // Formats 57 to 62 have no supplemental activation flag, so "sa" would be left out.
+            if activation_type == activation::ETD && self.raw.raw.version < 63 {
                 return Err(Error::Unsupported(format!(
                     "[Reader_Thermo] scan {scan}: ETD in RAW format {} is not supported: its supplemental activation is not decoded",
                     self.raw.raw.version
@@ -1066,11 +1065,10 @@ impl<'a> ScanInfo<'a> {
             } else {
                 rawbridge_thermo::Activation::CID
             };
-            // rawbridge-thermo names the supplemental HCD step (EThcD); ETciD has no variant.
-            let expected = if self.supplemental_activation_type == activation::HCD {
-                rawbridge_thermo::Activation::EThcD
-            } else {
-                mine
+            let expected = match self.supplemental_activation_type {
+                activation::HCD => rawbridge_thermo::Activation::EThcD,
+                activation::CID => rawbridge_thermo::Activation::ETciD,
+                _ => mine,
             };
             if let Some(q) = self.event.qualified_activation(self.raw.raw.version)
                 && (q != expected || !named)
@@ -1080,11 +1078,11 @@ impl<'a> ScanInfo<'a> {
                     r.unknown_long1
                 )));
             }
-            if self.event.preamble.is_electron_transfer()
+            if self.event.preamble.has_supplemental_activation()
                 && mine != rawbridge_thermo::Activation::ETD
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] scan {scan}: electron-transfer flag set but reaction word {} is not ETD",
+                    "[Reader_Thermo] scan {scan}: supplemental activation flag set but reaction word {} is not ETD",
                     r.unknown_long1
                 )));
             }
@@ -1347,6 +1345,12 @@ impl<'a> ScanInfo<'a> {
             })
     }
 
+    /// Enhanced scan, the filter token "E" (preamble byte 45: 0 on the 869 MS1 scans of
+    /// PXD000312 the oracle writes it for, 1 or 2 elsewhere).
+    pub fn enhanced(&self) -> bool {
+        self.event.preamble.bytes.get(45) == Some(&0)
+    }
+
     /// Lock mass correction on, the filter token "lock" (preamble byte 42 = 0, as byte 8 = 0
     /// for source CID; MSV000096510).
     pub fn lock_mass(&self) -> bool {
@@ -1468,14 +1472,18 @@ mod tests {
             supplemental_reaction(&etcid, 2, true),
             Some((activation::CID, 35.0))
         );
-        // not supplemental: no electron-transfer flag, MS3, different m/z (MSX), HCD first
+        // not supplemental: no supplemental activation flag, MS3, different m/z (MSX), HCD first
         assert_eq!(supplemental_reaction(&ethcd, 2, false), None);
         assert_eq!(supplemental_reaction(&ethcd, 3, true), None);
         let msx = [reaction(449.30, 150.0, 9), reaction(512.1, 27.0, 11)];
         assert_eq!(supplemental_reaction(&msx, 2, true), None);
         let swapped = [reaction(449.3, 27.0, 11), reaction(449.3, 150.0, 9)];
         assert_eq!(supplemental_reaction(&swapped, 2, true), None);
-        assert_eq!(supplemental_reaction(&ethcd[..1], 2, true), None);
+        // one ETD reaction with the flag: supplemental CID of energy 0
+        let single = supplemental_reaction(&ethcd[..1], 2, true);
+        assert_eq!(single, Some((activation::CID, 0.0)));
+        assert_eq!(supplemental_reaction(&ethcd[..1], 2, false), None);
+        assert_eq!(supplemental_reaction(&ethcd[1..], 2, true), None);
     }
 
     #[test]

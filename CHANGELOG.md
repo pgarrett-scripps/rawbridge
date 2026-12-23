@@ -12,8 +12,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   transfer scans; UV channels ("UV n") and files whose pump channels have no label.
 - Thermo: SRM on TSQ Vantage (RAW 63, 64 and 66) and TSQ Quantum Ultra (RAW 64).
 - Thermo: RAW formats 57, 60, 62 and 63 from LTQ, LTQ XL, LTQ Velos, LTQ FT, LTQ FT Ultra, LTQ
-  Orbitrap, LTQ Orbitrap Discovery and LTQ Orbitrap XL, without ETD.
-- Thermo: enhanced scans (filter token "E") are refused; the token was left out.
+  Orbitrap, LTQ Orbitrap Discovery and LTQ Orbitrap XL; ETD in format 63 only.
+- Thermo: enhanced scans (filter token "E") on plain full MS1 scans.
+
+### Fixed
+
+- Thermo: ETD scans with supplemental activation and one stored reaction (LTQ Orbitrap Velos,
+  Orbitrap Velos Pro and other ion traps) get "sa" in the filter string and the supplemental CID step. Both were left out.
 
 ## [0.1.0] - 2026-12-22
 

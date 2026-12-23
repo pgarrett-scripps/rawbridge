@@ -79,6 +79,11 @@
 //! | PXD001199 | PJ_C_DnaA_Ctr_8.RAW | 17568317 | e1f7cec0fb0a85c73559764a94fac566de14fec7911b06aa5e3340b0a394280f |
 //! | PXD001340 | 033010Rlr1mycIIrTopBandp48po4chymo.RAW | 43329952 | bdf12fc1628fb7bb98483f357dece6ea3b98f729f969fd90f0a3032ae8859d1a |
 //! | PXD001353 | Sample8_AspN.RAW | 19839584 | 342aada7c8fa0ce3f8be87c9f7ade7cb55f7066bfb2757e120d9226087f21c9b |
+//! | PXD000312 | Elution_rest_a9.RAW | 36332290 | c3941d9bb84974b35ddba36135f352e1ca369af9d7c10c4025a8d8f130cbb0b8 |
+//! | PXD000312 | Elution_rest_a3.RAW | 36695182 | affd2691fb30059042dd827b6a5e1e976080ad7f3919943bdc5c26242677384d |
+//! | PXD000192 | 10.23.11TrypDig2_ETD.RAW | 111478861 | 20d2600194529d360d5cd6f13d48fdace85a4bdda189fc7a6e2a78354837e81e |
+//! | PXD000474 | 110712_15_phospho_10ETDFT_110min.raw | 218223233 | 339761269a9ddf98b5f6b56beb4b1e5671ac1d5feed8811e308f31cf08f58483 |
+//! | PXD006767 | EFM7_lysargiNase_ETD_22032016.raw | 117596940 | b4faf4c75c7ff6d7f6941a2a026a92cab4202d7de60ab4b1b9460cb34f40e96c |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -1612,16 +1617,118 @@ fn formats_below_64_ms2_match_oracle() {
     }
 }
 
-/// Enhanced scans (filter token "E") and ETD in formats below 64 are refused, not written without
-/// their tokens.
+/// Preamble byte 120 marks supplemental activation: ETD scans with one reaction and the flag are
+/// "sa" with a supplemental CID step of energy 0. Enhanced MS1 scans are "E". PXD000192, PXD000474,
+/// PXD006767 and the second PXD000312 file were not used while this was written.
 #[test]
 #[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
-fn pxd000312_enhanced_scans_are_refused() {
-    let path = public("PXD000312", "Elution_rest_a9.RAW");
-    let config = ReaderConfig::default();
-    let error = match ReaderThermo.read(&path, &[], 0, &config) {
-        Ok(_) => panic!("read"),
-        Err(e) => e.to_string(),
-    };
-    assert!(error.contains("enhanced"), "{error}");
+fn supplemental_activation_and_enhanced_scans_match_oracle() {
+    for (accession, name, scan, text) in [
+        (
+            "PXD000312",
+            "Elution_rest_a9.RAW",
+            3,
+            "ITMS + c NSI d sa Full ms2 403.23@etd100.00 [50.00-1220.00]",
+        ),
+        (
+            "PXD000312",
+            "Elution_rest_a3.RAW",
+            3,
+            "ITMS + c NSI d sa Full ms2 403.18@etd100.00 [50.00-1220.00]",
+        ),
+        (
+            "PXD000192",
+            "10.23.11TrypDig2_ETD.RAW",
+            323,
+            "ITMS + c NSI d sa Full ms2 567.03@etd100.00 [50.00-2000.00]",
+        ),
+        (
+            "PXD000474",
+            "110712_15_phospho_10ETDFT_110min.raw",
+            23,
+            "FTMS + c NSI d sa Full ms2 381.41@etd100.00 [100.00-775.00]",
+        ),
+        (
+            "PXD006767",
+            "EFM7_lysargiNase_ETD_22032016.raw",
+            2,
+            "ITMS + c NSI d sa Full ms2 402.73@etd130.00 [50.00-820.00]",
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text);
+        let a = &s.precursors[0].activation;
+        assert!(a.has_cv_param(MS_electron_transfer_dissociation));
+        assert!(a.has_cv_param(MS_supplemental_collision_induced_dissociation));
+        let energy = a.cv_param(MS_supplemental_collision_energy);
+        assert_eq!(energy.value_as::<f64>().unwrap(), 0.0);
+        if accession == "PXD000312" {
+            let s = spectrum_by_scan(&msd, 1);
+            assert!(filter(&s).starts_with("ITMS + c NSI E Full ms ["));
+            assert!(s.has_cv_param(MS_enhanced_resolution_scan));
+        }
+    }
+}
+
+/// The library's activation and the methods in its filter string, against the oracle's activation
+/// terms: plain ETD, EThcD, ETciD, and supplemental activation stored as one ETD reaction in
+/// formats 63, 64 and 66.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn library_separates_etd_ethcd_and_etcid() {
+    use rawbridge::Dissociation as D;
+    let lumos = "02309a_GB9-TUM_mod_pY_21_01_01-ETD-1h-R1.raw";
+    let lys = "EFM7_lysargiNase_ETD_22032016.raw";
+    let phospho = "110712_15_phospho_10ETDFT_110min.raw";
+    let etcid = vec![D::Etd, D::SupplementalCid];
+    for (accession, name, scan, activation, methods) in [
+        ("PXD070496", lumos, 415, vec![D::Etd], "@etd"),
+        (
+            "PXD070496",
+            lumos,
+            416,
+            vec![D::Etd, D::SupplementalHcd],
+            "@etd@hcd",
+        ),
+        ("PXD070496", lumos, 417, etcid.clone(), "@etd@cid"),
+        ("PXD006767", lys, 2, etcid.clone(), " sa @etd"),
+        ("PXD000474", phospho, 23, etcid.clone(), " sa @etd"),
+        (
+            "PXD000192",
+            "10.23.11TrypDig2_ETD.RAW",
+            323,
+            etcid.clone(),
+            " sa @etd",
+        ),
+        (
+            "PXD000312",
+            "Elution_rest_a9.RAW",
+            3,
+            etcid.clone(),
+            " sa @etd",
+        ),
+    ] {
+        let run = rawbridge::open(public(accession, name)).unwrap();
+        let s = run.get(scan - 1).unwrap();
+        assert!(s.native_id.ends_with(&format!(" scan={scan}")));
+        assert_eq!(s.precursors[0].activation, activation, "{accession} {scan}");
+        let filter = s.filter_string.unwrap();
+        for method in methods.split_whitespace() {
+            assert!(filter.contains(method), "{accession} {scan}: {filter}");
+        }
+        assert_eq!(filter.contains(" sa "), methods.contains("sa"), "{filter}");
+        assert_eq!(
+            filter.contains("@hcd"),
+            methods.contains("@hcd"),
+            "{filter}"
+        );
+        assert_eq!(
+            filter.contains("@cid"),
+            methods.contains("@cid"),
+            "{filter}"
+        );
+    }
 }

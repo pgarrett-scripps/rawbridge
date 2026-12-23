@@ -532,7 +532,7 @@ impl SpectrumListThermo {
             scan_event = i32::lexical_cast(&scan_event_str)?;
         }
 
-        if scan_type == ScanType::Zoom {
+        if scan_type == ScanType::Zoom || scan_info.enhanced() {
             result.set_cv(MS_enhanced_resolution_scan);
         }
 
