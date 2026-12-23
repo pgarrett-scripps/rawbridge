@@ -674,6 +674,67 @@ pub fn freq_to_mz(freq: f64, coefficients: &[f64]) -> f64 {
     }
 }
 
+/// Scan packet type of the SRM packets [`read_srm_packet`] reads.
+pub(crate) const SRM_PACKET_TYPE: u16 = 24;
+
+/// Read an SRM packet of a TSQ Quantum or Vantage (scan packet type 24, formats 63 and 64).
+///
+/// The scan's `offset` (from the data address) points at `entries` descriptors of 20 bytes
+/// (format 63: `u32` address, two `f32` Q3 limits, a `u32` and an `f32`) or 28 (format 64: an
+/// unused `u32`, the same fields, then a `u64` address). The first descriptor's address is where
+/// the scan's peaks start, from the data address; the last one, all zero otherwise, holds their
+/// size in bytes. The peaks are `(f32 m/z, f32 intensity)` pairs, then one flag byte each, and
+/// end where the descriptors start.
+///
+/// Evidence: all 97,089 scans of PXD041914 (TSQ Vantage, 63), PXD042394 (TSQ Vantage, 64), a TSQ
+/// Quantum Ultra file (64) and PXD020246 (TSQ Quantum, 63) have exactly this shape, and the
+/// peaks of the first three equal ProteoWizard's (`--srmAsSpectra`).
+pub fn read_srm_packet<R: Read + Seek>(
+    source: &mut R,
+    data_addr: u64,
+    offset: u64,
+    entries: u32,
+    version: u32,
+) -> Result<Vec<Peak>> {
+    if entries < 2 {
+        return Err(Error::CorruptData("SRM packet without a channel"));
+    }
+    let size = if version >= 64 { 28 } else { 20 };
+    source.seek(SeekFrom::Start(data_addr.saturating_add(offset)))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let mut scratch = Vec::new();
+    let table = r.read_items_into(&mut scratch, entries as usize, size)?;
+    let address = |k: usize| -> Result<u64> {
+        if version >= 64 {
+            crate::bytes::read_u64_le(table, k * size + 20)
+        } else {
+            crate::bytes::read_u32_le(table, k * size).map(u64::from)
+        }
+    };
+    let last = entries as usize - 1;
+    let (start, bytes) = (address(0)?, address(last)?);
+    let end = table[last * size + 4..last * size + 20]
+        .iter()
+        .all(|&b| b == 0);
+    let count = bytes / 8;
+    if !end
+        || bytes % 8 != 0
+        || start.checked_add(bytes).and_then(|p| p.checked_add(count)) != Some(offset)
+    {
+        return Err(Error::CorruptData(
+            "SRM packet descriptors do not match its peaks",
+        ));
+    }
+    source.seek(SeekFrom::Start(data_addr.saturating_add(start)))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let block = r.read_items_into(&mut scratch, count as usize, 8)?;
+    let mut peaks = Vec::with_capacity(count as usize);
+    for_each_peak(block, false, |mz, intensity| {
+        peaks.push(Peak { mz, intensity });
+    });
+    Ok(peaks)
+}
+
 /// Read a flat-peak scan (TSQ/SRM format).
 ///
 /// In this format, the scan data stream at `data_addr` contains variable-length records.
@@ -1253,6 +1314,79 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    /// Peaks, flag bytes and descriptors of one SRM packet; returns the bytes and the offset.
+    fn srm_packet(version: u32, peaks: &[(f32, f32)], channels: usize) -> (Vec<u8>, u64) {
+        let start = 5u64;
+        let mut bytes = vec![0xAA; start as usize];
+        for (mz, intensity) in peaks {
+            bytes.extend_from_slice(&mz.to_le_bytes());
+            bytes.extend_from_slice(&intensity.to_le_bytes());
+        }
+        bytes.extend(std::iter::repeat(6).take(peaks.len()));
+        let offset = bytes.len() as u64;
+        for k in 0..=channels {
+            let address = match k {
+                0 => start,
+                k if k == channels => 8 * peaks.len() as u64,
+                _ => 0,
+            };
+            let first = if version >= 64 { 0 } else { address as u32 };
+            bytes.extend_from_slice(&first.to_le_bytes());
+            let filler = if k == channels { 0u8 } else { 0x42 };
+            bytes.extend_from_slice(&[filler; 16]);
+            if version >= 64 {
+                bytes.extend_from_slice(&address.to_le_bytes());
+            }
+        }
+        (bytes, offset)
+    }
+
+    #[test]
+    fn srm_packets_are_read_through_their_descriptors() {
+        let expected = [(471.304f32, 0.905f32), (528.325, 1.0178), (0.0, 0.0)];
+        for version in [63, 64] {
+            // a scan may store fewer peaks than it has channels
+            for channels in [3, 4] {
+                let (bytes, offset) = srm_packet(version, &expected, channels);
+                let peaks = read_srm_packet(
+                    &mut Cursor::new(bytes),
+                    0,
+                    offset,
+                    channels as u32 + 1,
+                    version,
+                )
+                .unwrap();
+                let peaks: Vec<_> = peaks.iter().map(|p| (p.mz as f32, p.intensity)).collect();
+                assert_eq!(peaks, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn srm_packets_with_other_descriptors_are_refused() {
+        let peaks = [(471.304f32, 0.905f32), (528.325, 1.0178)];
+        for version in [63, 64] {
+            let (bytes, offset) = srm_packet(version, &peaks, 2);
+            let read = |bytes: &[u8], offset, entries| {
+                read_srm_packet(
+                    &mut Cursor::new(bytes.to_vec()),
+                    0,
+                    offset,
+                    entries,
+                    version,
+                )
+            };
+            assert!(read(&bytes, offset, 3).is_ok());
+            assert!(read(&bytes, offset, 0).is_err());
+            assert!(read(&bytes, offset, 2).is_err());
+            assert!(read(&bytes, offset + 1, 3).is_err());
+            assert!(read(&bytes, offset, u32::MAX).is_err());
+            let mut other = bytes.clone();
+            other[offset as usize + if version >= 64 { 20 } else { 0 }] ^= 1;
+            assert!(read(&other, offset, 3).is_err());
+        }
     }
 
     #[test]

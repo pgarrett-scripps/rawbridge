@@ -9,7 +9,9 @@ use crate::header::FileHeader;
 use crate::metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};
 use crate::raw_file_info::RawFileInfo;
 use crate::run_header::RunHeader;
-use crate::scan_data::{read_flat_peaks, read_scan_srm_v66, Peak, ScanDataPacket};
+use crate::scan_data::{
+    read_flat_peaks, read_scan_srm_v66, read_srm_packet, Peak, ScanDataPacket, SRM_PACKET_TYPE,
+};
 use crate::scan_event::ScanEvent;
 use crate::scan_index::ScanIndexEntry;
 use crate::seq_row::SeqRow;
@@ -722,7 +724,19 @@ impl RawFileReader {
         let flat_peaks = run_header.ntrailer == 0;
 
         // Classify scan format and device family.
-        let scan_format = crate::scan_format::ScanDataFormat::detect(version, flat_peaks);
+        let srm_packets = scan_index
+            .iter()
+            .filter(|e| e.packet_type == SRM_PACKET_TYPE)
+            .count();
+        let scan_format = if srm_packets == 0 {
+            crate::scan_format::ScanDataFormat::detect(version, flat_peaks)
+        } else if srm_packets == scan_index.len() && version < 66 {
+            crate::scan_format::ScanDataFormat::FlatV63
+        } else {
+            return Err(Error::UnsupportedLayout(
+                "SRM packets together with other scan packets",
+            ));
+        };
         let first_analyzer = scan_events.first().and_then(|e| e.preamble.analyzer());
 
         // 64 KB for instrument model detection.
@@ -1044,6 +1058,10 @@ impl RawFileReader {
         scan_number: u32,
     ) -> Result<Vec<Peak>> {
         let entry = self.scan_index_entry(scan_number)?;
+        if entry.packet_type == SRM_PACKET_TYPE {
+            let (offset, entries) = (entry.offset, entry.data_size);
+            return read_srm_packet(source, self.data_addr, offset, entries, self.version);
+        }
         read_flat_peaks(source, self.data_addr, entry.offset, entry.data_size)
     }
 

@@ -179,7 +179,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
     // file was opened, so the records themselves need not be kept.
     let trailer = raw.scan_trailer(scan_number);
 
-    let is_srm = raw.flat_peaks;
+    let is_srm = raw.scan_format.is_flat();
     let level = if is_srm {
         2
     } else {
@@ -472,7 +472,7 @@ pub fn check_scan_event(raw: &RawFileReader, idx: u32) -> Result<()> {
         }
         _ => {}
     }
-    if raw.flat_peaks
+    if raw.scan_format.is_flat()
         && (event.preamble.scan_type() != Some(crate::ScanType::Srm) || event.reactions.is_empty())
     {
         return Err(crate::Error::UnsupportedOperation(
@@ -635,7 +635,7 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
     intensity: &mut Vec<I>,
     scratch: &mut Vec<u8>,
 ) -> Result<(Option<crate::ScanMode>, usize)> {
-    if include_profile && !raw.flat_peaks {
+    if include_profile && !raw.scan_format.is_flat() {
         let packet = raw.read_scan_with(source, scan_number, scratch)?;
         if let Some(profile) = packet.profile {
             let coeffs = event.map(|e| e.coefficients.as_slice()).unwrap_or(&[]);

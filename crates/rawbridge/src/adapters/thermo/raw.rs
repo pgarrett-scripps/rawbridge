@@ -145,11 +145,12 @@ impl RawFile {
                 raw.run_header.ntrailer,
                 !raw.scan_event_templates.is_empty(),
             );
-            if !old_format_verified(&instrument_data.model, raw.version, srm_layout)
+            let srm = raw.scan_format.is_flat();
+            if !old_format_verified(&instrument_data.model, raw.version, srm)
                 || raw.flat_peaks != srm_layout
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57, 60, 63), LTQ FT and LTQ Orbitrap (62), and LTQ Velos, LTQ FT Ultra, LTQ Orbitrap XL and TSQ Quantum SRM (63) are",
+                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57, 60, 63), LTQ FT and LTQ Orbitrap (62), and LTQ Velos, LTQ FT Ultra, LTQ Orbitrap XL, and TSQ Quantum and Vantage SRM (63) are",
                     raw.version, instrument_data.model
                 )));
             }
@@ -813,13 +814,13 @@ fn v63_layout_verified(
     flat_peaks && no_scan_events && ntrailer == 0 && has_templates
 }
 
-/// Whether an oracle verifies RAW formats below 64 from this instrument model; `srm` is the flat
-/// SRM layout. Files: 57 LTQ (PXD000874, PXD001199), 60 LTQ (PXD001014, PXD000967), 62 LTQ
+/// Whether an oracle verifies RAW formats below 64 from this instrument model; `srm` for SRM
+/// packets. Files: 57 LTQ (PXD000874, PXD001199), 60 LTQ (PXD001014, PXD000967), 62 LTQ
 /// Orbitrap (PXD000235) and LTQ FT (MSV000081157), 63 LTQ (PXD000594), LTQ Velos (PXD000212),
 /// LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340), TSQ Quantum (PXD020246).
 fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
     if srm {
-        return version == 63 && model == "TSQ Quantum";
+        return version == 63 && matches!(model, "TSQ Quantum" | "TSQ Vantage Standard");
     }
     match version {
         57 | 60 => model == "LTQ",
@@ -846,12 +847,14 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Res
 /// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
 /// Format 66 is the same on every model and writer version tried: TSQ Altis with Xcalibur
 /// 3.4.3268.22 (PXD072595, PXD064022) and 3.0.2039 (yeast osmotic stress SRM), TSQ Altis Plus
-/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). Format 63: TSQ Quantum
-/// (PXD020246). All positive polarity.
+/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). Format 64: TSQ Vantage (PXD042394)
+/// and TSQ Quantum Ultra. Format 63: TSQ Quantum (PXD020246) and TSQ Vantage (PXD041914). All
+/// positive polarity.
 fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     match version {
         66 => matches!(model, "TSQ Altis" | "TSQ Altis Plus" | "TSQ Quantiva"),
-        63 => model == "TSQ Quantum" && software == "1.4",
+        64 => matches!(model, "TSQ Vantage Standard" | "TSQ Quantum Ultra"),
+        63 => model == "TSQ Vantage Standard" || (model == "TSQ Quantum" && software == "1.4"),
         _ => false,
     }
 }
@@ -862,7 +865,7 @@ fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
     let id = &raw.instrument_data;
     if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66) and TSQ Quantum (format 63, Xcalibur 1.4) are",
+            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63 and 64), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) are",
             id.model, raw.raw.version, id.software_version
         )));
     }
@@ -883,7 +886,7 @@ impl<'a> ScanInfo<'a> {
         check_named_codes(event, scan)?;
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
-        check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
+        check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
         check_analyzer_byte(event, scan_type, scan)?;
         if scan_type == ScanType::Srm {
             check_srm_scan(raw, event, scan)?;
@@ -1498,13 +1501,15 @@ mod tests {
             ("TSQ Altis Plus", 66, "3.4.3279"),
             ("TSQ Quantiva", 66, "2.0.1292.15"),
             ("TSQ Quantum", 63, "1.4"),
+            ("TSQ Vantage Standard", 64, "2.3.0.1214 SP3"),
+            ("TSQ Vantage Standard", 63, "2.3.0.1206 SP1"),
+            ("TSQ Quantum Ultra", 64, "2.2.0.1089"),
         ] {
             assert!(srm_verified(model, version, software), "{model} {version}");
         }
         for (model, version, software) in [
-            ("TSQ Vantage Standard", 64, "2.3.0.1214 SP3"),
-            ("TSQ Quantum Ultra", 64, "2.2.0.1089"),
-            ("TSQ Vantage", 63, "2.1"),
+            ("TSQ Quantum Ultra", 63, "2.2.0.1089"),
+            ("TSQ Quantum", 64, "2.1"),
             ("TSQ Fortis", 66, "3.0.2039"),
             ("TSQ Altis", 65, "3.0.2039"),
         ] {
@@ -1532,7 +1537,7 @@ mod tests {
             ("LTQ", 62, false),
             ("LTQ", 61, false),
             ("TSQ Quantum", 63, false),
-            ("TSQ Vantage", 63, true),
+            ("TSQ Vantage Standard", 62, true),
             ("LTQ", 63, true),
         ] {
             assert!(
