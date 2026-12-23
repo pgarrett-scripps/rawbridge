@@ -11,6 +11,8 @@
 //   3.4.5, positive, 1 + 45 experiments, rolling collision energy)
 // - MTBLS11360 `Col-0-1_N.wiff` (TripleTOF 6600, Analyst TF 1.8.1, negative, 1 + 12
 //   experiments, CE -30 with spread 15)
+// - PXD028735 `LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 5600, Analyst TF 1.7,
+//   positive)
 // - PXD028735 `LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff` (TripleTOF 6600, positive; its
 //   ExperimentHeaderEx holds 1 at 0x3A, 0 in the others; oracle slices in `6600-index-A-B/`)
 
@@ -158,6 +160,34 @@ fn tripletof_5600_dda_mid_gradient() {
     );
 }
 
+const TTOF5600: &str = "LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff";
+
+/// Component ID `TripleTOF 5600`, without the plus of PXD069939.
+#[test]
+fn tripletof_5600_without_plus_dda_start() {
+    case("PXD028735", TTOF5600, 0, 299);
+}
+
+#[test]
+fn tripletof_5600_without_plus_dda_mid_gradient() {
+    case("PXD028735", TTOF5600, 15000, 15299);
+}
+
+#[test]
+fn tripletof_5600_without_plus_dda_end() {
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    let dir = root.join("PXD028735");
+    assert_slice_matches(
+        &dir.join(TTOF5600),
+        &dir.join("oracle/index-29200-29499"),
+        29200,
+        true,
+    );
+}
+
 #[test]
 fn zenotof_7600_dda_start() {
     case(
@@ -241,4 +271,22 @@ fn low_q1_resolution_dda_mid_gradient() {
 #[test]
 fn low_q1_resolution_dda_end() {
     case_ending("PXD015129", "naive_esp_f28.wiff", 5968, 6267, true);
+}
+
+/// The TOF calibration pwiz uses, on copies of MTBLS11360 `Col-0-1_N.wiff` whose
+/// `TOFCalibrationData` was edited (its file-level slope raised by 0.1 %, then per folder) and then
+/// converted by pwiz: the file-level pair replaces a scan's own one if the table's flag is set
+/// (`headflag`), the record's flag is set (`rfodd`, every other record), the record lies past the
+/// table's count (`cnt5`) or holds zeros (`zeroh`). `<folder>/run.wiff`, its scan file linked,
+/// `<folder>/oracle/` spectra 0-29.
+#[test]
+fn file_level_tof_calibration() {
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    for edit in ["headflag", "rfodd", "cnt5", "zeroh"] {
+        let dir = root.join("MTBLS11360/recalibrated").join(edit);
+        assert_slice_matches(&dir.join("run.wiff"), &dir.join("oracle"), 0, false);
+    }
 }

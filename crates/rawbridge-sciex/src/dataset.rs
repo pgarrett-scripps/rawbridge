@@ -25,11 +25,12 @@ use serde_json::{Value, json};
 use crate::layout::{
     DeviceChannel, ExperimentHeader, IndexRecord, MassRange, SAMPLE_BLOCK_HEADER,
     SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER, SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION,
-    SCAN_TYPE_MRM, SCAN_TYPE_NEUTRAL_LOSS, SCAN_TYPE_PRECURSOR_ION, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS,
-    SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan, decode_tdc, dependent_charges,
-    expand_zero_runs, index_trailing, log_fields, parse_device_channels, parse_device_data,
-    parse_experiment_header, parse_index, parse_mass_ranges, parse_smrm_window_s, parse_windows,
-    precursor_slot, sample_strings, tdc_step, tof_calibration, tof_mz, utf16_runs,
+    SCAN_TYPE_ENHANCED_RESOLUTION, SCAN_TYPE_MRM, SCAN_TYPE_NEUTRAL_LOSS, SCAN_TYPE_PRECURSOR_ION,
+    SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan,
+    decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields,
+    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
+    parse_mass_ranges, parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
+    tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
 use crate::{FORMAT_ID, SciexWiffReader};
 
@@ -906,8 +907,7 @@ impl SciexDataset {
                         "The bin width (TDCInfo stream) is missing, so m/z cannot be computed.",
                     )
                 })?;
-                // The scan's own calibration only: every scan with data has one in every file
-                // seen, and the default at the stream's head differs from it.
+                // The scan's own calibration, or the file-level one where the file says so.
                 let (a, t0) =
                     tof_calibration(&s.tof_calibration, record as usize).ok_or_else(|| {
                         Error::unsupported(
@@ -961,6 +961,7 @@ impl SciexDataset {
                     // largest count
                     sp.base_peak_mz = Some(tof_mz(bin as f64, width, a, t0));
                     sp.base_peak_intensity = Some(f64::from(count));
+                    extra.insert("tdc_bin_0_mz".into(), json!(tof_mz(0.0, width, a, t0)));
                 }
                 if exp.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT) {
                     let products: Vec<u32> = self
@@ -1059,7 +1060,14 @@ impl SciexDataset {
                 let dependent: Vec<u32> = self
                     .experiments
                     .iter()
-                    .filter(|e| e.scan_type() == Some(SCAN_TYPE_ENHANCED_PRODUCT_ION))
+                    .filter(|e| {
+                        // An enhanced resolution scan is data-dependent too: it takes the
+                        // first slot and position of each cycle (PXD001824).
+                        matches!(
+                            e.scan_type(),
+                            Some(SCAN_TYPE_ENHANCED_PRODUCT_ION | SCAN_TYPE_ENHANCED_RESOLUTION)
+                        )
+                    })
                     .map(|e| e.number)
                     .collect();
                 if let Some(pos) = dependent.iter().position(|&n| n == exp.number) {

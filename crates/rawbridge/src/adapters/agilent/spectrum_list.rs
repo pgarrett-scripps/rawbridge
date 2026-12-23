@@ -4,7 +4,7 @@
 
 //! `SpectrumList_Agilent`.
 
-use crate::adapters::agilent::data::{BlockKind, MassHunterData};
+use crate::adapters::agilent::data::{BlockKind, CcsCalibration, MassHunterData};
 use crate::adapters::agilent::detail::*;
 use rawbridge_agilent::layout::FORMAT_PEAK;
 use rawbridge_filters::IntegerSet;
@@ -77,6 +77,10 @@ impl SpectrumListAgilent {
 
     pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
         self.base.set_data_processing_ptr(Some(dp));
+    }
+
+    fn ccs(&self) -> Option<CcsCalibration> {
+        self.data.ims.as_ref().and_then(|ims| ims.ccs)
     }
 
     /// pwiz `createIndex`.
@@ -833,6 +837,32 @@ impl SpectrumList for SpectrumListAgilent {
 
     fn warn_once(&self, msg: &str) {
         self.base.warn_once(msg);
+    }
+
+    fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
+        Some(self)
+    }
+}
+
+impl SpectrumListIonMobility for SpectrumListAgilent {
+    fn has_ion_mobility(&self) -> bool {
+        self.data.ims.is_some()
+    }
+    fn has_combined_ion_mobility(&self) -> bool {
+        self.has_ion_mobility() && self.config.combine_ion_mobility_spectra
+    }
+    fn can_convert_ion_mobility_and_ccs(&self) -> bool {
+        self.ccs().is_some()
+    }
+    /// NaN without a verified calibration, and for charges other than 1 (unverified).
+    fn ion_mobility_to_ccs(&self, ion_mobility: f64, mz: f64, charge: i32) -> f64 {
+        self.ccs()
+            .map_or(f64::NAN, |c| c.drift_time_to_ccs(ion_mobility, mz, charge))
+    }
+    /// NaN as for [`ion_mobility_to_ccs`](SpectrumListIonMobility::ion_mobility_to_ccs).
+    fn ccs_to_ion_mobility(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        self.ccs()
+            .map_or(f64::NAN, |c| c.ccs_to_drift_time(ccs, mz, charge))
     }
 }
 

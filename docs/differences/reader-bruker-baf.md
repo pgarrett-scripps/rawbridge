@@ -63,6 +63,24 @@ the rules below were found; the reader never reads it.
 | TIC/BPC chromatograms | one point per spectrum | (retention time, TIC or base peak intensity), `ms level` integer array; no chromatography-data.sqlite |
 | sourceFile | `<dir>\Analysis.baf` | Windows separator in the id; the reader hashes `analysis.baf` itself because the pwiz name differs in case |
 
+## Recalibrated runs
+
+DataAnalysis and MetaboScape store a recalibration in `calibration.sqlite`, one m/z calibration per spectrum, and
+older DataAnalysis versions in `Calibrator.ami`. pwiz applies them, and so does this reader:
+
+1. the state of `calibration.sqlite` with the highest `Id` that has a calibration for every spectrum, whatever its date;
+2. else the `Calibrator.ami` calibration (see below);
+3. else the calibration of the acquisition.
+
+Verified on five public runs (MassIVE MSV000092140, MSV000098901, MSV000093506, MSV000091278, MSV000100750; m/z equal
+to 1e-10) and on six edited copies. The state moved the m/z by a median of 4.4 ppm (at most 59) in MSV000092140.
+The adapter refuses four of the five for their writer version, so those were compared through the `rawbridge-bruker`
+decoder.
+
+**msconvert ignores `calibration.sqlite` when it cannot write to the `.d` folder**, without a message. Its output for
+a read-only folder therefore differs from ours; ours equals its output for a writable one. The reference conversions of
+the runs above without a `calibration.sqlite` are the same either way.
+
 ## Reconstructed vendor-API behaviour for maXis, impact and compact (the three public Q-TOF fixtures)
 
 | What pwiz writes | Source here | Rule |
@@ -152,6 +170,8 @@ impact written by `AIDA4.7.374.0`: no oracle has verified that pairing).
   other than positive solariX XR and negative solariX 2xR), unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
   block), ids not 1..N.
 - No trailer index (unfinished acquisition), chromatography-data.sqlite present.
+- A `calibration.sqlite` that is present and cannot be used (see "Recalibrated runs"), or that has a state for an
+  FT-ICR run; `Calibrator.ami` with an FT-ICR run.
 - Values that would otherwise be guessed (silent-default check, 2026-12-21): `TOF_SwitchTempCompensation`
   missing, not 0 or 1, or different between segment lists; a TOF spectrum whose calibration kind, delay, time
   base or t0 is not the first spectrum's (polarity switching: the temperature reference and the recalibration

@@ -98,6 +98,7 @@ From content, not the extension:
 | OLE compound file with `SampleSubtree`/`SampleTable` | SCIEX `.wiff` |
 | OLE compound file with `GUMM_Information` or `* Raw Data` storages | Shimadzu `.lcd` |
 | SQLite file with a `Frame_Scans` table | UIMF |
+| HDF5 file with a `data-cubes` group | Mobilion `.mbi` |
 | HDF5 file with an `mzML` dataset | mzMLb |
 | HDF5 file with mz5's datasets (`FileInformation`, `Run`, ...) | mz5 (feature `mzmlb`) |
 | `<mzML` / `<indexedmzML` in the first 64 KiB | mzML |
@@ -117,6 +118,7 @@ From content, not the extension:
 | `mgf` | yes | MGF | rawbridge-formats (feature `mgf`) |
 | `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | the vendor's adapter + rawbridge-<vendor> |
 | `uimf` | no | PNNL UIMF (ion mobility TOF) | rawbridge-bruker (its SQLite reader) |
+| `mobilion` | no | Mobilion `.mbi` (SLIM ion mobility TOF) | hdf5-pure |
 | `mzmlb` | no | mzMLb, mz5 | rawbridge-formats (feature `hdf5fmt`, pure Rust) |
 | `rayon` | no | `Run::par_spectra` | rayon |
 | `all-formats` | no | everything above | |
@@ -149,9 +151,14 @@ detected vendor's section matters (`Format::vendor()`).
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
+| `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below). |
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
+
+Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
+residual m/z correction it stores is not applied, as in msconvert, and m/z can be more than 100
+ppm off (up to 137 ppm in the one public file with it). Opening it prints a warning.
 
 ### Centroiding profile spectra (`peak_picking`)
 
@@ -208,7 +215,7 @@ Thermo defaults differ from msconvert, and why, is measured in `docs/rawbridge/P
   policy, it is not what msconvert does, and moving it would change sage-plus's output for no
   gain. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
   with `combine_ion_mobility_spectra`, else per TIMS scan.
-- **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Bruker BAF/TSF, mzML, mzMLb, MGF, and
+- **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Mobilion, Bruker BAF/TSF, mzML, mzMLb, MGF, and
   the Bruker spectra view): msconvert-rs's `SpectrumList` adapters, which are parity-tested against
   ProteoWizard (tier A on the vendor corpus). The adapter builds each spectrum on request through
   `&self`; rawbridge only reads the PSI-MS terms off it. The per-vendor conversion logic exists

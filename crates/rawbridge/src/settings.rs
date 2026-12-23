@@ -27,6 +27,8 @@ pub struct Settings {
     pub agilent: AgilentSettings,
     /// Shimadzu `.lcd`.
     pub shimadzu: ShimadzuSettings,
+    /// Mobilion `.mbi`.
+    pub mobilion: MobilionSettings,
     /// Centroiding of profile spectra with msconvert's `peakPicking` filter, for every format
     /// read through the msconvert-rs adapters (all but Thermo, which has
     /// [`ThermoSettings::centroid`]). Off by default.
@@ -41,7 +43,7 @@ pub struct Settings {
 /// This is pwiz's own (open) peak picking on every file. It never returns the centroids a file
 /// stores; `rawbridge convert --filter "peakPicking vendor"` does.
 ///
-/// Applies to Waters, Agilent, SCIEX, Shimadzu, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
+/// Applies to Waters, Agilent, SCIEX, Shimadzu, Mobilion, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
 /// Thermo `.raw` is read directly and centroided by [`ThermoSettings::centroid`] instead.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -219,6 +221,20 @@ pub struct ShimadzuSettings {
     pub srm_as_spectra: bool,
 }
 
+/// Mobilion `.mbi`. Defaults are msconvert's.
+///
+/// A file with `residual_terms` and no `mz_residual_terms` (older files): the residual m/z
+/// correction it stores is not applied, as in msconvert, and m/z can be more than 100 ppm off
+/// (up to 137 ppm in the one public file with it). Opening it prints a warning.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MobilionSettings {
+    /// One spectrum per frame with a per-peak drift time array, instead of one per drift scan.
+    /// Default `false` (msconvert's default); per-scan output is over a million spectra on a real
+    /// run.
+    pub combine_ion_mobility_spectra: bool,
+}
+
 #[cfg(feature = "msc")]
 impl Settings {
     /// The msconvert `ReaderConfig` these settings mean for `format`.
@@ -252,6 +268,9 @@ impl Settings {
             | Format::MzMLb
             | Format::Mz5
             | Format::Mgf => {}
+            Format::Mobilion => {
+                c.combine_ion_mobility_spectra = self.mobilion.combine_ion_mobility_spectra;
+            }
         }
         c
     }

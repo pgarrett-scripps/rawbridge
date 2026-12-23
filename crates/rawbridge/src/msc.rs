@@ -60,6 +60,8 @@ fn reader(format: Format) -> Option<Box<dyn rawbridge_msdata::io::Reader>> {
         Format::Shimadzu => Some(Box::new(crate::adapters::shimadzu::ReaderShimadzu)),
         #[cfg(feature = "uimf")]
         Format::Uimf => Some(Box::new(crate::adapters::uimf::ReaderUimf)),
+        #[cfg(feature = "mobilion")]
+        Format::Mobilion => Some(Box::new(crate::adapters::mobilion::ReaderMobilion)),
         #[cfg(feature = "mzml")]
         Format::MzML => Some(Box::new(rawbridge_formats::mzml::read::ReaderMzML)),
         #[cfg(feature = "mgf")]

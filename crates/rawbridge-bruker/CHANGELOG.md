@@ -3,7 +3,7 @@
 All notable changes to this crate. It merges two crates that kept their own changelogs; their
 histories follow, unchanged, below the merge.
 
-## [0.1.0] - 2026-12-22
+## [Unreleased]
 
 - `tdf::MetadataDatabase` can visit a table row by row and read one row by its rowid (hidden from the docs, for
   rawbridge's UIMF reader). Existing functions are unchanged.
@@ -24,6 +24,23 @@ histories follow, unchanged, below the merge.
 
 ### TDF/TSF/miniTDF (formerly rawbridge-bruker-tdf)
 
+- Breaking (behaviour): a recalibrated acquisition is read with its recalibration. `mz_model` and
+  `mobility_model` of `TdfReader`, and `mz_model` of `TsfReader`, use the calibration state of
+  `calibration.sqlite` that Bruker's library applies; before, the file was ignored and the
+  calibration of the acquisition used without a warning (`sage-plus-tdf` 0.3.0 and older do the
+  same). A state that cannot be applied, or a `calibration.sqlite` with a journal, makes `open`
+  fail. `mz_calibrations` and `tims_calibrations` still return the rows of the acquisition. New:
+  `CalibrationState`, `TdfReader::calibration_state`, `TsfReader::calibration_state`.
+- Add `TdfReader::recalibrated_mz` and `TsfReader::recalibrated_mz`: a m/z recorded in the metadata
+  (`Precursors`, `PasefFrameMsMsInfo`, `FrameMsMsInfo`) stays in the calibration of the acquisition,
+  as Bruker's library leaves it; these move it to the calibration of the frame's peaks.
+- Breaking (behaviour): `linear_mz_scale` and `linear_mobility_scale` return an error when a
+  calibration state applies, because they do not know it. Use `mz_model` and `mobility_model`.
+- `MobilityModel::one_over_k0` equals Bruker's library bit for bit, and accepts rows with negative
+  voltages (timsTOF HT, negative mode), for which it returned negative values.
+- m/z ModelType 2 follows Bruker's library within 1 Th outside the calibrated range too (up to
+  0.05 ppm off before). A correction above 0.8 Th is refused.
+
 - Read `analysis.tdf` and `analysis.tsf` with the crate's own read-only SQLite file reader (`src/sqlite.rs`, `src/sql_ddl.rs`) instead of `turso_core`, which drops 173 crates from the dependency tree (185 to 12 lines of `cargo tree -e normal`). Tables, `WITHOUT ROWID` tables and views of the form `SELECT * FROM table` are read whole, as `SELECT *` returns them: rowid order, `INTEGER PRIMARY KEY` as the rowid, `DEFAULT` values for rows older than an `ALTER TABLE ADD COLUMN`, REAL columns returning stored integers as REAL. Bruker's `Properties` view is computed in code, recognised by its exact definition, with SQLite's row order. On 14 files (the test fixtures and five real timsTOF acquisitions up to 114 MB) every table returns the same 6,731,362 rows as turso did, and every table and the `Properties` view of three fixtures and three real acquisitions equal python3's sqlite3 value for value. Text that is not valid UTF-8 is now `ErrorKind::CorruptData` instead of being replaced.
 - Breaking (Rust): `Error::DatabaseSource`, which held a `turso_core` error, is removed; nothing produces it any more. A `match` on `Error` drops that arm.
 - Breaking (Rust): `MetadataLimits` gains `max_pages_read`, the b-tree and overflow pages one table read may load (default 16,777,216). A caller that builds `MetadataLimits` with a struct literal adds the field or ends the literal with `..Default::default()`.
@@ -32,6 +49,11 @@ histories follow, unchanged, below the merge.
 
 ### BAF (formerly rawbridge-bruker-baf)
 
+- m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
+  0.02 ppm off in the run where this was seen.
+- A recalibration in `calibration.sqlite` is applied, as pwiz applies it; it was ignored, which gave m/z several ppm off
+  with no error. It takes precedence over `Calibrator.ami`. Without feature `tdf`, for a source that is not a local
+  directory, or for an FT-ICR run, such a directory is refused; so is an FT-ICR run with a `Calibrator.ami`.
 - Breaking (behaviour): m/z are refused, not guessed, when the calibration's inputs are missing or
   unexpected: no `TOF_SwitchTempCompensation` (read as off before), a spectrum with another kind,
   delay, time base or t0 than the first (it got the first one's drift reference and recalibration),
@@ -141,4 +163,4 @@ First crates.io release.
 
 ## History of rawbridge-bruker-baf (sage-plus-baf), before the merge
 
-Never released; its entries are under BAF in 0.1.0 above.
+Never released; its entries are under BAF in [Unreleased] above.

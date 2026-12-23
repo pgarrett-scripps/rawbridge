@@ -21,6 +21,8 @@ The TDF byte shuffling, scan offsets and TOF reconstruction in `src/tdf/compress
 
 Mobility equations and the reference fixture come from the local Sage Plus `crates/sage-cloudpath/src/tims_mobility.rs` and `tests/data/bruker/tims_calibration_sdk.json`. The latter records outputs of Bruker `tims_scannum_to_oneoverk0`, including fractional coordinates and boundary continuation. No Bruker SDK code or binaries are included.
 
+The calibration states of `calibration.sqlite` (`src/tdf/recalibration.rs`) were implemented from the tables in public MassIVE files and from ProteoWizard 3.0.26121's output for those files and for edited copies of one. That the file holds the recalibrations, and that its rows carry no temperature term, was learned from the description of OpenMS pull request 11044; no OpenMS code was used.
+
 Synthetic SQLite and compressed frame fixtures were generated locally for these regression tests. No private acquisition is included.
 
 The original repository license notice and upstream package license declaration are both retained. Dependencies keep their own licenses.

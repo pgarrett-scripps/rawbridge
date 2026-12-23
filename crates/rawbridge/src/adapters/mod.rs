@@ -11,6 +11,8 @@ pub mod agilent;
 pub mod bruker;
 #[cfg(feature = "bruker")]
 pub mod bruker_baf;
+#[cfg(feature = "mobilion")]
+pub mod mobilion;
 #[cfg(feature = "sciex")]
 pub mod sciex;
 #[cfg(feature = "shimadzu")]

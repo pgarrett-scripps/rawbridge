@@ -66,6 +66,9 @@ pub const SCAN_TYPE_PRECURSOR_ION: u16 = 5;
 pub const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 /// Scan type code of an enhanced product ion scan (linear ion trap MS/MS of a selected ion).
 pub const SCAN_TYPE_ENHANCED_PRODUCT_ION: u16 = 11;
+/// Scan type code of an enhanced resolution scan (linear ion trap; one segment around each ion of
+/// the survey scan).
+pub const SCAN_TYPE_ENHANCED_RESOLUTION: u16 = 12;
 /// Scan type code of an enhanced MS scan (linear ion trap full scan).
 pub const SCAN_TYPE_ENHANCED_MS: u16 = 15;
 /// First i32 of a scan stored as counts on an m/z grid (quadrupole and ion-trap scans).
@@ -403,13 +406,14 @@ pub fn parse_experiment_header(b: &[u8]) -> Option<ExperimentHeader> {
     })
 }
 
-/// One segment of a grid scan: m/z from `first` towards `end` in steps of `step`; a point's
-/// intensity is its count × `scale`.
+/// One segment of a grid scan: m/z from `first` in steps of `step`; a point's intensity is its
+/// count × `scale`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridSegment {
     /// m/z of the segment's first step.
     pub first: f64,
-    /// m/z where the segment ends (the next segment's first).
+    /// m/z where the segment's scan range ends. Only the last segment's steps run to it: the
+    /// others stop, or go on, to the next segment's `first` (see [`GridScan`]).
     pub end: f64,
     /// Step, m/z.
     pub step: f64,
@@ -418,15 +422,25 @@ pub struct GridSegment {
 }
 
 impl GridSegment {
-    /// Steps in the segment (its `end` belongs to the next segment).
+    /// Steps from `first` to `end`.
     pub fn steps(&self) -> Option<u64> {
-        let n = ((self.end - self.first) / self.step).round();
+        self.steps_to(self.end)
+    }
+
+    /// Steps from `first` to m/z `end`.
+    fn steps_to(&self, end: f64) -> Option<u64> {
+        let n = ((end - self.first) / self.step).round();
         (self.step > 0.0 && n.is_finite() && (0.0..=1e9).contains(&n)).then_some(n as u64)
     }
 }
 
 /// A decoded grid scan: its segments and the non-zero points as (step number counted over all
 /// segments, count).
+///
+/// A segment holds the steps from its `first` to the next segment's `first`, the last one those to
+/// its own `end`. Segments may overlap (enhanced product ion scans: 99.96–280 then 275.04–1000),
+/// coincide or lie apart (enhanced resolution scans, one per ion): the points of PXD009850,
+/// PXD022088 and PXD001824 are where ProteoWizard puts them only by this rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridScan {
     /// The grid's segments.
@@ -436,19 +450,26 @@ pub struct GridScan {
 }
 
 impl GridScan {
+    /// Steps of segment `i`, the last segment's end not counted; `None` where the segments are
+    /// not in ascending order.
+    fn segment_steps(&self, i: usize) -> Option<u64> {
+        let s = self.segments.get(i)?;
+        s.steps_to(self.segments.get(i + 1).map_or(s.end, |next| next.first))
+    }
+
     /// Steps of the whole grid: every segment's steps and the last segment's end.
     pub fn grid_len(&self) -> u64 {
-        self.segments
-            .iter()
-            .filter_map(GridSegment::steps)
+        (0..self.segments.len())
+            .filter_map(|i| self.segment_steps(i))
             .sum::<u64>()
             + 1
     }
+
     /// m/z and intensity scale of step `k` (`None` past the grid's end).
     pub fn at(&self, k: u64) -> Option<(f64, f64)> {
         let mut base = 0u64;
         for (i, s) in self.segments.iter().enumerate() {
-            let n = s.steps()?;
+            let n = self.segment_steps(i)?;
             let last = i + 1 == self.segments.len();
             if k < base + n || (last && k == base + n) {
                 return Some((s.first + (k - base) as f64 * s.step, s.scale));
@@ -530,6 +551,9 @@ pub fn decode_grid_scan(b: &[u8]) -> Result<GridScan, String> {
         }
     }
     let scan = GridScan { segments, points };
+    if let Some(i) = (0..n).find(|&i| scan.segment_steps(i).is_none()) {
+        return Err(format!("grid segment {} starts before segment {i}", i + 1));
+    }
     if let Some(&(last, _)) = scan.points.last()
         && last >= scan.grid_len()
     {
@@ -561,15 +585,28 @@ pub fn parse_windows(b: &[u8]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The (a, t₀) TOF calibration of index record `i` (`TOFCalibrationData`).
+/// The (a, t₀) TOF calibration of index record `i` (`TOFCalibrationData`), by ProteoWizard's rule.
+///
+/// The stream's head holds a file-level pair, a u32 flag (at 0x30) and the record count (u32 at
+/// 0x34); a record holds a scan's own pair and a u32 flag. The scan's own pair counts only if both
+/// flags are 0, the record is within the count and its a is positive; otherwise the file-level
+/// pair does. Found by editing these fields in a file and converting it: a recalibrated file read
+/// without this rule would get its original m/z. `None` if the pair to use is missing or unusable.
 pub fn tof_calibration(b: &[u8], i: usize) -> Option<(f64, f64)> {
-    let at = TOF_CAL_FIRST.checked_add(i.checked_mul(TOF_CAL_RECORD)?)?;
-    let a = le_f64(b, at)?;
-    let t0 = le_f64(b, at + 8)?;
-    (a.is_finite() && t0.is_finite() && a > 0.0).then_some((a, t0))
+    let usable =
+        |(a, t0): (f64, f64)| (a.is_finite() && t0.is_finite() && a > 0.0).then_some((a, t0));
+    let count = le_u32(b, TOF_CAL_FIRST - 4)? as usize;
+    if le_u32(b, TOF_CAL_FIRST - 8)? == 0 && i < count {
+        let at = TOF_CAL_FIRST.checked_add(i.checked_mul(TOF_CAL_RECORD)?)?;
+        let (a, t0) = (le_f64(b, at)?, le_f64(b, at + 8)?);
+        if le_u32(b, at + 16)? == 0 && a > 0.0 {
+            return usable((a, t0));
+        }
+    }
+    tof_default_calibration(b)
 }
 
-/// The default (a, t₀) pair at the head of `TOFCalibrationData`.
+/// The file-level (a, t₀) pair at the head of `TOFCalibrationData`.
 pub fn tof_default_calibration(b: &[u8]) -> Option<(f64, f64)> {
     let a = le_f64(b, STREAM_PREAMBLE)?;
     let t0 = le_f64(b, STREAM_PREAMBLE + 8)?;
@@ -835,6 +872,35 @@ mod tests {
         assert!(decode_grid_scan(&past).is_err());
     }
 
+    /// Segments end where the next one starts, whether they overlap, coincide or lie apart
+    /// (the segment table of PXD001824 cycle 3, experiment 2, and that file's EPI scans).
+    #[test]
+    fn grid_segments_run_to_the_next_start() {
+        let seg = |first: f64, end: f64, step: f64| GridSegment {
+            first,
+            end,
+            step,
+            scale: 1.0,
+        };
+        let er = GridScan {
+            segments: vec![
+                seg(576.24, 606.24, 0.03),
+                seg(723.66, 753.662, 0.03),
+                seg(747.78, 777.77, 0.03),
+                seg(747.78, 777.77, 0.03),
+            ],
+            points: Vec::new(),
+        };
+        assert!((er.at(6484).unwrap().0 - 770.76).abs() < 1e-6);
+        assert!((er.at(4914).unwrap().0 - 723.66).abs() < 1e-6);
+        assert_eq!(er.grid_len(), 4914 + 804 + 1000 + 1);
+        let epi = GridScan {
+            segments: vec![seg(99.96, 279.96, 0.12), seg(275.04, 1000.08, 0.12)],
+            points: Vec::new(),
+        };
+        assert!((epi.at(1459).unwrap().0 - 275.04).abs() < 1e-6);
+    }
+
     #[test]
     fn charges() {
         let mut b = vec![0u8; STREAM_PREAMBLE];
@@ -845,5 +911,33 @@ mod tests {
         b.extend(&r);
         assert_eq!(dependent_charges(&b), [((5, 3), 2)]);
         assert!(dependent_charges(&b[..b.len() - 1]).is_empty());
+    }
+
+    /// The scan's own calibration, or the file-level one (rules checked against ProteoWizard on
+    /// edited files, see [`tof_calibration`]).
+    #[test]
+    fn calibration_of_a_scan() {
+        let table = |flag: u32, count: u32, record: (f64, f64, u32)| {
+            let mut b = vec![0u8; STREAM_PREAMBLE];
+            b.extend(2.0f64.to_le_bytes());
+            b.extend(0.5f64.to_le_bytes());
+            b.extend(flag.to_le_bytes());
+            b.extend(count.to_le_bytes());
+            b.extend(record.0.to_le_bytes());
+            b.extend(record.1.to_le_bytes());
+            b.extend(record.2.to_le_bytes());
+            b
+        };
+        let (own, file) = (Some((3.0, 0.25)), Some((2.0, 0.5)));
+        assert_eq!(tof_calibration(&table(0, 1, (3.0, 0.25, 0)), 0), own);
+        assert_eq!(tof_calibration(&table(1, 1, (3.0, 0.25, 0)), 0), file);
+        assert_eq!(tof_calibration(&table(0, 1, (3.0, 0.25, 7)), 0), file);
+        assert_eq!(tof_calibration(&table(0, 0, (3.0, 0.25, 0)), 0), file);
+        for a in [0.0, -1.0, f64::NAN] {
+            assert_eq!(tof_calibration(&table(0, 1, (a, 0.25, 0)), 0), file);
+        }
+        // a record the count promises but the stream does not hold
+        assert_eq!(tof_calibration(&table(0, 2, (3.0, 0.25, 0)), 1), None);
+        assert_eq!(tof_calibration(&[0u8; STREAM_PREAMBLE], 0), None);
     }
 }

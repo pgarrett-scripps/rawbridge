@@ -32,6 +32,8 @@ pub enum Format {
     /// UIMF, the ion mobility TOF format of Pacific Northwest National Laboratory (an SQLite
     /// file with a `Frame_Scans` table).
     Uimf,
+    /// Mobilion `.mbi` (HDF5 with a `data-cubes` group).
+    Mobilion,
     /// mzML (plain XML, `<mzML` or `<indexedmzML`).
     MzML,
     /// mzMLb (HDF5 with an `mzML` dataset).
@@ -53,6 +55,7 @@ impl Format {
             Format::SciexWiff | Format::SciexWiff2 => "sciex",
             Format::Shimadzu => "shimadzu",
             Format::Uimf => "uimf",
+            Format::Mobilion => "mobilion",
             Format::MzML => "mzml",
             Format::MzMLb | Format::Mz5 => "mzmlb",
             Format::Mgf => "mgf",
@@ -68,7 +71,12 @@ impl Format {
             Format::Agilent => Some("agilent"),
             Format::SciexWiff | Format::SciexWiff2 => Some("sciex"),
             Format::Shimadzu => Some("shimadzu"),
-            Format::Uimf | Format::MzML | Format::MzMLb | Format::Mz5 | Format::Mgf => None,
+            Format::Mobilion
+            | Format::Uimf
+            | Format::MzML
+            | Format::MzMLb
+            | Format::Mz5
+            | Format::Mgf => None,
         }
     }
 }
@@ -86,6 +94,7 @@ impl fmt::Display for Format {
             Format::SciexWiff2 => "SCIEX WIFF2",
             Format::Shimadzu => "Shimadzu LCD",
             Format::Uimf => "UIMF",
+            Format::Mobilion => "Mobilion MBI",
             Format::MzML => "mzML",
             Format::MzMLb => "mzMLb",
             Format::Mz5 => "mz5",
@@ -140,8 +149,8 @@ pub(crate) fn normalise(path: &Path) -> PathBuf {
 /// Bruker (also accepted as the file itself, bare or with a directory); otherwise `AcqData/`
 /// holding `MSPeak.bin` or `MSProfile.bin` is Agilent. Files: the Finnigan header is Thermo; an
 /// OLE compound file is SCIEX WIFF or Shimadzu LCD by its storages; an HDF5 file is mzMLb when it
-/// has an `mzML` dataset and mz5 when it has mz5's datasets; an SQLite file with a `Frame_Scans`
-/// table is UIMF; `<mzML`/`<indexedmzML` is mzML;
+/// has an `mzML` dataset, mz5 when it has mz5's datasets and Mobilion when it has a `data-cubes`
+/// group; an SQLite file with a `Frame_Scans` table is UIMF; `<mzML`/`<indexedmzML` is mzML;
 /// `BEGIN IONS` is MGF. Only `.wiff2`, which has no fixed signature, is recognised by its
 /// extension.
 pub fn detect(path: impl AsRef<Path>) -> Result<Format> {
@@ -260,13 +269,22 @@ fn detect_sqlite(path: &Path, head: &[u8]) -> Result<Format> {
     ))
 }
 
-const NOT_MZMLB_OR_MZ5: &str =
-    "an HDF5 file with neither an mzML dataset (mzMLb) nor mz5's FileInformation/Run datasets";
+const UNKNOWN_HDF5: &str = "an HDF5 file with neither an mzML dataset (mzMLb), nor mz5's FileInformation/Run datasets, nor Mobilion's data-cubes group";
+
+/// Mobilion `.mbi`: the root group's `data-cubes` link, whose name HDF5 stores as plain bytes
+/// near the start of the file, or the extension when it lies further in.
+fn is_mobilion(path: &Path, head: &[u8]) -> bool {
+    let name = b"data-cubes";
+    head.windows(name.len()).any(|w| w == name)
+        || path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mbi"))
+}
 
 /// An HDF5 file: mzMLb when it has an `mzML` dataset, mz5 when it has mz5's datasets. With the
 /// HDF5 reader (feature `mzmlb`, pure Rust) the readers' own checks decide.
 #[cfg(feature = "mzmlb")]
-fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
+fn detect_hdf5(path: &Path, head: &[u8]) -> Result<Format> {
     use rawbridge_msdata::io::Reader;
     let Some(text) = path.to_str() else {
         return Err(unknown(
@@ -288,7 +306,10 @@ fn detect_hdf5(path: &Path, _head: &[u8]) -> Result<Format> {
     {
         return Ok(Format::Mz5);
     }
-    Err(unknown(path, NOT_MZMLB_OR_MZ5))
+    if is_mobilion(path, head) {
+        return Ok(Format::Mobilion);
+    }
+    Err(unknown(path, UNKNOWN_HDF5))
 }
 
 /// An HDF5 file, without the HDF5 reader (feature `mzmlb` off): the root group's link names, which HDF5 stores as
@@ -305,7 +326,10 @@ fn detect_hdf5(path: &Path, head: &[u8]) -> Result<Format> {
     if has(b"mzML") {
         return Ok(Format::MzMLb);
     }
-    Err(unknown(path, NOT_MZMLB_OR_MZ5))
+    if is_mobilion(path, head) {
+        return Ok(Format::Mobilion);
+    }
+    Err(unknown(path, UNKNOWN_HDF5))
 }
 
 /// `01 A1` then `Finnigan` in UTF-16LE.
