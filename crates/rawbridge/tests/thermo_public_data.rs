@@ -41,6 +41,11 @@
 //! | MSV000092002 | IL22-Fc SA15 DIA-PTCR.raw | 9410883 | 59add45373b267e2fa8f0a2b3d3665f4b029227f4a04286bcb0930b212c4591b |
 //! | PXD025884 | 20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw | 61431594 | eb09aae2730f4bf24eb5686787e7d2a3971cee913971f99e50addd315ac7455a |
 //! | PXD043713 | LD_210827_Phosphopeptide_UVPD_pc_300.raw | 81519002 | 8d8d431781d283e2717ade2f727814e1d63c8f7404f3a61113aec25a8d34c4b4 |
+//! | PXD059393 | 122723_FactorXIII_Plasma_SIS_300fmol_Plasma63.raw | 11493430 | 18f58b91934d2aefb9cef50c2dd3e344477673b7a3f2616cba05370bce6b7ee2 |
+//! | PXD024448 | 20180614_Hypo_dep_04_R1.raw | 4796764 | 589808bb1572f3fac202a42d0c8f1c62f948d065bcbcf0b0760942f30e21201d |
+//! | PXD019525 | TQ1682_RAIZ_CS_PEN_BIO3_2.raw | 3868120 | 0c093340a600f3b9b4d5e5796c61d0f0011cf6b2dad2e0cfe0b4a91e01c677b1 |
+//! | PXD017262 | Kr_C1_9B.raw | 4226230 | f5bc9f0ee23c569e76ea38c5d30fe71598b829281da952681a719da72e62d2b5 |
+//! | GPST000122 | NGlycans_Serum_Fetuin_File1.raw (GlycoPOST) | 28102388 | ea19fe225a38e370f63dcdc7bba4d551706d61f06ec98dc2edc6b8334d7ab819 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -813,6 +818,19 @@ fn mtbls5657_lock_mass_profile_points_match_oracle() {
     }
 }
 
+/// The padding points of 131 of this file's 6674 profile spectra were up to 13 ppm off: the same
+/// rule as in the lock-mass file above.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn gpst000122_padding_points_match_oracle() {
+    let path = public("GPST000122", "NGlycans_Serum_Fetuin_File1.raw");
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let s = run.get(3001).unwrap();
+    assert_eq!(s.mz.len(), 308);
+    assert_eq!(s.mz[208..210], [192.60331122042254, 192.60332122042254]);
+    assert_eq!(s.intensity[209], 0.0);
+}
+
 /// The library's settings that keep profile spectra.
 fn library_profiles() -> rawbridge::Settings {
     let mut settings = rawbridge::Settings::default();
@@ -892,8 +910,8 @@ fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
 }
 
 /// "SRM SIC" chromatograms of TSQ models added in round 4: count, and the id, points, first time
-/// and first intensity of one of them, from the oracle. The PXD022314 and PXD054661 files were
-/// compared only after the decoder was written.
+/// and first intensity of one of them, from the oracle. The PXD054661 file was compared
+/// only after the decoder was written.
 #[test]
 #[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
 fn tsq_altis_plus_and_quantiva_srm_match_oracle() {
@@ -1081,5 +1099,75 @@ fn formats_below_64_open_with_the_oracles_spectrum_count() {
         for i in 0..run.len() {
             run.get(i).unwrap();
         }
+/// SRM of TSQ Altis and Quantiva files opened only after the code was committed: spectra,
+/// chromatograms, and the first SRM chromatogram, from the oracle.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn unseen_altis_and_quantiva_srm_match_oracle() {
+    for (accession, name, spectra, chromatograms, id, points, time, value) in [
+        (
+            "PXD059393",
+            "122723_FactorXIII_Plasma_SIS_300fmol_Plasma63.raw",
+            2588,
+            69,
+            "SRM SIC 439.571,343.234",
+            144,
+            4.516496092533333,
+            0.0,
+        ),
+        (
+            "PXD024448",
+            "20180614_Hypo_dep_04_R1.raw",
+            8624,
+            294,
+            "SRM SIC 383.524,468.245",
+            119,
+            14.7375032448,
+            206.45233154296875,
+        ),
+        (
+            "PXD019525",
+            "TQ1682_RAIZ_CS_PEN_BIO3_2.raw",
+            5396,
+            176,
+            "SRM SIC 465.274,375.235",
+            120,
+            14.986104008000002,
+            9432.1923828125,
+        ),
+        (
+            "PXD017262",
+            "Kr_C1_9B.raw",
+            9600,
+            65,
+            "SRM SIC 427.475,169.083",
+            600,
+            1.0001510141333332,
+            0.0,
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), chromatograms, "{name}");
+        let c = cl.chromatogram(1, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{name}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{name}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{name}");
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{name}");
+        sl.spectrum(spectra - 1, true).unwrap();
     }
 }
