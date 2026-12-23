@@ -37,6 +37,7 @@ use rawbridge_msdata::model::{
     MS_profile_spectrum, MS_spectrum_representation, SpectrumIdentity, SpectrumList,
     SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
+use rawbridge_msdata::warning::warn;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -595,11 +596,13 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
         SpectrumListPeakPicker::with_stored_centroids(inner, algorithm, ms_levels_to_centroid);
     match coverage {
         StoredCentroidCoverage::All => {}
-        StoredCentroidCoverage::Some => eprintln!(
+        StoredCentroidCoverage::Some => warn(&format!(
             "some spectra have no stored vendor centroids; using {name} for those (marked in the output)"
-        ),
+        )),
         StoredCentroidCoverage::None => {
-            eprintln!("no stored vendor centroids available to this filter; using {name}");
+            warn(&format!(
+                "no stored vendor centroids available to this filter; using {name}"
+            ));
         }
     }
     Ok(Arc::new(list))

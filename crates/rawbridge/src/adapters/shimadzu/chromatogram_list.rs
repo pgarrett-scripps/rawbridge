@@ -10,6 +10,7 @@ use crate::adapters::shimadzu::RawFile;
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -68,14 +69,14 @@ impl ChromatogramListShimadzu {
             RawFile::Quad(_) => {
                 // The vendor TIC of single-quadrupole data is a smoothed per-cycle sum whose
                 // smoothing is not reproduced (docs/differences/reader-shimadzu.md).
-                eprintln!(
-                    "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of single-quadrupole data is not reproduced"
+                warn(
+                    "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of single-quadrupole data is not reproduced",
                 );
                 return Ok(());
             }
             RawFile::Srm(f) => {
-                eprintln!(
-                    "[ChromatogramList_Shimadzu] SRM chromatograms hold the stored intensities; after a cycle-time change the Shimadzu SDK (and so pwiz) reports a few points differently, and segment numbers are rawbridge's own"
+                warn(
+                    "[ChromatogramList_Shimadzu] SRM chromatograms hold the stored intensities; after a cycle-time change the Shimadzu SDK (and so pwiz) reports a few points differently, and segment numbers are rawbridge's own",
                 );
                 let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
                     let index = self.index.len();
@@ -113,8 +114,8 @@ impl ChromatogramListShimadzu {
         // for 13073 scans on a DDA run). Leaving it out keeps the spectra readable; the
         // warning says so (docs/differences/reader-shimadzu.md).
         if qtof.ms_levels().iter().any(|&l| l > 1) {
-            eprintln!(
-                "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of a file with MS2 scans is not reproduced"
+            warn(
+                "[ChromatogramList_Shimadzu] TIC chromatogram not written: the vendor TIC of a file with MS2 scans is not reproduced",
             );
             return Ok(());
         }

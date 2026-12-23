@@ -22,6 +22,7 @@ pub use spectrum_list::SpectrumListMobilion;
 use data::MbiFile;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -70,7 +71,7 @@ impl Reader for ReaderMobilion {
 /// pwiz `Reader_Mobilion::read` and `fillInMetadata`.
 fn read_file(path: &Path, file: Arc<MbiFile>, config: &ReaderConfig) -> Result<MSData> {
     if file.frames().iter().any(data::Frame::residual_not_applied) {
-        eprintln!("{RESIDUAL_WARNING}");
+        warn(RESIDUAL_WARNING);
     }
     let mut msd = MSData::new();
     msd.cvs = default_cv_list();

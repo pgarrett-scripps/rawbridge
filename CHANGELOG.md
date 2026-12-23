@@ -84,6 +84,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Library: reader warnings are in the read report.** `ReadReport::notes` holds every warning a reader prints to
+  stderr while the run is opened or read, once each, as `warning: ...` (at most 100). A program that does not
+  show stderr missed them. What is printed is unchanged.
 - **Waters: `--filter "lockmassRefiner mz=..."` corrects profile data.** The lock mass correction MassLynx
   applies in msconvert is reconstructed for runs whose data and lock mass function are both profile; the
   corrected m/z differ from msconvert's by at most 0.21 ppm (median 0) in the windows compared of two public SYNAPT XS runs. Other runs are still

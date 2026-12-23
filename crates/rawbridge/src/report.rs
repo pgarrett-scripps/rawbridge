@@ -33,8 +33,23 @@ pub struct ReadReport {
     /// scans that msconvert reports as chromatograms under the current settings). Filled at open
     /// when the reader can count them.
     pub excluded: BTreeMap<String, usize>,
-    /// Notes about how the file was read.
+    /// Notes about how the file was read, and every warning the reader printed to stderr, once each
+    /// (from opening the run and from the spectra read so far), as `warning: ...`.
     pub notes: Vec<String>,
+}
+
+/// The most distinct warnings a report holds; stderr has them all.
+const MAX_WARNINGS: usize = 100;
+
+/// Add `messages` to the notes of `report`, each once.
+pub(crate) fn add_warnings(report: &mut ReadReport, messages: Vec<String>) {
+    for message in messages {
+        let note = format!("warning: {}", message.trim_end());
+        let held = report.notes.iter().filter(|n| n.starts_with("warning: "));
+        if held.count() < MAX_WARNINGS && !report.notes.contains(&note) {
+            report.notes.push(note);
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +81,13 @@ impl Recorder {
                 r.msn_without_precursor_mz += 1;
             }
         });
+    }
+
+    /// Add the reader's warnings to the notes, each once.
+    pub(crate) fn warnings(&self, messages: Vec<String>) {
+        if !messages.is_empty() {
+            self.with(|r| add_warnings(r, messages));
+        }
     }
 
     pub(crate) fn failed(&self, kind: String) {

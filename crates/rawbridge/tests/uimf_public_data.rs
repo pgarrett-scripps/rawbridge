@@ -222,3 +222,27 @@ fn open_detects_uimf() {
     let run = rawbridge::open(&path).unwrap();
     assert_eq!(run.len(), 547);
 }
+
+/// The library's read report has the drift time warning that is printed to stderr, once, before and
+/// after the spectra are read. A file with pressures in Torr has none.
+#[test]
+fn the_read_report_has_the_pressure_warning() {
+    for (name, warnings) in [
+        ("BSA_10ugml_CID.UIMF", 1),
+        ("9pep_mix_1uM_4bit_50_12Dec11_encoded.uimf", 0),
+    ] {
+        let Some(path) = fixture(name) else { continue };
+        let run = rawbridge::open(&path).unwrap();
+        let count = || {
+            let notes = run.read_report().notes;
+            let all = notes.iter().filter(|n| n.starts_with("warning: "));
+            let drift = notes
+                .iter()
+                .filter(|n| n.contains("not physical drift times"));
+            (all.count(), drift.count())
+        };
+        assert_eq!(count(), (warnings, warnings), "{name} opened");
+        assert!(run.spectra().all(|s| s.is_ok()));
+        assert_eq!(count(), (warnings, warnings), "{name} read");
+    }
+}

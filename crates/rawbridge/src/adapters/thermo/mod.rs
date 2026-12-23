@@ -37,6 +37,7 @@ use crate::adapters::thermo::detail::{
 use crate::adapters::thermo::raw::{ControllerType, RawFile};
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -351,7 +352,7 @@ fn fill_in_metadata(
                 "{msg}; if you want to convert the file anyway, use the ignoreUnknownInstrumentError flag"
             )));
         }
-        eprintln!("{msg}");
+        warn(&msg);
     }
 
     msd.run.id = msd.id.clone();

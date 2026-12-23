@@ -51,6 +51,7 @@ pub use spectrum_list::SpectrumListShimadzu;
 use crate::adapters::shimadzu::lcd::{LcdFile, Polarity, QtofSpectrum};
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use rawbridge_shimadzu::{LcdKind, QuadFile, SrmFile, SrmTransition};
 use std::path::Path;
 use std::sync::Arc;
@@ -258,7 +259,7 @@ fn instrument_metadata_error(config: &ReaderConfig, msg: &str) -> IoResult<()> {
             "{msg}; if you want to convert the file anyway, use the ignoreUnknownInstrumentError flag"
         )));
     }
-    eprintln!("{msg}");
+    warn(msg);
     Ok(())
 }
 

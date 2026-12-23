@@ -131,7 +131,8 @@ pub fn open(path: impl AsRef<Path>) -> Result<Run> {
 pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     let format = detect(path.as_ref())?;
     let path = detect::normalise(path.as_ref());
-    let backend = backend(&path, format, settings)?;
+    let (backend, warnings) = with_warnings(|| backend(&path, format, settings));
+    let backend = backend?;
     let mut report = ReadReport {
         format: Some(format),
         spectra: backend.len(),
@@ -158,6 +159,7 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
             "peak_picking on Waters ion-mobility (drift-bin) spectra: their m/z are within 2e-7 of pwiz's but not bit-identical, so a few peaks can be picked differently from pwiz; other Waters spectra pick as pwiz does".to_string(),
         );
     }
+    report::add_warnings(&mut report, warnings);
     Ok(Run {
         path,
         format,
@@ -167,6 +169,15 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
     })
+}
+
+/// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
+fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    #[cfg(feature = "msc")]
+    return rawbridge_msdata::warning::collect(f);
+    // rawbridge-thermo, the only reader without the msconvert layer, prints nothing.
+    #[cfg(not(feature = "msc"))]
+    (f(), Vec::new())
 }
 
 #[allow(unused_variables)]
@@ -228,7 +239,9 @@ impl Run {
         if index >= len {
             return Err(Error::IndexOutOfRange { index, len });
         }
-        match self.backend.get(index, peaks) {
+        let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
+        self.recorder.warnings(warnings);
+        match spectrum {
             Ok((mut s, dropped)) => {
                 s.sort_by_mz();
                 self.recorder.ok(&s, dropped);
@@ -302,6 +315,78 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "msc")]
+    #[test]
+    fn warnings_of_open_and_of_spectra_are_noted_once() {
+        use super::*;
+        /// Warns about every spectrum, and for one of them also fails.
+        struct Warning;
+        impl Backend for Warning {
+            fn len(&self) -> usize {
+                4
+            }
+            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, usize)> {
+                rawbridge_msdata::warning::warn("same for all");
+                if index == 3 {
+                    rawbridge_msdata::warning::warn("before the error");
+                    return Err(Error::IndexOutOfRange { index, len: 0 });
+                }
+                Ok((Spectrum::default(), 0))
+            }
+        }
+        let mut report = ReadReport::default();
+        report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
+        let run = Run {
+            path: "test".into(),
+            format: Format::Mgf,
+            settings: Settings::default(),
+            backend: Box::new(Warning),
+            recorder: Recorder::new(report),
+            #[cfg(feature = "bruker-frames")]
+            tdf: std::sync::OnceLock::new(),
+        };
+        assert_eq!(run.read_report().notes, ["warning: at open"]);
+        assert_eq!(run.spectra().filter(Result::is_err).count(), 1);
+        assert_eq!(
+            run.read_report().notes,
+            [
+                "warning: at open",
+                "warning: same for all",
+                "warning: before the error"
+            ]
+        );
+    }
+
+    /// A reader that prints with `eprintln!` hides the warning from library users.
+    #[test]
+    fn adapters_warn_through_the_collector() {
+        fn check(dir: &std::path::Path) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check(&path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // unit tests stand last in a file and may print
+                    let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+                    assert!(
+                        !code.contains("eprint"),
+                        "{}: use rawbridge_msdata::warning::warn",
+                        path.display()
+                    );
+                }
+            }
+        }
+        check(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters"));
+    }
+
+    #[test]
+    fn a_report_holds_a_bounded_number_of_warnings() {
+        let mut report = crate::ReadReport::default();
+        crate::report::add_warnings(&mut report, (0..500).map(|i| i.to_string()).collect());
+        assert_eq!(report.notes.len(), 100);
+    }
+
     #[test]
     fn run_is_send_and_sync() {
         fn check<T: Send + Sync>() {}

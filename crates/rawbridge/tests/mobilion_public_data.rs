@@ -244,3 +244,20 @@ fn settings_combine_ion_mobility_spectra() {
     let frame = frames.get(0).unwrap();
     assert!(!frame.mz.is_empty() && frame.ion_mobility.is_some());
 }
+
+/// The library's read report has the warning about the residual correction of an older file, once.
+#[test]
+fn the_read_report_has_the_residual_warning() {
+    for (name, warnings) in [("tunemix.mbi", 1), ("ccs.mbi", 0)] {
+        let Some(path) = fixture(name) else { continue };
+        let run = rawbridge::open(&path).unwrap();
+        run.get(0).unwrap();
+        let notes = run.read_report().notes;
+        let held: Vec<_> = notes
+            .iter()
+            .filter(|n| n.starts_with("warning: "))
+            .collect();
+        assert_eq!(held.len(), warnings, "{name}: {notes:?}");
+        assert!(held.iter().all(|n| n.contains("residual")), "{held:?}");
+    }
+}

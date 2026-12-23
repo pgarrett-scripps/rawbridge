@@ -87,7 +87,7 @@ impl ListBase {
     /// Prints `msg` to stderr the first time it is seen by this list. pwiz: `ListBase::warn_once`.
     pub fn warn_once(&self, msg: &str) {
         if self.insert_hash(Self::hash(msg)) {
-            eprintln!("{msg}");
+            crate::warning::warn(msg);
         }
     }
 
@@ -231,7 +231,7 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
     fn warn_once(&self, msg: &str) {
         match self.wrapper() {
             Some(w) => w.list_base.warn_once(msg),
-            None => eprintln!("{msg}"),
+            None => crate::warning::warn(msg),
         }
     }
 
@@ -672,7 +672,7 @@ pub trait ChromatogramList: AsAnyChromatogramList + Send + Sync {
     fn warn_once(&self, msg: &str) {
         match self.wrapper() {
             Some(w) => w.list_base.warn_once(msg),
-            None => eprintln!("{msg}"),
+            None => crate::warning::warn(msg),
         }
     }
 }

@@ -83,7 +83,9 @@ fails to decode is an `Err` item; the stream goes on.
 failure kind and count, dropped peaks, MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
 and SIM ions read as chromatograms under msconvert's defaults; the other samples of a multi-sample
-WIFF), and notes on how the file was read.
+WIFF), and notes on how the file was read. The notes also hold every warning the reader printed to
+stderr, once each, as `warning: ...` (for example UIMF drift times that are not physical, or a TIC that
+is not reproduced): those of opening the file at once, those of a spectrum after it is read.
 
 ## Format detection
 

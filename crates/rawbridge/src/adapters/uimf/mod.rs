@@ -23,6 +23,7 @@ pub use spectrum_list::SpectrumListUimf;
 use data::{FrameType, UimfFile};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -66,7 +67,7 @@ impl Reader for ReaderUimf {
         let path = Path::new(path);
         let file = UimfFile::open(path)?;
         if let Some(warning) = file.drift_time_warning() {
-            eprintln!("{warning}");
+            warn(&warning);
         }
         read_file(path, Arc::new(file))
     }
