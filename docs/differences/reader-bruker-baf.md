@@ -169,26 +169,25 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 | --- | --- | --- | --- |
 | `BCC4_3_72_0` | apex | + | CsI fixture |
 | `AIDA4.7.436.6` (ftmsControl 2.3) | solariX 2xR | - | MTBLS14041 |
-| | solariX XR | both | PXD048811, MSV000100692, MSV000092130, MSV000088013, MSV000102979 (a) |
-| | solariX | both | MSV000088109 (a), MSV000083374 (a) |
+| | solariX XR | both | PXD048811, MSV000100692, MSV000092130, MSV000088013, MSV000102979 |
+| | solariX | both | MSV000088109, MSV000083374 |
 | `AIDA4.7.374.0` (otofControl 3.2) | maXis | + | PXD013039 |
-| `AIDA4.7.378.0` (3.2) | maXis | both | MSV000092141, MSV000096835, MSV000102267 (a) |
+| `AIDA4.7.378.0` (3.2) | maXis | both | MSV000092141, MSV000096835, MSV000102267 |
 | `AIDA4.7.428.0` (3.3) | maXis | + | MSV000078567 |
-| `AIDA4.7.436.7` (3.4) | maXis, impact | both | MSV000081080, MSV000080036, MSV000080382, MSV000089596, MSV000095821 (a) |
+| `AIDA4.7.436.7` (3.4) | maXis, impact | both | MSV000081080, MSV000080036, MSV000080382, MSV000089596, MSV000095821 |
 | `AIDA5.2.0.3` (4.0) | maXis, impact, compact | both | PXD078006, PXD073886, PXD071586, MTBLS7727, MSV000081681, MSV000083777 |
-| `AIDA5.5.0.7` (4.1) | impact | both | MSV000087224, MSV000089104 (a) |
-| | maXis | + | MSV000102663 (a) |
-| `AIDA5.6.2.14` (5.2) | maXis, impact, compact | both | MSV000091278, MSV000093095, MSV000098901, MSV000092681, MSV000100513 (a) |
+| `AIDA5.5.0.7` (4.1) | impact | both | MSV000087224, MSV000089104 |
+| | maXis | + | MSV000102663 |
+| `AIDA5.6.2.14` (5.2) | maXis, impact, compact | both | MSV000091278, MSV000093095, MSV000098901, MSV000092681, MSV000100513 |
 | `AIDA6.4.1.0` (6) | impact | both | MSV000093506, MSV000092408 |
 | `AIDA6.4.3.0` (6) | compact | - | MSV000101737 |
-| | timsTOF | + | MSV000102015 (a) |
+| | timsTOF | + | MSV000102015 |
 | `AIDA6.1.0.5` (6) | timsTOF | + | MSV000092140 |
 | `BCC4_3_84_1` (micrOTOFcontrol 2.3) | micrOTOF-Q | + | MSV000080312 |
 | `BCC4_4_4_8` (3.0) | micrOTOF-Q | + | MTBLS2 |
 | `AIDA4.7.436.7` (3.4) | micrOTOF-Q | both | MSV000086335, MSV000092553 |
 
-(a) Compared by hand on 2026-12-22; left out of the test data for its size limit. The other runs are in
-`tests/bruker_baf_public_data.rs`. Names are matched by their start, without case.
+All of them are in `tests/bruker_baf_public_data.rs` or `tests/bruker_baf_reference.rs`. Names are matched by their start, without case.
 
 Anything else fails closed naming its writer and instrument. In a survey of one run from each of 415 public
 datasets (GNPS index, 79,655 runs), these pairs cover 396 datasets with 99% of the runs. The largest others:

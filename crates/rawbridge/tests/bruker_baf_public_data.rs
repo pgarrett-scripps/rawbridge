@@ -617,6 +617,34 @@ fn more_writers_match_pwiz() {
         "MSV000092130/cTn-EM_YG53_Pooled-1X-P30_Native_200mM-AmAc_800-8000mz",
         // Negative, with a recalibration
         "MSV000088013/FTICR-MS Culture media M neg",
+        // solariX
+        "MSV000088109/Dunbar_83A_15Jan18_Alder_Infuse_1_01_26514",
+        // solariX, negative
+        "MSV000083374/Samples neg 300s_100034_G MeOH",
+        // solariX XR
+        "MSV000102979/AKT3_Native_MS1",
+        // otofControl 3.2, negative
+        "MSV000102267/Negative mode2",
+        // otofControl 3.4, impact HD
+        "MSV000095821/PAS-1 pos",
+        // otofControl 3.4, impact HD, negative
+        "MSV000095821/con neg",
+        // otofControl 4.0
+        "MSV000081477/P7_Wash_04_RA1_01_993",
+        // otofControl 4.0, no lock mass found
+        "MSV000082073/Wash_GA1_01_26285",
+        // otofControl 4.0, stored K of other temperatures
+        "MSV000085071/WASH_RA1_01_53302",
+        // otofControl 4.0, negative
+        "MSV000089980/Fall_3420_39_P1-B-1_01_17012",
+        // otofControl 4.1, negative
+        "MSV000089104/1958_29_BMIF_P1-B-5_01_7425",
+        // otofControl 4.1, maXis II, UV and pump traces
+        "MSV000102663/XTRN0751_B-06_A1p_P1-B-6_01_47128",
+        // otofControl 5.2, Source_Type 10
+        "MSV000100513/00000000instrumentblank_1_1_13067",
+        // otofControl 6, timsTOF Pro
+        "MSV000102015/20240913_TTP_SILS110_HILIC_P_SILS15218_BA6_1_45226",
     ] {
         let d = public(&format!("{name}.d"));
         let reference = public(&format!("{name}.{PWIZ}"));
