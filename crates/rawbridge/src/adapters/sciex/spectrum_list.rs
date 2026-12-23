@@ -147,24 +147,26 @@ impl SpectrumListABI {
     /// chromatograms only (PXD009850: 559, 608 and 556 spectra).
     fn create_product_ion_index(&mut self) {
         let wiff = self.wiff.clone();
-        let n_exp = wiff.experiments.len();
         let sample = &wiff.samples[self.sample];
         let mut by_time: Vec<(f64, usize)> = sample
             .index
             .iter()
             .enumerate()
             .filter(|&(i, r)| {
-                wiff.experiments[i % n_exp].product_ion.is_some() && r.byte_len > 0 && r.tic > 0.0
+                wiff.experiments[wiff.place(i).1].product_ion.is_some()
+                    && r.byte_len > 0
+                    && r.tic > 0.0
             })
             .map(|(i, r)| (r.time_ms / 60000.0, i))
             .collect();
         by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (k, (_, record)) in by_time.into_iter().enumerate() {
+            let (cycle, experiment) = wiff.place(record);
             let id = format!(
                 "sample={} period=1 cycle={} experiment={}",
                 sample.number,
-                record / n_exp + 1,
-                wiff.experiments[record % n_exp].number
+                cycle + 1,
+                wiff.experiments[experiment].number
             );
             self.index.push(IndexEntry {
                 identity: SpectrumIdentity {
@@ -192,7 +194,7 @@ impl SpectrumListABI {
                 "[SpectrumList_ABI::spectrum()] Bad index: {index}"
             ))
         })?;
-        let exp = &self.wiff.experiments[ie.record % self.wiff.experiments.len()];
+        let exp = &self.wiff.experiments[self.wiff.place(ie.record).1];
         let pi = exp.product_ion.as_ref().expect("an EPI record");
         let sample = self.sample();
         let rec = &sample.index[ie.record];
@@ -212,6 +214,7 @@ impl SpectrumListABI {
         result.set_cv(translate_as_spectrum_type(match pi.scan {
             GridScan::PrecursorIon => ExperimentType::Precursor,
             GridScan::NeutralLoss => ExperimentType::NeutralGainOrLoss,
+            GridScan::Survey => ExperimentType::MS,
             GridScan::Other if pi.ms_level == 1 => ExperimentType::MS,
             GridScan::Other => ExperimentType::Product,
         }));
@@ -263,6 +266,7 @@ impl SpectrumListABI {
                     exp.number
                 )));
             }
+            (GridScan::Survey, _) => {}
             // Product ion and EPI scans: the precursor (fixed, or DDERealTimeData's),
             // isolation by the Q1 resolution setting, beam-type CID at the
             // method CE.
@@ -289,6 +293,11 @@ impl SpectrumListABI {
                     );
                     let mut ion = SelectedIon::default();
                     ion.set(MS_selected_ion_m_z, target, MS_m_z);
+                    if pi.data_dependent
+                        && let Some(z) = self.wiff.product_ion_charge(sample, ie.record)
+                    {
+                        ion.set(MS_charge_state, z, CVID_Unknown);
+                    }
                     precursor.selected_ions.push(ion);
                     precursor
                         .activation
@@ -472,9 +481,18 @@ impl SpectrumListABI {
         }
         let tof = swath.scan(self.sample, ie.decoder_index, ie.record)?;
         // getBasePeakY / getBasePeakX / getTIC: the index record's values (the base peak's m/z
-        // calibrated from its stored TDC bin).
+        // calibrated from its stored TDC bin). A record that stores bin 0 has its largest count
+        // at the first point. pwiz reports that point's m/z only if the experiment's first
+        // record stores bin 0 too, else the m/z of bin 0 itself (every such spectrum of seven
+        // oracle slices: PXD066161, MTBLS851, PXD028735 TripleTOF 5600).
+        let first_of_experiment = &sample.index[ie.record % swath.experiments.len()];
+        let bp_mz = if rec.base_peak_x <= 0.0 && first_of_experiment.base_peak_x > 0.0 {
+            tof.bin_0_mz
+        } else {
+            tof.base_peak_mz
+        };
         if rec.base_peak_intensity > 0.0
-            && let Some(bp_mz) = tof.base_peak_mz
+            && let Some(bp_mz) = bp_mz
         {
             result.set(
                 MS_base_peak_intensity,

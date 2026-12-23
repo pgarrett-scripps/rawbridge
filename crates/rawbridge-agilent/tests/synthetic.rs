@@ -293,6 +293,78 @@ fn unreadable_scan_calibration_is_refused() {
     assert_eq!(second, None, "offset past MSMassCal.bin");
 }
 
+/// A calibration saved after the acquisition (`MSUserCal.bin` with its index) replaces the
+/// acquired one, scan by scan; offset 0 is the default calibration. msconvert gives the same m/z
+/// (docs/differences/reader-agilent.md, "User calibrations").
+#[test]
+fn user_calibration_replaces_the_acquired_one() {
+    // `offsets`: per scan; one record, the default calibration with twice the m/z
+    let write = |a: &Path, scans: &[(i32, i64)]| {
+        let mut index = header(0x0111);
+        index.resize(68, 0);
+        index.extend(1i32.to_le_bytes());
+        index.extend((scans.len() as i32).to_le_bytes());
+        for (scan, offset) in scans {
+            index.extend(scan.to_le_bytes());
+            index.extend(0f64.to_le_bytes());
+            index.extend(offset.to_le_bytes());
+        }
+        std::fs::write(a.join("MSUserCalIndex.bin"), index).unwrap();
+        let mut cal = header(0x0112);
+        cal.resize(68, 0);
+        cal.extend(1i32.to_le_bytes());
+        cal.extend(5i32.to_le_bytes());
+        for v in [0.0005 * 2f64.sqrt(), 1000.0, 20000.0, 40000.0, 2e-6] {
+            cal.extend(v.to_le_bytes());
+        }
+        std::fs::write(a.join("MSUserCal.bin"), cal).unwrap();
+    };
+    let ids: Vec<i32> = {
+        let root = scratch("usercal-ids");
+        let ds = rawbridge_agilent::AgilentDataset::open(&build(&root)).unwrap();
+        let ids = ds.records().iter().map(|r| r.scan_id as i32).collect();
+        let _ = std::fs::remove_dir_all(root);
+        ids
+    };
+    let acquired = read_edited("usercal-none", |_| {});
+    let both = read_edited("usercal-both", |a| write(a, &[(ids[0], 72), (ids[1], 72)]));
+    for (old, new) in acquired.iter().zip(&both) {
+        let (old, new) = (old.as_ref().unwrap(), new.as_ref().unwrap());
+        assert!(!old.is_empty() && old.len() == new.len());
+        for (o, n) in old.iter().zip(new) {
+            assert!((n / o - 2.0).abs() < 1e-12, "{o} -> {n}");
+        }
+    }
+    let one = read_edited("usercal-one", |a| write(a, &[(ids[0], 72), (ids[1], 0)]));
+    assert_eq!(one, [both[0].clone(), acquired[1].clone()]);
+    // MHDAC ignores either file without the other
+    for f in ["MSUserCalIndex.bin", "MSUserCal.bin"] {
+        let got = read_edited("usercal-half", |a| {
+            write(a, &[(ids[0], 72), (ids[1], 72)]);
+            std::fs::remove_file(a.join(f)).unwrap();
+        });
+        assert_eq!(got, acquired, "without {f}");
+    }
+    // a scan that is not listed, listed twice, or whose record is not in the file
+    for scans in [
+        &[(ids[0], 72)][..],
+        &[(ids[0], 72), (ids[0], 72), (ids[1], 72)],
+        &[(ids[0], 72), (ids[1], 4000)],
+        &[(ids[0], 72), (ids[1], -1)],
+    ] {
+        let got = read_edited("usercal-bad", |a| write(a, scans));
+        assert_eq!(got, [None, None], "{scans:?}");
+    }
+    let got = read_edited("usercal-count", |a| {
+        write(a, &[(ids[0], 72), (ids[1], 72)]);
+        let p = a.join("MSUserCalIndex.bin");
+        let mut b = std::fs::read(&p).unwrap();
+        b[72..76].copy_from_slice(&i32::MAX.to_le_bytes());
+        std::fs::write(p, b).unwrap();
+    });
+    assert_eq!(got, [None, None], "scan count past the end of the index");
+}
+
 /// Stored x equal to MinX in a file with a flight-time calibration does not say which of the two
 /// it is: refused, not returned as m/z.
 #[test]

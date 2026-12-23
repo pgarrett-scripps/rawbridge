@@ -44,8 +44,8 @@ pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 pub use report::ReadReport;
 pub use settings::{
-    AgilentSettings, BrukerSettings, PeakPickingAlgorithm, PeakPickingSettings, SciexSettings,
-    Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
+    AgilentSettings, BrukerSettings, MobilionSettings, PeakPickingAlgorithm, PeakPickingSettings,
+    SciexSettings, Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,

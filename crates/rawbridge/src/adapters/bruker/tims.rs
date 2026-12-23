@@ -55,48 +55,43 @@ pub(crate) fn schema_version(
 }
 
 /// How the SDK scales stored intensities, for the combinations verified against oracle output:
-/// - Zstandard (TimsCompressionType 2), schema 3.x, every frame with the same finite positive
-///   AccumulationTime: `round(count * 100 / AccumulationTime)`, counts normalized to 100 ms
+/// - Zstandard (TimsCompressionType 2), schema 3.x, every frame with a finite positive
+///   AccumulationTime: `round(count * 100 / AccumulationTime)` with the frame's own time, counts
+///   normalized to 100 ms
 ///   (diaPASEF.d 100.008 ms, timsTOF HT 100.008 ms, SCP 179.96 ms: every point matches; it is
 ///   also the scale of the file's own Frames.MaxIntensity). RampTime does not enter the rule:
 ///   on the timsTOF fleX file MassIVE iprm 250321_JB182_Pen12.d (schema 3.8, every frame
 ///   AccumulationTime 201.872 ms, RampTime 200.024 ms) the first 5000 spectra match the oracle
 ///   at tier A (27,836 points of intensity >= 200, where dividing by RampTime instead would move
-///   them by 0.9%). Returns `Some(AccumulationTime)`.
+///   them by 0.9%). Returns `true`.
 /// - LZF (TimsCompressionType 1), schema 1.x or 2.x: stored counts (ThyroglobMRM,
-///   Hela_QC_PASEF). Returns `None`.
+///   Hela_QC_PASEF). Returns `false`.
 ///
 /// Anything else fails closed with the reason.
 pub(crate) fn intensity_rule(
     compression: u32,
     schema_major: u64,
     frames: &[(u64, Option<f64>, Option<f64>)],
-) -> Result<Option<f64>> {
+) -> Result<bool> {
     let refuse = |why: String| {
         Err(Error::Unsupported(format!(
             "[Reader_Bruker] intensity scaling unverified: {why}"
         )))
     };
     match (compression, schema_major) {
-        (1, 0..=2) => Ok(None),
+        (1, 0..=2) => Ok(false),
         (2, 3) => {
-            let Some(&(_, first, _)) = frames.first() else {
+            if frames.is_empty() {
                 return refuse("Zstandard TDF without frames".into());
-            };
-            let Some(acc) = first.filter(|t| t.is_finite() && *t > 0.0) else {
-                return refuse(format!(
-                    "Zstandard TDF frame {} has AccumulationTime {first:?}, not a positive number",
-                    frames[0].0
-                ));
-            };
-            for &(id, a, _ramp) in frames {
-                if a != Some(acc) {
+            }
+            for &(id, time, _ramp) in frames {
+                if !time.is_some_and(|t| t.is_finite() && t > 0.0) {
                     return refuse(format!(
-                        "AccumulationTime varies across frames ({acc} ms, frame {id} {a:?})"
+                        "Zstandard TDF frame {id} has AccumulationTime {time:?}, not a positive number"
                     ));
                 }
             }
-            Ok(Some(acc))
+            Ok(true)
         }
         (c, m) => refuse(format!(
             "TimsCompressionType {c} with schema major version {m} (verified: 1 with 1.x/2.x, 2 with 3.x)"
@@ -219,6 +214,8 @@ pub(crate) struct Tdf {
     pub run_total: usize,
     /// Combined spectra / chromatogram points, filtered by preferOnlyMsLevel.
     pub combined: Vec<Combined>,
+    /// First listed frame of each `Frames.TimsCalibration` value.
+    mobility_frames: HashMap<u64, u64>,
     mz_models: Mutex<HashMap<u32, MzModel>>,
     mobility_models: Mutex<HashMap<u32, MobilityModel>>,
     cache: Mutex<Vec<(u32, Arc<DecodedFrame>)>>,
@@ -226,8 +223,9 @@ pub(crate) struct Tdf {
     decoding: Mutex<HashMap<u32, Arc<Mutex<()>>>>,
     /// `DiaFrameMsMsWindows` rows by group, for the instrument configuration user params.
     pub dia_windows: Vec<(u32, Window)>,
-    /// AccumulationTime to normalize intensities by (see [`intensity_rule`]).
-    accumulation_ms: Option<f64>,
+    /// Whether intensities are normalized by their frame's AccumulationTime (see
+    /// [`intensity_rule`]).
+    normalize_intensity: bool,
     /// diaPASEF frames are passed whole (`isPassEntireDiaPasefFrame`): set by
     /// `--passEntireDiaPasefFrame`, or by the SDK's heuristic for diagonal schemes
     /// (Synchro-PASEF), where a window group has nearly one window per scan.
@@ -268,6 +266,8 @@ pub(crate) struct Tsf {
     mz_models: Mutex<HashMap<u32, MzModel>>,
 }
 
+// One per open run, never moved around: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Backend {
     Tdf(Tdf),
     Tsf(Tsf),
@@ -587,7 +587,7 @@ impl Tdf {
             .frames()
             .map(|f| (f.id, f.accumulation_time_ms, f.ramp_time_ms))
             .collect();
-        let accumulation_ms = intensity_rule(reader.compression_type(), schema_major, &times)?;
+        let normalize_intensity = intensity_rule(reader.compression_type(), schema_major, &times)?;
         let db = reader.metadata();
         let mut frames: Vec<TdfFrame> = Vec::new();
         let mut frame_pos = HashMap::new();
@@ -888,8 +888,19 @@ impl Tdf {
             }
         }
 
+        let mut mobility_frames = HashMap::new();
+        for f in frames
+            .iter()
+            .filter(|f| level_ok(f.ms_level) && f.info.peak_count > 0)
+        {
+            if let Some(id) = f.info.mobility_calibration_id {
+                mobility_frames.entry(id).or_insert(f.info.id);
+            }
+        }
+
         Ok(Tdf {
             reader,
+            mobility_frames,
             frames,
             frame_pos,
             runs,
@@ -900,7 +911,7 @@ impl Tdf {
             cache: Mutex::new(Vec::new()),
             decoding: Mutex::new(HashMap::new()),
             dia_windows,
-            accumulation_ms,
+            normalize_intensity,
             pass_entire,
             active_scans,
             kind,
@@ -944,6 +955,17 @@ impl Tdf {
         Ok(model)
     }
 
+    /// The frame whose mobility calibration frame `pos` is read with: TimsDataImpl converts scan
+    /// numbers once per `Frames.TimsCalibration` value, with the first frame that has it. This
+    /// matters when a calibration state (`calibration.sqlite`) has more rows than the acquisition.
+    fn mobility_frame(&self, pos: u32) -> u64 {
+        let info = &self.frames[pos as usize].info;
+        info.mobility_calibration_id
+            .and_then(|id| self.mobility_frames.get(&id))
+            .copied()
+            .unwrap_or(info.id)
+    }
+
     pub fn mobility_model(&self, pos: u32) -> Result<MobilityModel> {
         let mut m = self
             .mobility_models
@@ -954,7 +976,7 @@ impl Tdf {
         }
         let model = self
             .reader
-            .mobility_model(self.frames[pos as usize].info.id)
+            .mobility_model(self.mobility_frame(pos))
             .map_err(tdf_err)?;
         m.insert(pos, model);
         Ok(model)
@@ -963,29 +985,6 @@ impl Tdf {
     /// 1/K0 of a (fractional) 0-based scan number of frame `pos`.
     pub fn one_over_k0(&self, pos: u32, scan: f64) -> Result<f64> {
         self.mobility_model(pos)?.one_over_k0(scan).map_err(tdf_err)
-    }
-
-    /// 1/K0 as written in the DiaFrameMsMsWindowsTable text, where the SDK's last bit shows.
-    /// Within the calibrated voltage range, `v = C2 + (C2 - C3) / C1 * (C4 + C0 - scan)` and
-    /// `1 / (C6 + C7 / v)` reproduce 63 of the 64 diaPASEF corpus values bit for bit (the
-    /// other is 1 ulp off); sage-plus-tdf's `v / (C6 * v + C7)` matches 48. Outside that range
-    /// sage-plus-tdf's continuation is used.
-    pub fn table_one_over_k0(&self, pos: u32, scan: f64) -> Result<f64> {
-        let id = self.frames[pos as usize].info.mobility_calibration_id;
-        let calibration = self
-            .reader
-            .tims_calibrations()
-            .map_err(tdf_err)?
-            .into_iter()
-            .find(|c| Some(c.id) == id);
-        if let Some(c) = calibration {
-            let [c0, c1, c2, c3, c4, _, c6, c7, c8, c9] = c.coefficients;
-            let v = c2 + (c2 - c3) / c1 * (c4 + c0 - scan);
-            if c.model_type == 2 && (c8..=c9).contains(&v) {
-                return Ok(1.0 / (c6 + c7 / v));
-            }
-        }
-        self.one_over_k0(pos, scan)
     }
 
     /// Decoded frame, cached (spectra are read scan by scan from the same frame).
@@ -1065,9 +1064,15 @@ impl Tdf {
         let mut raw = frame.intensities;
         tof.truncate(end);
         raw.truncate(end);
-        let intensity = match self.accumulation_ms {
-            Some(t) => raw.iter().map(|&i| normalized_intensity(i, t)).collect(),
-            None => raw.iter().map(|&i| f64::from(i)).collect(),
+        let intensity = if self.normalize_intensity {
+            // checked for every frame by `intensity_rule`
+            let time = self.frames[pos as usize].info.accumulation_time_ms;
+            let time = time.ok_or_else(|| {
+                Error::Malformed("[Reader_Bruker] frame without AccumulationTime".into())
+            })?;
+            raw.iter().map(|&i| normalized_intensity(i, time)).collect()
+        } else {
+            raw.iter().map(|&i| f64::from(i)).collect()
         };
         let model = self.mz_model(pos)?;
         let mz = tof
@@ -1391,7 +1396,7 @@ mod tests {
             .collect()
     }
 
-    fn refused(r: Result<Option<f64>>, needle: &str) {
+    fn refused(r: Result<bool>, needle: &str) {
         match r {
             Err(Error::Unsupported(m)) => assert!(m.contains(needle), "{m}"),
             other => panic!("expected refusal containing {needle:?}, got {other:?}"),
@@ -1422,9 +1427,8 @@ mod tests {
     #[test]
     fn scp_intensity_pin() {
         // timsTOF SCP HeLa_Con7 (zstd, schema 3.7, 179.96 ms): stored 1054 -> oracle 586.
-        let acc = intensity_rule(2, 3, &frames(&[(Some(179.96), Some(179.96)); 3]))
-            .unwrap()
-            .unwrap();
+        let acc = 179.96;
+        assert!(intensity_rule(2, 3, &frames(&[(Some(acc), Some(acc)); 3])).unwrap());
         assert_eq!(normalized_intensity(1054, acc), 586.0);
         assert_eq!(normalized_intensity(28, acc), 16.0);
         // timsTOF HT (100.008 ms): 6890 -> 6889.
@@ -1433,14 +1437,8 @@ mod tests {
 
     #[test]
     fn lzf_old_schema_is_raw() {
-        assert_eq!(
-            intensity_rule(1, 2, &frames(&[(Some(107.256), Some(107.256))])).unwrap(),
-            None
-        );
-        assert_eq!(
-            intensity_rule(1, 1, &frames(&[(None, None)])).unwrap(),
-            None
-        );
+        assert!(!intensity_rule(1, 2, &frames(&[(Some(107.256), Some(107.256))])).unwrap());
+        assert!(!intensity_rule(1, 1, &frames(&[(None, None)])).unwrap());
     }
 
     #[test]
@@ -1472,8 +1470,8 @@ mod tests {
             "not a positive number",
         );
         refused(
-            intensity_rule(2, 3, &frames(&[ok, (Some(50.0), Some(50.0))])),
-            "varies",
+            intensity_rule(2, 3, &frames(&[ok, (None, Some(50.0))])),
+            "frame 2 has AccumulationTime None",
         );
     }
 
@@ -1482,14 +1480,8 @@ mod tests {
         // timsTOF fleX iprm 250321_JB182_Pen12.d: AccumulationTime 201.872, RampTime 200.024 ms
         // in every frame; the oracle divides by AccumulationTime.
         let fx = (Some(201.872), Some(200.024));
-        assert_eq!(
-            intensity_rule(2, 3, &frames(&[fx; 3])).unwrap(),
-            Some(201.872)
-        );
-        assert_eq!(
-            intensity_rule(2, 3, &frames(&[(Some(100.0), None)])).unwrap(),
-            Some(100.0)
-        );
+        assert!(intensity_rule(2, 3, &frames(&[fx; 3])).unwrap());
+        assert!(intensity_rule(2, 3, &frames(&[(Some(100.0), None)])).unwrap());
     }
 
     #[test]

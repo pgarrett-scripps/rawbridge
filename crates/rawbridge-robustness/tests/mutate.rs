@@ -245,6 +245,7 @@ fn msc_reader(format: rawbridge::Format) -> Option<Box<dyn rawbridge_msdata::io:
         F::SciexWiff => Box::new(rawbridge::adapters::sciex::ReaderABI),
         F::Agilent => Box::new(rawbridge::adapters::agilent::ReaderAgilent),
         F::Shimadzu => Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu),
+        F::Mobilion => Box::new(rawbridge::adapters::mobilion::ReaderMobilion),
         F::MzMLb => Box::new(rawbridge_formats::hdf5fmt::ReaderMzMLb),
         F::Mz5 => Box::new(rawbridge_formats::hdf5fmt::ReaderMz5),
         _ => return None,
@@ -636,6 +637,16 @@ fn bruker_tdf() {
     );
 }
 
+/// `calibration.sqlite`: the calibration states of a recalibrated run.
+#[test]
+fn bruker_tdf_calibration_states() {
+    let name = "MSV000098263_recalibrated_frames_163-172.d";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rawbridge/tests/bruker_fixtures")
+        .join(name);
+    mutate_source("Bruker", name, &source, &["calibration.sqlite"], 160);
+}
+
 /// The round-2 modes: whole diaPASEF frames (Synchro-PASEF) and prm-PASEF, from the
 /// committed public slices.
 #[test]
@@ -982,6 +993,42 @@ fn agilent_targeted_msms_d() {
     );
 }
 
+/// Agilent calibrations saved after the acquisition (MSUserCal.bin and its index), in a copy of
+/// PXD007772 made by scripts/agilent_user_calibration.py.
+#[test]
+fn agilent_user_calibration_d() {
+    mutate_public_agilent(
+        "user-calibration/160915KatESPsample11.d",
+        &["AcqData/MSUserCalIndex.bin", "AcqData/MSUserCal.bin"],
+        48,
+    );
+}
+
+/// A 6560 run recalibrated by IM-MS Reprocessor (MSV000090864).
+#[test]
+fn agilent_ims_recalibrated_d() {
+    mutate_public_agilent(
+        "MSV000090864/60- Compound 14_1.d",
+        &["AcqData/IMSFrame.bin", "AcqData/MSMassCal.bin"],
+        32,
+    );
+}
+
+/// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]
+fn agilent_profile_only_d() {
+    mutate_public_agilent(
+        "MSV000090781/210923_BlankMeOH_1_10uL_75-100.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSUserCalIndex.bin",
+            "AcqData/MSUserCal.bin",
+        ],
+        24,
+    );
+}
+
 /// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
 /// reads it in about 11 s in release and past 30 s in a debug build, so it runs in release.
 #[test]
@@ -1185,6 +1232,30 @@ fn shimadzu_single_quad_lcd() {
     mutate_source("Shimadzu", "st.lcd (MTBLS1960)", &p, &[""], 16);
 }
 
+/// pwiz's Mobilion test file, with and without `combineIonMobilitySpectra`.
+#[test]
+fn mobilion_mbi() {
+    let dir = "Mobilion/Reader_Mobilion_Test.data/2024-02-16-16.02.20-CCS Calibration_02.mbi";
+    let Some(p) = home().map(|h| {
+        h.join(".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers")
+            .join(dir)
+    }) else {
+        require_fixtures::skip("Mobilion: no HOME or USERPROFILE");
+        return;
+    };
+    if !p.exists() {
+        require_fixtures::skip(format!("{} is missing", p.display()));
+        return;
+    }
+    for combine_ion_mobility_spectra in [true, false] {
+        let config = rawbridge_msdata::io::ReaderConfig {
+            combine_ion_mobility_spectra,
+            ..Default::default()
+        };
+        mutate_source_with("Mobilion", "CCS Calibration_02.mbi", &p, &[""], 48, &config);
+    }
+}
+
 #[test]
 fn sciex_wiff_stream_headers() {
     mutate_streams("ABI", "PressureTrace1.wiff", &["/"], 48);
@@ -1222,6 +1293,31 @@ fn sciex_public(accession: &str, wiff: &str, cases: usize, stream_cases: usize) 
 #[test]
 fn sciex_wiff_polarity_switching_mrm() {
     sciex_public("MTBLS14720", "e11.wiff", 64, 48);
+}
+
+/// Scheduled MRM without stored windows (QTRAP 6500+; Triple Quad 7500, three experiments).
+#[test]
+fn sciex_wiff_scheduled_mrm_method_windows() {
+    sciex_public("ZEN7845394", "QC-1.wiff", 64, 48);
+    sciex_public("MTBLS14273", "001_Blank_1.wiff", 64, 48);
+}
+
+/// Enhanced MS, enhanced resolution and EPI scans (4000 QTRAP).
+#[test]
+fn sciex_wiff_ion_trap_survey_with_epi() {
+    let wiff = "02222013_Ecoli_MP_standardCond_chymo_wash2.wiff";
+    sciex_public("PXD001824", wiff, 48, 48);
+}
+
+/// Precursor ion and neutral loss scans over three periods (QTRAP 5500).
+#[test]
+fn sciex_wiff_periods() {
+    let wiff = "51803_R014_SGP_PL_20121126.wiff";
+    let Some(p) = public_sciex("MTBLS143", wiff) else {
+        return;
+    };
+    let name = format!("{wiff} (MTBLS143)");
+    mutate_source("ABI", &name, &p, &["", &format!("{wiff}.scan")], 32);
 }
 
 /// Negative-polarity MRM (QTRAP 5500).

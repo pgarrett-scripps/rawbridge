@@ -37,23 +37,20 @@ pub struct MzCalibration {
 /// t - C0 = 1e6 * sqrt(m / C1') + r * (C2 * m + C3 * m^1.5)
 /// ```
 ///
-/// ModelType 2 (seen in TSF) has the same core without the `C3` and `C4` terms
-/// (those columns repeat `C0` and `C2`), giving an uncorrected `m`. A
-/// polynomial `P(x) = sum C(8+k) x^k`, `k < C7`, is then subtracted, fitted on
-/// `[C5, C6]` and fading as a Gaussian of unit width (in Th) outside it:
+/// ModelType 2 has the same core without the `C3` and `C4` terms (those columns repeat `C0` and
+/// `C2`), with `m = mz + P(x) * exp(-(mz - x)^2)`, where `x = clamp(mz, C5, C6)` and
+/// `P(x) = sum C(8+k) x^k`, `k < C7`: a polynomial fitted on `[C5, C6]` that fades as a Gaussian
+/// of unit width (in Th) outside it. The SDK solves this for `mz` with one step,
+/// `mz = m - P(x) * exp(-(m - x)^2)`, and only iterates if that leaves an error of 1e-5 Th or more.
 ///
-/// ```text
-/// x  = clamp(m, C5, C6)
-/// mz = m - P(x) * exp(-(m - x)^2)
-/// ```
+/// ModelType 2 is reconstructed from SDK output, not a specification: ProteoWizard's output for
+/// public runs and for copies with simple polynomials agrees to 1.5e-10 Th for real corrections.
+/// For a correction above `sqrt(e) / 2` (0.82) Th the SDK widens the Gaussian;
+/// real corrections are a few mTh, so such rows are refused, as are rows where `C3`/`C4` differ
+/// from `C0`/`C2`.
 ///
-/// ModelType 2 is reconstructed from SDK output, not a specification: it
-/// matches Bruker's SDK to 0.0001 ppm on every centroid of a timsTOF fleX
-/// TSF run (`timsTOF_autoMSMS_Urine_50s_neg.d`, 70,265 peaks). Rows where
-/// `C3`/`C4` differ from `C0`/`C2` are rejected as unverified.
-///
-/// m/z to TOF is closed form for ModelType 1. TOF to m/z solves the cubic in
-/// `sqrt(m)` by Newton iteration. ModelType 1 agrees with libtimsdata to better
+/// m/z to TOF is closed form. TOF to m/z solves the cubic in `sqrt(m)` by Newton iteration, and
+/// ModelType 2's `mz` as above. ModelType 1 agrees with libtimsdata to better
 /// than 0.001 ppm on real calibrations (see `tests/fixtures/tdf/mz_calibration_sdk.json`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MzModel {
@@ -74,13 +71,19 @@ struct Correction {
     lower: f64,
     upper: f64,
     terms: usize,
-    coefficients: [f64; 7],
+    coefficients: [f64; MAX_STATE_TERMS],
 }
 
+/// Most polynomial terms of an acquisition's ModelType 2 row (`C8` to `C14`), and of a row in
+/// `calibration.sqlite` (`C8` to `C18`, the most seen in public files).
+const MAX_TERMS: usize = 7;
+const MAX_STATE_TERMS: usize = 11;
+
 impl Correction {
-    fn new(c: &MzCalibration) -> Result<Self> {
+    /// From columns `C5` and up, given by index.
+    fn new(max_terms: usize, get: impl Fn(usize) -> Result<Option<f64>>) -> Result<Self> {
         let column = |i: usize| {
-            c.c5_to_c14[i - 5].ok_or_else(|| {
+            get(i)?.ok_or_else(|| {
                 field(
                     invalid("missing ModelType 2 coefficient"),
                     "MzCalibration",
@@ -96,15 +99,17 @@ impl Correction {
                 "C5",
             ));
         }
-        if terms.fract() != 0.0 || !(0.0..=7.0).contains(&terms) {
+        if terms.fract() != 0.0 || !(0.0..=max_terms as f64).contains(&terms) {
             return Err(field(
-                invalid("ModelType 2 term count must be an integer from 0 to 7"),
+                invalid(format!(
+                    "ModelType 2 term count must be an integer from 0 to {max_terms}"
+                )),
                 "MzCalibration",
                 "C7",
             ));
         }
         let terms = terms as usize;
-        let mut coefficients = [0.0; 7];
+        let mut coefficients = [0.0; MAX_STATE_TERMS];
         for (k, value) in coefficients.iter_mut().enumerate().take(terms) {
             *value = column(8 + k)?;
             if !value.is_finite() {
@@ -115,24 +120,83 @@ impl Correction {
                 ));
             }
         }
-        Ok(Self {
+        let correction = Self {
             lower,
             upper,
             terms,
             coefficients,
-        })
+        };
+        // Beyond this the SDK fades the correction more slowly than modelled here.
+        if [lower, upper]
+            .iter()
+            .any(|&m| correction.offset(m).abs() > 0.8)
+        {
+            return Err(field(
+                Error::Unsupported("m/z ModelType 2 with a correction above 0.8 Th".into()),
+                "MzCalibration",
+                "C8",
+            ));
+        }
+        Ok(correction)
     }
 
-    /// Amount subtracted from the uncorrected m/z `m`.
-    fn offset(&self, m: f64) -> f64 {
-        let x = m.clamp(self.lower, self.upper);
+    /// Uncorrected minus corrected m/z, at the corrected m/z `mz`.
+    fn offset(&self, mz: f64) -> f64 {
+        let x = mz.clamp(self.lower, self.upper);
         let p = self.coefficients[..self.terms]
             .iter()
             .rev()
             .fold(0.0, |sum, c| sum * x + c);
-        p * (-(m - x) * (m - x)).exp()
+        p * (-(mz - x) * (mz - x)).exp()
+    }
+
+    /// Error of `mz` as the corrected m/z of the uncorrected `m`.
+    fn residual(&self, m: f64, mz: f64) -> f64 {
+        mz + self.offset(mz) - m
+    }
+
+    /// The corrected m/z of the uncorrected `m`, as the SDK computes it.
+    fn correct(&self, m: f64) -> Result<f64> {
+        let mut mz = m - self.offset(m);
+        if self.residual(m, mz).abs() < STEP_TOLERANCE {
+            return Ok(mz);
+        }
+        // The offset varies by at most a few parts in 100 per Th, so this converges fast.
+        for _ in 0..200 {
+            mz = m - self.offset(mz);
+            if self.residual(m, mz).abs() <= 1e-14 * m.abs() {
+                return Ok(mz);
+            }
+        }
+        if self.residual(m, mz).abs() <= 1e-9 {
+            return Ok(mz);
+        }
+        Err(invalid("m/z correction does not converge"))
+    }
+
+    /// The uncorrected m/z that [`Self::correct`] takes to `mz`.
+    fn uncorrect(&self, mz: f64) -> f64 {
+        // The one-step branch: `m = mz + offset(m)`.
+        let mut m = mz;
+        for _ in 0..200 {
+            let next = mz + self.offset(m);
+            let step = next - m;
+            m = next;
+            if step.abs() <= 1e-15 * m.abs() {
+                break;
+            }
+        }
+        if self.residual(m, mz).abs() < STEP_TOLERANCE {
+            m
+        } else {
+            mz + self.offset(mz)
+        }
     }
 }
+
+/// Error in Th above which the SDK iterates a ModelType 2 correction (between 5.4e-6 and
+/// 1.16e-5 at m/z 260, 7.0e-6 and 1.8e-5 over m/z 400 to 1250).
+const STEP_TOLERANCE: f64 = 1e-5;
 
 impl MzModel {
     /// Model for a frame recorded at temperatures `frame_t1` and `frame_t2`.
@@ -150,7 +214,7 @@ impl MzModel {
                         "C3",
                     ));
                 }
-                Some(Correction::new(c)?)
+                Some(Correction::new(MAX_TERMS, |i| Ok(c.c5_to_c14[i - 5]))?)
             }
             other => {
                 return Err(field(
@@ -208,6 +272,62 @@ impl MzModel {
         })
     }
 
+    /// Model of a `FrameMzCalibration` row of `calibration.sqlite`. The row is fitted to its
+    /// frame, so there is no temperature term. In ModelType 2 rows `C3` repeats `C0` and `C4` is
+    /// a reference value of `C2`, equal to it to 1e-9 in every public file read.
+    pub(crate) fn of_frame(
+        model_type: i64,
+        timebase: f64,
+        delay: f64,
+        column: impl Fn(&str) -> Result<Option<f64>>,
+    ) -> Result<Self> {
+        const TABLE: &str = "FrameMzCalibration";
+        let get = |name: &str| {
+            column(name)?.ok_or_else(|| field(invalid("missing coefficient"), TABLE, name))
+        };
+        let (c0, c1, c2) = (get("C0")?, get("C1")?, get("C2")?);
+        let (c3, c4) = (get("C3")?, get("C4")?);
+        let (c3, c4, correction) = match model_type {
+            1 => (c3, c4, None),
+            2 if c3 == c0 && (c4 - c2).abs() <= 1e-9 => {
+                let correction = Correction::new(MAX_STATE_TERMS, |i| column(&format!("C{i}")))?;
+                (0.0, 0.0, Some(correction))
+            }
+            2 => {
+                return Err(field(
+                    Error::Unsupported("m/z ModelType 2 with C3/C4 differing from C0/C2".into()),
+                    TABLE,
+                    "C3",
+                ));
+            }
+            other => {
+                return Err(field(
+                    Error::Unsupported(format!("m/z ModelType {other} (only 1 and 2 are known)")),
+                    TABLE,
+                    "ModelType",
+                ));
+            }
+        };
+        if [timebase, delay, c0, c1, c2, c3, c4]
+            .iter()
+            .any(|v| !v.is_finite())
+            || timebase <= 0.0
+            || c1 <= 0.0
+        {
+            return Err(field(invalid("invalid m/z calibration scale"), TABLE, "C1"));
+        }
+        Ok(Self {
+            timebase,
+            delay,
+            c0,
+            c4,
+            a1: 1e6 / c1.sqrt(),
+            a2: c2,
+            a3: c3,
+            correction,
+        })
+    }
+
     /// m/z of a (possibly fractional) TOF index.
     pub fn mz(&self, tof_index: f64) -> Result<f64> {
         let flight = tof_index * self.timebase + self.delay - self.c0;
@@ -238,7 +358,7 @@ impl MzModel {
         }
         let mut mz = x * x - self.c4;
         if let Some(correction) = &self.correction {
-            mz -= correction.offset(mz);
+            mz = correction.correct(mz)?;
         }
         if !mz.is_finite() || x <= 0.0 || mz <= 0.0 {
             return Err(invalid("invalid calibrated m/z"));
@@ -250,18 +370,7 @@ impl MzModel {
     pub fn tof_index(&self, mz: f64) -> Result<f64> {
         let mut m = mz + self.c4;
         if let Some(correction) = &self.correction {
-            // Fixed point of m = mz + offset(m); the offset varies by ppm per Th.
-            for _ in 0..64 {
-                let next = mz + correction.offset(m);
-                if !next.is_finite() {
-                    return Err(invalid("m/z is outside the calibration domain"));
-                }
-                let step = next - m;
-                m = next;
-                if step.abs() <= 1e-15 * m.abs() {
-                    break;
-                }
-            }
+            m = correction.uncorrect(mz);
         }
         if !m.is_finite() || m <= 0.0 {
             return Err(invalid("m/z is outside the calibration domain"));
@@ -400,6 +509,70 @@ mod tests {
         let mut c = model_type_2();
         c.c5_to_c14[9] = None;
         assert!(MzModel::new(&c, 26.0, 31.0).is_err());
+    }
+
+    /// Column of the `FrameMzCalibration` row of frame 1602 of MassIVE MSV000096291
+    /// `MIND_P7F6_spiked_JB1_1to1_inj3_P1-A-3_1_744.d` (`calibration.sqlite`, state 1).
+    fn state_row(name: &str) -> Option<f64> {
+        Some(match name {
+            "C0" | "C3" => 313.2074834233835,
+            "C1" => 154165.97378696525,
+            "C2" => -0.0015613931381274764,
+            "C4" => -0.0015613927707931114,
+            "C5" => 89.976644,
+            "C6" => 1247.762845,
+            "C7" => 7.0,
+            "C8" => 0.0025791662266985457,
+            "C9" => -2.8074829258251286e-05,
+            "C10" => 1.0337675445489378e-07,
+            "C11" => -1.9372135440385434e-10,
+            "C12" => 1.3446442802349336e-13,
+            "C13" => 4.231521060890393e-17,
+            "C14" => -5.722448400707543e-20,
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn calibration_state_rows_match_the_sdk() {
+        // TOF index, m/z of ProteoWizard 3.0.26121: inside [C5, C6], just above C6 where one step
+        // is enough, then two where the SDK iterates, then one step again.
+        let model = MzModel::of_frame(2, 0.2, 11703.0, |name| Ok(state_row(name))).unwrap();
+        for (index, sdk) in [
+            (163710.0, 300.2629799455139),
+            (392870.0, 1247.803745813636),
+            (392954.0, 1248.2676183584151),
+            (392986.0, 1248.4437545662154),
+            (393314.0, 1250.258473377679),
+        ] {
+            let mz = model.mz(index).unwrap();
+            assert!((mz - sdk).abs() < 1e-9, "{index}: {mz} vs {sdk}");
+            assert!((model.tof_index(mz).unwrap() - index).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn calibration_state_rows_fail_closed() {
+        let with = |column: &'static str, value: Option<f64>, model: i64| {
+            MzModel::of_frame(model, 0.2, 11703.0, |name| {
+                Ok(if name == column {
+                    value
+                } else {
+                    state_row(name)
+                })
+            })
+            .map_err(|e| e.kind())
+        };
+        use crate::tdf::ErrorKind::{CorruptData, Unsupported};
+        assert_eq!(with("", None, 4).unwrap_err(), Unsupported);
+        assert_eq!(with("C3", Some(0.0), 2).unwrap_err(), Unsupported);
+        assert_eq!(with("C4", Some(0.001), 2).unwrap_err(), Unsupported);
+        assert_eq!(with("C8", Some(1.0), 2).unwrap_err(), Unsupported);
+        assert_eq!(with("C1", None, 2).unwrap_err(), CorruptData);
+        assert_eq!(with("C1", Some(-1.0), 2).unwrap_err(), CorruptData);
+        assert_eq!(with("C2", Some(f64::NAN), 1).unwrap_err(), CorruptData);
+        assert_eq!(with("C7", Some(12.0), 2).unwrap_err(), CorruptData);
+        assert_eq!(with("C7", Some(8.0), 2).unwrap_err(), CorruptData);
     }
 
     #[test]

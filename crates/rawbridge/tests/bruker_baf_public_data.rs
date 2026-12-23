@@ -429,3 +429,130 @@ fn disagreeing_scan_ranges_are_refused() {
     let r = refusal(&d);
     assert!(r.contains("scan range"), "{r}");
 }
+
+/// Name of the pwiz output beside a recalibrated acquisition. pwiz converted a writable copy: on a
+/// read-only folder it ignores `calibration.sqlite`.
+const PWIZ: &str = "pwiz-3.0.26121.mzML";
+
+/// `d` copied to a temporary directory, with `calibration` as its calibration.sqlite.
+fn with_calibration(d: &Path, tag: &str, calibration: &Path) -> PathBuf {
+    let out = std::env::temp_dir()
+        .join(format!("baf-state-{tag}-{}", std::process::id()))
+        .join(d.file_name().unwrap());
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    for e in std::fs::read_dir(d).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_file() {
+            std::fs::copy(e.path(), out.join(e.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(calibration, out.join("calibration.sqlite")).unwrap();
+    out
+}
+
+/// The decoder's m/z and intensities of the first spectra equal pwiz's. (The decoder alone: most
+/// of these runs are refused by the adapter, whose metadata rules do not cover their writers.)
+fn assert_decoder_matches(d: &Path, reference: &Path) {
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
+    let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(theirs.size(), 10);
+    let mut ds = rawbridge_bruker::baf::BrukerBafReader.open(d).unwrap();
+    let mut points = 0;
+    for i in 0..theirs.size() {
+        let b = theirs.spectrum(i, true).unwrap();
+        let a = ds.read_spectrum(0, i as u64).unwrap();
+        let mz = &b.get_mz_array().unwrap().data;
+        let intensity = &b.get_intensity_array().unwrap().data;
+        assert_eq!((a.mz.len(), a.intensity.len()), (mz.len(), intensity.len()));
+        for (x, y) in a.mz.iter().zip(mz) {
+            assert!(
+                (x - y).abs() <= 1e-10 * y,
+                "{}: spectrum {i}: m/z {x}, pwiz {y}",
+                reference.display()
+            );
+        }
+        assert!(
+            a.intensity
+                .iter()
+                .zip(intensity)
+                .all(|(x, y)| f64::from(*x) == *y),
+            "spectrum {i}"
+        );
+        points += mz.len();
+    }
+    assert!(points > 0);
+}
+
+/// Runs recalibrated in DataAnalysis or MetaboScape (GNPS MassIVE): calibration.sqlite alone and
+/// beside a Calibrator.ami, timsTOF Pro without mobility, impact II and maXis plus, both polarities.
+#[test]
+fn recalibrated_runs_match_pwiz() {
+    for name in [
+        "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795",
+        "MSV000098901/Samp_B14_1687",
+        "MSV000093506/070323_Blank_Hydroxilamine_100mM_P7-C-8_1_4935",
+        "MSV000091278/20221215_Y2_DM_1-B,7_1_4010",
+        "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_decoder_matches(&d, &reference);
+        }
+    }
+}
+
+/// The same through the adapter, whole spectra and metadata.
+#[test]
+fn recalibrated_impact_matches_oracle() {
+    let name = "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_oracle_spectra_match(&d, &reference, 10);
+    }
+}
+
+/// Which state applies, on edited copies (`bruker_tools/edit_baf_states.py`): the highest Id
+/// whatever its date, only if it covers every spectrum, with its own delay, before Calibrator.ami.
+#[test]
+fn calibration_state_rule_matches_pwiz() {
+    let first = "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795.d";
+    let ami = "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243.d";
+    for (d, edit) in [
+        (first, "state2"),
+        (first, "state2-older"),
+        (first, "state2-gap"),
+        (first, "both-gap"),
+        (first, "delay"),
+        (ami, "not-ami"),
+    ] {
+        let d = public(d);
+        let edited = d.parent().unwrap().join("edited").join(edit);
+        let (calibration, reference) = (edited.join("calibration.sqlite"), edited.join(PWIZ));
+        if present(&[&d, &calibration, &reference]) {
+            let copy = with_calibration(&d, edit, &calibration);
+            assert_decoder_matches(&copy, &reference);
+            std::fs::remove_dir_all(copy.parent().unwrap()).unwrap();
+        }
+    }
+}
+
+/// A calibration.sqlite that cannot be used is an error, never the acquisition's calibration:
+/// a damaged database, and a state for an FT-ICR run (unverified).
+#[test]
+fn unusable_calibration_state_is_refused() {
+    let q = public("MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795.d");
+    let ft = public("MTBLS14041/1CB_000001.d");
+    let ami = public("MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243.d");
+    if !present(&[&q, &ft, &ami]) {
+        return;
+    }
+    let copy = with_calibration(&ft, "ft", &q.join("calibration.sqlite"));
+    let r = refusal(&copy);
+    assert!(r.contains("calibration.sqlite"), "{r}");
+    let copy = with_calibration(&ami, "damaged", &ami.join("calib.bin"));
+    let r = refusal(&copy);
+    assert!(r.contains("calibration.sqlite"), "{r}");
+}

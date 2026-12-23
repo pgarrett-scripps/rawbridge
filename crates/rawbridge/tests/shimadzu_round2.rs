@@ -281,3 +281,59 @@ fn srm_pxd080393() {
         assert_eq!(r, (1887, 130089, 129902));
     }
 }
+
+/// pwiz ignores a post-acquisition mass correction in quadrupole files (docs/differences/
+/// reader-shimadzu.md), so one changes nothing here either. It is a correction of flight times.
+#[test]
+fn quadrupole_mass_correction_is_ignored() {
+    const CACHE: &str = "/Mass Data Load Format/Mass Correction Cache";
+    // {30: {10: {10: {10: 0.0, 20: 1.05}}, 20: the same}}
+    let mut polarity = vec![0x52, 19, 0x51];
+    polarity.extend(0f64.to_le_bytes());
+    polarity.extend([0xA1, 0x01]);
+    polarity.extend(1.05f64.to_le_bytes());
+    let mut cache = vec![0xF2, 0x01, 47, 0x52, 21];
+    cache.extend(&polarity);
+    cache.extend([0xA2, 0x01, 21]);
+    cache.extend(&polarity);
+
+    for file in ["MTBLS1960/st.lcd", "PXD080393/PRT_G495F-1F22.lcd"] {
+        let source = root().join(file);
+        if !present(&[&source]) {
+            continue;
+        }
+        let path =
+            std::env::temp_dir().join(format!("rb-lcd-quad-corr-{}.lcd", std::process::id()));
+        std::fs::copy(&source, &path).unwrap();
+        {
+            let mut c = cfb::open_rw(&path).unwrap();
+            c.create_storage_all(Path::new(CACHE).parent().unwrap())
+                .unwrap();
+            std::io::Write::write_all(&mut c.create_stream(CACHE).unwrap(), &cache).unwrap();
+        }
+        let (plain, corrected) = (read(&source), read(&path));
+        std::fs::remove_file(&path).unwrap();
+
+        let (a, b) = (
+            plain.run.spectrum_list_ptr.as_deref().unwrap(),
+            corrected.run.spectrum_list_ptr.as_deref().unwrap(),
+        );
+        let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+        diff_spectrum_list(a, b, &mut ab, &mut ba, &diff_config()).unwrap();
+        assert!(ab.spectra.is_empty() && ba.spectra.is_empty(), "{file}");
+        let (a, b) = (
+            plain.run.chromatogram_list_ptr.as_deref().unwrap(),
+            corrected.run.chromatogram_list_ptr.as_deref().unwrap(),
+        );
+        assert!(a.size() + plain.run.spectrum_list_ptr.as_ref().unwrap().size() > 0);
+        let (mut ab, mut ba) = (
+            ChromatogramListSimple::default(),
+            ChromatogramListSimple::default(),
+        );
+        diff_chromatogram_list(a, b, &mut ab, &mut ba, &diff_config()).unwrap();
+        assert!(
+            ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+            "{file}"
+        );
+    }
+}

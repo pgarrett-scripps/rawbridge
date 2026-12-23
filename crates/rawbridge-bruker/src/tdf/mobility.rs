@@ -6,7 +6,13 @@ pub struct MobilityModel {
     coefficients: [f64; 10],
 }
 impl MobilityModel {
-    pub fn new(c: [f64; 10]) -> Result<Self> {
+    pub fn new(mut c: [f64; 10]) -> Result<Self> {
+        // Some instruments (timsTOF HT, negative mode) record negative voltages, C2 and C3; the
+        // rest of the row applies to their magnitude.
+        if c[2] <= 0.0 && c[3] <= 0.0 {
+            c[2] = -c[2];
+            c[3] = -c[3];
+        }
         if c.iter().any(|x| !x.is_finite())
             || c[1] <= 0.0
             || c[5] != 1.0
@@ -23,7 +29,16 @@ impl MobilityModel {
             return Err(invalid("nonfinite scan coordinate"));
         }
         let [c0, c1, c2, c3, c4, _, c6, c7, c8, c9] = self.coefficients;
-        let v = c2 + (c2 - c3) / c1 * (c4 + c0 - scan);
+        // The voltage ramp is the line through (C0, C2) and (C0 + C1, C3), in scans past C4.
+        // Evaluated in this order, and with 1/K0 as below, every bit equals Bruker's library
+        // (all 5931 scans of seven calibrations of five timsTOF models).
+        let v = (c3 - c2) / c1 * (scan - c4) + (c2 * (c0 + c1) - c3 * c0) / c1;
+        if (c8..=c9).contains(&v) && v > 0.0 {
+            let result = 1.0 / (c6 + c7 / v);
+            if result.is_finite() {
+                return Ok(result);
+            }
+        }
         let bounded = v.clamp(c8, c9);
         let denominator = c6 * bounded + c7;
         let result = bounded / denominator + c7 / denominator.powi(2) * (v - bounded);
@@ -108,6 +123,49 @@ mod tests {
             12.971_231_729_588_75,
             2_558.716_925_059_314_2,
         ]
+    }
+
+    /// Bit for bit the values of ProteoWizard 3.0.26121: PRIDE PXD036594 (timsTOF Pro, whose
+    /// intercept shows the evaluation order) and MassIVE MSV000100748 (timsTOF HT, negative mode,
+    /// with negative voltages; the mobility row of its calibration state 4).
+    #[test]
+    fn one_over_k0_equals_the_sdk() {
+        let pro = [
+            1.0,
+            917.0,
+            215.01169982272515,
+            73.54702392638967,
+            33.027522935779814,
+            1.0,
+            0.02593019366913696,
+            128.80701737166962,
+            12.806128798675966,
+            2810.0175364343113,
+        ];
+        let ht = [
+            1.0,
+            1075.0,
+            -253.87581894152046,
+            -7.058592676314376,
+            38.70967741935484,
+            1.0,
+            0.0465027372785641,
+            158.10163101194317,
+            10.609839978138494,
+            4794.302756470312,
+        ];
+        for (row, scan, sdk) in [
+            (pro, 40.0, 1.5934269689158376),
+            (pro, 450.0, 1.1365426446405882),
+            (pro, 850.0, 0.6797867330231959),
+            (ht, 40.0, 1.4938346757612022),
+            (ht, 450.0, 0.9646420062572608),
+            (ht, 850.0, 0.42066767142204253),
+        ] {
+            let model = MobilityModel::new(row).unwrap();
+            assert_eq!(model.one_over_k0(scan).unwrap(), sdk);
+            assert!((model.scan_number(sdk).unwrap() - scan).abs() < 1e-9);
+        }
     }
 
     #[test]

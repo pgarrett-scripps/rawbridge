@@ -229,20 +229,27 @@ impl TofCalibration {
         if self.poly.is_empty() {
             return m;
         }
+        // m = mz + p(mz): the vendor library takes one step and iterates only when that leaves an
+        // error of 1e-5 Th or more, near the ends of the range (as timsTOF ModelType 2 does).
+        let mut mz = m - self.residual(m);
+        if (mz + self.residual(mz) - m).abs() >= 1e-5 {
+            for _ in 0..200 {
+                mz = m - self.residual(mz);
+                if (mz + self.residual(mz) - m).abs() <= 1e-14 * m.abs() {
+                    break;
+                }
+            }
+        }
+        mz
+    }
+
+    /// The residual polynomial at `m`, fading as exp(−d²) outside its range.
+    fn residual(&self, m: f64) -> f64 {
         let (lo, hi) = self.poly_range;
         let xc = m.clamp(lo.min(hi), hi.max(lo));
-        let mut c = 0.0;
-        for p in self.poly.iter().rev() {
-            c = c * xc + p;
-        }
-        let dist = if m < lo {
-            lo - m
-        } else if m > hi {
-            m - hi
-        } else {
-            0.0
-        };
-        m - c * (-dist * dist).exp()
+        let c = self.poly.iter().rev().fold(0.0, |c, p| c * xc + p);
+        let dist = m - xc;
+        c * (-dist * dist).exp()
     }
 }
 

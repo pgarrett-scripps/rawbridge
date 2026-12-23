@@ -1,6 +1,6 @@
 //! `Dataset` for a BAF `.d` directory: one run of spectra (profile and centroid views), m/z from
 //! the spectrum's calibration with temperature drift compensation, or from the recalibration in
-//! `Calibrator.ami` when the directory holds one.
+//! `calibration.sqlite`, else in `Calibrator.ami`, when the directory holds one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -51,8 +51,12 @@ pub struct SpectrumEntry {
 }
 
 /// Which calibration gives m/z.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 enum MzSource {
+    /// The calibration state of `calibration.sqlite` that covers every spectrum: one m/z model per
+    /// spectrum, used as it is. It takes precedence over `Calibrator.ami`.
+    #[cfg(feature = "tdf")]
+    State(crate::tdf::CalibrationState),
     /// `Calibrator.ami`'s payload scaled to each spectrum's temperatures.
     Recalibration(TofCalibration),
     /// Each spectrum's own calibration, K and Q recomputed from the header reference.
@@ -85,6 +89,32 @@ pub struct BafDataset {
     notes: Vec<String>,
     problems: Vec<String>,
     by_id: HashMap<u32, usize>,
+}
+
+/// The function from sample index to m/z of one spectrum.
+enum IndexToMz {
+    Own(Calibration),
+    #[cfg(feature = "tdf")]
+    State(crate::tdf::MzModel),
+}
+
+impl IndexToMz {
+    fn mz(&self, index: f64) -> Result<f64> {
+        match self {
+            IndexToMz::Own(c) => Ok(c.mz(index)),
+            #[cfg(feature = "tdf")]
+            IndexToMz::State(m) => m.mz(index).map_err(|e| state_error(&e)),
+        }
+    }
+}
+
+/// `calibration.sqlite` is there and cannot be used.
+fn state_error(e: &dyn std::fmt::Display) -> Error {
+    Error::unsupported(
+        FORMAT_ID,
+        format!("calibration.sqlite: {e}"),
+        "The m/z of a recalibrated run would be wrong without it; send the file so it can be checked.",
+    )
 }
 
 impl std::fmt::Debug for BafDataset {
@@ -340,8 +370,17 @@ impl BafDataset {
             ds.element_code = le_u32(&h, 20);
         }
         (ds.drift, ds.drift_doubt) = ds.drift_settings();
-        ds.mz_source = ds.recalibration(fs);
+        ds.mz_source = match ds.calibration_state(fs)? {
+            Some(state) => state,
+            None => ds.recalibration(fs),
+        };
         match &ds.mz_source {
+            #[cfg(feature = "tdf")]
+            MzSource::State(s) => ds.notes.push(format!(
+                "m/z: calibration state {} ({}) of calibration.sqlite, a recalibration with one calibration per spectrum; vendor exports of recalibrated runs use it",
+                s.id(),
+                s.source()
+            )),
             MzSource::Recalibration(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
             MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, with K and Q recomputed from the header's reference calibration and the spectrum's detector temperatures".into()),
         }
@@ -412,11 +451,40 @@ impl BafDataset {
         }
     }
 
+    /// The state of `calibration.sqlite` to apply, by the rule of
+    /// [`CalibrationState`](crate::tdf::CalibrationState), which pwiz follows for BAF too: the
+    /// highest `Id` that covers every spectrum, whatever `Calibrator.ami` holds.
+    fn calibration_state(&self, fs: &Fs) -> Result<Option<MzSource>> {
+        let Some(path) = fs.find_in_dir(&self.dir, "calibration.sqlite") else {
+            return Ok(None);
+        };
+        // An empty file is an empty database.
+        let size = fs.metadata(&path).map_err(|e| state_error(&e))?.len();
+        if size == 0 {
+            return Ok(None);
+        }
+        #[cfg(feature = "tdf")]
+        if fs.is_local() {
+            let ids = self.spectra.iter().map(|s| u64::from(s.record.id));
+            let limits = crate::tdf::MetadataLimits::default();
+            return crate::tdf::CalibrationState::open_file(&path, limits, ids, false)
+                .map(|s| s.map(MzSource::State))
+                .map_err(|e| state_error(&e));
+        }
+        Err(state_error(
+            &"it is read only from a local directory, with feature `tdf`",
+        ))
+    }
+
     fn recalibration(&mut self, fs: &Fs) -> MzSource {
         let Some(p) = fs.find_in_dir(&self.dir, "Calibrator.ami") else {
             return MzSource::Acquisition;
         };
         let Some(first) = self.first_tof() else {
+            self.ami_doubt = Some(
+                "whether Calibrator.ami applies to a calibration other than time of flight is unverified"
+                    .into(),
+            );
             return MzSource::Acquisition;
         };
         let size = fs.metadata(&p).map_or(0, |m| m.len());
@@ -442,7 +510,7 @@ impl BafDataset {
     /// The calibration that gives spectrum `k`'s m/z.
     // Whether the recalibration has the first spectrum's K is an exact comparison.
     #[allow(clippy::float_cmp)]
-    fn calibration_of(&self, k: usize) -> Result<Calibration> {
+    fn calibration_of(&self, k: usize) -> Result<IndexToMz> {
         let s = &self.spectra[k].record;
         let payload = s.calibration.as_deref().ok_or_else(|| {
             Error::unsupported(
@@ -458,9 +526,6 @@ impl BafDataset {
                 "Only time-of-flight calibrations of kinds 3 and 10 and the FT-ICR calibration are known; send the file so its calibration can be checked.",
             )
         })?;
-        let Calibration::Tof(own) = own else {
-            return Ok(own);
-        };
         let doubt = |what: String| {
             Error::unsupported(
                 FORMAT_ID,
@@ -468,9 +533,17 @@ impl BafDataset {
                 "Its m/z would be a guess; send the file so its calibration can be checked.",
             )
         };
-        if let Some(e) = self.drift_doubt.as_ref().or(self.ami_doubt.as_ref()) {
-            return Err(doubt(e.clone()));
-        }
+        let Calibration::Tof(own) = own else {
+            return match &self.mz_source {
+                // pwiz's use of a state for FT-ICR was not verified.
+                #[cfg(feature = "tdf")]
+                MzSource::State(_) => Err(state_error(&"a recalibrated FT-ICR acquisition")),
+                _ => match &self.ami_doubt {
+                    Some(e) => Err(doubt(e.clone())),
+                    None => Ok(IndexToMz::Own(own)),
+                },
+            };
+        };
         // The drift reference and the recalibration were chosen for the first spectrum. (Two
         // spectra of MTBLS7727 differ from it in the last bit of the delay.)
         let first = self
@@ -486,7 +559,17 @@ impl BafDataset {
                 "its calibration has another kind, delay, time base or t0 than the first spectrum's (a polarity-switching run?)".into(),
             ));
         }
-        match &self.mz_source {
+        #[cfg(feature = "tdf")]
+        if let MzSource::State(state) = &self.mz_source {
+            return state
+                .mz_model(u64::from(s.id))
+                .map(IndexToMz::State)
+                .map_err(|e| state_error(&e));
+        }
+        if let Some(e) = self.drift_doubt.as_ref().or(self.ami_doubt.as_ref()) {
+            return Err(doubt(e.clone()));
+        }
+        let calibration = match &self.mz_source {
             MzSource::Recalibration(cal) => {
                 let r = if let (Some(d), Some(ti), Some(ta)) =
                     (self.drift, own.temperatures, cal.temperatures)
@@ -505,9 +588,9 @@ impl BafDataset {
                 let mut c = cal.clone();
                 c.k = cal.k * r;
                 c.q = cal.q / r;
-                Ok(Calibration::Tof(c))
+                c
             }
-            MzSource::Acquisition => {
+            _ => {
                 let mut c = own;
                 if let (Some(d), Some(t)) = (self.drift, c.temperatures)
                     && let Some(r) = self.references.iter().find(|r| r.t0_ns == c.t0_ns)
@@ -516,9 +599,10 @@ impl BafDataset {
                     c.k = r.k * f;
                     c.q = r.q / f;
                 }
-                Ok(Calibration::Tof(c))
+                c
             }
-        }
+        };
+        Ok(IndexToMz::Own(Calibration::Tof(calibration)))
     }
 
     fn defs_value(&self, k: usize, name: &str) -> Option<f64> {
@@ -660,7 +744,9 @@ impl BafDataset {
                     ),
                 ));
             }
-            sp.mz = (0..v.len()).map(|i| cal.mz(i as f64)).collect();
+            sp.mz = (0..v.len())
+                .map(|i| cal.mz(i as f64))
+                .collect::<Result<_>>()?;
             sp.intensity = v.iter().map(|&x| x as f32).collect();
             sp.centroided = false;
         } else if let Some(off) = e.lines {
@@ -675,7 +761,11 @@ impl BafDataset {
                     ),
                 ));
             }
-            sp.mz = b.position.iter().map(|&x| cal.mz(x)).collect();
+            sp.mz = b
+                .position
+                .iter()
+                .map(|&x| cal.mz(x))
+                .collect::<Result<_>>()?;
             sp.intensity = b.intensity.iter().map(|&x| x as f32).collect();
             sp.centroided = true;
             if sp.total_ion_current.is_none() {
@@ -734,6 +824,8 @@ impl BafDataset {
         extra.insert(
             "mz_calibration_source".into(),
             json!(match self.mz_source {
+                #[cfg(feature = "tdf")]
+                MzSource::State(_) => "calibration.sqlite",
                 MzSource::Recalibration(_) => "Calibrator.ami",
                 MzSource::Acquisition => "acquisition",
             }),

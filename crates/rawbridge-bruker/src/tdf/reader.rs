@@ -1,10 +1,10 @@
 //! File-backed acquisition access over validated TDF metadata and raw frame decoding.
 use crate::tdf::{
-    AcquisitionType, DecodeBuffers, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup,
-    Error, ErrorContext, Frame, FrameInfo, FrameTruncation, GlobalMetadata, Limits,
-    LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel, MzCalibration, MzModel,
-    PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression, invalid, limit,
-    schema::TdfMetadata,
+    AcquisitionType, CalibrationState, DecodeBuffers, DiaFrameMsMsInfo, DiaFrameMsMsWindow,
+    DiaFrameMsMsWindowGroup, Error, ErrorContext, Frame, FrameInfo, FrameTruncation,
+    GlobalMetadata, Limits, LinearMobilityScale, LinearMzScale, MetadataDatabase, MobilityModel,
+    MzCalibration, MzModel, PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression,
+    invalid, limit, recalibration::no_linear_scale, schema::TdfMetadata,
 };
 use std::{
     collections::BTreeMap,
@@ -24,6 +24,7 @@ pub struct TdfReader {
     frames: BTreeMap<u64, FrameInfo>,
     compression: u32,
     limits: Limits,
+    state: Option<CalibrationState>,
 }
 impl TdfReader {
     /// Open the `.d` acquisition directory itself. A file inside it, or any
@@ -63,6 +64,8 @@ impl TdfReader {
         let binary = File::open(directory.join("analysis.tdf_bin"))?;
         let binary_length = binary.metadata()?.len();
         let frames = metadata.frames(limits, binary_length)?;
+        let state =
+            CalibrationState::open(&directory, limits.metadata, frames.keys().copied(), true)?;
         Ok(Self {
             directory,
             metadata,
@@ -72,11 +75,17 @@ impl TdfReader {
             frames,
             compression,
             limits,
+            state,
         })
     }
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+    /// The recalibration applied to m/z and 1/K0: the state of `calibration.sqlite` that
+    /// Bruker's library applies (see [`CalibrationState`]). `None` if there is none.
+    pub fn calibration_state(&self) -> Option<&CalibrationState> {
+        self.state.as_ref()
     }
     /// Untyped access to every table and view, including vendor extensions.
     pub fn metadata(&self) -> &MetadataDatabase {
@@ -156,8 +165,9 @@ impl TdfReader {
     }
 
     /// The uncalibrated m/z scale timsrust 0.6 uses: GlobalMetadata
-    /// `MzAcqRange*` (widened by 5 for `Bruker otofControl`) over `DigitizerNumSamples`.
+    /// `MzAcqRange*` (widened by 5 for `Bruker otofControl`) over `DigitizerNumSamples`. An error if a [`CalibrationState`] applies.
     pub fn linear_mz_scale(&self) -> Result<LinearMzScale> {
+        no_linear_scale(self.state.as_ref(), "mz_model")?;
         let (mut lower, mut upper) = self.global.mz_acq_range()?;
         if self.global.acquisition_software() == Some("Bruker otofControl") {
             lower -= 5.0;
@@ -167,8 +177,10 @@ impl TdfReader {
     }
 
     /// The uncalibrated mobility scale timsrust 0.6 uses: GlobalMetadata
-    /// `OneOverK0AcqRange*` over scans 0 to `max_scan_count() - 1`.
+    /// `OneOverK0AcqRange*` over scans 0 to `max_scan_count() - 1`. An error if a
+    /// [`CalibrationState`] applies.
     pub fn linear_mobility_scale(&self) -> Result<LinearMobilityScale> {
+        no_linear_scale(self.state.as_ref(), "mobility_model")?;
         let (lower, upper) = self.global.one_over_k0_acq_range()?;
         let last = self
             .max_scan_count()
@@ -388,7 +400,10 @@ impl TdfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|frame| self.metadata.mobility_model(frame));
+            .and_then(|info| match &self.state {
+                Some(state) => state.mobility_model(frame),
+                None => self.metadata.mobility_model(info),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tdf")),
@@ -406,7 +421,10 @@ impl TdfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|frame| self.metadata.mz_model(frame));
+            .and_then(|info| match &self.state {
+                Some(state) => state.mz_model(frame),
+                None => self.metadata.mz_model(info),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tdf")),
@@ -415,6 +433,26 @@ impl TdfReader {
                 ..Default::default()
             })
         })
+    }
+
+    /// A m/z recorded in the metadata for `frame`, moved to the calibration [`Self::mz_model`]
+    /// uses. Those of `Precursors` (with the parent frame) and
+    /// `PasefFrameMsMsInfo` are in the calibration of the
+    /// acquisition; when a [`CalibrationState`] applies, the peaks are not. The value goes to its
+    /// TOF index through the acquisition's model and back through the state's. Without a state it
+    /// is returned unchanged.
+    pub fn recalibrated_mz(&self, frame: u64, mz: f64) -> Result<f64> {
+        if self.state.is_none() {
+            return Ok(mz);
+        }
+        let new = self.mz_model(frame)?;
+        let result = self
+            .frames
+            .get(&frame)
+            .ok_or_else(|| invalid("unknown frame"))
+            .and_then(|info| self.metadata.mz_model(info))
+            .and_then(|acquisition| new.mz(acquisition.tof_index(mz)?));
+        self.in_tdf(result)
     }
 }
 
