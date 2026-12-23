@@ -23,6 +23,7 @@ pub fn readers() -> ReaderList {
     list.push(Box::new(rawbridge::adapters::mobilion::ReaderMobilion));
     list.push(Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu));
     list.push(Box::new(rawbridge::adapters::thermo::ReaderThermo));
+    list.push(Box::new(rawbridge::adapters::uimf::ReaderUimf));
     rawbridge::adapters::register_stored_centroids();
     rawbridge::adapters::waters::register_lockmass_downcast();
     list.push(Box::new(rawbridge::adapters::waters::ReaderWaters));
@@ -98,7 +99,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// pwiz's reader types, less the ones rawbridge does not read (T2D, UIMF, UNIFI,
+    /// pwiz's reader types, less the ones rawbridge does not read (T2D, UNIFI,
     /// Bruker Data Exchange XML), plus mzPeak. One reader answers for the Bruker TDF and TSF types
     /// and one for BAF, YEP, FID and U2.
     #[test]
@@ -120,6 +121,7 @@ mod tests {
             "Agilent MassHunter",
             "Shimadzu LCD",
             "Mobilion MBI",
+            "UIMF",
             "Thermo RAW",
             "Waters RAW",
             "Bruker BAF",

@@ -163,6 +163,22 @@ struct Schema {
     names: Vec<String>,
 }
 
+/// One table's b-tree and columns.
+struct Storage {
+    root: u32,
+    kind: Kind,
+    def: TableDef,
+    columns: Arc<[String]>,
+}
+impl Storage {
+    fn row(&self, rowid: i64, record: &[u8], limits: &MetadataLimits) -> Result<MetadataRow> {
+        Ok(MetadataRow {
+            columns: self.columns.clone(),
+            values: row_values(&self.def, &self.columns, rowid, record, limits, &mut 0)?,
+        })
+    }
+}
+
 /// Views may name views; deeper chains than this are refused.
 const MAX_VIEW_DEPTH: usize = 8;
 
@@ -256,13 +272,8 @@ impl MetadataDatabase {
     /// are read; any other view needs an SQL engine and returns
     /// [`crate::tdf::ErrorKind::Unsupported`].
     pub fn table(&self, name: &str) -> Result<Vec<MetadataRow>> {
-        self.table_inner(name).map_err(|error| {
-            error.with_context(ErrorContext {
-                table: Some(name.into()),
-                path: Some(self.path.clone()),
-                ..Default::default()
-            })
-        })
+        self.table_inner(name)
+            .map_err(|error| self.with_table(name, error))
     }
 
     fn with_path(&self, error: Error) -> Error {
@@ -298,29 +309,13 @@ impl MetadataDatabase {
                 invalid(format!("view {} reads missing table {source}", entry.name))
             })?;
         }
-        let page_count = self
-            .pager
-            .lock()
-            .map_err(|_| invalid("metadata read lock poisoned"))?
-            .page_count();
-        let Some((root, kind)) = sqlite::tree_kind(entry, page_count)? else {
-            return Err(Error::Unsupported(format!(
-                "table {} has no storage (virtual table)",
-                entry.name
-            )));
-        };
-        let def = sql_ddl::parse_table(entry.sql.as_deref().unwrap_or(""))?;
+        let Storage {
+            root,
+            kind,
+            def,
+            columns,
+        } = self.storage(entry)?;
         let limits = self.limits;
-        if def.columns.len() > limits.max_columns {
-            return Err(limit(
-                "metadata_columns",
-                limits.max_columns,
-                def.columns.len(),
-            ));
-        }
-        let columns: Vec<String> = def.columns.iter().map(|c| c.name.clone()).collect();
-        check_columns(&columns)?;
-        let columns: Arc<[String]> = columns.into();
         let mut rows = Vec::new();
         let mut materialized = 0usize;
         self.scan(root, kind, &mut |rowid, record| {
@@ -339,6 +334,115 @@ impl MetadataDatabase {
             Ok(())
         })?;
         Ok(rows)
+    }
+
+    /// Where a table's rows are stored and how to read them.
+    fn storage(&self, entry: &SchemaEntry) -> Result<Storage> {
+        let page_count = self
+            .pager
+            .lock()
+            .map_err(|_| invalid("metadata read lock poisoned"))?
+            .page_count();
+        let Some((root, kind)) = sqlite::tree_kind(entry, page_count)? else {
+            return Err(Error::Unsupported(format!(
+                "table {} has no storage (virtual table)",
+                entry.name
+            )));
+        };
+        let def = sql_ddl::parse_table(entry.sql.as_deref().unwrap_or(""))?;
+        if def.columns.len() > self.limits.max_columns {
+            return Err(limit(
+                "metadata_columns",
+                self.limits.max_columns,
+                def.columns.len(),
+            ));
+        }
+        let columns: Vec<String> = def.columns.iter().map(|c| c.name.clone()).collect();
+        check_columns(&columns)?;
+        Ok(Storage {
+            root,
+            kind,
+            def,
+            columns: columns.into(),
+        })
+    }
+
+    /// The storage of the table `name` (not a view), with its name as error context.
+    fn plain_table(&self, name: &str) -> Result<Storage> {
+        let entry = self
+            .schema()?
+            .entries
+            .iter()
+            .find(|e| e.kind == "table" && e.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| invalid(format!("missing metadata table {name}")))?;
+        self.storage(entry)
+    }
+
+    /// Visit the rows of the table `name` with their rowids, holding one row in
+    /// memory at a time: `max_materialized_bytes` bounds one row, and `max_rows`
+    /// the table. `on_row` must not read this database. For the readers of the
+    /// rawbridge crates.
+    #[doc(hidden)]
+    pub fn for_each_row(
+        &self,
+        name: &str,
+        on_row: &mut dyn FnMut(i64, MetadataRow) -> Result<()>,
+    ) -> Result<()> {
+        let limits = self.limits;
+        let mut visit = || {
+            let table = self.plain_table(name)?;
+            let mut rows = 0usize;
+            self.scan(table.root, table.kind, &mut |rowid, record| {
+                if rows >= limits.max_rows {
+                    return Err(limit(
+                        "metadata_rows",
+                        limits.max_rows,
+                        rows.saturating_add(1),
+                    ));
+                }
+                rows += 1;
+                on_row(rowid, table.row(rowid, &record, &limits)?)
+            })
+        };
+        visit().map_err(|error| self.with_table(name, error))
+    }
+
+    /// The row `rowid` of the table `name`, read alone. For the readers of the
+    /// rawbridge crates.
+    #[doc(hidden)]
+    pub fn row(&self, name: &str, rowid: i64) -> Result<Option<MetadataRow>> {
+        let read = || {
+            let table = self.plain_table(name)?;
+            if table.kind != Kind::Table {
+                return Err(Error::Unsupported("a WITHOUT ROWID table".into()));
+            }
+            let record = self
+                .pager
+                .lock()
+                .map_err(|_| invalid("metadata read lock poisoned"))?
+                .find(table.root, rowid, &mut self.budget())?;
+            record
+                .map(|record| table.row(rowid, &record, &self.limits))
+                .transpose()
+        };
+        read().map_err(|error| self.with_table(name, error))
+    }
+
+    fn with_table(&self, name: &str, error: Error) -> Error {
+        error.with_context(ErrorContext {
+            table: Some(name.into()),
+            path: Some(self.path.clone()),
+            ..Default::default()
+        })
+    }
+
+    /// The limits of one read.
+    fn budget(&self) -> Budget {
+        Budget::new(
+            self.limits.max_pages_read,
+            self.limits.query_timeout,
+            self.limits.max_materialized_bytes as u64,
+        )
     }
 
     /// Bruker's `Properties` view, computed as SQLite runs it: frames in
@@ -489,12 +593,7 @@ impl MetadataDatabase {
             .pager
             .lock()
             .map_err(|_| invalid("metadata read lock poisoned"))?;
-        let mut budget = Budget::new(
-            self.limits.max_pages_read,
-            self.limits.query_timeout,
-            self.limits.max_materialized_bytes as u64,
-        );
-        pager.scan(root, kind, &mut budget, on_row)
+        pager.scan(root, kind, &mut self.budget(), on_row)
     }
 }
 
@@ -678,6 +777,34 @@ mod tests {
         }
         assert_eq!(names, database.tables().unwrap());
         assert_eq!(database.schema_queries.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn rows_read_one_at_a_time_equal_the_table() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tdf/tables.d/analysis.tdf");
+        let database = MetadataDatabase::open(path).unwrap();
+        let table = database.table("Frames").unwrap();
+        assert!(!table.is_empty());
+        let mut streamed = Vec::new();
+        database
+            .for_each_row("frames", &mut |rowid, row| {
+                streamed.push((rowid, row));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(streamed.len(), table.len());
+        for ((rowid, row), expected) in streamed.iter().zip(&table) {
+            assert_eq!(row, expected);
+            assert_eq!(
+                database.row("Frames", *rowid).unwrap().as_ref(),
+                Some(expected)
+            );
+        }
+        let last = streamed.last().unwrap().0;
+        assert_eq!(database.row("Frames", last + 1).unwrap(), None);
+        assert_eq!(database.row("Frames", i64::MIN).unwrap(), None);
+        assert!(database.row("NoSuchTable", 1).is_err());
     }
 
     #[test]

@@ -92,6 +92,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
   `chromatography-data.sqlite` are written after TIC and BPC, as pwiz does; such runs were refused. All m/z of the runs
   compared equal pwiz's to 2e-15 (relative). See docs/differences/reader-bruker-baf.md.
+- **UIMF reader (feature `uimf`).** The SQLite-based ion mobility TOF format of Pacific Northwest
+  National Laboratory reads as msconvert reads it: one spectrum per drift scan and the TIC, for MS1, MS2,
+  calibration and prescan frames with ADC intensities. Matched against pwiz on three public files and six
+  variants derived from one of them. Frame type 0 is refused, as pwiz refuses it. msconvert's drift times are
+  wrong by a constant factor when a file stores mTorr; ours match them, with a warning on stderr. See docs/differences/reader-uimf.md.
 - **Drift time to CCS conversion for Agilent and Waters.** The readers'
   `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
   `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one

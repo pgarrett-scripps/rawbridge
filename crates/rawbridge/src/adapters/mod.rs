@@ -19,6 +19,8 @@ pub mod sciex;
 pub mod shimadzu;
 #[cfg(feature = "thermo-msconvert")]
 pub mod thermo;
+#[cfg(feature = "uimf")]
+pub mod uimf;
 #[cfg(feature = "waters")]
 pub mod waters;
 

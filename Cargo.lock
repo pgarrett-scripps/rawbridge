@@ -894,6 +894,7 @@ version = "0.1.0"
 dependencies = [
  "cfb",
  "hdf5-pure",
+ "lzf",
  "rawbridge-agilent",
  "rawbridge-bruker",
  "rawbridge-core",
