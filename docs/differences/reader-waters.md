@@ -84,6 +84,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   flags the values as stored calibrated, then rounded to single precision. SDK-written files (index flags
   0x101: DDA_IsolationWindow, Minimal_DDA) lose their first stored point (Minimal_DDA: (1.0, 1000) is absent
   from every scan of the reference; DDA_IsolationWindow scans become empty).
+- **Calibration changed after acquisition**: the `Cal Function n` lines now in `_HEADER.TXT` are used, as in
+  pwiz. A stored lock mass correction (`lmgt.inf`) is not applied, as in pwiz, which removes it before reading
+  unless `lockmassRefiner` is given (on a writable folder it deletes the file).
 - **Retention time, TIC chromatogram**: the index's f32 retention time and stored TIC.
 - **Index scan statistics** (`GetScanStat` TOTAL_ION_CURRENT, BASE_PEAK_MASS, BASE_PEAK_INTENSITY): bytes
   16..22 of each index record are a 6-byte value (23-bit mass base, 5-bit mass power, 4-bit intensity power,
@@ -115,7 +118,12 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   its last point; empty bins have no points (HDMSe: 353 of 400 bins, framed by 49.979782 and 2000.115967;
   HDDDA, HDMRM and SONAR references). Zero-point m/z come from the DAT; DAT points are placed on the index
   grid by a line through sqrt(stored mass) of the first and last non-zero points (within 0.05 of an index,
-  else fail closed). The closing frame point's m/z is computed on that line, so it matches within the 1e-5
+  else fail closed). A scan whose non-zero points are too few or too close together for that (the line would
+  be extended more than 10 times their span) uses the line of another scan of the function, since all scans
+  of a function share one grid: SYNAPT XS runs of PXD028735 (CC0), sqrt(stored mass) = 1.7591998e-4 x
+  (index + 40195) in all 17 functions, where function 1 scan 1 holds two neighbouring points. Non-zero
+  points never depend on the line: they take the m/z stored for them. A scan without non-zero points has
+  only empty bins, as in pwiz. The closing frame point's m/z is computed on that line, so it matches within the 1e-5
   tolerance, not bit for bit. A run touching the first frame point is unverified and fails closed.
 - **Long-intensity records** (`_funcNNN.ind`, second per-bin array): bytes of 8-byte (u32 point within the
   bin, i32 intensity difference) records stored between a scan's intensity and flag sections, for
@@ -213,8 +221,12 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 
 ## Other differences
 
-- `can_convert_ion_mobility_and_ccs` is false: pwiz converts with the acquisition's CCS calibration
-  (`mob_cal.csv`), which is not reconstructed. No conversion path in this build uses it.
+- Drift time to CCS (`SpectrumListIonMobility`; no conversion path uses it, pwiz has it for Skyline) comes from
+  `mob_cal.csv`: Coefficient * (t + t0)^Exponent * sqrt(1/m + 1/28.0134), the curve that file states, without
+  the published EDC delay term. It gives the one value pwiz's SpectrumList_IonMobility_Test checks
+  (HDMSe_Short_noLM.raw, Synapt G2-Si: 3.1645 ms at m/z 336.18 is 177.4365 square angstrom).
+  `can_convert_ion_mobility_and_ccs` is false for any other instrument model, curve text or SONAR data, and
+  charges other than 1 give NaN: nothing verifies them.
 - Parity cells reach tier A, not B: the zlib streams of some binary arrays differ from the oracle's while the
   decoded values are identical (rawbridge_msdata::numcodec, outside this unit).
 

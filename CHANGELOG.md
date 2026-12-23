@@ -8,6 +8,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: ion-mobility scans with few points are read.** A drift-resolved scan with no non-zero
+  points, one, or a few close together stopped the conversion with "off the square-root index grid"
+  or "fewer than two non-zero points" (SYNAPT XS DDA, PXD028735). Its zero-intensity points are now
+  placed with the index grid of another scan of the same function.
 - **Thermo: five silent defaults that could give wrong data.**
   In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
@@ -23,6 +27,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   run, whose second polarity was given the first one's calibration reference, or a broad-band CID
   scan reported as MS1. Every acquisition that matched pwiz still does. See
   docs/differences/reader-bruker-baf.md.
+- **SCIEX TOF: a file-level calibration is honoured.** A file whose calibration table is flagged to use
+  its file-level calibration, as pwiz does, was read with each scan's original one, without a
+  warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
 
 ### Added
 
@@ -31,6 +38,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
   Invalid values now stop the conversion, as in pwiz. The spectrum filter is unchanged. See
   docs/differences/filters-lockmass.md.
+- **Drift time to CCS conversion for Agilent and Waters.** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one
+  for Waters, so the Waters formula is checked on one value. Limited to the two verified instruments and
+  charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
