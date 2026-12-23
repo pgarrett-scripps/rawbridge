@@ -50,6 +50,11 @@ pub(crate) const DDA_MIN_INTENSITY: f32 = 2.0;
 const LOCK_MASS_WINDOW_MIN: f32 = 5.0;
 /// Part of a lock mass peak's height above its foot that is left out of its centroid.
 const LOCK_MASS_CENTROID_CUT: f64 = 0.2;
+/// pwiz gives no factor for a weak lock mass peak. Its limit is not known exactly: summed peaks up
+/// to `LOCK_MASS_IGNORED` counts were always left out, and peaks of at least half of
+/// `LOCK_MASS_ACCEPTED` counts per summed scan always used. A peak in between is refused.
+const LOCK_MASS_IGNORED: f64 = 900.0;
+const LOCK_MASS_ACCEPTED: f64 = 2200.0;
 
 /// Retention time (min) and factor (reference / measured m/z) of the lock mass scans.
 #[derive(Debug)]
@@ -57,13 +62,18 @@ pub(crate) struct LockMassFactors(Vec<(f32, f32)>);
 
 impl LockMassFactors {
     /// `scans`: retention time and the points around the reference of every lock mass scan. A
-    /// scan without a peak in its window gets no factor.
-    fn new(scans: &[(f32, Vec<(f64, f64)>)], reference: f32) -> LockMassFactors {
+    /// scan without a peak in its window, or with a weak one, gets no factor.
+    fn new(
+        scans: &[(f32, Vec<(f64, f64)>)],
+        reference: f32,
+    ) -> std::result::Result<LockMassFactors, String> {
         let mut factors = Vec::new();
         for &(rt, _) in scans {
             let mut sum: BTreeMap<u64, f64> = BTreeMap::new();
+            let mut summed = 0u32;
             for (t, points) in scans {
                 if (t - rt).abs() <= LOCK_MASS_WINDOW_MIN {
+                    summed += 1;
                     for &(mz, intensity) in points {
                         // positive numbers sort like their bits
                         *sum.entry(mz.to_bits()).or_default() += intensity;
@@ -71,12 +81,21 @@ impl LockMassFactors {
                 }
             }
             let sum: Vec<(f64, f64)> = sum.iter().map(|(&m, &i)| (f64::from_bits(m), i)).collect();
-            if let Some(mz) = lock_mass_centroid(&sum) {
-                // the measured m/z is rounded to single precision first
-                factors.push((rt, reference / mz as f32));
+            let Some((mz, height)) = lock_mass_centroid(&sum) else {
+                continue;
+            };
+            if height <= LOCK_MASS_IGNORED {
+                continue;
             }
+            if height < LOCK_MASS_ACCEPTED * f64::from(summed) {
+                return Err(format!(
+                    "the lock mass peak at {rt} min is weak ({height} counts in {summed} scans); whether pwiz uses it is unverified"
+                ));
+            }
+            // the measured m/z is rounded to single precision first
+            factors.push((rt, reference / mz as f32));
         }
-        LockMassFactors(factors)
+        Ok(LockMassFactors(factors))
     }
 
     /// The factor at `rt` (min): linear between the lock mass scans around it, in single
@@ -95,11 +114,11 @@ impl LockMassFactors {
     }
 }
 
-/// The m/z of the tallest peak of `points` (ascending m/z): the mean of the contiguous points
+/// The m/z and height of the tallest peak of `points` (ascending m/z). The m/z is the mean of the contiguous points
 /// higher than a fifth of the way from the peak's foot to its top, weighted by their height above
 /// that level. The foot is the lower of the two points where the peak stops falling. `None`
 /// when the tallest point is not a local maximum.
-fn lock_mass_centroid(points: &[(f64, f64)]) -> Option<f64> {
+fn lock_mass_centroid(points: &[(f64, f64)]) -> Option<(f64, f64)> {
     let mut top = 0;
     for (k, p) in points.iter().enumerate() {
         if p.1 > points[top].1 {
@@ -130,7 +149,7 @@ fn lock_mass_centroid(points: &[(f64, f64)]) -> Option<f64> {
         weighted += mz * (intensity - level);
         weight += intensity - level;
     }
-    (weight > 0.0).then(|| weighted / weight)
+    (weight > 0.0).then(|| (weighted / weight, points[top].1))
 }
 
 /// How many times the span of a scan's non-zero points its grid line may be extended to the
@@ -1021,7 +1040,7 @@ impl RawData {
                 .collect();
             scans.push((self.retention_time(lock, scan)?, near));
         }
-        let factors = LockMassFactors::new(&scans, reference);
+        let factors = LockMassFactors::new(&scans, reference).map_err(refuse)?;
         if factors.0.is_empty() {
             return Err(refuse(format!(
                 "no lock mass scan has a peak at m/z {reference} +- {tolerance}"
@@ -1495,7 +1514,7 @@ mod tests {
             for (k, &v) in peak.iter().enumerate() {
                 points[8 - peak.len() / 2 + k].1 = v;
             }
-            let got = (lock_mass_centroid(&points).unwrap() / R - 1.0) * 1e6;
+            let got = (lock_mass_centroid(&points).unwrap().0 / R - 1.0) * 1e6;
             assert!(
                 (got - shift).abs() < 0.15,
                 "{peak:?}: {got} ppm, pwiz {shift}"
@@ -1503,6 +1522,22 @@ mod tests {
         }
         assert_eq!(lock_mass_centroid(&[(1.0, 1.0), (2.0, 2.0)]), None);
         assert_eq!(lock_mass_centroid(&[]), None);
+    }
+
+    /// ATEHLSTLSEK_profile.raw's first lock mass scan peaks at 231 counts and gets no factor in pwiz;
+    /// scaled copies of its second one were left out up to 900 counts and used from 1100.
+    #[test]
+    fn weak_lock_mass_peaks_are_left_out_or_refused() {
+        let scan = |rt: f32, h: f64| (rt, vec![(684.3, 0.0), (684.35, h), (684.4, 0.0)]);
+        let new = |scans: &[_]| LockMassFactors::new(scans, 684.3469);
+        let f = new(&[scan(0.03, 231.0), scan(22.45, 55120.0)]).unwrap();
+        assert_eq!(f.0.len(), 1);
+        assert_eq!(f.0[0].0, 22.45);
+        assert!(new(&[scan(0.03, 231.0)]).unwrap().0.is_empty());
+        assert!(new(&[scan(0.03, 1500.0)]).unwrap_err().contains("weak"));
+        // three scans summed: 6000 counts, 2000 per scan
+        let three = [scan(1.0, 2000.0), scan(2.0, 2000.0), scan(3.0, 2000.0)];
+        assert!(new(&three).unwrap_err().contains("weak"));
     }
 
     /// Precursors of PXD028735 run A between its first two lock mass scans, from pwiz 3.0.26121.

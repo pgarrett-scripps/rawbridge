@@ -1070,7 +1070,7 @@ fn unverified_lockmass_corrections_are_refused() {
     }
     let raw = data().join("ATEHLSTLSEK_profile.raw");
     if present(&[&raw]) {
-        let list = lockmass_list(&raw, &default, 100.0, 0.5);
+        let list = lockmass_list(&raw, &default, 9000.0, 0.5);
         let e = list.spectrum(0, true).expect_err("no peak").to_string();
         assert!(e.contains("no lock mass scan has a peak"), "{e}");
     }
