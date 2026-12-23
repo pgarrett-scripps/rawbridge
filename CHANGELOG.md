@@ -29,6 +29,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Drift time to CCS conversion for Agilent and Waters.** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test. Limited to the two verified
+  instruments and charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

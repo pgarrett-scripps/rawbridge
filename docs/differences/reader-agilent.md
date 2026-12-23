@@ -133,6 +133,11 @@ low-energy collision energy; drift records with an m/z of interest; device signa
 ion-mobility data; `--acceptZeroLengthSpectra` and `ignoreZeroIntensityPoints` (MIDAC's empty bins and
 zero-free frames are unverified).
 
+- **Drift time to CCS** (`SpectrumListIonMobility`; no conversion path uses it, pwiz has it for Skyline). From
+  the single-field calibration in `AcqData/OverrideImsCal.xml`: t = TFix + Beta * CCS * sqrt(m / (m + drift gas
+  mass)). Gives the six values of pwiz's SpectrumList_IonMobility_Test on ImsSynth_Chrom.d both ways.
+  Only that instrument and writer (G6560sim, B.06.00 (B6000)) in N2 can convert; charges other than 1 give NaN.
+
 ## Modes that fail closed
 
 Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writer (Contents.xml
