@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - 2026-12-22
+## [Unreleased]
 
 - SRM (TSQ) scans: the precursor m/z, collision energy, polarity and filter string come from the scan event each scan names. They came from a byte search for the Q3 mass, which found another transition's Q1 on 7630 of 35098 scans of PRIDE PXD020246 (TSQ Quantum) and 418 of 11056 of PXD064022 (TSQ Altis), with no error. Every scan of both, and of PXD072595, now equals the values msconvert's reader gives.
 - A file is flat-peak (TSQ) data only when it has no scan event trailer. A first scan under 100 bytes, such as an empty Orbitrap scan, made the whole file read as flat peaks, with wrong peaks and no error.
