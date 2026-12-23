@@ -881,4 +881,108 @@ fn stored_lock_mass_correction_is_not_applied() {
         false,
     );
     std::fs::remove_dir_all(&root).unwrap();
+||||||| 838580ad
+
+/// Port of pwiz ChromatogramList_LockmassRefinerTest.cpp (chromatogram `lockmassRefiner`).
+///
+/// pwiz's test never runs its body: its Jamfile passes 091204_NFDM_008.raw, the body only takes
+/// ATEHLSTLSEK_profile.raw. The body asserts that the whole document equals
+/// SpectrumList_LockmassRefinerTest.data's with mz=615.38 and differs with mz=0. The first cannot
+/// hold: `ChromatogramList_Waters` ignores the lockmass values, so only the chromatograms can
+/// equal that target, and they do; the spectra are uncorrected and differ. The raw file pwiz's
+/// Jamfile names and an MRM file are checked too, against the unfiltered chromatograms, as pwiz
+/// 3.0.26121 writes them (docs/differences/filters-lockmass.md).
+#[test]
+fn chromatogram_lockmass_refiner() {
+    rawbridge::adapters::waters::register_lockmass_downcast();
+    let read = |d: &Path| {
+        ReaderWaters
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .unwrap()
+    };
+    let assert_same_chromatograms = |a: &MSData, b: &MSData, cfg: &DiffConfig, what: &str| {
+        let (mut ab, mut ba) = (
+            ChromatogramListSimple::default(),
+            ChromatogramListSimple::default(),
+        );
+        diff_chromatogram_list(
+            a.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+            b.run.chromatogram_list_ptr.as_ref().unwrap().as_ref(),
+            &mut ab,
+            &mut ba,
+            cfg,
+        )
+        .unwrap();
+        assert!(
+            ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+            "{what}: {:#?} {:#?}",
+            ab.chromatograms.first(),
+            ba.chromatograms.first()
+        );
+    };
+
+    let raw = data().join("ATEHLSTLSEK_profile.raw");
+    let target = data().join(
+        "../../../../analysis/spectrum_processing/SpectrumList_LockmassRefinerTest.data/ATEHLSTLSEK_profile.mzML",
+    );
+    if present(&[&raw, &target]) {
+        let target = rawbridge_formats::mzml::read::read_mzml(&target).unwrap();
+        let mut msd = read(&raw);
+        rawbridge_filters::wrap_chromatogram(&mut msd, "lockmassRefiner mz=615.38 tol=0.1")
+            .unwrap();
+        // pwiz's default precision: the target's lockmass correction is a 2.2 ppm shift, which
+        // the Waters 1e-5 would hide
+        let cfg = DiffConfig {
+            ignore_metadata: true,
+            precision: 1e-6,
+            ..diff_config()
+        };
+        assert_same_chromatograms(&msd, &target, &cfg, "ATEHLSTLSEK_profile target");
+        let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+        diff_spectrum_list(
+            msd.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+            target.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+            &mut ab,
+            &mut ba,
+            &cfg,
+        )
+        .unwrap();
+        assert!(
+            !ab.spectra.is_empty(),
+            "the target's spectra are lockmass corrected"
+        );
+    }
+
+    for (name, chromatograms) in [
+        ("ATEHLSTLSEK_profile", 1),
+        ("091204_NFDM_008", 1),
+        ("160109_Mix1_calcurve_070", 0),
+    ] {
+        let raw = data().join(format!("{name}.raw"));
+        if !present(&[&raw]) {
+            continue;
+        }
+        let plain = read(&raw);
+        let mut msd = read(&raw);
+        rawbridge_filters::wrap_chromatogram(&mut msd, "lockmassRefiner mz=615.38 tol=0.1")
+            .unwrap();
+        // metadata compared too; `diff_config` leaves the data processing out
+        assert_same_chromatograms(&msd, &plain, &diff_config(), name);
+        let cl = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+        if chromatograms > 0 {
+            assert_eq!(cl.size(), chromatograms, "{name}");
+        } else {
+            assert!(cl.size() > 1, "{name}: TIC and SRM chromatograms");
+        }
+        let dp = cl.data_processing_ptr().unwrap();
+        assert_eq!(dp.id, "pwiz_Reader_Waters_conversion", "{name}");
+        let last = dp.processing_methods.last().unwrap();
+        assert!(last.has_cv_param(MS_m_z_calibration), "{name}");
+        assert_eq!(last.user_params[0].name, "Waters lockmass correction");
+        for i in 0..cl.size() {
+            let c = cl.chromatogram(i, true).unwrap();
+            let c_dp = c.data_processing_ptr.as_ref().unwrap();
+            assert!(Arc::ptr_eq(c_dp, &dp), "{name} {i}");
+        }
+    }
 }

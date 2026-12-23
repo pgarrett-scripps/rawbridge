@@ -19,6 +19,7 @@ pub use chromatogram_list::ChromatogramListWaters;
 pub use spectrum_list::SpectrumListWaters;
 
 use raw::RawData;
+use rawbridge_filters::chromatogram::lockmass_refiner::register_waters_chromatogram_list;
 use rawbridge_filters::spectrum::lockmass_refiner::{
     WatersLockmassSpectrumList, register_waters_lockmass_downcast,
 };
@@ -56,9 +57,9 @@ fn files_in_ntfs_order(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Registers the Waters spectrum list with the `lockmassRefiner` filter (pwiz's
-/// `dynamic_cast<SpectrumList_Waters*>`). Call once at start-up, next to the reader
-/// registration.
+/// Registers the Waters spectrum and chromatogram lists with the `lockmassRefiner` filters
+/// (pwiz's `dynamic_cast<SpectrumList_Waters*>` and `dynamic_cast<ChromatogramList_Waters*>`).
+/// Call once at start-up, next to the reader registration.
 pub fn register_lockmass_downcast() -> bool {
     fn downcast<'a>(
         list: &'a (dyn SpectrumList + 'static),
@@ -67,7 +68,10 @@ pub fn register_lockmass_downcast() -> bool {
             .downcast_ref::<SpectrumListWaters>()
             .map(|w| w as &dyn WatersLockmassSpectrumList)
     }
-    register_waters_lockmass_downcast(downcast)
+    let chromatograms = register_waters_chromatogram_list(|list| {
+        list.downcast_ref::<ChromatogramListWaters>().is_some()
+    });
+    register_waters_lockmass_downcast(downcast) && chromatograms
 }
 
 impl Reader for ReaderWaters {

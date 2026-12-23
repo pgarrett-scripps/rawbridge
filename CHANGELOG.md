@@ -30,6 +30,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`--chromatogramFilter lockmassRefiner`.** Was ignored with a warning;
+  now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
+  chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
+  Invalid values now stop the conversion, as in pwiz. The spectrum filter is unchanged. See
+  docs/differences/filters-lockmass.md.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
