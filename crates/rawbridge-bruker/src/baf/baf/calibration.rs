@@ -13,7 +13,7 @@ const MAX_POLY: usize = 32;
 pub enum Calibration {
     /// Time of flight, kinds 3 (residual polynomial) and 10 (mass shift).
     Tof(TofCalibration),
-    /// FT-ICR: `m/z = c3 / (f + c2)`, `f = f_high · (1 − index / n_fft)`.
+    /// FT-ICR: `f + c2 = c3 / m + c1 / m²`, `f = f_high · (1 − index / n_fft)`.
     Ft(FtCalibration),
 }
 
@@ -48,6 +48,8 @@ pub struct TofCalibration {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct FtCalibration {
+    /// `c1`, the quadratic term (m/z² · Hz); 0 in calibrations without one.
+    pub c1: f64,
     /// `c2`, a frequency offset (Hz).
     pub c2: f64,
     /// `c3`, the scale (m/z · Hz).
@@ -145,14 +147,22 @@ pub fn parse_payload(p: &[u8]) -> Result<Calibration, CalibrationIssue> {
         2 | 12 => Err(CalibrationIssue::Unknown(format!(
             "calibration kind {kind} (the reference, uncompensated form) on a spectrum"
         ))),
-        _ if le_u32(p, 4) == Some(4) => {
+        _ if matches!(le_u32(p, 4), Some(4 | 5)) => {
+            // Type 5 has a quadratic term and stores its frequency offset with the other sign.
+            let quadratic = le_u32(p, 4) == Some(5);
+            let (c1, sign) = if quadratic {
+                (d(p, 8)?, -1.0)
+            } else {
+                (0.0, 1.0)
+            };
             let c = FtCalibration {
-                c2: d(p, 16)?,
+                c1,
+                c2: sign * d(p, 16)?,
                 c3: d(p, 24)?,
                 n_fft: le_u32(p, 36).unwrap_or(0),
                 f_high: d(p, 52)?,
             };
-            if c.n_fft == 0 || !c.f_high.is_finite() || !c.c3.is_finite() || !c.c2.is_finite() {
+            if c.n_fft == 0 || ![c.f_high, c.c3, c.c2, c.c1].iter().all(|v| v.is_finite()) {
                 return Err(CalibrationIssue::Damaged(
                     "FT-ICR calibration with a zero transform size or non-finite constants".into(),
                 ));
@@ -219,7 +229,12 @@ impl Calibration {
             Calibration::Tof(c) => c.mz(index),
             Calibration::Ft(c) => {
                 let f = c.f_high - index * c.f_high / f64::from(c.n_fft);
-                c.c3 / (f + c.c2)
+                let g = f + c.c2;
+                if c.c1 == 0.0 {
+                    c.c3 / g
+                } else {
+                    (c.c3 + (c.c3 * c.c3 + 4.0 * g * c.c1).sqrt()) / (2.0 * g)
+                }
             }
         }
     }
@@ -364,18 +379,19 @@ pub enum Recalibration {
     Text,
 }
 
-/// The calibration of one polarity in `Calibrator.ami` (kinds 2 and 12, the forms at reference
-/// temperatures of kinds 3 and 10).
+/// The calibration of one polarity in `Calibrator.ami`: kinds 2 and 12, the forms at reference
+/// temperatures of kinds 3 and 10, or an FT-ICR calibration, which has no temperatures.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PolarityCalibration {
     /// Whether it applies to negative spectra.
     pub negative: bool,
-    /// The constants at the reference temperatures, as a kind 3 or 10 calibration.
-    pub constants: TofCalibration,
-    /// Reference temperatures.
+    /// The constants (time of flight: at the reference temperatures, as a kind 3 or 10
+    /// calibration).
+    pub constants: Calibration,
+    /// Reference temperatures (0 for FT-ICR).
     pub reference: (f64, f64),
-    /// Gradients (ppm per degree).
+    /// Gradients (ppm per degree; 0 for FT-ICR).
     pub gradient: (f64, f64),
 }
 
@@ -519,11 +535,19 @@ fn per_spectrum(ami: &[u8]) -> Result<Option<Vec<TofCalibration>>, CalibrationIs
     }
 }
 
-/// Parse a kind 2 or 12 payload with everything it holds.
+/// Parse the payload of one polarity with everything it holds.
 fn parse_at_reference(p: &[u8], negative: bool) -> Result<PolarityCalibration, CalibrationIssue> {
     let kind = match le_u16(p, 0) {
         Some(2) => 3,
         Some(12) => 10,
+        Some(0x0101) => {
+            return Ok(PolarityCalibration {
+                negative,
+                constants: parse_payload(p)?,
+                reference: (0.0, 0.0),
+                gradient: (0.0, 0.0),
+            });
+        }
         k => {
             return Err(CalibrationIssue::Unknown(format!(
                 "Calibrator.ami has a calibration of kind {k:?}"
@@ -577,7 +601,7 @@ fn parse_at_reference(p: &[u8], negative: bool) -> Result<PolarityCalibration, C
     }
     Ok(PolarityCalibration {
         negative,
-        constants: c,
+        constants: Calibration::Tof(c),
         reference,
         gradient,
     })
@@ -613,7 +637,17 @@ mod tests {
         s.kind = 10;
         s.shift = 0.5;
         assert_eq!(s.mz(10.0), 99.5);
+        let quadratic = Calibration::Ft(FtCalibration {
+            c1: 1e6,
+            c2: 0.0,
+            c3: 1e6,
+            n_fft: 4,
+            f_high: 1000.0,
+        });
+        let m = quadratic.mz(0.0);
+        assert!((1e6 / m + 1e6 / (m * m) - 1000.0).abs() < 1e-9);
         let ft = Calibration::Ft(FtCalibration {
+            c1: 0.0,
             c2: 0.0,
             c3: 1e6,
             n_fft: 4,

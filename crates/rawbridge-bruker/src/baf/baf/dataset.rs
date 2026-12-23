@@ -393,6 +393,20 @@ impl BafDataset {
         }
     }
 
+    /// [`Self::drift_switches`] where a calibration needs them: FT-ICR ones have no temperatures.
+    fn switches_for(
+        &self,
+        list: &[PolarityCalibration],
+    ) -> std::result::Result<(bool, bool), String> {
+        if list
+            .iter()
+            .all(|p| matches!(p.constants, Calibration::Ft(_)))
+        {
+            return Ok((false, false));
+        }
+        self.drift_switches()
+    }
+
     /// Whether drift compensation is on, and whether it uses only the first temperature.
     fn drift_switches(&self) -> std::result::Result<(bool, bool), String> {
         // A switch every segment list that has it agrees on, 0 or 1.
@@ -459,13 +473,6 @@ impl BafDataset {
         let Some(p) = fs.find_in_dir(&self.dir, "Calibrator.ami") else {
             return MzSource::Acquisition;
         };
-        if self.first_tof().is_none() {
-            self.ami_doubt = Some(
-                "whether Calibrator.ami applies to a calibration other than time of flight is unverified"
-                    .into(),
-            );
-            return MzSource::Acquisition;
-        }
         let size = fs.metadata(&p).map_or(0, |m| m.len());
         if size > MAX_AMI {
             self.ami_doubt = Some(format!("Calibrator.ami of {size} bytes was not read"));
@@ -495,7 +502,7 @@ impl BafDataset {
                     .push("Calibrator.ami holds no calibration".into());
                 MzSource::Acquisition
             }
-            Ok(Recalibration::PerPolarity(list)) => match self.drift_switches() {
+            Ok(Recalibration::PerPolarity(list)) => match self.switches_for(&list) {
                 Ok((enabled, one_sensor)) => {
                     let with_settings = |p: PolarityCalibration| {
                         let settings = DriftSettings {
@@ -513,6 +520,11 @@ impl BafDataset {
                     MzSource::Acquisition
                 }
             },
+            Ok(Recalibration::Text) if self.first_tof().is_none() => {
+                self.ami_doubt =
+                    Some("the older form of Calibrator.ami is unverified for FT-ICR".into());
+                MzSource::Acquisition
+            }
             Ok(Recalibration::Text) => {
                 self.notes.push("Calibrator.ami holds an older form of recalibration, which vendor exports do not use; the acquisition calibration applies".into());
                 MzSource::Acquisition
@@ -550,12 +562,40 @@ impl BafDataset {
                 "Its m/z would be a guess; send the file so its calibration can be checked.",
             )
         };
+        let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+        // Calibrator.ami recalibrates the samples of this digitizer setting only.
+        let other_samples = || {
+            doubt(
+                "Calibrator.ami is for another delay, time base or transform than the spectrum's"
+                    .into(),
+            )
+        };
+        let negative = s.scan_type[0] == 1;
+        let polarity_entry = |list: &'_ [(PolarityCalibration, DriftSettings)]| {
+            list.iter()
+                .find(|(p, _)| p.negative == negative)
+                .cloned()
+                .ok_or_else(|| doubt("Calibrator.ami holds no calibration for its polarity".into()))
+        };
         let Calibration::Tof(own) = own else {
             return match &self.mz_source {
                 // pwiz's use of a state for FT-ICR was not verified.
                 #[cfg(feature = "tdf")]
                 MzSource::State(_) => Err(state_error(&"a recalibrated FT-ICR acquisition")),
-                _ => match &self.ami_doubt {
+                // Used as it is (MSV000088013).
+                MzSource::PerPolarity(list) => {
+                    let (p, _) = polarity_entry(list)?;
+                    match (&p.constants, &own) {
+                        (Calibration::Ft(c), Calibration::Ft(o))
+                            if c.n_fft == o.n_fft && same(c.f_high, o.f_high) =>
+                        {
+                            Ok(IndexToMz::Own(p.constants.clone()))
+                        }
+                        _ => Err(other_samples()),
+                    }
+                }
+                MzSource::PerSpectrum(_) => Err(other_samples()),
+                MzSource::Acquisition => match &self.ami_doubt {
                     Some(e) => Err(doubt(e.clone())),
                     None => Ok(IndexToMz::Own(own)),
                 },
@@ -566,7 +606,6 @@ impl BafDataset {
         let first = self
             .first_tof()
             .ok_or_else(|| doubt("the first spectrum has another calibration".into()))?;
-        let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
         if own.kind != first.kind
             || !same(own.delay_ns, first.delay_ns)
             || !same(own.timebase_ns, first.timebase_ns)
@@ -586,12 +625,9 @@ impl BafDataset {
         if let Some(e) = &self.ami_doubt {
             return Err(doubt(e.clone()));
         }
-        // Calibrator.ami recalibrates the samples of this digitizer setting only.
         let same_samples = |c: &TofCalibration| {
             same(c.delay_ns, own.delay_ns) && same(c.timebase_ns, own.timebase_ns)
         };
-        let other_samples =
-            || doubt("Calibrator.ami has another delay or time base than the spectrum".into());
         let calibration = match &self.mz_source {
             MzSource::PerSpectrum(list) => {
                 let c = &list[k];
@@ -601,16 +637,11 @@ impl BafDataset {
                 c.clone()
             }
             MzSource::PerPolarity(list) => {
-                let negative = s.scan_type[0] == 1;
-                let (p, settings) = list
-                    .iter()
-                    .find(|(p, _)| p.negative == negative)
-                    .ok_or_else(|| {
-                        doubt("Calibrator.ami holds no calibration for its polarity".into())
-                    })?;
-                if !same_samples(&p.constants) {
-                    return Err(other_samples());
-                }
+                let (p, settings) = polarity_entry(list)?;
+                let mut c = match p.constants {
+                    Calibration::Tof(c) if same_samples(&c) => c,
+                    _ => return Err(other_samples()),
+                };
                 let f = match own.temperatures {
                     Some(t) => settings.factor(t),
                     None if !settings.enabled => 1.0,
@@ -621,7 +652,6 @@ impl BafDataset {
                         "the recalibration cannot be brought to its temperatures, which are not stored".into(),
                     ));
                 }
-                let mut c = p.constants.clone();
                 c.k *= f;
                 c.q /= f;
                 c

@@ -46,6 +46,10 @@ histories follow, unchanged, below the merge.
 
 - m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
   0.02 ppm off in the run where this was seen.
+- FT-ICR calibrations with a quadratic term (type 5) are read (`FtCalibration::c1`), and an FT-ICR calibration in
+  `Calibrator.ami` is applied (`PolarityCalibration::constants` is a `Calibration`).
+- A state of `calibration.sqlite` whose reference value `C4` differs from `C2` by up to 1e-5 (relative) is read; the vendor
+  library does not use `C4`.
 - Packed profiles of the micrOTOF-Q (marker 0xBCA2): intensities were wrong, with no error, from the first step of about
   2000 counts or more between two samples to the end of the spectrum; such a step is stored as the value itself, not as a
   difference. A first sample other than 0 is read.

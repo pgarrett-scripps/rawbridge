@@ -162,12 +162,17 @@ fn impact_ii_dda_first_500_match_oracle() {
 /// equal ours of the same ids, and so do the file-level metadata and the chromatograms (whole
 /// run in both).
 fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
+    assert_eq!(assert_some_spectra_match(d, reference), expected);
+}
+
+/// The same for whichever spectra the reference holds; returns their number.
+fn assert_some_spectra_match(d: &Path, reference: &Path) -> usize {
     let d = d.to_path_buf();
     let ours = read(&d);
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
-    assert_eq!(b.size(), expected);
+    assert!(b.size() > 0);
     // The oracle's filtered list is re-indexed from 0: find each spectrum of ours by id.
     let mut first = SpectrumListSimple::default();
     for i in 0..b.size() {
@@ -182,8 +187,10 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
     diff_spectrum_list(&first, b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
     assert!(
         ab.spectra.is_empty() && ba.spectra.is_empty(),
-        "{} of 500 spectra differ, first {:?}",
+        "{}: {} of {} spectra differ, first {:?}",
+        reference.display(),
         ab.spectra.len(),
+        b.size(),
         ab.spectra.first().map(|s| s.identity.id.clone())
     );
     // File-level metadata: everything but the spectrum list (filtered in the oracle) and the
@@ -195,7 +202,11 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
         ..diff_config()
     };
     let report = diff_msdata(&ours_meta, &theirs, &config).unwrap();
-    assert!(!report.is_different(), "metadata differs:\n{report}");
+    assert!(
+        !report.is_different(),
+        "{}: metadata differs:\n{report}",
+        reference.display()
+    );
     let (mut ab, mut ba) = (
         ChromatogramListSimple::default(),
         ChromatogramListSimple::default(),
@@ -208,7 +219,12 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
         &diff_config(),
     )
     .unwrap();
-    assert!(ab.chromatograms.is_empty() && ba.chromatograms.is_empty());
+    assert!(
+        ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+        "{}: chromatograms differ",
+        reference.display()
+    );
+    b.size()
 }
 
 /// maXis, otofControl 4.0 (writer AIDA5.2.0.3), negative ion mode: LC with targeted MS/MS of
@@ -451,8 +467,7 @@ fn with_calibration(d: &Path, tag: &str, calibration: &Path) -> PathBuf {
     out
 }
 
-/// The decoder's m/z and intensities of the first spectra equal pwiz's. (The decoder alone: most
-/// of these runs are refused by the adapter, whose metadata rules do not cover their writers.)
+/// The decoder's m/z and intensities of the reference's spectra equal pwiz's.
 fn assert_decoder_matches(d: &Path, reference: &Path) {
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
@@ -558,6 +573,72 @@ fn golomb_profiles_match_pwiz() {
     let reference = public(&format!("{name}.{PWIZ}"));
     if present(&[&d, &reference]) {
         assert_decoder_matches(&d, &reference);
+    }
+}
+
+/// One public run (GNPS MassIVE) or more for each writer and instrument the adapter admits beside
+/// the fixtures above: chosen spectra, all metadata and all chromatograms.
+#[test]
+fn more_writers_match_pwiz() {
+    for name in [
+        // otofControl 3.2, negative, one detector temperature
+        "MSV000096835/Qercetin  neg",
+        // The same, positive, centroids
+        "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
+        // otofControl 3.4
+        "MSV000081080/Wash_BA1_01_26594",
+        // maXis
+        "MSV000080036/Myo-in-TD1112_7-50uguL_P1-E-1_01_111",
+        // Negative MS2
+        "MSV000080382/2015-09-07-NEG--bminus-ms2-691.4859",
+        // Negative, empty spectra
+        "MSV000089596/Shutdown_BA1_01_67285",
+        // otofControl 4.1, nano-ESI
+        "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
+        // otofControl 5.2, broad-band CID, traces
+        "MSV000093095/ZDG-39A_79_1_1609",
+        // Negative
+        "MSV000092681/MUT_oleicacid_HILIC_neg_1_P1-E-1_4779",
+        // otofControl 6, negative
+        "MSV000092408/070723DSM28897blankmedia_neg_P1-A-9_1_5082",
+        // compact, negative, UV traces
+        "MSV000101737/B2_RD1_1_3988",
+        // micrOTOFcontrol 2.3
+        "MSV000080312/05162013_nMix_C1_GC1_01_13089",
+        // micrOTOFcontrol 3.4, MS2
+        "MSV000086335/MeOH_13213",
+        // Negative
+        "MSV000092553/Quinic acid ESI neg",
+        // ftmsControl 2.3, MS2
+        "MSV000100692/H4_+42_saccum_30s_512k_iso_757p7_ECD_0p05_1p6_16_000001",
+        // MS1, a Calibrator.ami without a calibration
+        "MSV000092130/cTn-EM_YG53_Pooled-1X-P30_Native_200mM-AmAc_800-8000mz",
+        // Negative, with a recalibration
+        "MSV000088013/FTICR-MS Culture media M neg",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_some_spectra_match(&d, &reference);
+        }
+    }
+}
+
+/// The traces of chromatography-data.sqlite follow TIC and BPC (GNPS MassIVE): timsTOF Pro,
+/// impact II, maXis plus (a trace without a unit) and compact.
+#[test]
+fn chromatography_traces_match_pwiz() {
+    for name in [
+        "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795",
+        "MSV000098901/Samp_B14_1687",
+        "MSV000093506/070323_Blank_Hydroxilamine_100mM_P7-C-8_1_4935",
+        "MSV000091278/20221215_Y2_DM_1-B,7_1_4010",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.traces.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_some_spectra_match(&d, &reference);
+        }
     }
 }
 

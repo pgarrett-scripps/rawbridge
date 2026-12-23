@@ -31,7 +31,7 @@ Rules: `docs/legal/clean-room-policy.md`. Each entry: date, who, corpus files, p
 - TOF calibration (`t = delay + timebase · index`, a quadratic in √(m/z), a residual polynomial inside [lo, hi] fading as exp(−d²) outside): least-squares fits of index against mzML m/z, then matching the fitted constants to payload doubles; calibrant masses in the timsTOF `calibration.sqlite` reproduced to 4e-11; the fade from peaks just beyond `hi`. Kind 10 (maXis): a mass shift subtracted instead of the polynomial.
 - Temperature drift: ratios of per-spectrum constants to the header reference against the two detector temperatures and the gradients (timsTOF, micrOTOF-Q, maXis).
 - Recalibration in `Calibrator.ami`: layout from hex dumps of 24 public files (GNPS MassIVE, PRIDE, MetaboLights); which calibration applies from pwiz 3.0.26121 output of 11 of those runs without a `calibration.sqlite`, which it reproduces to 2e-15 (relative).
-- FT-ICR calibration `m/z = c3 / (f + c2)`, `f = f_high · (1 − index / N)`: apex profile m/z against index, confirmed on solariX.
+- FT-ICR calibration `m/z = c3 / (f + c2)`, `f = f_high · (1 − index / N)`: apex profile m/z against index, confirmed on solariX. Type 5 (quadratic term): least-squares fit of f against 1/m and 1/m² on pwiz m/z of MSV000100692, MSV000092130 and MSV000102979, whose coefficients equal payload doubles (residual 5e-10 Hz); the same fit on MSV000088013 gives the calibration of its `Calibrator.ami`.
 
 ## 2026-10-12 — fuzzing
 

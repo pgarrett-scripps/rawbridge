@@ -49,6 +49,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: most public runs now convert.** 16 more pairs of writer version and instrument are read, negative polarity
+  for most of them, more solariX calibrations, broad-band CID and timsTOF Pro runs stored as BAF. In a survey of 415 public
+  datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
+  `chromatography-data.sqlite` are written after TIC and BPC, as pwiz does; such runs were refused. All m/z of the runs
+  compared equal pwiz's to 2e-15 (relative). See docs/differences/reader-bruker-baf.md.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

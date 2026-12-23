@@ -10,7 +10,7 @@
 //! TDF/TSF tables and from black-box study of msconvert output. BAF, YEP, FID and U2
 //! acquisitions are identified by pwiz's `Reader_Bruker::identify` but are not claimed here.
 
-mod chromatogram_list;
+pub(crate) mod chromatogram_list;
 mod spectrum;
 mod spectrum_list;
 mod tims;
