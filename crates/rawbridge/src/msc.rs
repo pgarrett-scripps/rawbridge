@@ -25,8 +25,8 @@ use rawbridge_msdata::model::{
     MS_scan_start_time, MS_scan_window_lower_limit, MS_scan_window_upper_limit,
     MS_selected_ion_m_z, MS_supplemental_beam_type_collision_induced_dissociation,
     MS_supplemental_collision_induced_dissociation, MS_total_ion_current,
-    MS_volt_second_per_square_centimeter, ParamContainer, SpectrumListPtr, UO_millisecond, cv_is_a,
-    cv_term_info,
+    MS_volt_second_per_square_centimeter, ParamContainer, ScanWindow, SpectrumListPtr,
+    UO_millisecond, cv_is_a, cv_term_info,
 };
 use std::path::{Path, PathBuf};
 
@@ -368,6 +368,35 @@ fn is_placeholder(
     mz == target && target - lower <= low + rounding && target + upper >= high - rounding
 }
 
+/// The base peak m/z msconvert writes, unless it cannot be one: further than 1 m/z outside every scan
+/// window and from every returned peak. Then the m/z of the most intense returned peak, or `None`
+/// without peaks. msconvert writes the m/z of time bin 0 (7e-8) for a SCIEX TOF spectrum whose
+/// largest count is that of its first record.
+fn base_peak_mz(stated: f64, windows: &[ScanWindow], mz: &[f64], intensity: &[f32]) -> Option<f64> {
+    const MARGIN: f64 = 1.0;
+    let outside = |w: &ScanWindow| {
+        let limit = |cvid| f64_of(&w.params, cvid);
+        match (
+            limit(MS_scan_window_lower_limit),
+            limit(MS_scan_window_upper_limit),
+        ) {
+            (Some(low), Some(high)) => stated < low - MARGIN || stated > high + MARGIN,
+            _ => false,
+        }
+    };
+    let elsewhere = !windows.is_empty() && windows.iter().all(outside);
+    if !elsewhere || mz.iter().any(|m| (m - stated).abs() <= MARGIN) {
+        return Some(stated);
+    }
+    let mut highest: Option<(f64, f32)> = None;
+    for (&m, &i) in mz.iter().zip(intensity) {
+        if highest.is_none_or(|(_, h)| i > h) {
+            highest = Some((m, i));
+        }
+    }
+    highest.map(|(m, _)| m)
+}
+
 /// A msconvert spectrum as a rawbridge [`Spectrum`].
 pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     let p = &s.params;
@@ -452,6 +481,10 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             });
         }
     }
+    let base_peak_mz = f64_of(p, MS_base_peak_m_z).and_then(|stated| {
+        let windows = scan.map_or(&[][..], |sc| &sc.scan_windows);
+        base_peak_mz(stated, windows, &mz, &intensity)
+    });
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
@@ -468,7 +501,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         faims_cv: from_scan_or_spectrum(MS_FAIMS_compensation_voltage),
         injection_time_ms: from_scan_or_spectrum(MS_ion_injection_time),
         tic: f64_of(p, MS_total_ion_current),
-        base_peak_mz: f64_of(p, MS_base_peak_m_z),
+        base_peak_mz,
         base_peak_intensity: f64_of(p, MS_base_peak_intensity),
         scan_window,
         filter_string,
@@ -554,6 +587,27 @@ fn dissociation(c: &ParamContainer) -> Vec<Dissociation> {
 mod tests {
     use super::*;
     use rawbridge_msdata::model;
+
+    #[test]
+    fn a_base_peak_far_from_window_and_peaks_is_not_passed_on() {
+        let windows = [
+            ScanWindow::new(100.0, 200.0, model::MS_m_z),
+            ScanWindow::new(500.0, 600.0, model::MS_m_z),
+        ];
+        let (mz, intensity) = ([150.0, 550.0, 560.0], [1.0, 7.0, 7.0]);
+        let at = |stated, w: &[ScanWindow]| base_peak_mz(stated, w, &mz, &intensity);
+        assert_eq!(at(7e-8, &windows), Some(550.0));
+        assert_eq!(base_peak_mz(7e-8, &windows, &[], &[]), None);
+        // in any window, near one, beside a peak, or without a window to compare with
+        for (stated, w) in [
+            (510.0, &windows[..]),
+            (200.5, &windows),
+            (550.2, &windows[..1]),
+            (7e-8, &[]),
+        ] {
+            assert_eq!(at(stated, w), Some(stated));
+        }
+    }
 
     /// The library's selected m/z of an MS2 spectrum scanned over m/z 100 to 900.
     fn selected(id: &str, window: Option<(f64, f64)>, ion: model::SelectedIon) -> Option<f64> {

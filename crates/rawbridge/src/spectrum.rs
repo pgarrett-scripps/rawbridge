@@ -257,7 +257,9 @@ pub struct Spectrum {
     pub injection_time_ms: Option<f64>,
     /// Total ion current.
     pub tic: Option<f64>,
-    /// Base peak m/z.
+    /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
+    /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
+    /// read.
     pub base_peak_mz: Option<f64>,
     /// Base peak intensity.
     pub base_peak_intensity: Option<f64>,

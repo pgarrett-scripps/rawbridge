@@ -15,6 +15,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Thermo: damaged centroids are refused.** A centroid list whose m/z falls by more than 1 from one peak to the next
   is an error; msconvert writes it, with intensities up to 1e34 in one damaged download. Profile spectra of
   such a scan are still read.
+- **Library: no base peak at m/z 0.** For SCIEX TOF spectra whose largest count is that of the first record,
+  msconvert writes the m/z of time bin 0 (7e-8), and `Spectrum::base_peak_mz` passed it on (MTBLS851, PXD066161). It is
+  the m/z of the most intense peak now, or `None` when the peaks were not read. `rawbridge convert` writes what
+  msconvert does.
 - **Library: no invented precursor m/z for all-ion spectra.** `Precursor::selected_mz` held the placeholder
   msconvert writes, the middle of the scan window, as if an ion had been selected: Waters MSe, HDMSe and SONAR, Agilent
   All Ions, Bruker bbCID, Mobilion and UIMF; and the loss for constant neutral loss scans. It is `None` there now, also

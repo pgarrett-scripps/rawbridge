@@ -290,3 +290,34 @@ fn file_level_tof_calibration() {
         assert_slice_matches(&dir.join("run.wiff"), &dir.join("oracle"), 0, false);
     }
 }
+
+/// Index 50 of MTBLS851 has its largest count in the first record, for which msconvert, and so our
+/// mzML, writes the m/z of time bin 0 as the base peak. The library does not pass that on.
+#[test]
+fn library_base_peak_is_not_time_bin_0() {
+    let Some(wiff) = root().map(|r| r.join("MTBLS851/fresh_Mar1_neg.wiff")) else {
+        return;
+    };
+    if !present(&[&wiff]) {
+        return;
+    }
+    let msd = ReaderABI
+        .read(wiff.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let list = msd.run.spectrum_list_ptr.as_ref().unwrap();
+    let written = |i: usize| -> f64 {
+        let s = list.spectrum(i, false).unwrap();
+        s.params.cv_param(MS_base_peak_m_z).value_as().unwrap()
+    };
+    assert!(written(50) < 1e-6);
+
+    let run = rawbridge::open(&wiff).unwrap();
+    let s = run.get(50).unwrap();
+    assert_eq!(s.base_peak_mz, Some(s.mz[0]));
+    assert!((s.mz[0] - 68.0143745819).abs() < 1e-9);
+    assert_eq!(run.get_metadata(50).unwrap().base_peak_mz, None);
+    // every other base peak is msconvert's
+    for i in (0..50).filter(|&i| written(i) > 1.0) {
+        assert_eq!(run.get(i).unwrap().base_peak_mz, Some(written(i)), "{i}");
+    }
+}
