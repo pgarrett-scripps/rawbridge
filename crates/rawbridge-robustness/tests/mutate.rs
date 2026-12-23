@@ -1249,6 +1249,31 @@ fn sciex_wiff_polarity_switching_mrm() {
     sciex_public("MTBLS14720", "e11.wiff", 64, 48);
 }
 
+/// Scheduled MRM without stored windows (QTRAP 6500+; Triple Quad 7500, three experiments).
+#[test]
+fn sciex_wiff_scheduled_mrm_method_windows() {
+    sciex_public("ZEN7845394", "QC-1.wiff", 64, 48);
+    sciex_public("MTBLS14273", "001_Blank_1.wiff", 64, 48);
+}
+
+/// Enhanced MS, enhanced resolution and EPI scans (4000 QTRAP).
+#[test]
+fn sciex_wiff_ion_trap_survey_with_epi() {
+    let wiff = "02222013_Ecoli_MP_standardCond_chymo_wash2.wiff";
+    sciex_public("PXD001824", wiff, 48, 48);
+}
+
+/// Precursor ion and neutral loss scans over three periods (QTRAP 5500).
+#[test]
+fn sciex_wiff_periods() {
+    let wiff = "51803_R014_SGP_PL_20121126.wiff";
+    let Some(p) = public_sciex("MTBLS143", wiff) else {
+        return;
+    };
+    let name = format!("{wiff} (MTBLS143)");
+    mutate_source("ABI", &name, &p, &["", &format!("{wiff}.scan")], 32);
+}
+
 /// Negative-polarity MRM (QTRAP 5500).
 #[test]
 fn sciex_wiff_negative_mrm() {

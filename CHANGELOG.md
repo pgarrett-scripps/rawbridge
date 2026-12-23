@@ -27,6 +27,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   its file-level calibration, as pwiz does, was read with each scan's original one, without a
   warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
 
+- **SCIEX library: wrong m/z in EPI scans with overlapping segments fixed.** `rawbridge-sciex` counted each
+  segment of an ion-trap scan to its own end instead of the next segment's start, so points after
+  the first segment were up to about 5 m/z too low (PXD009850, PXD001824); after an ER scan, EPI
+  precursors and charge states came from the wrong slot. `rawbridge convert` had the right m/z.
+
 ### Added
 
 - **Drift time to CCS conversion for Agilent and Waters.** The readers'
@@ -43,6 +48,19 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   setting is `Settings::mobilion.combine_ion_mobility_spectra`, off by default. Older
   files whose stored residual m/z correction msconvert does not apply are read the same way, with a
   warning. See docs/differences/reader-mobilion.md.
+- **SCIEX: scheduled MRM without stored windows.** Files whose samples
+  store no acquisition windows are read, on the QTRAP 6500+, QTRAP 4500 and Triple Quad 7500 (new
+  instruments), with polarity switching and `--srmAsSpectra` as before. Every chromatogram of
+  ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
+  are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
+  docs/differences/reader-sciex.md.
+- **SCIEX: enhanced MS and enhanced resolution scans, and several periods.** Methods of EMS, ER and
+  EPI scans on the 4000 QTRAP (PXD001824), and positive precursor ion / neutral loss methods over
+  several periods on the QTRAP 5500 (MTBLS143 SGP) are read; every spectrum and chromatogram equals
+  pwiz. EPI m/z, up to 0.001 off before on some files, is now exact. See docs/differences/reader-sciex.md.
+- **SCIEX: TripleTOF 5600 without the plus.** Files whose log names the instrument `TripleTOF 5600`
+  are read (PXD028735). The base peak m/z of TOF spectra with their largest count at the first point
+  now equals pwiz's on every one; on some it was the only value that differed.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
