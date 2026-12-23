@@ -80,7 +80,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   rawbridge's profile apex is at 2018.512 and pwiz's at 2027.105. Stored centroids are the same in both.
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
-    (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 files
+    (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 SRM files
     outside the verified layout (flat peaks, no per-scan events, no trailer, a template table:
     `v63_needs_the_verified_layout`).
   - SRM other than on the verified instruments (TSQ Altis, Altis Plus and Quantiva, RAW 66; TSQ
@@ -113,8 +113,9 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is neither SIM nor Full.
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
-  - RAW format versions other than 64-66, except format 63 for TSQ Quantum SRM files in the verified
-    layout (above).
+  - RAW formats 57, 60, 62 and 63 from an instrument model without oracle output
+    (`old_formats_are_read_on_verified_instruments_only`), LCQ files (scan packet type 15, not
+    decoded) and every other format below 64.
   - Source CID (preamble byte 8) switched on in a scan event without a source fragmentation
     value.
   - SIM chromatograms of SIM scans above MS1 (no file found), of a file with SIM scans of both
@@ -220,6 +221,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | Proton transfer (reaction word 17) | MSV000092002 (two files), MSV000095009 | reads: `@ptr`, no activation term, as pwiz; an MS3 with one SPS mass keeps the trailer's charge state (MSV000095009), with several it has none (PXD016766) |
 | UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
+| RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199); 60 LTQ (PXD001014, PXD000967); 62 LTQ Orbitrap (PXD000235), LTQ FT (MSV000081157); 63 LTQ (PXD000594), LTQ Velos (PXD000212), LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, and a format 57 peak list has 4-byte m/z whatever its flag says |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
