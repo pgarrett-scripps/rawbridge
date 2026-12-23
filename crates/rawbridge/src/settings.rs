@@ -262,10 +262,15 @@ impl Settings {
                 c.combine_ion_mobility_spectra = self.agilent.combine_ion_mobility_spectra;
             }
             Format::Shimadzu => c.srm_as_spectra = self.shimadzu.srm_as_spectra,
+            Format::Thermo
+            | Format::Uimf
+            | Format::MzML
+            | Format::MzMLb
+            | Format::Mz5
+            | Format::Mgf => {}
             Format::Mobilion => {
                 c.combine_ion_mobility_spectra = self.mobilion.combine_ion_mobility_spectra;
             }
-            Format::Thermo | Format::MzML | Format::MzMLb | Format::Mz5 | Format::Mgf => {}
         }
         c
     }
