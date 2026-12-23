@@ -45,6 +45,7 @@
 //! | PXD024448 | 20180614_Hypo_dep_04_R1.raw | 4796764 | 589808bb1572f3fac202a42d0c8f1c62f948d065bcbcf0b0760942f30e21201d |
 //! | PXD019525 | TQ1682_RAIZ_CS_PEN_BIO3_2.raw | 3868120 | 0c093340a600f3b9b4d5e5796c61d0f0011cf6b2dad2e0cfe0b4a91e01c677b1 |
 //! | PXD017262 | Kr_C1_9B.raw | 4226230 | f5bc9f0ee23c569e76ea38c5d30fe71598b829281da952681a719da72e62d2b5 |
+//! | GPST000122 | NGlycans_Serum_Fetuin_File1.raw (GlycoPOST) | 28102388 | ea19fe225a38e370f63dcdc7bba4d551706d61f06ec98dc2edc6b8334d7ab819 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -815,6 +816,19 @@ fn mtbls5657_lock_mass_profile_points_match_oracle() {
         let mz = &s.get_mz_array().unwrap().data;
         assert!(mz.is_sorted_by(|a, b| a < b), "spectrum {i}");
     }
+}
+
+/// The padding points of 131 of this file's 6674 profile spectra were up to 13 ppm off: the same
+/// rule as in the lock-mass file above.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn gpst000122_padding_points_match_oracle() {
+    let path = public("GPST000122", "NGlycans_Serum_Fetuin_File1.raw");
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let s = run.get(3001).unwrap();
+    assert_eq!(s.mz.len(), 308);
+    assert_eq!(s.mz[208..210], [192.60331122042254, 192.60332122042254]);
+    assert_eq!(s.intensity[209], 0.0);
 }
 
 /// The library's settings that keep profile spectra.
