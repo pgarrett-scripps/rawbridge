@@ -154,8 +154,9 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
     neither, an MS3 precursor has no isolation offsets, as in the oracle (PXD021708); an MS2
     without either is still refused.
-  - Precursor charge is the trailer's for every scan except SPS (the oracle reports none for
-    SPS MS3 even when the trailer has one): MS2, zoom scans and non-SPS MS3.
+  - Precursor charge is the trailer's for every scan except one with several SPS masses,
+    where the oracle reports none even when the trailer has one (PXD016766): MS2, zoom scans,
+    MS3 without SPS masses and MS3 with one (MSV000095009).
 - **`adjustUnknownTimeZonesToHostTimeZone`** has no effect: the start time stamp is the file's
   local creation time marked `Z`, which is what the oracle writes on its UTC host.
 - **`ignoreZeroIntensityPoints`** is not used by pwiz's Thermo reader and has no effect here
