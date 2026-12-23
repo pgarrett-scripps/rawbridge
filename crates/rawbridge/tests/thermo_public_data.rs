@@ -26,6 +26,7 @@
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
+//! | PXD000874 | 050802_VanEykJ_ShewngS_MF01.RAW | 22820302 | b2f1b5e76ed97761f08f82d01f49906ab2e76628884182beaf984d622f801926 |
 //! | MSV000092002 | IL22-Fc SA8 DIA-PTCR.raw | 6492842 | 1b6909fa88c239226608f14147ec00e654058f0ebf261eeb0309154617f3077f |
 //! | MTBLS5657 | 20200612_01_Neg_DOPAEx2_ZH04.RAW | 5902616 | 83b38b0523361a6babcc21bcb2c112250aecd3a3a56fce5ab7f7b3f56a36bf42 |
 //! | MTBLS717 | 1 V433+22,5 neg_040419_Recal.raw | 936456 | b72879f6d192976f715433483c382217b262933b3f49370355941e7c18d9b309 |
@@ -38,6 +39,8 @@
 //! | MSV000102883 | Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw | 1520319 | 3d145483e39cdda782ea29cfa15eff444ac150fc543875d01743535def230f3a |
 //! | MSV000095009 | aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw | 121816801 | 79e01e4186805025847be9c9634108e8bf958a9f8e0f16a48cc098de0009ba80 |
 //! | MSV000092002 | IL22-Fc SA15 DIA-PTCR.raw | 9410883 | 59add45373b267e2fa8f0a2b3d3665f4b029227f4a04286bcb0930b212c4591b |
+//! | PXD025884 | 20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw | 61431594 | eb09aae2730f4bf24eb5686787e7d2a3971cee913971f99e50addd315ac7455a |
+//! | PXD043713 | LD_210827_Phosphopeptide_UVPD_pc_300.raw | 81519002 | 8d8d431781d283e2717ade2f727814e1d63c8f7404f3a61113aec25a8d34c4b4 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -990,6 +993,30 @@ fn uvpd_and_proton_transfer_match_oracle() {
     );
     assert!(!s.precursors[0].activation.has_cv_param(MS_collision_energy));
 
+    // not used while the decoder was written
+    for (accession, name, scan, text) in [
+        (
+            "PXD025884",
+            "20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw",
+            1,
+            "FTMS + p NSI sid=15.00 Full ms2 1012.8000@uvpd30.00 [110.0000-2000.0000]",
+        ),
+        (
+            "PXD043713",
+            "LD_210827_Phosphopeptide_UVPD_pc_300.raw",
+            71,
+            "FTMS + c NSI Full ms2 359.0284@uvpd371.04 [68.0000-729.0000]",
+        ),
+    ] {
+        let s = spectrum_by_scan(&read(accession, name), scan);
+        assert_eq!(filter(&s), text);
+        assert!(
+            s.precursors[0]
+                .activation
+                .has_cv_param(MS_photodissociation)
+        );
+    }
+
     let msd = read("MSV000092002", "IL22-Fc SA15 DIA-PTCR.raw");
     let s = spectrum_by_scan(&msd, 3);
     assert_eq!(
@@ -1013,4 +1040,23 @@ fn uvpd_and_proton_transfer_match_oracle() {
         14
     );
     assert!(!ions[1].has_cv_param(MS_charge_state));
+}
+
+/// RAW format 57 marks its 4-byte m/z lists with the flag later formats use for 8-byte ones. The
+/// list's stored size decides; every scan with peaks was garbage (m/z 1e25) without an error.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000874_format_57_peaks_match_oracle() {
+    let path = public("PXD000874", "050802_VanEykJ_ShewngS_MF01.RAW");
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!(run.len(), 15429);
+    for (scan, points, first, last) in [
+        (1, 2, 50.20684051513672, 50.960975646972656),
+        (9584, 1438, 375.3504333496094, 1699.711669921875),
+        (13537, 1, 1194.4415283203125, 1194.4415283203125),
+    ] {
+        let mz = run.get(scan - 1).unwrap().mz;
+        assert_eq!(mz.len(), points, "scan {scan}");
+        assert_eq!((mz[0], mz[points - 1]), (first, last), "scan {scan}");
+    }
 }

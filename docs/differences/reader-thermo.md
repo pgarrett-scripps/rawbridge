@@ -217,7 +217,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | SRM, TSQ Quantum (RAW 63) | PXD020246 joh_wt2_3-1.RAW | reads, tier A, default and `--srmAsSpectra`: format 63 is read for single-controller TSQ SRM files only; flat peak records with the peak count searched (every peak plausible); filters listed with numbers compared as numbers (330.681 before 1008.046); collision energies of SRM scans rounded from 15 significant digits ("@cid19.92" for 19.915; other scans keep exact rounding, which no oracle contradicts) |
 | SRM, TSQ Altis Plus and Quantiva (RAW 66) | PXD057351, PXD054661 (Altis Plus); PXD052260, PXD022314 (Quantiva) | reads, default and `--srmAsSpectra`; filters with the same Q1 are listed by their number of Q3 ranges first (PXD052260) |
 | Proton transfer (reaction word 17) | MSV000092002 (two files), MSV000095009 | reads: `@ptr`, no activation term, as pwiz; an MS3 with one SPS mass keeps the trailer's charge state (MSV000095009), with several it has none (PXD016766) |
-| UVPD (reaction word 23) | MSV000102883 | reads: `@uvpd`, photodissociation, no collision energy |
+| UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
