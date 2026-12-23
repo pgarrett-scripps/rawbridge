@@ -1621,7 +1621,7 @@ mod tests {
     /// Precursors of PXD028735 run A between its first two lock mass scans, from pwiz 3.0.26121.
     #[test]
     fn lock_mass_factor_is_interpolated_in_single_precision() {
-        let f = LockMassFactors(vec![(0.026983334, 0.999984443), (2.805949926, 0.999983966)]);
+        let f = LockMassFactors(vec![(0.026983334, 0.99998444), (2.80595, 0.99998397)]);
         for (rt, factor) in [
             (0.0, 0.999984443),
             (1.3743, 0.999984205),
