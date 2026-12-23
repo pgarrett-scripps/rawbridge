@@ -506,11 +506,11 @@ impl Profile {
     ///   placed with the same rule as the signal bins.
     /// - A zero bin takes the fudge of the next chunk at or after it, or of the last chunk past
     ///   the end.
-    /// - A zero-intensity point that this puts at or below the point before it goes 1e-5 above that
-    ///   point, as in msconvert; one with signal is an error
-    ///   (chunk corrections differ between neighbours: 3183 such points in MTBLS5657
+    /// - A point that this puts at or below the point before it goes 1e-5 above that point, as in
+    ///   msconvert. Zero-intensity points (chunk corrections differ between neighbours: 3183 such points in MTBLS5657
     ///   20200612_01_Neg_DOPAEx2_ZH04.RAW and 141 in GPST000122 NGlycans_Serum_Fetuin_File1.raw,
-    ///   whose 6674 profile spectra then all equal msconvert's).
+    ///   whose 6674 profile spectra then all equal msconvert's) and signal where two chunks touch
+    ///   (50 points in PXD029089 ACE_0298_JP01.raw, all as in msconvert).
     pub fn padded_mz_intensity(
         &self,
         coefficients: &[f64],
@@ -573,12 +573,6 @@ impl Profile {
             }
             if let Some(&previous) = mz.last() {
                 if m <= previous {
-                    // no file is known to need this for a point with signal, so none is moved
-                    if v != 0.0 {
-                        return Err(format!(
-                            "profile point with signal at m/z {m} is not above the point before it ({previous})"
-                        ));
-                    }
                     m = previous + 1e-5;
                 }
             }
@@ -1580,13 +1574,14 @@ mod tests {
         assert_eq!(mz[last + 1], mz[last] + 1e-5);
         assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
 
-        // A correction that puts signal below the chunk before it is refused, not moved.
+        // Signal that a correction puts below the chunk before it is moved in the same way.
         let profile = Profile {
             chunks: vec![chunk(8, 0.0), chunk(14, -0.09)],
             ..profile
         };
-        let error = profile.padded_mz_intensity(&[]).unwrap_err();
-        assert!(error.contains("with signal"), "{error}");
+        let (mz, intensity) = profile.padded_mz_intensity(&[]).unwrap();
+        assert_eq!(intensity.iter().filter(|&&v| v > 0.0).count(), 4);
+        assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
     }
 
     #[test]
