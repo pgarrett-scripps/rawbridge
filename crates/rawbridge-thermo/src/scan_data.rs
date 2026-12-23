@@ -506,7 +506,8 @@ impl Profile {
     ///   placed with the same rule as the signal bins.
     /// - A zero bin takes the fudge of the next chunk at or after it, or of the last chunk past
     ///   the end.
-    /// - A point that this puts at or below the point before it goes 1e-5 above that point
+    /// - A zero-intensity point that this puts at or below the point before it goes 1e-5 above that
+    ///   point, as in msconvert; one with signal is an error
     ///   (chunk corrections differ between neighbours in lock-mass scans; the 3183 such points
     ///   of MTBLS5657 20200612_01_Neg_DOPAEx2_ZH04.RAW all have zero intensity).
     pub fn padded_mz_intensity(
@@ -571,6 +572,12 @@ impl Profile {
             }
             if let Some(&previous) = mz.last() {
                 if m <= previous {
+                    // no file is known to need this for a point with signal, so none is moved
+                    if v != 0.0 {
+                        return Err(format!(
+                            "profile point with signal at m/z {m} is not above the point before it ({previous})"
+                        ));
+                    }
                     m = previous + 1e-5;
                 }
             }
@@ -1571,6 +1578,14 @@ mod tests {
         assert_eq!(intensity[last + 1], 0.0);
         assert_eq!(mz[last + 1], mz[last] + 1e-5);
         assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
+
+        // A correction that puts signal below the chunk before it is refused, not moved.
+        let profile = Profile {
+            chunks: vec![chunk(8, 0.0), chunk(14, -0.09)],
+            ..profile
+        };
+        let error = profile.padded_mz_intensity(&[]).unwrap_err();
+        assert!(error.contains("with signal"), "{error}");
     }
 
     #[test]
