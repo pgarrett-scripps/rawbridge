@@ -20,6 +20,7 @@ pub fn readers() -> ReaderList {
     list.push(Box::new(rawbridge::adapters::sciex::ReaderABI));
     list.push(Box::new(rawbridge::adapters::sciex::ReaderABIWiff2));
     list.push(Box::new(rawbridge::adapters::agilent::ReaderAgilent));
+    list.push(Box::new(rawbridge::adapters::mobilion::ReaderMobilion));
     list.push(Box::new(rawbridge::adapters::shimadzu::ReaderShimadzu));
     list.push(Box::new(rawbridge::adapters::thermo::ReaderThermo));
     rawbridge::adapters::register_stored_centroids();

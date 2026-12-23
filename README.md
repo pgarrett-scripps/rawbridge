@@ -145,6 +145,7 @@ The statistics come from the spectra the writer pulls (a pass-through spectrum l
 | Waters MassLynx `.raw` | `crates/rawbridge-waters` |
 | SCIEX `.wiff` | `crates/rawbridge-sciex` |
 | Shimadzu `.lcd` | `crates/rawbridge-shimadzu` |
+| Mobilion `.mbi` | `crates/rawbridge/src/adapters/mobilion`, on `hdf5-pure` |
 
 The vendor readers were imported from sage-plus-raw, sage-plus-tdf and the OpenReadout-derived sage-plus forks; [docs/rawbridge/IMPORT.md](docs/rawbridge/IMPORT.md) records where each came from.
 
@@ -216,6 +217,8 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Shimadzu | triple-quadrupole SRM chromatograms (LCMS-8050/8060, positive; pwiz fixture, public PXD041820, PXD080316, PXD080393) | reads; 81-99.9% of points equal to pwiz, whose SDK changes some intensities after a cycle-time change | `crates/rawbridge/tests/shimadzu_round2.rs` (`srm_*`) |
 | Shimadzu | IT-TOF, GC-MS, PDA only | fails closed | none (no-`QTFL RawData`, no-`Mass Raw Data`, no-`TLM Raw Data` check in `crates/rawbridge-shimadzu/src/lcd.rs`) |
 | Shimadzu | SRM with `--srmAsSpectra` (and so LCMS-8060RX files), negative-polarity SRM, triple-quadrupole files without the LCMS-8050/8060 method storage | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (`srm_as_spectra_fails_closed`); the others: checks in `crates/rawbridge-shimadzu/src/srm.rs`, untested |
+| Mobilion | positive polarity, MS1 and all-ions MS2 frames: drift scans, or combined frames with `--combineIonMobilitySpectra`; TIC (Agilent 6545/6546; two pwiz files, public PXD068773) | reads and matches pwiz | `crates/rawbridge/tests/mobilion_public_data.rs` |
+| Mobilion | negative polarity, multiplexed frames, several collision energies per frame | fails closed | `crates/rawbridge/tests/mobilion_public_data.rs` (negative polarity) and `crates/rawbridge/src/adapters/mobilion/data.rs` (all three) |
 
 ## Crates
 

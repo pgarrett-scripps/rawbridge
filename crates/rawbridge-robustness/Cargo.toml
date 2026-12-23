@@ -17,7 +17,7 @@ doctest = false
 [dev-dependencies]
 # The vendor adapters (rawbridge::adapters, thermo-msconvert for Thermo's) and mzMLb/mz5 reading
 # through hdf5-pure (no C library).
-rawbridge = { path = "../rawbridge", features = ["thermo", "thermo-msconvert", "bruker", "waters", "sciex", "agilent", "shimadzu", "mzmlb"] }
+rawbridge = { path = "../rawbridge", features = ["thermo", "thermo-msconvert", "bruker", "waters", "sciex", "agilent", "shimadzu", "mobilion", "mzmlb"] }
 rawbridge-msdata = { path = "../msdata" }
 # `peakPicking vendor` over the adapters' lists.
 rawbridge-filters = { path = "../filters" }

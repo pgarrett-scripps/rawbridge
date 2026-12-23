@@ -35,6 +35,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   for Waters, so the Waters formula is checked on one value. Limited to the two verified instruments and
   charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
   parts of SpectrumListCacheTest that apply.
+- **Mobilion `.mbi` reader (feature `mobilion`, on in `rawbridge-cli`).** SLIM ion mobility
+  TOF data reads as msconvert reads it: one spectrum per drift scan, or per frame with
+  `--combineIonMobilitySpectra`, and the TIC, for MS1 and all-ions MS2 frames, with or without
+  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity, multiplexed frames
+  and several collision energies in one frame are refused: no public file verifies them. The library's
+  setting is `Settings::mobilion.combine_ion_mobility_spectra`, off by default. Older
+  files whose stored residual m/z correction msconvert does not apply are read the same way, with a
+  warning. See docs/differences/reader-mobilion.md.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
