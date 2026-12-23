@@ -675,3 +675,210 @@ fn public_ignore_calibration_scans_matches_pwiz() {
         );
     }
 }
+
+fn points(s: &Spectrum) -> Vec<(f64, f64)> {
+    match (s.get_mz_array(), s.get_intensity_array()) {
+        (Some(m), Some(i)) => m.data.iter().copied().zip(i.data.iter().copied()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every spectrum of `r` against spectra `first..` of `ours` (pwiz `--filter "index [..]"` output
+/// renumbers from 0): pwiz's own diff at 1e-5, then every point more closely, since one index of
+/// the time-of-flight grid is only 5.5e-6 of the mass at m/z 5000. Returns (spectra, non-empty
+/// spectra, non-zero points).
+fn assert_window(ours: &dyn SpectrumList, r: &Path, first: usize) -> (usize, usize, usize) {
+    let theirs = rawbridge_formats::mzml::read::read_mzml(r).expect("read reference");
+    let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    let (mut a, mut b) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    let (mut filled, mut nonzero) = (0, 0);
+    for k in 0..theirs.size() {
+        let mut x = (*ours
+            .spectrum(first + k, true)
+            .unwrap_or_else(|e| panic!("{e}")))
+        .clone();
+        x.identity.index = k;
+        let y = theirs.spectrum(k, true).unwrap();
+        let (p, q) = (points(&x), points(&y));
+        assert_eq!(p.len(), q.len(), "{}: points", y.identity.id);
+        for (&(m, i), &(n, j)) in p.iter().zip(&q) {
+            assert_eq!(i, j, "{}: intensity at m/z {n}", y.identity.id);
+            assert!(
+                (m - n).abs() <= 3e-7 * n,
+                "{}: m/z {m}, pwiz {n} (intensity {j})",
+                y.identity.id
+            );
+        }
+        filled += usize::from(!q.is_empty());
+        nonzero += q.iter().filter(|p| p.1 != 0.0).count();
+        a.spectra.push(Arc::new(x));
+        b.spectra.push(y);
+    }
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(&a, &b, &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{}: {} spectra differ, first ours={:#?} reference={:#?}",
+        r.display(),
+        ab.spectra.len(),
+        ab.spectra.first(),
+        ba.spectra.first(),
+    );
+    (theirs.size(), filled, nonzero)
+}
+
+fn read_list(raw: &Path, cfg: &ReaderConfig) -> SpectrumListPtr {
+    let msd = ReaderWaters
+        .read(raw.to_str().unwrap(), &[], 0, cfg)
+        .unwrap_or_else(|e| panic!("{}: {e}", raw.display()));
+    msd.run.spectrum_list_ptr.clone().unwrap()
+}
+
+/// The first 14 scans of function 1 of a SYNAPT XS ion-mobility DDA run (PRIDE PXD028735, CC0,
+/// LFQ_Waters_SynaptXS_DDA_Condition_A_Sample_Beta_01.raw, cut to those scans) against pwiz
+/// 3.0.26121 run on the excerpt. Scans 1 and 4 hold two neighbouring non-zero points, too close to
+/// place the last stored point (m/z 5000); scans 2, 3, 5 and 6 hold none.
+#[test]
+fn ion_mobility_scans_with_few_points() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/waters_fixtures");
+    let raw = dir.join("PXD028735_SynaptXS_DDA.raw");
+    let combined = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..Default::default()
+    };
+    let list = read_list(&raw, &combined);
+    assert_eq!(list.size(), 14);
+    let reference = dir.join("PXD028735_SynaptXS_DDA-combineIMS.mzML");
+    let (spectra, _, nonzero) = assert_window(list.as_ref(), &reference, 0);
+    assert_eq!(spectra, 14);
+    assert!(nonzero > 0);
+    // A lone scan gives the same points whatever was read before it.
+    let bins = read_list(&raw, &ReaderConfig::default());
+    assert_eq!(bins.size(), 14 * 200);
+    let s = bins.spectrum(185, true).unwrap();
+    assert_eq!(s.default_array_length, 6);
+}
+
+/// Windows at the start, middle and end of the whole SYNAPT XS run
+/// LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01.raw (PRIDE PXD028735, 6 GB) against pwiz
+/// 3.0.26121 run on it with `--filter "index [..]"`: each drift bin, `--combineIonMobilitySpectra`
+/// and `peakPicking false`, kept beside the input. Ignored by default for its size.
+#[test]
+#[ignore = "public Waters data, 6 GB"]
+fn public_synapt_xs_dda_matches_pwiz() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/PXD028735");
+    let name = "LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01";
+    let raw = root.join(format!("{name}.raw"));
+    let excerpt = root.join("pwiz-3.0.26121/excerpt-default/PXD028735_SynaptXS_DDA.mzML");
+    if !present(&[&raw, &excerpt]) {
+        return;
+    }
+    let combined = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..Default::default()
+    };
+    let default = ReaderConfig::default();
+    let small = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/waters_fixtures/PXD028735_SynaptXS_DDA.raw");
+    let got = assert_window(read_list(&small, &default).as_ref(), &excerpt, 0);
+    println!("excerpt: {got:?}");
+    for (cfg, windows) in [
+        (
+            &default,
+            &[
+                ("plain-start", 0),
+                ("plain-mid", 6_226_600),
+                ("plain-end", 12_452_400),
+            ][..],
+        ),
+        (
+            &combined,
+            &[
+                ("comb-start", 0),
+                ("comb-mid", 31_120),
+                ("comb-end", 62_227),
+            ][..],
+        ),
+    ] {
+        let list = read_list(&raw, cfg);
+        for &(window, first) in windows {
+            let r = root.join(format!("pwiz-3.0.26121/{window}/{name}.mzML"));
+            println!("{window}: {:?}", assert_window(list.as_ref(), &r, first));
+        }
+    }
+
+    // peakPicking: on pwiz's own points the picker gives pwiz's spectra exactly. On ours, whose m/z
+    // differ from MassLynx by up to 2.2e-7 relative, every peak is the same; only the number and
+    // m/z of zero-intensity points around the peaks can differ.
+    let picked = |mut msd: MSData| {
+        rawbridge_filters::wrap(&mut msd, "peakPicking false 1-").unwrap();
+        msd.run.spectrum_list_ptr.clone().unwrap()
+    };
+    let mzml = |window: &str| {
+        let r = root.join(format!("pwiz-3.0.26121/{window}/{name}.mzML"));
+        rawbridge_formats::mzml::read::read_mzml(&r).expect("read reference")
+    };
+    let ours = picked(
+        ReaderWaters
+            .read(raw.to_str().unwrap(), &[], 0, &default)
+            .unwrap(),
+    );
+    for (window, first) in [("start", 0), ("mid", 6_226_600)] {
+        let theirs = mzml(&format!("pick-{window}"));
+        let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+        let on_theirs = picked(mzml(&format!("plain-{window}")));
+        assert_eq!(on_theirs.size(), theirs.size());
+        let mut peaks = 0;
+        for k in 0..theirs.size() {
+            let want = points(&*theirs.spectrum(k, true).unwrap());
+            assert_eq!(points(&*on_theirs.spectrum(k, true).unwrap()), want);
+            let got = points(&*ours.spectrum(first + k, true).unwrap());
+            let signal = |p: &[(f64, f64)]| -> Vec<(f64, f64)> {
+                p.iter().copied().filter(|p| p.1 != 0.0).collect()
+            };
+            let (got, want) = (signal(&got), signal(&want));
+            assert_eq!(got.len(), want.len(), "pick-{window} spectrum {k}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.1, w.1, "pick-{window} spectrum {k}: m/z {}", w.0);
+                assert!((g.0 - w.0).abs() <= 3e-7 * w.0, "{} {}", g.0, w.0);
+            }
+            peaks += want.len();
+        }
+        println!("pick-{window}: {peaks} peaks");
+    }
+}
+
+/// A lock mass correction stored in the run (`lmgt.inf`, here as pwiz's own `lockmassRefiner
+/// mz=684.3469 tol=0.5` writes it; it moves m/z by up to 2.2 ppm) is not applied: pwiz removes it
+/// before it reads a spectrum unless `lockmassRefiner` is given, so its output is that of the run
+/// without the file.
+#[test]
+fn stored_lock_mass_correction_is_not_applied() {
+    let name = "ATEHLSTLSEK_profile";
+    let src = data().join(format!("{name}.raw"));
+    if !present(&[&src]) {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rb-waters-lmgt-{}", std::process::id()));
+    let dir = root.join(format!("{name}.raw"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+    }
+    std::fs::write(
+        dir.join("lmgt.inf"),
+        "1\r\n684.346923828,0.500000000\r\n22.449100494,0.999997854\r\n",
+    )
+    .unwrap();
+    assert_matches_at(
+        &dir,
+        &data().join(format!("{name}.mzML")),
+        &ReaderConfig::default(),
+        None,
+        false,
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
