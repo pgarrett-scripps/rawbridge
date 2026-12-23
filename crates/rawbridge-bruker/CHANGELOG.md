@@ -52,7 +52,8 @@ histories follow, unchanged, below the merge.
   error. A file whose calibration cannot be used is now refused. New: `parse_calibrator`, `Recalibration`,
   `PolarityCalibration`; they replace `find_recalibration`. Payloads with one detector temperature (otofControl 3.2) are read.
 - m/z of time-of-flight spectra equal the vendor library's to rounding: the quadratic is solved without cancellation (it
-  was up to 4e-9, relative, off for a small Q).
+  was up to 4e-9, relative, off for a small Q), and K and Q of an acquisition are used as stored, not recomputed from the
+  temperatures (up to 4e-8 off in a few spectra). Such an acquisition no longer needs `TOF_SwitchTempCompensation`.
 - A recalibration in `calibration.sqlite` is applied, as pwiz applies it; it was ignored, which gave m/z several ppm off
   with no error. It takes precedence over `Calibrator.ami`. Without feature `tdf`, for a source that is not a local
   directory, or for an FT-ICR run, such a directory is refused; so is an FT-ICR run with a `Calibrator.ami`.

@@ -121,7 +121,7 @@ fn copy(tag: &str, baf: &[u8], ami: bool) -> PathBuf {
 #[test]
 fn acquisition_calibration_and_record_walk() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
-    // Without Calibrator.ami: the reference K and Q at the spectrum's temperatures.
+    // Without Calibrator.ami: the stored K (at the spectrum's temperatures) and Q.
     let d = copy("acq", &baf, false);
     let mut ds = BrukerBafReader.open(&d).unwrap();
     let info = ds.info().unwrap();
@@ -131,7 +131,7 @@ fn acquisition_calibration_and_record_walk() {
     );
     let f1 = drift(30.5, 28.0);
     let c = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
-    assert!(close(c.mz[0], mz(7.0, 1.0e8 * f1, 0.01 / f1)));
+    assert!(close(c.mz[0], mz(7.0, 1.0e8 * f1, 0.01)));
     // Without a pointer to the trailer index the records are walked.
     let mut no_trailer = baf.clone();
     no_trailer[28..36].copy_from_slice(&0u64.to_le_bytes());
@@ -194,8 +194,9 @@ fn read_code(d: &Path, k: u64) -> i32 {
         .map_or_else(|e| e.exit_code(), |_| 0)
 }
 
-/// The temperature compensation switch decides K: a file without it, or with a value other than
-/// 0 and 1, is refused rather than read as "off".
+/// The temperature compensation switch decides K of a recalibration: a file without it, or with a
+/// value other than 0 and 1, is refused rather than read as "off". The stored K of an acquisition
+/// without one does not need it.
 #[test]
 fn unknown_compensation_switch_is_refused() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
@@ -208,14 +209,13 @@ fn unknown_compensation_switch_is_refused() {
     assert_eq!(at.len(), 1);
     odd[at[0] + 2] = 7;
     for (tag, b) in [("switch-missing", &unnamed), ("switch-odd", &odd)] {
-        for ami in [true, false] {
-            assert_eq!(read_code(&copy(tag, b, ami), 0), 6, "{tag} {ami}");
-        }
+        assert_eq!(read_code(&copy(tag, b, true), 0), 6, "{tag}");
+        assert_eq!(read_code(&copy(tag, b, false), 0), 0, "{tag}");
     }
-    // Off is a known value: K and Q are the reference's.
+    // Off is a known value: K and Q are the recalibration's.
     let mut off = baf.clone();
     off[at[0] + 2] = 0;
-    assert_eq!(read_code(&copy("switch-off", &off, false), 0), 0);
+    assert_eq!(read_code(&copy("switch-off", &off, true), 0), 0);
 }
 
 /// The drift reference and the recalibration are chosen for the first spectrum: a spectrum with
@@ -280,7 +280,7 @@ fn empty_calibrator_changes_nothing() {
         .read_spectrum(0, 1)
         .unwrap();
     let f = drift(31.0, 28.5);
-    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01 / f)));
+    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
 }
 
 /// The older form of `Calibrator.ami`, with the calibration in force as text (MTBLS2), is not
@@ -298,7 +298,7 @@ fn text_calibrator_changes_nothing() {
         .read_spectrum(0, 1)
         .unwrap();
     let f = drift(31.0, 28.5);
-    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01 / f)));
+    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
 }
 
 /// One calibration per spectrum, as a lock-mass calibration writes them: each is used as it is.

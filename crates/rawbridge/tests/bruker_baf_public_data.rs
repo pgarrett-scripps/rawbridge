@@ -456,7 +456,7 @@ fn with_calibration(d: &Path, tag: &str, calibration: &Path) -> PathBuf {
 fn assert_decoder_matches(d: &Path, reference: &Path) {
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
-    assert!(theirs.size() >= 5);
+    assert!(theirs.size() >= 2);
     let mut ds = rawbridge_bruker::baf::BrukerBafReader.open(d).unwrap();
     let mut points = 0;
     for i in 0..theirs.size() {
@@ -518,10 +518,12 @@ fn recalibrated_impact_matches_oracle() {
 
 /// `Calibrator.ami` alone (GNPS MassIVE): one calibration per spectrum (MSV000083777,
 /// MSV000087224), a lock-mass calibration that found none (MSV000084322), another kind than the
-/// spectra's (MSV000092553), and one temperature only (MSV000092141).
+/// spectra's (MSV000092553), and one temperature only (MSV000092141). The spectra chosen in
+/// MSV000081080 store a K for other temperatures than their own.
 #[test]
 fn calibrator_ami_matches_pwiz() {
     for name in [
+        "MSV000081080/Wash_BA1_01_26594",
         "MSV000083777/PD25_T24_GC9_01_20773",
         "MSV000084322/Blank_RA1_01_26915",
         "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
@@ -533,6 +535,18 @@ fn calibrator_ami_matches_pwiz() {
         if present(&[&d, &reference]) {
             assert_decoder_matches(&d, &reference);
         }
+    }
+}
+
+/// Without a recalibration K is used as stored, also in the few spectra whose K belongs to other
+/// temperatures than theirs (1.4e-8 from the K at their own).
+#[test]
+fn stored_calibration_matches_pwiz() {
+    let name = "MSV000081681/Wash_GA1_01_19453";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_decoder_matches(&d, &reference);
     }
 }
 

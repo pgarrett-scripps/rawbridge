@@ -107,8 +107,10 @@ pub fn parse_payload(p: &[u8]) -> Result<Calibration, CalibrationIssue> {
             let tail = residual_block(p, 56, &mut c)?;
             if p.get(tail + 24..tail + 26) == Some(&[0xA0, 0xCF]) {
                 c.temperatures = Some((d(p, tail + 44)?, d(p, tail + 52)?));
-            } else if tail == 56 {
-                c.temperatures = Some((d(p, 48)?, f64::NAN));
+            } else {
+                // One temperature only; 0 stands for none.
+                let t = d(p, 48)?;
+                c.temperatures = (t != 0.0).then_some((t, f64::NAN));
             }
             check_tof(&c)?;
             Ok(Calibration::Tof(c))
@@ -653,6 +655,13 @@ mod tests {
             (c.poly.clone(), c.poly_range, c.temperatures),
             (vec![0.25], (10.0, 900.0), None)
         );
+        let mut one = p.clone();
+        one[48..56].copy_from_slice(&33.5f64.to_le_bytes());
+        let Ok(Calibration::Tof(c)) = parse_payload(&one) else {
+            panic!("one temperature")
+        };
+        let (first, second) = c.temperatures.unwrap();
+        assert!(first == 33.5 && second.is_nan());
         let mut bad = p.clone();
         bad[28..36].copy_from_slice(&(-1.0f64).to_le_bytes());
         assert!(matches!(

@@ -1,5 +1,5 @@
 //! `Dataset` for a BAF `.d` directory: one run of spectra (profile and centroid views), m/z from
-//! the spectrum's calibration with temperature drift compensation, or from the recalibration in
+//! the spectrum's calibration, or from the recalibration in
 //! `calibration.sqlite`, else in `Calibrator.ami`, when the directory holds one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -62,7 +62,7 @@ enum MzSource {
     /// `Calibrator.ami`'s calibration of each polarity, at each spectrum's temperatures, with
     /// its drift settings.
     PerPolarity(Vec<(PolarityCalibration, DriftSettings)>),
-    /// Each spectrum's own calibration, K and Q recomputed from the header reference.
+    /// Each spectrum's own calibration, as it is stored.
     Acquisition,
 }
 
@@ -79,9 +79,6 @@ pub struct BafDataset {
     segments: Vec<Segment>,
     spectra: Vec<SpectrumEntry>,
     references: Vec<ReferenceCalibration>,
-    drift: Option<DriftSettings>,
-    /// Why the drift compensation's settings are not known, when they are not.
-    drift_doubt: Option<String>,
     /// Why a `Calibrator.ami` that is there was not read.
     ami_doubt: Option<String>,
     mz_source: MzSource,
@@ -347,8 +344,6 @@ impl BafDataset {
             segments,
             spectra,
             references,
-            drift: None,
-            drift_doubt: None,
             ami_doubt: None,
             mz_source: MzSource::Acquisition,
             index_source,
@@ -372,7 +367,6 @@ impl BafDataset {
             let h = read_exact(&ds.file, &ds.baf, off, 24)?;
             ds.element_code = le_u32(&h, 20);
         }
-        (ds.drift, ds.drift_doubt) = ds.drift_settings();
         ds.mz_source = match ds.calibration_state(fs)? {
             Some(state) => state,
             None => ds.recalibration(fs),
@@ -386,7 +380,7 @@ impl BafDataset {
             )),
             MzSource::PerSpectrum(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami, one calibration per spectrum (a lock-mass calibration by the vendor's processing software); vendor exports of recalibrated runs use it".into()),
             MzSource::PerPolarity(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
-            MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, with K and Q recomputed from the header's reference calibration and the spectrum's detector temperatures".into()),
+            MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, as stored".into()),
         }
         Ok(ds)
     }
@@ -396,34 +390,6 @@ impl BafDataset {
         match parse_payload(p) {
             Ok(Calibration::Tof(c)) => Some(c),
             _ => None,
-        }
-    }
-
-    /// Drift compensation settings: the header reference whose t0 matches the first
-    /// spectrum's, and the segments' switches; with why the switches are not known, when they
-    /// are not. The segments' own `TOF_DeviceTempGradient1/2` are not a substitute for the
-    /// reference: they differ from its gradients in every public file (MTBLS7727 35.8 and 17.3
-    /// for 43.4 and -8.8), whose m/z the reference gives.
-    // The reference is the one written with exactly the spectra's t0: an exact comparison.
-    #[allow(clippy::float_cmp)]
-    fn drift_settings(&self) -> (Option<DriftSettings>, Option<String>) {
-        let Some(r) = self
-            .first_tof()
-            .and_then(|first| self.references.iter().find(|r| r.t0_ns == first.t0_ns))
-        else {
-            return (None, None);
-        };
-        match self.drift_switches() {
-            Ok((enabled, one_sensor)) => (
-                Some(DriftSettings {
-                    reference: r.reference,
-                    gradient: r.gradient,
-                    enabled,
-                    one_sensor,
-                }),
-                None,
-            ),
-            Err(e) => (None, Some(e)),
         }
     }
 
@@ -595,7 +561,7 @@ impl BafDataset {
                 },
             };
         };
-        // The drift reference and the recalibration were chosen for the first spectrum. (Two
+        // Polarity switching (other time constants within a run) is unverified. (Two
         // spectra of MTBLS7727 differ from it in the last bit of the delay.)
         let first = self
             .first_tof()
@@ -617,7 +583,7 @@ impl BafDataset {
                 .map(IndexToMz::State)
                 .map_err(|e| state_error(&e));
         }
-        if let Some(e) = self.drift_doubt.as_ref().or(self.ami_doubt.as_ref()) {
+        if let Some(e) = &self.ami_doubt {
             return Err(doubt(e.clone()));
         }
         // Calibrator.ami recalibrates the samples of this digitizer setting only.
@@ -660,17 +626,10 @@ impl BafDataset {
                 c.q /= f;
                 c
             }
-            _ => {
-                let mut c = own;
-                if let (Some(d), Some(t)) = (self.drift, c.temperatures)
-                    && let Some(r) = self.references.iter().find(|r| r.t0_ns == c.t0_ns)
-                {
-                    let f = d.factor(t);
-                    c.k = r.k * f;
-                    c.q = r.q / f;
-                }
-                c
-            }
+            // The stored K and Q hold the drift compensation of the acquisition software. In some
+            // spectra they belong to the temperatures of the spectrum before (up to 4e-8 from the
+            // constants at their own); the vendor library uses them as they are.
+            _ => own,
         };
         Ok(IndexToMz::Own(Calibration::Tof(calibration)))
     }
@@ -1091,7 +1050,7 @@ impl BafDataset {
                 "t0_ns": r.t0_ns, "k": r.k, "q": r.q, "reference_temperatures": [r.reference.0, r.reference.1],
                 "gradients_ppm_per_degree": [r.gradient.0, r.gradient.1],
             })).collect::<Vec<_>>(),
-            "drift_compensation": self.drift.map(|d| json!({"enabled": d.enabled, "one_sensor": d.one_sensor})),
+            "drift_compensation": self.drift_switches().ok().map(|(enabled, one_sensor)| json!({"enabled": enabled, "one_sensor": one_sensor})),
         }))
     }
 

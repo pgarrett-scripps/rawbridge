@@ -90,7 +90,7 @@ the runs above without a `calibration.sqlite` are the same either way.
 
 | What pwiz writes | Source here | Rule |
 | --- | --- | --- |
-| m/z array | decoder (TOF calibration of the profile, or the line positions) | kinds 3 and 10, drift-compensated, `Calibrator.ami` applied (see above); equal to rounding |
+| m/z array | decoder (TOF calibration of the profile, or the line positions) | kinds 3 and 10, K and Q as stored with the spectrum, `Calibrator.ami` applied (see above); equal to rounding |
 | intensity array | decoder | exact |
 | profile or centroid | profile block present -> profile (`getProfileData`), else the line block -> centroid (`getLineData`) | as pwiz: profile preferred, line data when there is none |
 | scan start time | spectrum record, ms / 1000 | seconds, as stored (e.g. 85.872) |
