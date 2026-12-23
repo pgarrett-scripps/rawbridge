@@ -154,6 +154,10 @@ detected vendor's section matters (`Format::vendor()`).
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
 
+Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
+residual m/z correction it stores is not applied, as in msconvert, and m/z can be more than 100
+ppm off (up to 137 ppm in the one public file with it). Opening it prints a warning.
+
 ### Centroiding profile spectra (`peak_picking`)
 
 Waters and Agilent (and some SCIEX, Shimadzu and mzML) files store profile MS2, which a search

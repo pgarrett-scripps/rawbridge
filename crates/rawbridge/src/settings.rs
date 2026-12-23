@@ -222,6 +222,10 @@ pub struct ShimadzuSettings {
 }
 
 /// Mobilion `.mbi`. Defaults are msconvert's.
+///
+/// A file with `residual_terms` and no `mz_residual_terms` (older files): the residual m/z
+/// correction it stores is not applied, as in msconvert, and m/z can be more than 100 ppm off
+/// (up to 137 ppm in the one public file with it). Opening it prints a warning.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MobilionSettings {

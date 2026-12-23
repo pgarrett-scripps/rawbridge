@@ -30,6 +30,10 @@ pub const TYPE_NAME: &str = "Mobilion MBI";
 
 const HDF5_SIGNATURE: [u8; 8] = [0x89, b'H', b'D', b'F', b'\r', b'\n', 0x1A, b'\n'];
 
+/// Printed once per file whose frames have a non-zero `residual_terms` and no
+/// `mz_residual_terms`.
+pub const RESIDUAL_WARNING: &str = "[Reader_Mobilion] Warning: the residual m/z correction stored in this file (residual_terms) is not applied, as in msconvert; m/z can be more than 100 ppm off (up to 137 ppm in the one public file with it)";
+
 /// pwiz `Reader_Mobilion`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReaderMobilion;
@@ -65,6 +69,9 @@ impl Reader for ReaderMobilion {
 
 /// pwiz `Reader_Mobilion::read` and `fillInMetadata`.
 fn read_file(path: &Path, file: Arc<MbiFile>, config: &ReaderConfig) -> Result<MSData> {
+    if file.frames().iter().any(data::Frame::residual_not_applied) {
+        eprintln!("{RESIDUAL_WARNING}");
+    }
     let mut msd = MSData::new();
     msd.cvs = default_cv_list();
 

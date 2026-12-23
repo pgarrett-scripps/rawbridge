@@ -109,6 +109,9 @@ struct Calibration {
     slope: f64,
     intercept: f64,
     residual_ppm: Vec<f64>,
+    /// The file has a residual correction that is not applied, as in msconvert: non-zero
+    /// `residual_terms` without `mz_residual_terms`.
+    residual_not_applied: bool,
 }
 
 impl Calibration {
@@ -125,11 +128,16 @@ impl Calibration {
                 .ok_or_else(bad)
         };
         let mut residual_ppm = Vec::new();
+        let mut old_terms = false;
         for (key, value) in object {
             match key.as_str() {
                 "slope" | "intercept" => {}
                 // The older key: msconvert does not apply it (ExampleTuneMix_binned5.mbi).
-                "residual_terms" => {}
+                "residual_terms" => {
+                    old_terms = !value
+                        .as_array()
+                        .is_some_and(|terms| terms.iter().all(|t| t.as_f64() == Some(0.0)));
+                }
                 "mz_residual_terms" => {
                     residual_ppm = value
                         .as_array()
@@ -148,6 +156,7 @@ impl Calibration {
         Ok(Calibration {
             slope: number("slope")?,
             intercept: number("intercept")?,
+            residual_not_applied: old_terms && residual_ppm.is_empty(),
             residual_ppm,
         })
     }
@@ -200,6 +209,12 @@ impl Frame {
     /// 2 for a frame with a collision energy, else 1.
     pub fn ms_level(&self) -> i32 {
         if self.collision_energy > 0.0 { 2 } else { 1 }
+    }
+
+    /// True when the frame stores a residual m/z correction that is not applied, as in
+    /// msconvert (see [`super::RESIDUAL_WARNING`]).
+    pub fn residual_not_applied(&self) -> bool {
+        self.calibration.residual_not_applied
     }
 
     /// Drift time of a drift scan in milliseconds.
@@ -537,6 +552,26 @@ mod tests {
         ] {
             assert!(collision_energy(Some(&bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_unapplied_residual_correction_is_reported() {
+        let parse = |terms: &str| {
+            Calibration::parse(&format!(r#"{{"slope": 0.4, "intercept": 0.1{terms}}}"#))
+                .unwrap()
+                .residual_not_applied
+        };
+        assert!(parse(r#", "residual_terms": [0.0, 1.5]"#));
+        assert!(parse(
+            r#", "residual_terms": [1.5], "mz_residual_terms": []"#
+        ));
+        assert!(!parse(""));
+        assert!(!parse(r#", "residual_terms": []"#));
+        assert!(!parse(r#", "residual_terms": [0.0, 0]"#));
+        assert!(!parse(r#", "mz_residual_terms": [1.5]"#));
+        assert!(!parse(
+            r#", "residual_terms": [1.5], "mz_residual_terms": [1.5]"#
+        ));
     }
 
     #[test]

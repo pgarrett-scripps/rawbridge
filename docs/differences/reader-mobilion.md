@@ -42,7 +42,7 @@ These follow msconvert and may surprise a user of the data:
 - **MS2 spectra carry a placeholder precursor.** A frame with a collision energy is all-ions fragmentation: the
   isolation window is the whole m/z range and the selected ion its middle.
 - **The older `residual_terms` calibration is not applied**, only `mz_residual_terms`. In the 2020 file the two
-  differ by up to 137 ppm.
+  differ by up to 137 ppm. A file with non-zero `residual_terms` and no `mz_residual_terms` prints one warning.
 - `--ignoreMissingZeroSamples` leaves out the zeros pwiz adds around each run; zeros stored in the file stay.
 
 ## Differences from pwiz
