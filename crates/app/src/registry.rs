@@ -51,3 +51,81 @@ pub fn writers() -> Vec<Box<dyn Writer>> {
     list.push(Box::new(rawbridge_formats::mzpeak::MzPeakWriter));
     list
 }
+
+#[cfg(test)]
+mod tests {
+    // Ported from ProteoWizard pwiz/data/msdata/ReaderTest.cpp (testIdentifyFileFormat) at ed8dc8a
+    // (Apache-2.0). See NOTICE. Differences: rawbridge's Reader has no file extension list, so
+    // those assertions have no counterpart, and mz5 (an HDF5 file, identified by content) is
+    // covered in crates/formats/src/hdf5fmt/tests.rs.
+    use super::readers;
+    use rawbridge_msdata::io::read_head;
+    use std::collections::BTreeSet;
+
+    /// The type name the reader list gives the input.
+    fn identify(path: &std::path::Path) -> Option<&'static str> {
+        let path = path.to_str().unwrap();
+        let head = read_head(path, 512).unwrap();
+        let list = readers();
+        list.identify(path, &head)
+            .and_then(|r| r.identify(path, &head))
+    }
+
+    #[test]
+    fn identify_file_format() {
+        let dir = std::env::temp_dir().join(format!("rawbridge-readertest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, content, expected) in [
+            ("testSpectraDataFile.mzedML", "<?xml?><mzML>", "mzML"),
+            ("testSpectraDataFile.mzedXML", "<?xml?><mzXML>", "mzXML"),
+            ("testSpectraDataFile.mGF", "MGF", "Mascot Generic"),
+            ("testSpectraDataFile.Ms2", "MS2", "MS2"),
+            ("testSpectraDataFile.wiFF", "WIFF", "Sciex WIFF"),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(identify(&path), Some(expected), "{name}");
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(identify(&dir), None);
+        std::fs::write(
+            dir.join("_FUNC42.DAT"),
+            "Life, the Universe, and Everything",
+        )
+        .unwrap();
+        assert_eq!(identify(&dir), Some("Waters RAW"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// pwiz's reader types, less the ones rawbridge does not read (T2D, UIMF, UNIFI, Mobilion,
+    /// Bruker Data Exchange XML), plus mzPeak. One reader answers for the Bruker TDF and TSF types
+    /// and one for BAF, YEP, FID and U2.
+    #[test]
+    fn reader_types() {
+        let list = readers();
+        let types: Vec<&str> = list.readers().map(|r| r.type_name()).collect();
+        let set: BTreeSet<&str> = types.iter().copied().collect();
+        assert_eq!(set.len(), types.len(), "a type is registered twice");
+        let expected: BTreeSet<&str> = [
+            "mzML",
+            "mzXML",
+            "Mascot Generic",
+            "MS1",
+            "MS2",
+            "mzMLb",
+            "MZ5",
+            "Sciex WIFF",
+            "Sciex WIFF2",
+            "Agilent MassHunter",
+            "Shimadzu LCD",
+            "Thermo RAW",
+            "Waters RAW",
+            "Bruker BAF",
+            "Bruker Analysis",
+            "mzPeak",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(set, expected);
+    }
+}
