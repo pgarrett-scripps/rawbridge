@@ -84,7 +84,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     outside the verified layout (flat peaks, no per-scan events, no trailer, a template table:
     `v63_needs_the_verified_layout`).
   - SRM other than on the verified instruments (TSQ Altis, Altis Plus and Quantiva, RAW 66; TSQ
-    Quantum, RAW 63, Xcalibur 1.4: `srm_is_read_on_verified_instruments_only`), negative-polarity SRM, an SRM scan without
+    Vantage, RAW 63 and 64; TSQ Quantum Ultra, RAW 64; TSQ Quantum, RAW 63, Xcalibur 1.4: `srm_is_read_on_verified_instruments_only`), negative-polarity SRM, an SRM scan without
     Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
   - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
     MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
@@ -222,6 +222,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
 | RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199); 60 LTQ (PXD001014, PXD000967); 62 LTQ Orbitrap (PXD000235), LTQ FT (MSV000081157); 63 LTQ (PXD000594), LTQ Velos (PXD000212), LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, and a format 57 peak list has 4-byte m/z whatever its flag says |
+| SRM, TSQ Vantage and Quantum Ultra (RAW 63, 64) | PXD041914 (Vantage, 63), PXD042394 (Vantage, 64), PXD006054 (Quantum Ultra, 64) | reads, default and `--srmAsSpectra`: scan packet type 24, whose descriptors give the address and size of the peaks (rawbridge-thermo `read_srm_packet`); TSQ Quantum files use the same packets |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports
