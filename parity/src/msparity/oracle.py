@@ -161,12 +161,17 @@ def _legacy_dir_for(input_sha: str, input_name: str, args) -> Path:
     return config.ORACLE_CACHE / input_sha / cell_key_hash(input_name, args)
 
 
+def needs_writable(path: Path) -> bool:
+    """Whether pwiz's output for this run depends on the folder being writable (measured, see config)."""
+    return path.is_dir() and any(p.name.lower() in config.WRITABLE_ONLY_FILES for p in path.iterdir())
+
+
 def cache_dirs(cell: Cell, input_sha: str) -> list[Path]:
-    """Where a usable result of this cell may be, best first. A read-only result of a vendor run counts only for
-    the formats in config.READ_ONLY_SAFE_FORMATS."""
+    """Where a usable result of this cell may be, best first. An older read-only result counts unless the run holds
+    one of config.WRITABLE_ONLY_FILES."""
     name, fx = cell.fixture.local_path.name, cell.fixture
     dirs = [] if fx.is_open_format else [cache_dir_for(input_sha, name, cell.args, writable=True)]
-    if fx.is_open_format or fx.input_format in config.READ_ONLY_SAFE_FORMATS:
+    if fx.is_open_format or not needs_writable(fx.local_path):
         dirs += [cache_dir_for(input_sha, name, cell.args), _legacy_dir_for(input_sha, name, cell.args)]
     return dirs
 

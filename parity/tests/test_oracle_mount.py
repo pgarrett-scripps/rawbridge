@@ -30,12 +30,13 @@ def test_mount_mode_in_argv(tmp_path):
     assert f"{tmp_path}:/in" in rw
 
 
-def test_read_only_results_count_only_for_safe_formats(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "ORACLE_CACHE", tmp_path)
-    monkeypatch.setattr(config, "READ_ONLY_SAFE_FORMATS", frozenset({"thermo-raw"}))
+def test_read_only_results_do_not_count_for_a_recalibrated_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ORACLE_CACHE", tmp_path / "cache")
+    run = tmp_path / "run.d"
+    run.mkdir()
     old = oracle.cache_dir_for("ab", "run.d", ("--64",))
     old.mkdir(parents=True)
     (old / "meta.json").write_text(json.dumps({"image": config.ORACLE_IMAGE, "exit_code": 0, "outputs": {}}))
-    assert oracle.cached(_cell(tmp_path / "run.d", "mzML")) is not None
-    assert oracle.cached(_cell(tmp_path / "run.d", "thermo-raw")) is not None
-    assert oracle.cached(_cell(tmp_path / "run.d", "bruker-tdf")) is None
+    assert oracle.cached(_cell(run, "bruker-tdf")) is not None
+    (run / "calibration.sqlite").write_text("")
+    assert oracle.cached(_cell(run, "bruker-tdf")) is None
