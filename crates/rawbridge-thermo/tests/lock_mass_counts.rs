@@ -160,7 +160,7 @@ fn public_lock_mass_counts_and_inherited_correction() {
             "Orbitrap Exploris 480",
             14541,
             1473,
-            0,
+            1, // scan 212, the only one of 1474 MS1 scans
         ),
     ] {
         let path = support::public(variable, accession, name);
