@@ -9,7 +9,7 @@ spectra, and `peakPicking vendor` on the first 400. Runs above 330 MB were left 
 |---|---|---|---|
 | Bruker TDF | 31 | 8 | exactly the 8 runs with a `calibration.sqlite`; 2 others fail both ways |
 | Bruker TSF | 7 | 1 | the 1 run with a `calibration.sqlite`; 2 others fail both ways |
-| Bruker BAF | 3 | 0 | writable: pwiz leaves an `analysis.sqlite` in the folder |
+| Bruker BAF | 4 | 0 | writable: pwiz leaves an `analysis.sqlite` in the folder |
 | Agilent | 21 | 0 | |
 | SCIEX | 31 | 0 | |
 | Shimadzu | 9 | 0 | 2 fail both ways |
