@@ -653,6 +653,7 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
             mz,
             intensity,
         );
+        check_centroid_order(mz)?;
         return Ok((Some(crate::ScanMode::Centroid), dropped));
     }
     if raw.scan_format == crate::scan_format::ScanDataFormat::PacketHeader {
@@ -676,6 +677,7 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
                 dropped += 1;
             }
         });
+        check_centroid_order(mz)?;
         return Ok((Some(crate::ScanMode::Centroid), dropped));
     }
     let peaks = raw.read_peaks_only_with(source, scan_number, scratch)?;
@@ -687,9 +689,43 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
     Ok((Some(crate::ScanMode::Centroid), dropped))
 }
 
+/// How far below the centroid before it a stored centroid may lie. Orbitrap Astral lists have
+/// neighbours out of order by up to 0.057 m/z (1932 scans of 31 PRIDE PXD066701 files), which
+/// msconvert writes in stored order; no other list among 24.4 million local scans is out of order.
+const MAX_CENTROID_STEP_BACK: f64 = 1.0;
+
+/// Refuse a centroid list whose m/z order shows damaged data. Two scans of a damaged copy of PRIDE
+/// PXD015669 QEHF1_10931_JB.raw have m/z values and intensities up to 1e34, which msconvert writes
+/// without a message.
+fn check_centroid_order(mz: &[f64]) -> Result<()> {
+    if mz
+        .windows(2)
+        .any(|pair| pair[1] < pair[0] - MAX_CENTROID_STEP_BACK)
+    {
+        return Err(crate::Error::CorruptData(
+            "centroid list is not in m/z order",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centroids_out_of_order_are_refused() {
+        // scan 1204 of the damaged file
+        assert!(
+            check_centroid_order(&[566.8, 3.906666453443792e30, 1.7654466323662907e22]).is_err()
+        );
+        assert!(check_centroid_order(&[375.1, 375.1, 566.8]).is_ok());
+        assert!(check_centroid_order(&[]).is_ok());
+        // PXD066701 500pg__RA8_rep2 scan 17138, as msconvert writes it
+        assert!(
+            check_centroid_order(&[559.2518920898438, 559.2518310546875, 559.343994140625]).is_ok()
+        );
+    }
 
     const MIXED_PEAKS: [(f64, f64); 7] = [
         (100.0, 1.0),

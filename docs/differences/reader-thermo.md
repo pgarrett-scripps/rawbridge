@@ -82,6 +82,10 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   last signal bin lies 7 bins before the end of the scan range, and rawbridge writes the zero-intensity
   point at the last bin, which pwiz leaves out. No other scan with a gap of 1 to 12 bins was found, so
   pwiz's rule is not known.
+- **Damaged centroids (2026-12-23).** pwiz writes a centroid list with garbage in it as it is (m/z and
+  intensity up to 1e34, PXD015669 damaged download) and an empty spectrum for a packet it cannot read, both without a
+  message; rawbridge stops with an error. The check is an m/z more than 1 below the one before; the small
+  steps back in Orbitrap Astral lists (at most 0.057 m/z, PXD066701) are written as pwiz writes them.
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 SRM files
