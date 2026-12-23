@@ -504,7 +504,7 @@ impl RawFileReader {
             match chosen {
                 Some(found) => found,
                 None if version < 64 => {
-                    return Err(Error::UnsupportedLayout("no MS controller in the file"));
+                    return Err(Error::UnsupportedLayout("RAW format below 64 without a mass spectrometer (type 0) in its controller table"));
                 }
                 None => {
                     r.seek_to(addrs[0])?;

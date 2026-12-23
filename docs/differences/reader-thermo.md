@@ -83,18 +83,18 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 files
     outside the verified layout (flat peaks, no per-scan events, no trailer, a template table:
     `v63_needs_the_verified_layout`).
-  - SRM other than on the verified instruments and writers (TSQ Altis, RAW 66, Xcalibur
-    3.4.3268.22; TSQ Quantum, RAW 63, Xcalibur 1.4), negative-polarity SRM, an SRM scan without
+  - SRM other than on the verified instruments (TSQ Altis, Altis Plus and Quantiva, RAW 66; TSQ
+    Quantum, RAW 63, Xcalibur 1.4: `srm_is_read_on_verified_instruments_only`), negative-polarity SRM, an SRM scan without
     Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
   - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
     MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
     is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
     (pump pressure), PDA 3, UV-type 4 (CAD, pumps) and Other 5 (pwiz writes nothing for it).
-  - An analog controller whose axis label is empty or starts with "UV" (pwiz's UV branch tests
-    the units field, which is not decoded), whose three flag words are not zero, or analog
-    chromatograms from both types 2 and 4 in one file (their order is unseen). A PDA packet with
+  - An analog controller whose axis label is empty or starts with "UV" with a channel code not seen
+    with oracle output (`analog_channels_by_label_and_code`), or whose three flag words are not
+    zero. A PDA packet with
     more than one segment or scale words other than 0 and 1.
-  - Reaction words other than the verified 1 (CID), 9 (ETD) and 11 (HCD), including every even
+  - Reaction words other than the verified 1 (CID), 9 (ETD), 11 (HCD), 17 (PTR) and 23 (UVPD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
     `qualified_activation()` or with the preamble's electron-transfer flag.
   - A reaction without precursor m/z, nonzero second reaction words, and any reaction-word flag
@@ -154,8 +154,9 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
     neither, an MS3 precursor has no isolation offsets, as in the oracle (PXD021708); an MS2
     without either is still refused.
-  - Precursor charge is the trailer's for every scan except SPS (the oracle reports none for
-    SPS MS3 even when the trailer has one): MS2, zoom scans and non-SPS MS3.
+  - Precursor charge is the trailer's for every scan except one with several SPS masses,
+    where the oracle reports none even when the trailer has one (PXD016766): MS2, zoom scans,
+    MS3 without SPS masses and MS3 with one (MSV000095009).
 - **`adjustUnknownTimeZonesToHostTimeZone`** has no effect: the start time stamp is the file's
   local creation time marked `Z`, which is what the oracle writes on its UTC host.
 - **`ignoreZeroIntensityPoints`** is not used by pwiz's Thermo reader and has no effect here
@@ -215,6 +216,10 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | Lock mass (`lock`, preamble byte 42 = 0) | MSV000096510 (1073 `Full lock ms` MS1 scans) | reads, tier A; refused with msx or above MS1 (unseen) |
 | SRM, TSQ (format 64+) | PXD072595, PXD064022 (TSQ Altis) | reads, tier A, default and `--srmAsSpectra`: scan events from the template table after the error log (rawbridge-thermo `scan_event_at`; it starts 4 bytes after an empty error log), no analyzer token (byte 40 = 6, read as the triple quadrupole for the instrument configuration), reaction word 12 as an unknown activation (bare precursor mass, CID with the reaction energy), "SRM SIC q1,q3" chromatograms, trailer labels missing from the schema read as 0 |
 | SRM, TSQ Quantum (RAW 63) | PXD020246 joh_wt2_3-1.RAW | reads, tier A, default and `--srmAsSpectra`: format 63 is read for single-controller TSQ SRM files only; flat peak records with the peak count searched (every peak plausible); filters listed with numbers compared as numbers (330.681 before 1008.046); collision energies of SRM scans rounded from 15 significant digits ("@cid19.92" for 19.915; other scans keep exact rounding, which no oracle contradicts) |
+| SRM, TSQ Altis Plus and Quantiva (RAW 66) | PXD057351, PXD054661 (Altis Plus); PXD052260, PXD022314 (Quantiva) | reads, default and `--srmAsSpectra`; filters with the same Q1 are listed by their number of Q3 ranges first (PXD052260) |
+| Proton transfer (reaction word 17) | MSV000092002 (two files), MSV000095009 | reads: `@ptr`, no activation term, as pwiz; an MS3 with one SPS mass keeps the trailer's charge state (MSV000095009), with several it has none (PXD016766) |
+| UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
+| UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports

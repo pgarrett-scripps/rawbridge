@@ -586,7 +586,7 @@ fn check_ms_controller(raw: &RawFileReader, out: Vec<Controller>) -> Result<Vec<
         .collect();
     if ms.len() != 1 || ms[0].addr != raw.run_header.own_addr {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] {} MS controllers, or sage-plus-raw chose a run header (0x{:x}) other than the MS controller's; only files with one MS controller are read",
+            "[Reader_Thermo] {} MS controllers, or the decoder chose a run header (0x{:x}) other than the MS controller's; only files with one MS controller are read",
             ms.len(),
             raw.run_header.own_addr
         )));
@@ -1025,7 +1025,7 @@ impl<'a> ScanInfo<'a> {
                 && (q != expected || !named)
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] scan {scan}: reaction word {} ({mine:?}) disagrees with sage-plus-raw's qualified activation {q:?}",
+                    "[Reader_Thermo] scan {scan}: reaction word {} ({mine:?}) disagrees with the decoder's qualified activation {q:?}",
                     r.unknown_long1
                 )));
             }
