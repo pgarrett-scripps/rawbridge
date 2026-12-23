@@ -232,7 +232,8 @@ Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD0
 `MTBLS8088/FILES/RAW_FILES/MSMS/POS/`, `MTBLS427/FILES/` + the file name.
 m/z of profiles (and of ion-mobility scans) are evaluated as MHDAC and MIDAC do it: the calibration's polynomial at
 whole nanoseconds, at the exact end of its range from the whole nanosecond next to that end on. They equal pwiz's
-float64 values except for the last bit of about 1 in 10,000, where the C library's power function differs. Stored
+float64 values except for the last bit of about 1 in 10,000, where the C library's power function differs, and, in
+combined ion-mobility frames, the zero-intensity point closing each drift scan (up to 2e-10 relative). Stored
 centroids are evaluated at their own flight time; pwiz rounds that of some (up to 1e-10 relative).
 
 From MassIVE (downloaded 2026-12-22): MSV000090781 `210923_BlankMeOH_1_10uL_75-100.d`

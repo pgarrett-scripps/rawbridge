@@ -44,7 +44,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
   profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
-  the last bit of a few.
+  the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
+  2e-10, relative).
 - **Drift time to CCS conversion for Agilent and Waters.** The readers'
   `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
   `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one
