@@ -831,9 +831,9 @@ fn public_synapt_xs_dda_matches_pwiz() {
         assert_eq!(on_theirs.size(), theirs.size());
         let mut peaks = 0;
         for k in 0..theirs.size() {
-            let want = points(&*theirs.spectrum(k, true).unwrap());
-            assert_eq!(points(&*on_theirs.spectrum(k, true).unwrap()), want);
-            let got = points(&*ours.spectrum(first + k, true).unwrap());
+            let want = points(&theirs.spectrum(k, true).unwrap());
+            assert_eq!(points(&on_theirs.spectrum(k, true).unwrap()), want);
+            let got = points(&ours.spectrum(first + k, true).unwrap());
             let signal = |p: &[(f64, f64)]| -> Vec<(f64, f64)> {
                 p.iter().copied().filter(|p| p.1 != 0.0).collect()
             };
