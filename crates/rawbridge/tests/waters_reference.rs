@@ -988,6 +988,7 @@ fn chromatogram_lockmass_refiner() {
 }
 
 fn lockmass_list(raw: &Path, cfg: &ReaderConfig, mz: f64, tol: f64) -> SpectrumListPtr {
+    rawbridge::adapters::waters::register_lockmass_downcast();
     let mut msd = ReaderWaters
         .read(raw.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{}: {e}", raw.display()));
