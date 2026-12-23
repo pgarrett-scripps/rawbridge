@@ -22,6 +22,8 @@ pub(crate) struct ThermoBackend {
     handles: Mutex<Vec<BufReader<File>>>,
     /// Scan index (0-based, in the file) of each spectrum of the run.
     scans: Vec<u32>,
+    /// Scan index of each full MS1 scan, ascending.
+    surveys: Vec<u32>,
     /// Scans in the file, by type, and the SIM scans left out.
     by_type: std::collections::BTreeMap<String, usize>,
     sim_left_out: usize,
@@ -65,10 +67,15 @@ impl ThermoBackend {
         let mut scans = Vec::with_capacity(raw.num_scans as usize);
         let mut by_type = std::collections::BTreeMap::new();
         let mut sim_left_out = 0;
+        let mut surveys = Vec::new();
         for idx in 0..raw.num_scans {
-            let kind = raw
-                .scan_event_at(idx as usize)
-                .and_then(|e| e.preamble.scan_type());
+            let event = raw.scan_event_at(idx as usize);
+            let kind = event.and_then(|e| e.preamble.scan_type());
+            if kind == Some(rawbridge_thermo::ScanType::Full)
+                && event.and_then(|e| e.preamble.ms_power()) == Some(rawbridge_thermo::MsPower::Ms1)
+            {
+                surveys.push(idx);
+            }
             *by_type
                 .entry(kind.map_or_else(|| "unknown".to_string(), |k| format!("{k:?}")))
                 .or_default() += 1;
@@ -97,6 +104,7 @@ impl ThermoBackend {
             settings: settings.clone(),
             handles: Mutex::new(vec![source]),
             scans,
+            surveys,
             by_type,
             sim_left_out,
             pwiz_model,
@@ -226,6 +234,36 @@ impl Backend for ThermoBackend {
     }
 
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
+        let (mut s, dropped) = self.with_precursors(index, peaks)?;
+        self.remove_placeholders(index, &mut s);
+        Ok((s, dropped))
+    }
+}
+
+impl ThermoBackend {
+    /// All-ion fragmentation (AIF) selects no ion: the selected m/z is the isolation target, without
+    /// a charge, and the window covers the scan window (MetaboLights MTBLS3415) or the range of
+    /// the full MS1 scan before it (MTBLS4938: 200-2200, fragments recorded to 1080).
+    fn remove_placeholders(&self, index: usize, s: &mut Spectrum) {
+        if s.ms_level != 2 {
+            return;
+        }
+        let survey = self.scans.get(index).and_then(|scan| {
+            let before = self.surveys.partition_point(|survey| survey < scan);
+            let survey = *self.surveys.get(before.checked_sub(1)?)?;
+            let entry = self.raw.scan_index.get(survey as usize)?;
+            (entry.high_mz > 0.0).then_some((entry.low_mz, entry.high_mz))
+        });
+        for p in &mut s.precursors {
+            let placeholder = p.charge.is_none() && p.selected_mz == p.isolation_target_mz;
+            let mut ranges = [s.scan_window, survey].into_iter().flatten();
+            if placeholder && ranges.any(|range| p.isolates_all_of(range)) {
+                p.selected_mz = None;
+            }
+        }
+    }
+
+    fn with_precursors(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
         #[allow(unused_mut)]
         let (mut s, dropped) = self.read(index, peaks)?;
         s.index = index;
@@ -249,9 +287,7 @@ impl Backend for ThermoBackend {
         }
         Ok((s, dropped))
     }
-}
 
-impl ThermoBackend {
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
         let meta = self.metadata(index)?;
         let decode = peaks && (self.settings.decode_ms1 || meta.ms_level != 1);

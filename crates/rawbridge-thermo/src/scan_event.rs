@@ -178,6 +178,12 @@ impl ScanEvent {
     /// Activation from the reaction tag of a qualified v66 layout.
     fn reaction_tag_activation(&self) -> Option<crate::Activation> {
         let first = self.reactions.first()?;
+        // One HCD reaction may have 1 in the second tag word: the MS2 scans of Q Exactive all-ion
+        // fragmentation (MetaboLights MTBLS3415, MTBLS4938) and a Q Exactive UHMR scan of 5000 m/z
+        // width (MassIVE MSV000100579). msconvert writes "@hcd" for all three.
+        if self.reactions.len() == 1 && (first.unknown_long1, first.unknown_long2) == (11, 1) {
+            return Some(crate::Activation::HCD);
+        }
         if first.unknown_long2 != 0
             || self.reactions.iter().any(|reaction| {
                 reaction.unknown_long1 != first.unknown_long1 || reaction.unknown_long2 != 0

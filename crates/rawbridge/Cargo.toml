@@ -132,7 +132,7 @@ required-features = ["bruker"]
 
 [[test]]
 name = "placeholder_precursors"
-required-features = ["bruker", "waters", "sciex", "agilent", "mobilion", "uimf", "mzml"]
+required-features = ["thermo", "bruker", "waters", "sciex", "agilent", "mobilion", "uimf", "mzml"]
 
 [[test]]
 name = "sciex_dda"

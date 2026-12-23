@@ -356,16 +356,7 @@ fn is_placeholder(
         // only UIMF's native ids have a frame type
         return s.id().starts_with("frame=") && s.id().contains(" frameType=");
     };
-    let (Some(lower), Some(upper), Some((low, high))) = (
-        p.isolation_lower_offset,
-        p.isolation_upper_offset,
-        scan_window,
-    ) else {
-        return false;
-    };
-    // the windows are the same numbers, up to the rounding of the offsets in single precision
-    let rounding = high.abs() * 1e-6;
-    mz == target && target - lower <= low + rounding && target + upper >= high - rounding
+    mz == target && scan_window.is_some_and(|window| p.isolates_all_of(window))
 }
 
 /// The base peak m/z msconvert writes, unless it cannot be one: further than 1 m/z outside every scan

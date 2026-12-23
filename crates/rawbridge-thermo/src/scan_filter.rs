@@ -588,6 +588,26 @@ mod tests {
     }
 
     #[test]
+    fn hcd_with_a_second_tag_word_of_one_is_hcd() {
+        // MTBLS4938 scan 2: msconvert's filter is `FTMS - p ESI Full ms2 1200.0000@hcd25.00 [...]`
+        let tagged = |ms_power: u8, tag: u32, count: usize| {
+            let mut pre = etd_preamble(4);
+            pre.bytes[6] = ms_power;
+            pre.bytes[120] = 2;
+            let reactions = (0..count).map(|_| Reaction {
+                unknown_long2: 1,
+                ..reaction(1200.0, tag)
+            });
+            event(pre, reactions.collect()).qualified_activation(66)
+        };
+        assert_eq!(tagged(2, 11, 1), Some(Activation::HCD));
+        // not seen with another tag or more reactions; full MS1 scans have the word too
+        assert_eq!(tagged(2, 9, 1), None);
+        assert_eq!(tagged(2, 11, 2), None);
+        assert_eq!(tagged(1, 11, 1), None);
+    }
+
+    #[test]
     fn ethcd_event_renders_two_activation_clauses() {
         let ev = event(
             etd_preamble(4),

@@ -194,9 +194,10 @@ pub struct Precursor {
     /// Selected ion m/z (the monoisotopic m/z when the instrument refined it).
     ///
     /// `None` when no ion was selected: all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent
-    /// All Ions, Mobilion, Bruker bbCID), where the isolation window covers the whole scan window;
+    /// All Ions, Mobilion, Bruker bbCID, Thermo AIF), where the isolation window covers the whole scan
+    /// window or, on Thermo, the whole range of the survey scan;
     /// UIMF, which records no isolation; and constant neutral loss scans. msconvert's mzML, and
-    /// `rawbridge convert`'s, has a placeholder there: the middle of the scan window, or the loss.
+    /// `rawbridge convert`'s, has a placeholder there: the middle of that range, or the loss.
     pub selected_mz: Option<f64>,
     /// Isolation window target m/z.
     pub isolation_target_mz: Option<f64>,
@@ -219,6 +220,23 @@ pub struct Precursor {
     pub collision_energy_is_normalized: bool,
     /// Native id of the precursor (survey) spectrum, when known.
     pub spectrum_ref: Option<String>,
+}
+
+impl Precursor {
+    /// Whether the isolation window covers the m/z range (`low`, `high`), so that no ion was
+    /// selected from it.
+    pub(crate) fn isolates_all_of(&self, (low, high): (f64, f64)) -> bool {
+        let (Some(target), Some(lower), Some(upper)) = (
+            self.isolation_target_mz,
+            self.isolation_lower_offset,
+            self.isolation_upper_offset,
+        ) else {
+            return false;
+        };
+        // the windows are the same numbers, up to the rounding of the offsets in single precision
+        let rounding = high.abs() * 1e-6;
+        target - lower <= low + rounding && target + upper >= high - rounding
+    }
 }
 
 /// One spectrum.
