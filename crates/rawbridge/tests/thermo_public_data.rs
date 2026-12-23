@@ -1107,6 +1107,9 @@ fn formats_below_64_open_with_the_oracles_spectrum_count() {
         for i in 0..run.len() {
             run.get(i).unwrap();
         }
+    }
+}
+
 /// SRM of TSQ Altis and Quantiva files opened only after the code was committed: spectra,
 /// chromatograms, and the first SRM chromatogram, from the oracle.
 #[test]
