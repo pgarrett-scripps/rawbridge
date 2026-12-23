@@ -508,8 +508,9 @@ impl Profile {
     ///   the end.
     /// - A zero-intensity point that this puts at or below the point before it goes 1e-5 above that
     ///   point, as in msconvert; one with signal is an error
-    ///   (chunk corrections differ between neighbours in lock-mass scans; the 3183 such points
-    ///   of MTBLS5657 20200612_01_Neg_DOPAEx2_ZH04.RAW all have zero intensity).
+    ///   (chunk corrections differ between neighbours: 3183 such points in MTBLS5657
+    ///   20200612_01_Neg_DOPAEx2_ZH04.RAW and 141 in GPST000122 NGlycans_Serum_Fetuin_File1.raw,
+    ///   whose 6674 profile spectra then all equal msconvert's).
     pub fn padded_mz_intensity(
         &self,
         coefficients: &[f64],
