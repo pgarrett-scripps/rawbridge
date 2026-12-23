@@ -851,6 +851,27 @@ fn mtbls5657_lock_mass_profile_points_match_oracle() {
     }
 }
 
+/// Two chunks of signal touch, and the second one's m/z correction puts its first point below the
+/// last point of the first: pwiz writes it 1e-5 above that point (45 scans of this file).
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd029089_touching_chunks_match_oracle() {
+    let path = public("PXD029089", "ACE_0298_JP01.raw");
+    let expected = [
+        407.80209612334784,
+        407.8038574035463,
+        407.8038674035463,
+        407.80488472998945,
+    ];
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    assert_eq!(run.get(13).unwrap().mz[1568..1572], expected);
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let s = spectrum_by_scan(&msd, 14);
+    assert_eq!(s.get_mz_array().unwrap().data[1568..1572], expected);
+}
+
 /// The padding points of 131 of this file's 6674 profile spectra were up to 13 ppm off: the same
 /// rule as in the lock-mass file above.
 #[test]

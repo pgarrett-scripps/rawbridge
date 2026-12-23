@@ -156,7 +156,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     of PXD000312) and is refused; ultra has no known byte and is not checked; lock is preamble byte 42 = 0 (round 2).
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
     One that its chunk's m/z correction puts at or below the point before it is written 1e-5 above
-    that point (MTBLS5657, GPST000122); a point with signal there is an error.
+    that point (zero-intensity points in MTBLS5657 and GPST000122, signal in PXD029089).
   - The primary precursor's isolation width without an `MSn Isolation Width:` trailer value
     comes from the instrument method's "Isolation Width:" for the scan event (LTQ Velos). With
     neither, an MS3 precursor has no isolation offsets, as in the oracle (PXD021708); an MS2
