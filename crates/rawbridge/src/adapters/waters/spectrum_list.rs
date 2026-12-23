@@ -2,7 +2,7 @@
 // SpectrumList_Waters.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
 // The MassLynx API calls of the original are answered by `crate::adapters::waters::raw`. Vendor centroiding,
-// lockmass correction, the DDA processor and SONAR are not reconstructed and fail closed
+// lockmass correction of centroid data, the DDA processor and SONAR are not reconstructed and fail closed
 // (docs/differences/reader-waters.md).
 
 //! Lazy spectrum list over a Waters `.raw` directory.
@@ -17,6 +17,15 @@ use std::sync::Arc;
 
 /// m/z, intensity, and drift time or quadrupole lower bound, and quadrupole upper bound.
 type CombinedArrays = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// Multiplies single-precision m/z by a lock mass factor, in single precision.
+fn correct_mz(mz: &mut [f64], factor: Option<f32>) {
+    if let Some(factor) = factor {
+        for m in mz {
+            *m = f64::from((*m * f64::from(factor)) as f32);
+        }
+    }
+}
 
 /// pwiz `SpectrumList_Waters::IndexEntry`.
 #[derive(Clone, Debug)]
@@ -275,7 +284,7 @@ impl SpectrumListWaters {
                 "[SpectrumList_Waters::spectrum()] Bad index: {index}"
             )));
         }
-        self.build(index, detail_level, ms_levels_to_centroid)
+        self.build(index, detail_level, ms_levels_to_centroid, None)
             .map(Arc::new)
     }
 
@@ -284,6 +293,7 @@ impl SpectrumListWaters {
         index: usize,
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
+        lock_mass: Option<(f64, f64, f64)>,
     ) -> Result<Spectrum> {
         let raw = &*self.raw;
         let ie = &self.index[index];
@@ -346,9 +356,25 @@ impl SpectrumListWaters {
         );
         scan.set(MS_scan_start_time, scan_start_time_in_minutes, UO_minute);
 
+        // lockmass m/z 0: RemoveLockMass (the stored m/z)
+        let mut lock_factor = None;
         if is_ms {
             result.set_cv(translate_polarity(f.is_negative()));
-            // lockmass m/z 0: RemoveLockMass (the stored m/z)
+            if let Some((positive, negative, tolerance)) = lock_mass {
+                let reference = if f.is_negative() { negative } else { positive };
+                if reference != 0.0 {
+                    if spectrum_type == MS_SRM_spectrum {
+                        return Err(runtime(format!(
+                            "[SpectrumList_Waters] lockmass correction (lockmassRefiner) of MRM function {} is not reconstructed",
+                            f.number
+                        )));
+                    }
+                    let factors = raw
+                        .lock_mass_factors(ie.function, reference, tolerance)
+                        .map_err(io_err)?;
+                    lock_factor = Some(factors.at(scan_start_time_in_minutes as f32));
+                }
+            }
         }
 
         let is_profile = f.continuum.ok_or_else(|| {
@@ -459,8 +485,14 @@ impl SpectrumListWaters {
                     .sts_stat(ie.function, scan_stat_index, "Set Mass")
                     .map_err(io_err)?
             {
-                // GetLockMassCorrectedMz without lockmass correction: the stored set mass
+                // GetLockMassCorrectedMz: the stored set mass without lockmass correction
                 set_mass = v;
+            }
+            if let Some(factor) = lock_factor {
+                set_mass *= f64::from(factor);
+                if dda {
+                    set_mass = f64::from(set_mass as f32);
+                }
             }
             // Daughters (code 6), MRM (code 9) and MS2 (code 11) quadrupole functions: the vendor
             // library reports the function's set mass where the scan statistics hold 0 (160109
@@ -554,6 +586,7 @@ impl SpectrumListWaters {
                 }
                 let (mut mz, mut intensity, low, high) =
                     self.combined_spectrum_data(ie.function, block)?;
+                correct_mz(&mut mz, lock_factor);
                 result.swap_mz_intensity_arrays(
                     &mut mz,
                     &mut intensity,
@@ -616,6 +649,7 @@ impl SpectrumListWaters {
                 };
                 if detail_level == DetailLevel::FullData {
                     let mut mz: Vec<f64> = masses.iter().map(|&m| f64::from(m)).collect();
+                    correct_mz(&mut mz, lock_factor);
                     let mut it: Vec<f64> = intensities.iter().map(|&i| f64::from(i)).collect();
                     result.swap_mz_intensity_arrays(
                         &mut mz,
@@ -737,9 +771,9 @@ impl SpectrumListIonMobility for SpectrumListWaters {
 
 /// pwiz `SpectrumList_Waters::spectrum(index, detailLevel, lockmassMzPosScans,
 /// lockmassMzNegScans, lockmassTolerance, msLevelsToCentroid)` for `lockmassRefiner`. With
-/// both reference m/z at 0 pwiz removes any lockmass correction, which is the stored data;
-/// any other request fails closed because the MassLynx lockmass correction is not
-/// reconstructed.
+/// both reference m/z at 0 pwiz removes any lockmass correction, which is the stored data.
+/// Otherwise the m/z and precursor m/z are multiplied by the lock mass factor at the
+/// spectrum's retention time (`RawData::lock_mass_factors`).
 impl rawbridge_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList
     for SpectrumListWaters
 {
@@ -749,17 +783,20 @@ impl rawbridge_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList
         detail_level: DetailLevel,
         mz_positive_scans: f64,
         mz_negative_scans: f64,
-        _tolerance: f64,
+        tolerance: f64,
         ms_levels_to_centroid: &rawbridge_filters::IntegerSet,
     ) -> Result<SpectrumPtr> {
-        if mz_positive_scans != 0.0 || mz_negative_scans != 0.0 {
-            return Err(runtime(
-                "[SpectrumList_Waters] Waters lockmass correction (lockmassRefiner) is not supported: the MassLynx lockmass correction is not reconstructed"
-                    .to_string(),
-            ));
+        if index >= self.index.len() {
+            return Err(runtime(format!(
+                "[SpectrumList_Waters::spectrum()] Bad index: {index}"
+            )));
         }
-        self.spectrum_centroided(index, detail_level, &|level| {
-            ms_levels_to_centroid.contains(level)
-        })
+        self.build(
+            index,
+            detail_level,
+            &|level| ms_levels_to_centroid.contains(level),
+            Some((mz_positive_scans, mz_negative_scans, tolerance)),
+        )
+        .map(Arc::new)
     }
 }

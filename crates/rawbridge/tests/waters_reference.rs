@@ -881,7 +881,7 @@ fn stored_lock_mass_correction_is_not_applied() {
         false,
     );
     std::fs::remove_dir_all(&root).unwrap();
-||||||| 838580ad
+}
 
 /// Port of pwiz ChromatogramList_LockmassRefinerTest.cpp (chromatogram `lockmassRefiner`).
 ///
@@ -983,6 +983,129 @@ fn chromatogram_lockmass_refiner() {
             let c = cl.chromatogram(i, true).unwrap();
             let c_dp = c.data_processing_ptr.as_ref().unwrap();
             assert!(Arc::ptr_eq(c_dp, &dp), "{name} {i}");
+        }
+    }
+}
+
+fn lockmass_list(raw: &Path, cfg: &ReaderConfig, mz: f64) -> SpectrumListPtr {
+    let mut msd = ReaderWaters
+        .read(raw.to_str().unwrap(), &[], 0, cfg)
+        .unwrap_or_else(|e| panic!("{}: {e}", raw.display()));
+    rawbridge_filters::wrap(&mut msd, &format!("lockmassRefiner mz={mz} tol=0.5")).unwrap();
+    msd.run.spectrum_list_ptr.clone().unwrap()
+}
+
+/// `lockmassRefiner` on spectra: pwiz's own target of SpectrumList_LockmassRefinerTest.cpp (its
+/// profile case; the others need the vendor centroider or CWT), and pwiz 3.0.26121 run on two
+/// fixtures, kept under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/lockmassRefiner/`. The correction
+/// is only 2.2 ppm on ATEHLSTLSEK_profile, so the points are compared at 3e-7.
+#[test]
+fn spectrum_lockmass_refiner() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/lockmassRefiner");
+    let pwiz = data().join(
+        "../../../../analysis/spectrum_processing/SpectrumList_LockmassRefinerTest.data/ATEHLSTLSEK_profile.mzML",
+    );
+    let default = ReaderConfig::default();
+    let dda = ReaderConfig {
+        dda_processing: true,
+        ..Default::default()
+    };
+    for (name, reference, cfg, mz) in [
+        ("ATEHLSTLSEK_profile", pwiz, &default, 684.3469),
+        (
+            "ATEHLSTLSEK_profile",
+            refs.join("ATEHLSTLSEK_profile-ddaProcessing.mzML"),
+            &dda,
+            684.3469,
+        ),
+        ("MSe_Short", refs.join("MSe_Short.mzML"), &default, 785.8426),
+    ] {
+        let raw = data().join(format!("{name}.raw"));
+        if !present(&[&raw, &reference]) {
+            continue;
+        }
+        let got = assert_window(lockmass_list(&raw, cfg, mz).as_ref(), &reference, 0);
+        assert!(got.2 > 0, "{name}");
+        // the uncorrected run differs
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
+        let theirs = theirs
+            .run
+            .spectrum_list_ptr
+            .as_ref()
+            .unwrap()
+            .spectrum(1, true);
+        let plain = read_list(&raw, cfg).spectrum(1, true).unwrap();
+        assert_ne!(points(&plain)[0].0, points(&theirs.unwrap())[0].0, "{name}");
+    }
+}
+
+/// Runs for which no pwiz output shows what the correction does are refused.
+#[test]
+fn unverified_lockmass_corrections_are_refused() {
+    let default = ReaderConfig::default();
+    for (name, why) in [
+        ("Minimal_DDA", "no lock mass function"),
+        ("ATEHLSTLSEK_LM_785.8426", "centroid data"),
+        ("SONAR_Short", "SONAR"),
+    ] {
+        let raw = data().join(format!("{name}.raw"));
+        if !present(&[&raw]) {
+            continue;
+        }
+        let e = lockmass_list(&raw, &default, 556.2771)
+            .spectrum(0, true)
+            .expect_err(name)
+            .to_string();
+        assert!(e.contains(why), "{name}: {e}");
+    }
+    let raw = data().join("ATEHLSTLSEK_profile.raw");
+    if present(&[&raw]) {
+        let list = lockmass_list(&raw, &default, 100.0);
+        let e = list.spectrum(0, true).expect_err("no peak").to_string();
+        assert!(e.contains("no lock mass scan has a peak"), "{e}");
+    }
+}
+
+/// `lockmassRefiner mz=556.2771 tol=0.5` on the SYNAPT XS runs of PRIDE PXD028735 (profile lock
+/// mass function 17, 86 and 87 scans): windows of pwiz 3.0.26121 output beside the input. The
+/// rule was found on run A; run B was not used for it. Ignored by default for its size.
+#[test]
+#[ignore = "public Waters data, 6 GB each"]
+fn public_synapt_xs_lockmass_matches_pwiz() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/PXD028735");
+    let combined = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..Default::default()
+    };
+    let default = ReaderConfig::default();
+    for (run, cfg, windows) in [
+        ("A", &combined, &[("lockmass-comb", 700)][..]),
+        (
+            "B",
+            &combined,
+            &[
+                ("lockmass-comb-start", 0),
+                ("lockmass-comb-mid", 31_120),
+                ("lockmass-comb-end", 62_240),
+            ][..],
+        ),
+        ("B", &default, &[("lockmass-plain-mid", 6_226_600)][..]),
+    ] {
+        let name = format!("LFQ_Waters_SynaptXS_DDA_Condition_{run}_Sample_Beta_01");
+        let raw = root.join(format!("{name}.raw"));
+        if !present(&[&raw]) {
+            continue;
+        }
+        let list = lockmass_list(&raw, cfg, 556.2771);
+        for &(window, first) in windows {
+            let r = root.join(format!("pwiz-3.0.26121/{window}/{name}.mzML"));
+            println!(
+                "{run} {window}: {:?}",
+                assert_window(list.as_ref(), &r, first)
+            );
         }
     }
 }

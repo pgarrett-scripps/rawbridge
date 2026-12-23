@@ -203,9 +203,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - `--ddaProcessing` on SONAR data or files without a TOF MS/MS function (MSe, HDMSe), as pwiz 3.0.26121
   ("Incorrect acquisition type"); on function types other than 0, 16 and 18; with an unverified
   `_dda.inf` shape.
-- The spectrum filter `lockmassRefiner` with a non-zero reference m/z (MassLynx lockmass correction; no
-  oracle data). With both m/z at 0 the stored spectra are returned, as pwiz does. The chromatogram filter of
-  the same name works as in pwiz ([filters-lockmass](filters-lockmass.md)): it changes no chromatogram data.
+- The spectrum filter `lockmassRefiner` with a reference m/z on runs without a profile lock mass function, on
+  centroid or already calibrated data, SONAR and MRM functions ([filters-lockmass](filters-lockmass.md)). Profile
+  runs are corrected. The chromatogram filter of the same name changes no chromatogram data, as in pwiz.
 - `peakPicking vendor`: the MassLynx centroider is not reconstructed. **No stored centroids exist (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
   `peakPicking` (any form) on profile drift-bin (ion-mobility) and SONAR-block spectra no longer fails
   closed (2026-12-20, one open picker for every vendor): the local maximum picker runs on every spectrum,

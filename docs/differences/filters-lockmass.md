@@ -8,9 +8,22 @@ Source: `crates/filters/src/spectrum/lockmass_refiner.rs`, ported from pwiz `Spe
 
 For every list that is not a Waters raw reader list, pwiz (and the clone) prints `Warning: lockmass refinement for spectrum data was requested, but is unavailable for non-Waters input data. ` to stderr, adds no processing method, and returns the inner spectra with binary data and the wrapper's data processing. In mzML each spectrum then carries `dataProcessingRef` (the default processing id). This is the only output change. The parity cells `pwiz-mzml-*::filter-lockmassRefiner` (Waters-derived mzML included) take this path.
 
-## Waters raw input: a reference m/z fails closed
+## Waters raw input
 
-The Waters reader implements `WatersLockmassSpectrumList` (`crates/rawbridge/src/adapters/waters/spectrum_list.rs`) and registers its list with `register_lockmass_downcast` at start-up. The filter then records `MS:1001485 m/z calibration` plus the userParam `Waters lockmass correction` and routes spectra through the reader. pwiz calls MassLynx (`ApplyLockMass`) there. That correction is not reconstructed, so a non-zero reference m/z is a runtime error. The pwiz test `SpectrumList_LockmassRefinerTest.cpp` needs the correction and is not ported.
+The Waters reader implements `WatersLockmassSpectrumList` (`crates/rawbridge/src/adapters/waters/spectrum_list.rs`) and registers its list with `register_waters_lockmass_downcast` at start-up. The filter then records `MS:1001485 m/z calibration` plus the userParam `Waters lockmass correction` and routes spectra through the reader. pwiz calls MassLynx (`ApplyLockMass`) there. The reader computes the correction itself (`RawData::lock_mass_factors`), by a rule found only from what pwiz 3.0.26121 writes: `lmgt.inf` (a factor per lock mass scan) and the corrected spectra, on real runs and on made-up lock mass scans.
+
+1. For each scan of the lock mass function, the points of all its scans within 5 minutes are summed (equal single-precision m/z).
+2. Within the reference m/z +- `tol`, the measured m/z is the centroid of the tallest peak: the contiguous points higher than 20% of the way from its foot to its top, weighted by the height above that level.
+3. The factor is reference / measured, linear in retention time between lock mass scans.
+4. All m/z, the selected ion m/z and the isolation target are multiplied by it. Intensities and chromatograms stay as they are.
+
+| Data | Largest factor difference from pwiz |
+|---|---|
+| 30 made-up peak shapes | 0.15 ppm |
+| PXD028735 SYNAPT XS run A (used to find the rule), 86 lock mass scans | 0.13 ppm |
+| PXD028735 run B (not used to find it), 87 lock mass scans | 0.18 ppm (86 within 0.12) |
+
+pwiz writes the factors in steps of about 0.12 ppm. Refused, because no pwiz output shows a rule: a run without a lock mass function, centroid data or a centroid lock mass function (the rule fits only 23 of 33 factors of PXD084819), data stored already calibrated, SONAR, MRM functions, a spectrum whose polarity differs from the lock mass function's, and a reference m/z without a peak. pwiz itself returns uncorrected spectra without a warning in some of these (PXD026505, HDMSe_Short_noLM, Minimal_DDA).
 
 `peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: there `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.
 
