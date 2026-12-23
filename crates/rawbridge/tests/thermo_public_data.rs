@@ -31,6 +31,13 @@
 //! | MTBLS717 | 1 V433+22,5 neg_040419_Recal.raw | 936456 | b72879f6d192976f715433483c382217b262933b3f49370355941e7c18d9b309 |
 //! | MTBLS10098 | 174 ab0583_ftms neg 310317_Recal.raw | 620182 | 41c0a0744888349ed7fe9d628625747ebc955c68edb2c9e1f4d54484aaf5007a |
 //! | MTBLS1138 | Cer 16657-7-061715-3_1_Recal.raw | 19491853 | 4738a7b120b2a9524b4ac8d1bf9b11cefcae354632b3fc83bcca90bc821935e6 |
+//! | PXD057351 | WT_R1.raw | 7276198 | ba1ba8abf3cc3990f9f4ff14a611dac79481e3d5cdbf9ee506ed61ba1dd4a977 |
+//! | PXD054661 | tgd1_400ng_R3.raw | 7418496 | 97b414c4624ecb60da3949100fb34714e6b36b84ca157cfeb1037fd2df97c6f3 |
+//! | PXD052260 | L0190_T1LR-A.raw | 11883324 | 905522705c3cc8b4166c0ad0dd4256879d8b41a652f7f71d663f2ada1c56edfe |
+//! | PXD022314 | I_Silbern_271220017_aSyn15N_Dilutions_13-1.raw | 3279444 | 81de0149cf95a81f5a6f13c30cba962c647b7996f8ffd0874455443d7d2a4b75 |
+//! | MSV000102883 | Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw | 1520319 | 3d145483e39cdda782ea29cfa15eff444ac150fc543875d01743535def230f3a |
+//! | MSV000095009 | aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw | 121816801 | 79e01e4186805025847be9c9634108e8bf958a9f8e0f16a48cc098de0009ba80 |
+//! | MSV000092002 | IL22-Fc SA15 DIA-PTCR.raw | 9410883 | 59add45373b267e2fa8f0a2b3d3665f4b029227f4a04286bcb0930b212c4591b |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -879,4 +886,131 @@ fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
         );
         assert!(s.mz[0] > 1900.0, "spectrum {index}: m/z {}", s.mz[0]);
     }
+}
+
+/// "SRM SIC" chromatograms of TSQ models added in round 4: count, and the id, points, first time
+/// and first intensity of one of them, from the oracle. The PXD022314 and PXD054661 files were
+/// compared only after the decoder was written.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn tsq_altis_plus_and_quantiva_srm_match_oracle() {
+    for (accession, name, count, index, id, points, time, value) in [
+        (
+            "PXD057351",
+            "WT_R1.raw",
+            353,
+            1,
+            "SRM SIC 387.864,181.095",
+            280,
+            9.9588940064,
+            4128.630859375,
+        ),
+        (
+            "PXD054661",
+            "tgd1_400ng_R3.raw",
+            353,
+            1,
+            "SRM SIC 387.864,181.095",
+            284,
+            11.9162486304,
+            95.3258285522461,
+        ),
+        (
+            "PXD052260",
+            "L0190_T1LR-A.raw",
+            485,
+            1,
+            "SRM SIC 345.7,272.165",
+            215,
+            8.745057110666666,
+            71722.0546875,
+        ),
+        (
+            "PXD022314",
+            "I_Silbern_271220017_aSyn15N_Dilutions_13-1.raw",
+            103,
+            1,
+            "SRM SIC 442.222,351.131",
+            80,
+            12.305244443466668,
+            129.79298400878906,
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), count, "{accession}");
+        let c = cl.chromatogram(index, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{accession}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{accession}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{accession}");
+        if accession == "PXD052260" {
+            // two filters share Q1 485.308: the one with a single Q3 range comes first
+            let ids: Vec<String> = (152..155)
+                .map(|i| cl.chromatogram(i, false).unwrap().identity.id.clone())
+                .collect();
+            assert_eq!(
+                ids,
+                [
+                    "SRM SIC 485.308,615.382",
+                    "SRM SIC 485.308,516.314",
+                    "SRM SIC 485.308,743.441"
+                ]
+            );
+        }
+    }
+}
+
+/// Reaction word 23 is "uvpd" (photodissociation) and 17 is "ptr", for which the oracle writes no
+/// activation term. One SPS mass keeps the trailer's charge state.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn uvpd_and_proton_transfer_match_oracle() {
+    let read = |accession, name| {
+        ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap()
+    };
+    let msd = read("MSV000102883", "Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw");
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(
+        filter(&s),
+        "FTMS - p NSI Full ms2 1689.0000@uvpd2.00 [250.0000-2500.0000]"
+    );
+    assert!(
+        s.precursors[0]
+            .activation
+            .has_cv_param(MS_photodissociation)
+    );
+    assert!(!s.precursors[0].activation.has_cv_param(MS_collision_energy));
+
+    let msd = read("MSV000092002", "IL22-Fc SA15 DIA-PTCR.raw");
+    let s = spectrum_by_scan(&msd, 3);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p NSI sid=150.00 Full ms2 5530.0000@ptr22.50 [2000.0000-16000.0000]"
+    );
+    assert!(s.precursors[0].activation.cv_params.is_empty());
+
+    let msd = read(
+        "MSV000095009",
+        "aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw",
+    );
+    let s = spectrum_by_scan(&msd, 2);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p ESI sid=25.00 Full ms3 1007.2000@cid30.00 1075.0000@ptr25.00 [500.0000-8000.0000]"
+    );
+    let ions: Vec<_> = s.precursors.iter().map(|p| &p.selected_ions[0]).collect();
+    assert_eq!(
+        ions[0].cv_param(MS_charge_state).value_as::<i64>().unwrap(),
+        14
+    );
+    assert!(!ions[1].has_cv_param(MS_charge_state));
 }
