@@ -893,6 +893,7 @@ name = "rawbridge"
 version = "0.1.0"
 dependencies = [
  "cfb",
+ "hdf5-pure",
  "rawbridge-agilent",
  "rawbridge-bruker",
  "rawbridge-core",
