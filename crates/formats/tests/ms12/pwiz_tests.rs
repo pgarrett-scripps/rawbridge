@@ -1,6 +1,7 @@
-// Ported from ProteoWizard pwiz/data/msdata/SpectrumList_MSn_Test.cpp and
-// Serializer_MSn_Test.cpp at ed8dc8a (Apache-2.0). See NOTICE.
-// The files in tests/data are the test strings of SpectrumList_MSn_Test.cpp.
+// Ported from ProteoWizard pwiz/data/msdata/SpectrumList_MSn_Test.cpp, Serializer_MSn_Test.cpp
+// and MSnReaderTest.cpp at ed8dc8a (Apache-2.0). See NOTICE.
+// The test* files in data/ are the test strings of SpectrumList_MSn_Test.cpp; the 10-spec.* files
+// are pwiz's example_data/10-spec.* at ed8dc8a, unchanged.
 
 use msc_diff::{DiffConfig, diff_msdata};
 use rawbridge_formats::ms12::{MSnType, SerializerMSn, SpectrumListMSn};
@@ -538,4 +539,64 @@ fn cms2_binary_layout() {
     let mz_len = i32_at(o + 84) as usize;
     let int_len = i32_at(o + 88) as usize;
     assert_eq!(bytes.len(), o + 92 + mz_len + int_len);
+}
+
+// ---------------------------------------------------------------------------
+// MSnReaderTest.cpp
+// ---------------------------------------------------------------------------
+
+/// pwiz `checkSpectrumInfo`.
+fn check_10_spec(s: &Spectrum, expected: &(usize, i32, f64, usize, f64, f64), ms_level: i32) {
+    let &(index, scan, precursor_mz, peaks, first_mz, first_intensity) = expected;
+    let mut info = SpectrumInfo::default();
+    info.update(s, true).unwrap();
+    assert_eq!(info.index, index);
+    assert_eq!(info.scan_number, scan);
+    assert_eq!(info.ms_level, ms_level);
+    assert_eq!(info.data.len(), peaks);
+    assert!(close(info.data[0].mz, first_mz, 5e-1));
+    assert!(close(info.data[0].intensity, first_intensity, 5e-1));
+    if ms_level > 1 {
+        assert!(close(info.precursors[0].mz, precursor_mz, 5e-2));
+        let si = &s.precursors[0].selected_ions[0];
+        // possible charge states are given, so there is no MS_charge_state
+        assert!(si.cv_param(MS_charge_state).value.is_empty());
+        assert_eq!(values_of(si, MS_possible_charge_state), ["2", "3"]);
+    }
+}
+
+#[test]
+fn msn_reader_opens_every_variant() {
+    use rawbridge_msdata::io::{Reader, ReaderConfig, read_head};
+    let expected = [
+        (4, 122, 576.82, 139, 176.381, 0.9),
+        (6, 125, 785.72, 76, 333.224, 0.8),
+        (2, 120, 508.95, 82, 261.342, 0.7),
+    ];
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ms12/data");
+    for (name, ms_level) in [
+        ("10-spec.ms1", 1),
+        ("10-spec.bms1", 1),
+        ("10-spec.cms1", 1),
+        ("10-spec.ms2", 2),
+        ("10-spec.bms2", 2),
+        ("10-spec.bms2.gz", 2),
+        ("10-spec.cms2", 2),
+    ] {
+        let path = data.join(name);
+        let path = path.to_str().unwrap();
+        let head = read_head(path, 512).unwrap();
+        let reader = rawbridge_formats::ms12::ReaderMS1;
+        assert!(reader.identify(path, &head).is_some(), "{name}");
+        let msd = reader
+            .read(path, &head, 0, &ReaderConfig::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+        assert_eq!(sl.size(), 10, "{name}");
+        for e in &expected {
+            check_10_spec(&sl.spectrum(e.0, true).unwrap(), e, ms_level);
+            // pwiz only reports a scan it cannot find; every one is in the file
+            assert_eq!(sl.find(&format!("scan={}", e.1)), e.0, "{name}");
+        }
+    }
 }

@@ -711,3 +711,119 @@ fn factory_builds_list() {
     let s = sl.spectrum(sl.size() / 2, true).unwrap();
     assert_eq!(s.identity.index, sl.size() / 2);
 }
+
+// ---------------------------------------------------------------------------
+// SpectrumListCacheTest (pwiz/data/msdata/SpectrumListCacheTest.cpp): the MRU list and the
+// metadata-and-binary-data mode, the only mode pwiz's demultiplexer uses. The other three modes
+// (off, metadata only, binary data only) have no caller in msconvert and no counterpart here.
+// ---------------------------------------------------------------------------
+
+/// `makeSpectrumPtr`.
+fn cache_spectrum(index: usize, id: &str) -> SpectrumPtr {
+    let mut s = Spectrum::default();
+    s.identity.id = id.into();
+    s.identity.index = index;
+    s.set_cv(MS_MSn_spectrum);
+    s.set(MS_ms_level, 2, CVID_Unknown);
+    s.precursors.push(Precursor::new(123.4));
+    let mz: Vec<f64> = (0..(index + 1) * 10).map(|i| i as f64).collect();
+    let intensity: Vec<f64> = mz.iter().map(|x| x * 100.0).collect();
+    s.set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
+        .unwrap();
+    Arc::new(s)
+}
+
+/// Builds each spectrum anew on every access, as a file reader does (pwiz writes the list to MGF
+/// and reads it back for this), so a shared pointer can only come from the cache.
+struct FreshSpectra(SpectrumListSimple);
+
+impl SpectrumList for FreshSpectra {
+    fn size(&self) -> usize {
+        self.0.size()
+    }
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
+        self.0.spectrum_identity(index)
+    }
+    fn spectrum(
+        &self,
+        index: usize,
+        get_binary_data: bool,
+    ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        let mut s = (*self.0.spectrum(index, true)?).clone();
+        if !get_binary_data {
+            s.binary_data_array_ptrs.clear();
+        }
+        Ok(Arc::new(s))
+    }
+}
+
+fn cache_of_two() -> SpectrumCache {
+    let spectra = (0..4)
+        .map(|i| cache_spectrum(i, &format!("S{}", i + 1)))
+        .collect();
+    let list = SpectrumListSimple {
+        spectra,
+        ..Default::default()
+    };
+    SpectrumCache::with_capacity(Arc::new(FreshSpectra(list)), 2)
+}
+
+/// Cached spectrum indices from most to least recently used, each entry checked to hold its
+/// metadata and its binary data.
+fn mru(cache: &SpectrumCache) -> Vec<usize> {
+    let guard = cache.entries.lock().unwrap();
+    let mut entries: Vec<_> = guard.1.iter().collect();
+    entries.sort_by_key(|(_, (used, _))| std::cmp::Reverse(*used));
+    for (index, (_, s)) in &entries {
+        assert_eq!(s.identity.index, **index);
+        assert!(s.has_binary_data() && !s.precursors.is_empty());
+    }
+    entries.into_iter().map(|(i, _)| *i).collect()
+}
+
+#[test]
+fn cache_is_most_recently_used() {
+    // testMemoryMRUCache
+    let cache = cache_of_two();
+    assert!(mru(&cache).is_empty());
+    for (access, expected) in [
+        (0, vec![0]),
+        (1, vec![1, 0]),
+        (0, vec![0, 1]),
+        (2, vec![2, 0]),
+    ] {
+        cache.spectrum(access, true).unwrap();
+        assert_eq!(mru(&cache), expected, "after spectrum {access}");
+    }
+}
+
+#[test]
+fn cache_metadata_and_binary_data_mode() {
+    // testModeMetaDataAndBinaryData
+    let cache = cache_of_two();
+    // metadata-only access does not affect the cache
+    assert!(!cache.spectrum(0, false).unwrap().has_binary_data());
+    assert!(mru(&cache).is_empty());
+
+    let s = cache.spectrum(1, true).unwrap();
+    assert!(Arc::ptr_eq(&s, &cache.spectrum(1, true).unwrap()));
+    assert_eq!(mru(&cache), [1]);
+
+    cache.spectrum(2, false).unwrap();
+    assert_eq!(mru(&cache), [1]);
+
+    let s = cache.spectrum(3, true).unwrap();
+    assert!(Arc::ptr_eq(&s, &cache.spectrum(3, true).unwrap()));
+    assert_eq!(mru(&cache), [3, 1]);
+
+    cache.spectrum(2, true).unwrap();
+    assert_eq!(mru(&cache), [2, 3]);
+
+    // not in pwiz's test, but its code: a cached spectrum's metadata-only access has no binary
+    // data and does not count as a use
+    assert!(!cache.spectrum(3, false).unwrap().has_binary_data());
+    assert_eq!(mru(&cache), [2, 3]);
+}

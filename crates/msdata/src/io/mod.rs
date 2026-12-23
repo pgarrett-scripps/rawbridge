@@ -356,4 +356,57 @@ mod tests {
         assert!(read_head(dir.to_str().unwrap(), 512).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    // Ported from pwiz/data/msdata/ReaderTest.cpp (testAccept, testRead) at ed8dc8a. testGet
+    // (`ReaderList::get<T>`, a downcast to a concrete reader) has no counterpart: nothing in the
+    // converter needs it.
+    struct NamedReader {
+        name: &'static str,
+        done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Reader for NamedReader {
+        fn type_name(&self) -> &'static str {
+            self.name
+        }
+        fn identify(&self, path: &str, _head: &[u8]) -> Option<&'static str> {
+            (path == self.name).then_some(self.name)
+        }
+        fn read(&self, _: &str, _: &[u8], _: usize, _: &ReaderConfig) -> Result<MSData> {
+            self.done.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(MSData::new())
+        }
+    }
+
+    #[test]
+    fn reader_list_accept_and_read() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let done: [std::sync::Arc<std::sync::atomic::AtomicBool>; 2] = Default::default();
+        let mut readers = ReaderList::new();
+        for (name, done) in ["1", "2"].into_iter().zip(&done) {
+            readers.push(Box::new(NamedReader {
+                name,
+                done: done.clone(),
+            }));
+        }
+        assert_eq!(readers.readers().count(), 2);
+        assert!(readers.identify("1", b"head").is_some());
+        assert!(readers.identify("2", b"head").is_some());
+        assert!(readers.identify("3", b"head").is_none());
+
+        let read = |path: &str| {
+            let reader = readers.identify(path, b"head").unwrap();
+            reader
+                .read(path, b"head", 0, &ReaderConfig::default())
+                .unwrap();
+        };
+        assert!(!done[0].load(SeqCst));
+        read("1");
+        assert!(done[0].load(SeqCst));
+        done[0].store(false, SeqCst);
+        assert!(!done[1].load(SeqCst));
+        read("2");
+        assert!(!done[0].load(SeqCst));
+        assert!(done[1].load(SeqCst));
+    }
 }

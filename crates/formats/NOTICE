@@ -77,6 +77,8 @@ repository, commit and SPDX licence.
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
   ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
+- crates/formats/tests/ms12/data/10-spec.*: MS1/MS2 test files from ProteoWizard at ed8dc8a (example_data,
+  Apache-2.0), unchanged.
 - crates/formats/src/mzpeak (rawbridge-formats, feature `mzpeak`; experimental mzPeak writer and reader, a rawbridge extra): written from the HUPO-PSI mzPeak
   specification 0.9 Draft 6 (https://github.com/HUPO-PSI/mzPeak-specification, commit
   c376de7209f83b134eddcf8bd3ec6c3f94fa8a5d; specification text CC BY-NC 4.0, not copied here). No code is taken

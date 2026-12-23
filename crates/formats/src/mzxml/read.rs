@@ -89,6 +89,26 @@ fn legacy_set(pc: &mut ParamContainer, cvid: CVID, user_param_name: &str, value:
         .push(UserParam::new(user_param_name, value, "", CVID_Unknown));
 }
 
+/// pwiz `LegacyAdapter_Instrument::manufacturerAndModel`.
+fn legacy_set_manufacturer_and_model(
+    ic: &mut InstrumentConfiguration,
+    manufacturer: &str,
+    model: &str,
+) {
+    remove_cv_children(ic, MS_instrument_model);
+    remove_user_params(ic, "msManufacturer");
+    remove_user_params(ic, "msModel");
+    let cvid = cv_translator().translate(model);
+    if cv_is_a(cvid, MS_instrument_model) {
+        ic.cv_params.push(cvid.into());
+        return;
+    }
+    for (name, value) in [("msManufacturer", manufacturer), ("msModel", model)] {
+        ic.user_params
+            .push(UserParam::new(name, value, "", CVID_Unknown));
+    }
+}
+
 impl HeaderBuilder {
     /// pwiz `process_parentFile`.
     fn process_parent_file(
@@ -354,27 +374,7 @@ fn ms_instrument_end(ic: &mut InstrumentConfiguration, f: &mut InstrumentFields)
     ic.component_list
         .push(Component::new(ComponentType::Detector, 1));
 
-    // LegacyAdapter_Instrument::manufacturerAndModel
-    remove_cv_children(ic, MS_instrument_model);
-    remove_user_params(ic, "msManufacturer");
-    remove_user_params(ic, "msModel");
-    let cvid = cv_translator().translate(&f.model);
-    if cv_is_a(cvid, MS_instrument_model) {
-        ic.cv_params.push(cvid.into());
-    } else {
-        ic.user_params.push(UserParam::new(
-            "msManufacturer",
-            f.manufacturer.as_str(),
-            "",
-            CVID_Unknown,
-        ));
-        ic.user_params.push(UserParam::new(
-            "msModel",
-            f.model.as_str(),
-            "",
-            CVID_Unknown,
-        ));
-    }
+    legacy_set_manufacturer_and_model(ic, &f.manufacturer, &f.model);
     if crate::mzxml::common::instrument_model(ic) == "LTQ Orbitrap XL" && f.analyzer == "FTMS" {
         f.analyzer = "orbitrap".into(); // pwiz hack to set the LTQ Orbitrap XL analyzer
     }
@@ -732,5 +732,110 @@ impl Reader for MzXMLReader {
         _config: &ReaderConfig,
     ) -> Result<MSData> {
         read_mzxml(path, run_index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Ported from ProteoWizard pwiz/data/msdata/LegacyAdapterTest.cpp at ed8dc8a (Apache-2.0).
+    // See NOTICE.
+    use super::*;
+    use crate::mzxml::common::{
+        instrument_analyzer, instrument_detector, instrument_ionisation, instrument_manufacturer,
+        instrument_model, software_name, software_type,
+    };
+
+    #[test]
+    fn model_and_manufacturer() {
+        let mut ic = InstrumentConfiguration::default();
+        assert!(ic.cv_params.is_empty() && ic.user_params.is_empty());
+        // set, replace by an unknown model, and back: no parameter of the previous model stays
+        for (manufacturer, model, counts, expected) in [
+            ("dummy", "LTQ-FT", (1, 0), ("Thermo Scientific", "LTQ FT")),
+            ("doobie", "420", (0, 2), ("doobie", "420")),
+            ("dummy", "LTQ-FT", (1, 0), ("Thermo Scientific", "LTQ FT")),
+        ] {
+            legacy_set_manufacturer_and_model(&mut ic, manufacturer, model);
+            assert_eq!((ic.cv_params.len(), ic.user_params.len()), counts);
+            assert_eq!(instrument_manufacturer(&ic).unwrap(), expected.0);
+            assert_eq!(instrument_model(&ic), expected.1);
+        }
+    }
+
+    /// testIonisation, testAnalyzer and testDetector: one component type, its accessor and its
+    /// (value, translated name or None) cases.
+    fn check_component(
+        kind: ComponentType,
+        cvid: CVID,
+        user_param: &str,
+        get: fn(&InstrumentConfiguration) -> String,
+        cases: &[(&str, Option<&str>)],
+    ) {
+        let mut ic = InstrumentConfiguration::default();
+        assert_eq!(get(&ic), "Unknown"); // an empty component list is legal
+        ic.component_list.push(Component::new(kind, 2));
+        assert_eq!(get(&ic), "Unknown");
+        for (value, translated) in cases {
+            let component = &mut ic.component_list[0];
+            legacy_set(component, cvid, user_param, value);
+            let counts = (component.cv_params.len(), component.user_params.len());
+            assert_eq!(counts, if translated.is_some() { (1, 0) } else { (0, 1) });
+            assert_eq!(get(&ic), translated.unwrap_or(value));
+        }
+    }
+
+    #[test]
+    fn ionisation_analyzer_detector() {
+        check_component(
+            ComponentType::Source,
+            MS_ionization_type,
+            "msIonisation",
+            instrument_ionisation,
+            &[
+                (" esi\t", Some("electrospray ionization")),
+                ("goober", None),
+                (" Electrospray-Ionization", Some("electrospray ionization")),
+            ],
+        );
+        check_component(
+            ComponentType::Analyzer,
+            MS_mass_analyzer_type,
+            "msMassAnalyzer",
+            instrument_analyzer,
+            &[
+                ("IT", Some("ion trap")),
+                ("goober", None),
+                (" qit", Some("quadrupole ion trap")),
+            ],
+        );
+        check_component(
+            ComponentType::Detector,
+            MS_detector_type,
+            "msDetector",
+            instrument_detector,
+            &[
+                ("emt", Some("electron multiplier tube")),
+                ("goober", None),
+                (" Electron   Multiplier ", Some("electron multiplier")),
+            ],
+        );
+    }
+
+    /// testSoftware, through the reader's `registerSoftware`, which calls the adapter's setters.
+    #[test]
+    fn software() {
+        for (name, cvid, expected) in [
+            (" XcaLibur  ", MS_Xcalibur, "Xcalibur"),
+            ("goober", CVID_Unknown, "goober"),
+        ] {
+            let mut b = HeaderBuilder::default();
+            b.register_software("analysis", name, "4.20").unwrap();
+            let msd = b.build(ParamContainer::default());
+            let software = &msd.software_ptrs[0];
+            assert_eq!(software.cv_param_child(MS_software).cvid, cvid);
+            assert_eq!(software_name(software, software, &msd), expected);
+            assert_eq!(software.version, "4.20");
+            assert_eq!(software_type(software, &msd), "analysis");
+        }
     }
 }
