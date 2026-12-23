@@ -1029,7 +1029,7 @@ impl RawData {
 /// The CCS calibration of an ion-mobility acquisition (`mob_cal.csv`), whose header states the
 /// curve: adjusted CCS = Coefficient * (tc + t0)^Exponent. The CCS of a singly charged ion is that
 /// times sqrt(1/m + 1/M), M = 28.0134 for nitrogen, with tc the drift time as reported. Checked on
-/// the one conversion pwiz's SpectrumList_IonMobility_Test verifies: HDMSe_Short_noLM.raw (Synapt
+/// one value only, the one conversion pwiz's SpectrumList_IonMobility_Test verifies: HDMSe_Short_noLM.raw (Synapt
 /// G2-Si, ES+), 3.1645 ms at m/z 336.18 to 177.4365 square angstrom. The m/z-dependent EDC delay
 /// correction of the published method would give 176.3 there, so MassLynx does not apply it.
 #[derive(Clone, Copy, Debug, PartialEq)]
