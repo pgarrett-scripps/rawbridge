@@ -32,6 +32,8 @@ const MAX_PDA_SAMPLES: u32 = 1 << 20;
 
 /// Size of a format 64+ run header on disk, the offset of the instrument block after it.
 const RUN_HEADER_SIZE_V64: u64 = 7576;
+/// The same before format 64 (PXD000985: the Dionex channel blocks start here).
+const RUN_HEADER_SIZE_V63: u64 = 7408;
 /// Size of one analog scan index entry.
 const ANALOG_INDEX_ENTRY: usize = 72;
 
@@ -76,10 +78,6 @@ impl RawFileReader {
         r: &mut BinaryReader<R>,
         controller: usize,
     ) -> Result<(u64, RunHeader)> {
-        if self.version < 64 {
-            // the run header size before the instrument block is verified on format 64+
-            return Err(Error::UnsupportedVersion(self.version));
-        }
         let addr = *self
             .raw_file_info
             .preamble
@@ -101,7 +99,12 @@ impl RawFileReader {
     ) -> Result<ControllerInstrument> {
         let mut r = BinaryReader::new(source);
         let (addr, _) = self.controller_run_header(&mut r, controller)?;
-        r.seek_to(addr + RUN_HEADER_SIZE_V64)?;
+        let size = if self.version >= 64 {
+            RUN_HEADER_SIZE_V64
+        } else {
+            RUN_HEADER_SIZE_V63
+        };
+        r.seek_to(addr + size)?;
         r.read_u32()?;
         let channel_code = r.read_u32()?;
         r.read_u32()?;

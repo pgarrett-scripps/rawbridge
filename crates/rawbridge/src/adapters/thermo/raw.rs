@@ -109,19 +109,9 @@ impl RawFile {
             OpenOptions::default().with_scan_parameters(),
         )
         .map_err(|e| raw_error("cannot open RAW file", e))?;
-        // 63 is read for TSQ Quantum SRM files (PXD020246) only: one controller, no per-scan
-        // events (checked below)
-        if !(63..=66).contains(&raw.version)
-            || (raw.version == 63
-                && !v63_layout_verified(
-                    raw.flat_peaks,
-                    raw.scan_events.is_empty(),
-                    raw.run_header.ntrailer,
-                    !raw.scan_event_templates.is_empty(),
-                ))
-        {
+        if !(57..=66).contains(&raw.version) {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 64 to 66, and 63 for TSQ SRM files, have been qualified against ProteoWizard",
+                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 57, 60 and 62 to 66 have been qualified against ProteoWizard",
                 raw.version
             )));
         }
@@ -142,35 +132,44 @@ impl RawFile {
                 "[Reader_Thermo] implausible filter mass precision {filter_mass_precision}"
             )));
         }
-        let run_header_size = if raw.version == 63 {
+        let run_header_size = if raw.version < 64 {
             RUN_HEADER_SIZE_V63
         } else {
             RUN_HEADER_SIZE_V64
         };
         let instrument_data = read_inst_id(&mut f, own + run_header_size)?;
-        // format 63 is verified on one TSQ Quantum file only (PXD020246)
-        if raw.version == 63 && instrument_data.model != "TSQ Quantum" {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] RAW format 63 from a {:?} is not verified against ProteoWizard: only the TSQ Quantum is",
-                instrument_data.model
-            )));
+        if raw.version < 64 {
+            let srm_layout = v63_layout_verified(
+                raw.flat_peaks,
+                raw.scan_events.is_empty(),
+                raw.run_header.ntrailer,
+                !raw.scan_event_templates.is_empty(),
+            );
+            if !old_format_verified(&instrument_data.model, raw.version, srm_layout)
+                || raw.flat_peaks != srm_layout
+            {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57, 60, 63), LTQ FT and LTQ Orbitrap (62), and LTQ Velos, LTQ FT Ultra, LTQ Orbitrap XL and TSQ Quantum SRM (63) are",
+                    raw.version, instrument_data.model
+                )));
+            }
         }
-        let controllers = if raw.version == 63 {
-            // the format-63 controller table is not decoded; a single run header is the MS
-            // controller (PXD020246: one controller)
-            match raw.raw_file_info.preamble.run_header_addrs.as_slice() {
-                [addr] | [addr, 0] if raw.raw_file_info.preamble.controller_count == 1 => {
-                    vec![Controller {
-                        type_: ControllerType::Ms,
-                        addr: *addr,
-                    }]
-                }
-                _ => {
-                    return Err(Error::Unsupported(
-                        "[Reader_Thermo] a format-63 file with more than one controller is not supported".into(),
-                    ));
+        let controllers = if raw.version < 64 {
+            let preamble = &raw.raw_file_info.preamble;
+            let mut out = Vec::new();
+            for (&addr, &t) in preamble
+                .run_header_addrs
+                .iter()
+                .zip(&preamble.controller_types)
+            {
+                if addr != 0 {
+                    out.push(Controller {
+                        type_: controller_type(out.len(), t)?,
+                        addr,
+                    });
                 }
             }
+            check_ms_controller(&raw, out)?
         } else {
             read_controller_table(&mut f, &raw)?
         };
@@ -554,20 +553,32 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
     // a PDA, written by pwiz as controllerType=4).
     let mut out = Vec::with_capacity(addrs.len());
     for (k, &addr) in addrs.iter().enumerate() {
-        let type_ = match u32_at(p + 16 * k - 8) {
-            0 => ControllerType::Ms,
-            2 => ControllerType::Type2,
-            3 => ControllerType::Pda,
-            4 => ControllerType::Type4,
-            5 => ControllerType::Other,
-            t => {
-                return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
-                )));
-            }
-        };
-        out.push(Controller { type_, addr });
+        out.push(Controller {
+            type_: controller_type(k, u32_at(p + 16 * k - 8))?,
+            addr,
+        });
     }
+    check_ms_controller(raw, out)
+}
+
+/// The device type of controller `k` from its table entry.
+fn controller_type(k: usize, table_type: u32) -> Result<ControllerType> {
+    Ok(match table_type {
+        0 => ControllerType::Ms,
+        2 => ControllerType::Type2,
+        3 => ControllerType::Pda,
+        4 => ControllerType::Type4,
+        5 => ControllerType::Other,
+        t => {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
+            )));
+        }
+    })
+}
+
+/// `out` when its one MS controller is the run header the decoder read.
+fn check_ms_controller(raw: &RawFileReader, out: Vec<Controller>) -> Result<Vec<Controller>> {
     let ms: Vec<&Controller> = out
         .iter()
         .filter(|c| c.type_ == ControllerType::Ms)
@@ -800,6 +811,25 @@ fn v63_layout_verified(
     has_templates: bool,
 ) -> bool {
     flat_peaks && no_scan_events && ntrailer == 0 && has_templates
+}
+
+/// Whether an oracle verifies RAW formats below 64 from this instrument model; `srm` is the flat
+/// SRM layout. Files: 57 LTQ (PXD000874, PXD001199), 60 LTQ (PXD001014, PXD000967), 62 LTQ
+/// Orbitrap (PXD000235) and LTQ FT (MSV000081157), 63 LTQ (PXD000594), LTQ Velos (PXD000212),
+/// LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340), TSQ Quantum (PXD020246).
+fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
+    if srm {
+        return version == 63 && model == "TSQ Quantum";
+    }
+    match version {
+        57 | 60 => model == "LTQ",
+        62 => matches!(model, "LTQ Orbitrap" | "LTQ FT"),
+        63 => matches!(
+            model,
+            "LTQ" | "LTQ Velos" | "LTQ FT Ultra" | "LTQ Orbitrap XL"
+        ),
+        _ => false,
+    }
 }
 
 /// Analyzer byte 40 = 6 (RawFileReader's "any") is verified on TSQ SRM scans only (PXD072595,
@@ -1479,6 +1509,36 @@ mod tests {
             ("TSQ Altis", 65, "3.0.2039"),
         ] {
             assert!(!srm_verified(model, version, software), "{model} {version}");
+        }
+    }
+
+    #[test]
+    fn old_formats_are_read_on_verified_instruments_only() {
+        for (model, version, srm) in [
+            ("LTQ", 57, false),
+            ("LTQ", 60, false),
+            ("LTQ Orbitrap", 62, false),
+            ("LTQ FT", 62, false),
+            ("LTQ Orbitrap XL", 63, false),
+            ("TSQ Quantum", 63, true),
+        ] {
+            assert!(
+                old_format_verified(model, version, srm),
+                "{model} {version}"
+            );
+        }
+        for (model, version, srm) in [
+            ("LCQ", 62, false),
+            ("LTQ", 62, false),
+            ("LTQ", 61, false),
+            ("TSQ Quantum", 63, false),
+            ("TSQ Vantage", 63, true),
+            ("LTQ", 63, true),
+        ] {
+            assert!(
+                !old_format_verified(model, version, srm),
+                "{model} {version}"
+            );
         }
     }
 

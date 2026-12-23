@@ -690,8 +690,9 @@ impl ChromatogramList for ChromatogramListThermo {
 /// before the number and its type, or `None` for no chromatogram.
 ///
 /// pwiz tests UV first: absorbance units and a label that is empty or starts with "UV". Seen:
-/// "UV_VIS_1 mAU" with code 2 ("UV 1", PXD029252 20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw)
-/// and no label with code 8 (pumps, no chromatogram, PXD001819). Any other such pair is refused.
+/// "UV_VIS_1 mAU" with code 2 ("UV 1", PXD029252 20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw),
+/// no label with code 2 ("UV 1", PXD000985) and no label with code 8 (pumps, no chromatogram,
+/// PXD001819, PXD000985). Any other such pair is refused.
 fn analog_channel(
     label: &str,
     code: u32,
@@ -699,7 +700,7 @@ fn analog_channel(
     if label.is_empty() || label.starts_with("UV") {
         return match (label.is_empty(), code) {
             (true, 8) => Ok(None),
-            (false, 2) => Ok(Some(("UV", MS_emission_chromatogram))),
+            (_, 2) => Ok(Some(("UV", MS_emission_chromatogram))),
             _ => Err(format!(
                 "axis label {label:?} with channel code {code} may be a UV channel; this pair is not verified"
             )),
@@ -823,6 +824,7 @@ mod natural_order_tests {
     fn analog_channels_by_label_and_code() {
         let name = |label, code| analog_channel(label, code).map(|c| c.map(|c| c.0));
         assert_eq!(name("UV_VIS_1 mAU", 2), Ok(Some("UV")));
+        assert_eq!(name("", 2), Ok(Some("UV")));
         assert_eq!(name("", 8), Ok(None));
         assert_eq!(
             name("LoadingPump_Pressure bar", 3),
@@ -830,7 +832,7 @@ mod natural_order_tests {
         );
         assert_eq!(name("CAD_1 pA", 5), Ok(Some("CAD")));
         assert_eq!(name("ColumnOven_Temp °C", 3), Ok(None));
-        for (label, code) in [("", 0), ("", 2), ("", 3), ("UV_VIS_1 mAU", 3), ("UV", 8)] {
+        for (label, code) in [("", 0), ("", 3), ("UV_VIS_1 mAU", 3), ("UV", 8)] {
             assert!(name(label, code).is_err(), "{label:?} {code}");
         }
     }
