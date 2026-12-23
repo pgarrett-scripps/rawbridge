@@ -141,7 +141,8 @@ TimsData.hpp) at ed8dc8a (Apache-2.0, pwiz-authored; see NOTICE).
   bug: levels of spectra 1..N of the spectrum list. chromatography-data.sqlite traces are read from
   TraceSources/TraceChunks; MS traces reuse TIC/BPC as pwiz does. Trace units: Unit 2/3/4/5/6/7 are
   pwiz's TraceUnit of the same number (µL/min, bar, %, °C, counts, none; urine TSF, Ultra 2, SCP oracles);
-  Unit 0 takes the unit from the description's `[unit]` suffix (urine `Pressure - [psi]` is written in psi).
+  Unit 0 takes the unit from the description's `[unit]` suffix (urine `Pressure - [psi]` is written in psi); without a suffix
+  (`System Pressure`, BAF MSV000091278) and for `[V]` (BAF MSV000102663) pwiz writes detector counts.
 - **Metadata.** startTimeStamp is the local acquisition time truncated to seconds with `Z` (the offset is not
   applied). Source from GlobalMetadata `InstrumentSourceType` (1/6/13/18 ESI, 3/4/9/11 nanoESI, 2/12/14 APCI,
   5 APPI; others fail closed); a TSF whose first frame has ScanMode 20 is MALDI, whatever the code.
@@ -180,7 +181,7 @@ pwiz skips every frame whose `NumPeaks` is 0 or NULL and would list none. No suc
 - InstrumentFamily other than 9,
   unmapped InstrumentSourceType codes, chromatography-data.sqlite traces with no chromatogram type, and
   traces whose unit mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is
-  not `[psi]` (this also covers every unit pwiz scales: mAU, mL/min, nL/min, mW, mbar, kPa, MPa, cP, mJ, µJ).
+  other than `[psi]` or `[V]` (this also covers every unit pwiz scales: mAU, mL/min, nL/min, mW, mbar, kPa, MPa, cP, mJ, µJ).
 - BAF, YEP, FID and U2 are not identified by this reader.
 
 ## Vendor peak picking

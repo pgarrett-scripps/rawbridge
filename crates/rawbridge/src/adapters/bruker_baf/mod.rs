@@ -35,6 +35,7 @@ mod spectrum_list;
 pub use chromatogram_list::ChromatogramListBrukerBaf;
 pub use spectrum_list::SpectrumListBrukerBaf;
 
+use crate::adapters::bruker::chromatogram_list::read_chromatography_data_sqlite;
 use baf::BafData;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
@@ -232,7 +233,8 @@ impl Reader for ReaderBrukerBaf {
 fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Result<MSData> {
     let mut msd = MSData::new();
     let mut sl = SpectrumListBrukerBaf::new(data.clone(), config.clone());
-    let mut cl = ChromatogramListBrukerBaf::new(data.clone());
+    let mut cl =
+        ChromatogramListBrukerBaf::new(data.clone(), read_chromatography_data_sqlite(rootpath)?)?;
 
     // fillSourceList (BAF): "<dir>\Analysis.baf" with the Windows separator, as pwiz builds it.
     let leaf = rootpath
@@ -327,6 +329,7 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         baf::Family::SolariX => InstrumentFamily::SolariX,
         baf::Family::MaxisImpactCompact => InstrumentFamily::MaXis,
         baf::Family::MicrOtofQ => InstrumentFamily::Otofq,
+        baf::Family::Unknown => InstrumentFamily::Unknown,
     };
     let mut common = ParamGroup::new("CommonInstrumentParams");
     common.set_cv(translate_as_instrument_series(family));
@@ -346,6 +349,8 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         InstrumentFamily::Ftms | InstrumentFamily::SolariX => {
             &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)]
         }
+        // pwiz createInstrumentConfigurations leaves an unknown family with its source alone.
+        InstrumentFamily::Unknown => &[],
         _ => &[
             (MS_quadrupole, 2),
             (MS_time_of_flight, 3),

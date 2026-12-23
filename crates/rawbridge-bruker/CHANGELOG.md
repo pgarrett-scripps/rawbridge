@@ -49,6 +49,21 @@ histories follow, unchanged, below the merge.
 
 - m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
   0.02 ppm off in the run where this was seen.
+- FT-ICR calibrations with a quadratic term (type 5) are read (`FtCalibration::c1`), and an FT-ICR calibration in
+  `Calibrator.ami` is applied (`PolarityCalibration::constants` is a `Calibration`).
+- A state of `calibration.sqlite` whose reference value `C4` differs from `C2` by up to 1e-5 (relative) is read; the vendor
+  library does not use `C4`.
+- Packed profiles of the micrOTOF-Q (marker 0xBCA2): intensities were wrong, with no error, from the first step of about
+  2000 counts or more between two samples to the end of the spectrum; such a step is stored as the value itself, not as a
+  difference. A first sample other than 0 is read.
+- `Calibrator.ami` is decoded instead of searched for the first calibration that looks like the spectra's. After a
+  lock-mass calibration it holds one calibration per spectrum, of which only the first was used (up to 1.1 ppm off in
+  MSV000083777); a calibration of another kind than the spectra's was ignored (110 ppm off in MSV000092553). Both gave no
+  error. A file whose calibration cannot be used is now refused. New: `parse_calibrator`, `Recalibration`,
+  `PolarityCalibration`; they replace `find_recalibration`. Payloads with one detector temperature (otofControl 3.2) are read.
+- m/z of time-of-flight spectra equal the vendor library's to rounding: the quadratic is solved without cancellation (it
+  was up to 4e-9, relative, off for a small Q), and K and Q of an acquisition are used as stored, not recomputed from the
+  temperatures (up to 4e-8 off in a few spectra). Such an acquisition no longer needs `TOF_SwitchTempCompensation`.
 - A recalibration in `calibration.sqlite` is applied, as pwiz applies it; it was ignored, which gave m/z several ppm off
   with no error. It takes precedence over `Calibrator.ami`. Without feature `tdf`, for a source that is not a local
   directory, or for an FT-ICR run, such a directory is refused; so is an FT-ICR run with a `Calibrator.ami`.

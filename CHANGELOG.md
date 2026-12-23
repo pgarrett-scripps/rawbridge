@@ -26,6 +26,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   negative or missing.
 - **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
   a timsTOF fleX MALDI 2 run with LC).
+- **Bruker BAF: micrOTOF-Q profiles with steep peaks had wrong intensities.** From the first step of about 2000 counts or
+  more between two samples, the rest of the spectrum was wrong, without a warning. All 601 profiles of a public run now
+  equal pwiz's.
+- **Bruker BAF: `Calibrator.ami` is read as pwiz reads it.** After a lock-mass calibration it holds one calibration per
+  spectrum, but the first was used for all: up to 1.1 ppm off in one public run, without a warning. A calibration of
+  another form than the spectra's was ignored (110 ppm in one run that `rawbridge convert` refuses for its writer). m/z
+  now equal pwiz's to rounding; a file that cannot be used is refused.
 - **Bruker BAF: recalibrated runs are read with `calibration.sqlite`,** as pwiz reads them. The reader crate ignored it
   (median 4.4 ppm, at most 59 ppm off on one public run). `rawbridge convert` refused the affected public runs tested,
   or found the same recalibration in `Calibrator.ami`. See docs/differences/reader-bruker-baf.md.
@@ -76,6 +83,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
   the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
   2e-10, relative).
+- **Bruker BAF: most public runs now convert.** 16 more pairs of writer version and instrument are read, negative polarity
+  for most of them, more solariX calibrations, broad-band CID and timsTOF Pro runs stored as BAF. In a survey of 415 public
+  datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
+  `chromatography-data.sqlite` are written after TIC and BPC, as pwiz does; such runs were refused. All m/z of the runs
+  compared equal pwiz's to 2e-15 (relative). See docs/differences/reader-bruker-baf.md.
 - **Drift time to CCS conversion for Agilent and Waters.** The readers'
   `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
   `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one

@@ -274,7 +274,8 @@ impl MzModel {
 
     /// Model of a `FrameMzCalibration` row of `calibration.sqlite`. The row is fitted to its
     /// frame, so there is no temperature term. In ModelType 2 rows `C3` repeats `C0` and `C4` is
-    /// a reference value of `C2`, equal to it to 1e-9 in every public file read.
+    /// a reference value of `C2`, equal to it to 2e-6 (relative) in every public file read; the
+    /// SDK does not use it.
     pub(crate) fn of_frame(
         model_type: i64,
         timebase: f64,
@@ -289,7 +290,7 @@ impl MzModel {
         let (c3, c4) = (get("C3")?, get("C4")?);
         let (c3, c4, correction) = match model_type {
             1 => (c3, c4, None),
-            2 if c3 == c0 && (c4 - c2).abs() <= 1e-9 => {
+            2 if c3 == c0 && (c4 - c2).abs() <= 1e-9 + 1e-5 * c2.abs() => {
                 let correction = Correction::new(MAX_STATE_TERMS, |i| column(&format!("C{i}")))?;
                 (0.0, 0.0, Some(correction))
             }

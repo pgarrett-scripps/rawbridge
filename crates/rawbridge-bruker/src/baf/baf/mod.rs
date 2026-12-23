@@ -19,7 +19,7 @@ pub const FORMAT_ID: &str = "bruker-baf";
 /// What this reader does not do, in plain words (from OpenReadout's format descriptor).
 pub const KNOWN_GAPS: &[&str] = &[
     "No specification: the layout was derived from public files and checked against the depositors' vendor-library conversions",
-    "m/z use the recalibration in Calibrator.ami when the directory holds one, found by scanning that file for a payload like the spectra's (its container is not decoded); without it, the acquisition calibration, which can differ from vendor exports of recalibrated runs by a few ppm",
+    "m/z use the recalibration in Calibrator.ami when the directory holds one (its older text form, of micrOTOFcontrol 3.0, is not applied, as in vendor exports); without it, the acquisition calibration, which can differ from vendor exports of recalibrated runs by a few ppm",
     "Calibration kinds other than time of flight 3 and 10 and the FT-ICR form, and profile codings other than float32 (plain or zlib-compressed) and the packed delta coding, are refused (exit 6)",
     "Spectra are returned one by one as stored; vendor converters may combine repeated MS/MS of one precursor",
     "The third centroid array (read as peak widths), several list records and analysis.baf_xtr are not decoded",
