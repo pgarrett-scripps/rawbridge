@@ -22,6 +22,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   Qualitative Analysis, "save new calibration to whole datafile") was ignored without a message, so
   m/z came from the original calibration (30 ppm away in a public run). Now as in pwiz. See
   docs/differences/reader-agilent.md, "User calibrations".
+- **Agilent 6560: runs recalibrated with IM-MS Reprocessor** are read with the calibration pwiz uses,
+  the mean over the frames, or refused; each frame's own calibration gave m/z up to 11 ppm away.
+  The rule rests on one public run (MSV000090864, 29 frames), so only its instrument, acquisition
+  software and kind of recalibration are accepted.
 - **Waters: no silent defaults.** A file is refused when a value that decides m/z, intensity, drift
   time or precursor is missing or unexpected, instead of being read with a default (for example, a
   calibration line that could not be parsed left the m/z uncalibrated). No file on hand is affected.

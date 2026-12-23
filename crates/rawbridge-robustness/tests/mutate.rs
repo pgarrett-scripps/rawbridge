@@ -993,6 +993,16 @@ fn agilent_user_calibration_d() {
     );
 }
 
+/// A 6560 run recalibrated by IM-MS Reprocessor (MSV000090864).
+#[test]
+fn agilent_ims_recalibrated_d() {
+    mutate_public_agilent(
+        "MSV000090864/60- Compound 14_1.d",
+        &["AcqData/IMSFrame.bin", "AcqData/MSMassCal.bin"],
+        32,
+    );
+}
+
 /// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]

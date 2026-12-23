@@ -141,6 +141,7 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
 | Mode | Verified model | Verified writer | Polarity | Fixture |
 |---|---|---|---|---|
 | 6560 ion mobility | G6560A, G6560sim | `6560 IM-QTOF B.06.00 (B6032)`, `6200 series TOF/6500 series Q-TOF B.06.00 (B6000)` | positive | MTBLS427, ImsSynth*.d |
+| 6560 multiplexed, not demultiplexed; recalibrated by IM-MS Reprocessor; pump signals (not written) | G6560A | `6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)` | positive | MSV000090864 |
 | Q-TOF All Ions | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | positive | MTBLS8088 |
 | Targeted MS/MS (self-referencing product-ion scans) | G6545B | `6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)` | negative | MTBLS1334 |
 | Profiles only (no centroid block, no MSPeak.bin) | G6520B | none named | positive | MSV000090781 |
@@ -255,8 +256,11 @@ calibrations written by `scripts/agilent_user_calibration.py`. On a public recal
 210923_BlankMeOH_1_10uL_75-100.d, G6520B) the same rule gives pwiz's m/z on 61 spectra (12,263 points compared,
 within 2e-8 ppm); the correction is 30 ppm, and the whole run is a test case. pwiz needs write access to such a folder: on a read-only mount it fails.
 
-IM-MS Reprocessor stores a recalibration in the ordinary place instead: frames point to new `MSMassCal.bin`
-records, and the original index files are kept as `IMSFrame[1].bin` and `MSScan[1].bin`, which are not read.
+IM-MS Reprocessor (6560) gives every frame a record of its own in a new `MSMassCal.bin`; the original index files are
+kept as `IMSFrame[1].bin` and `MSScan[1].bin`, which are not read. MIDAC then uses one calibration for the whole run: the
+mean of the frames' scale and time offset. The reader does the same where every frame has a record, all use one frame
+method and their polynomials are equal; other recalibrated runs are refused. The rule rests on one run, MSV000090864
+`60- Compound 14_1.d` (29 frames; the frames' own records would be up to 11 ppm away from pwiz).
 `OverrideImsCal.xml` holds a collision cross section calibration; it changes neither m/z nor drift times
 (ImsSynth_Chrom.d has one and matches pwiz).
 

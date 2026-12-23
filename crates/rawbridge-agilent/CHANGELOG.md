@@ -14,6 +14,9 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
 - Added: deflate-compressed profile blocks (`MSScan.bin` header word 128, a 2021 G6520B file).
 - Changed: profile and ion-mobility m/z evaluate the calibration's polynomial at whole
   nanoseconds, as MHDAC and MIDAC do (`Calibration::profile_mz`); the change is below 1e-9 relative.
+- Fixed: ion-mobility runs recalibrated by IM-MS Reprocessor used each frame's own calibration;
+  now the mean over the frames, as MIDAC, or a refusal where that is not verified. The mean is
+  inferred from one run (MSV000090864).
 - Fixed: a calibration saved after the acquisition (`MSUserCal.bin`, from MassHunter Qualitative
   Analysis) was ignored without a message; it is now applied, as MHDAC does.
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-agilent-ms`, the `openreadout-core`

@@ -269,6 +269,26 @@ fn mtbls427_6560_combined() {
     );
 }
 
+/// G6560A recalibrated by IM-MS Reprocessor (frames point into a new MSMassCal.bin, originals kept as
+/// `IMSFrame[1].bin` and `MSScan[1].bin`), multiplexed and not demultiplexed (MSV000090864).
+#[test]
+fn msv000090864_6560_recalibrated_drift_scans() {
+    assert_matches_oracle("MSV000090864", "60- Compound 14_1.d");
+}
+
+#[test]
+fn msv000090864_6560_recalibrated_combined() {
+    assert_matches_oracle_with(
+        "MSV000090864",
+        "60- Compound 14_1.d",
+        "combine",
+        &ReaderConfig {
+            combine_ion_mobility_spectra: true,
+            ..ReaderConfig::default()
+        },
+    );
+}
+
 /// Chip-cube acquisition (IonMode 512) without an MSPeak.bin: pwiz fails on it
 /// ("Could not find file ...MSPeak.bin"), so the reader must fail too, with a message.
 #[test]

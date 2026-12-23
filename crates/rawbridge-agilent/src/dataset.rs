@@ -268,6 +268,10 @@ pub struct AgilentDataset {
     profile_path: Option<PathBuf>,
     mass_cal: Option<Vec<u8>>,
     user_cal: Option<UserCalibrations>,
+    /// The calibration of recalibrated ion-mobility data, see [`frame_calibration`].
+    frame_cal: Option<Vec<f64>>,
+    /// Whether any ion-mobility frame names an `MSMassCal.bin` record.
+    recalibrated_frames: bool,
     defaults: Vec<DefaultCalibration>,
     contents: Option<String>,
     devices_xml: Option<String>,
@@ -298,6 +302,31 @@ fn walk(fs: &Fs, dir: &Path, depth: u32, out: &mut Vec<(PathBuf, u64)>) {
             out.push((p, m.len()));
         }
     }
+}
+
+/// The one calibration MIDAC uses for all of a recalibrated ion-mobility acquisition: the mean of
+/// its frames' `MSMassCal.bin` records, coefficient by coefficient (MSV000090864 `60- Compound
+/// 14_1.d`, 29 frames, recalibrated by IM-MS Reprocessor: msconvert's m/z to the last bit).
+/// `None`, so that the spectra are refused, unless it is that case: one frame method, a record for
+/// every frame, and records that differ in scale and time offset only.
+fn frame_calibration(frames: &[FrameRecord], mass_cal: &[u8]) -> Option<Vec<f64>> {
+    let records = frames
+        .iter()
+        .map(|f| {
+            let offset = usize::try_from(f.mass_cal_offset?).ok()?;
+            mass_cal_values(mass_cal, offset).filter(|v| offset >= DATA_START && v.len() >= 2)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut mean = records.first()?.clone();
+    if frames.iter().any(|f| f.method_id != frames[0].method_id)
+        || records.iter().any(|r| r[2..] != mean[2..])
+    {
+        return None;
+    }
+    for k in 0..2 {
+        mean[k] = records.iter().map(|r| r[k]).sum::<f64>() / records.len() as f64;
+    }
+    Some(mean)
 }
 
 impl AgilentDataset {
@@ -368,6 +397,12 @@ impl AgilentDataset {
             None
         };
         let mass_cal = find_file(fs, &acq, "MSMassCal.bin").and_then(|p| read_all(fs, &p).ok());
+        let recalibrated_frames = ims
+            .as_ref()
+            .is_some_and(|ims| ims.frames.iter().any(|f| f.mass_cal_offset.is_some()));
+        let frame_cal = ims
+            .as_ref()
+            .and_then(|ims| frame_calibration(&ims.frames, mass_cal.as_deref()?));
         // A calibration saved after the acquisition replaces the acquired one. MHDAC ignores either
         // file without the other.
         let user_cal = match (
@@ -526,6 +561,8 @@ impl AgilentDataset {
                 .filter(|p| fs.metadata(p).is_ok_and(|m| m.len() > 0)),
             mass_cal,
             user_cal,
+            frame_cal,
+            recalibrated_frames,
             defaults,
             contents,
             devices_xml,
@@ -841,6 +878,10 @@ impl AgilentDataset {
             .and_then(|id| self.defaults.iter().find(|d| d.id == id));
         if default.is_some_and(|d| !d.is_known()) {
             return None;
+        }
+        if self.recalibrated_frames {
+            let v = self.frame_cal.as_ref()?;
+            return Calibration::from_values(v, default.map_or(0, |d| d.flags));
         }
         let (offset, records) = match &self.user_cal {
             Some(u) => (Some(u.offset(r.scan_id)?), Some(u.records())),

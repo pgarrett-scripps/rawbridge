@@ -45,14 +45,23 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
 /// `AcqSoftwareVersion`) of each oracle fixture that verifies a mode; any other instrument or
 /// writer fails closed for that mode.
 type Verified = &'static [(&'static str, &'static str)];
-/// 6560 ion mobility: MTBLS427 and the pwiz `ImsSynth*.d` fixtures, positive polarity.
+/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures and MSV000090864, positive polarity.
 const IMS_VERIFIED: Verified = &[
     ("G6560A", "6560 IM-QTOF B.06.00 (B6032)"),
     (
         "G6560sim",
         "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
     ),
+    IMS_MULTIPLEXED,
 ];
+/// Also the verified case of a recalibration by IM-MS Reprocessor (frames with a `MassCalOffset`).
+/// 6560 multiplexed acquisition that was not demultiplexed (`ImsGateMode` 2, `ImsMuxProcessing` 1),
+/// with pump signals, which pwiz does not write next to ion-mobility data: MSV000090864
+/// `60- Compound 14_1.d`.
+const IMS_MULTIPLEXED: (&str, &str) = (
+    "G6560A",
+    "6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)",
+);
 /// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`, positive.
 const ALL_IONS_VERIFIED: Verified = &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
 /// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334, negative.
@@ -482,6 +491,7 @@ impl MassHunterData {
                 "ion-mobility data from {ms_model:?} written by {software_version:?} is not verified (verified: {IMS_VERIFIED:?})"
             )));
         }
+        let multiplexed = (ms_model, software_version.trim()) == IMS_MULTIPLEXED;
         let (frames, methods) = ds
             .ims_frames()
             .ok_or_else(|| unsupported("ion-mobility index without frames"))?;
@@ -555,9 +565,10 @@ impl MassHunterData {
             checked_drift_bins_per_frame(m.max_ms_per_frame)
                 .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
             let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
-            if modes != (Some(1), Some(1), Some(1), Some(1)) {
+            let gate = if multiplexed { 2 } else { 1 };
+            if modes != (Some(1), Some(gate), Some(1), Some(1)) {
                 return Err(unsupported(format!(
-                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, single gate, no demultiplexing, single trap)",
+                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, no demultiplexing, single trap, and single gate or, for {IMS_MULTIPLEXED:?}, multiplexed)",
                     m.id
                 )));
             }
@@ -625,6 +636,12 @@ impl MassHunterData {
                     m.id
                 )));
             };
+            if f.mass_cal_offset.is_some_and(|o| o != 0) && !multiplexed {
+                return Err(unsupported(format!(
+                    "frame {}: recalibrated ion-mobility data is verified only for {IMS_MULTIPLEXED:?}",
+                    f.frame_id
+                )));
+            }
             let mut probe = template.clone();
             probe.calibration_id = m.mass_cal_id;
             probe.mass_cal_offset = f.mass_cal_offset;
@@ -680,7 +697,11 @@ impl MassHunterData {
                 ));
             }
         }
-        if !signals(acq, devs, ModeGates::default())?.is_empty() || dad_spectra(acq)?.is_some() {
+        let mut signals = signals(acq, devs, ModeGates::default())?;
+        if multiplexed {
+            signals.retain(|s| s.kind == MS_absorption_chromatogram);
+        }
+        if !signals.is_empty() || dad_spectra(acq)?.is_some() {
             return Err(unsupported(
                 "device signals or DAD spectra next to ion-mobility data are not verified",
             ));
