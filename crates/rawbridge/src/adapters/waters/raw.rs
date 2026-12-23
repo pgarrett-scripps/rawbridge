@@ -191,8 +191,9 @@ pub(crate) struct RawData {
     /// Bytes 16..22 of every index record, per function (base peak, see `base_peak`).
     idx_tail: Vec<Vec<[u8; 6]>>,
     drift_cache: Mutex<Option<((usize, usize), DriftBlock)>>,
-    /// The index grid of each function (by position) that has a scan too narrow to give its own.
-    drift_grids: Mutex<BTreeMap<usize, IndexGrid>>,
+    /// The index grid of each function (by position) that has a scan too narrow to give its own;
+    /// `None` when no scan of the function gives one.
+    drift_grids: Mutex<BTreeMap<usize, Option<IndexGrid>>>,
     /// `_FUNCTNS.INF`.
     records: Vec<u8>,
     /// Pusher period (ms) per function, checked constant over the function's scans.
@@ -849,7 +850,7 @@ impl RawData {
     fn drift_grid(&self, function: i32) -> Result<Option<IndexGrid>> {
         let p = self.pos(function)?;
         if let Some(g) = self.drift_grids.lock().expect("drift grids").get(&p) {
-            return Ok(Some(*g));
+            return Ok(*g);
         }
         let mut best: Option<(f64, IndexGrid)> = None;
         for block in 0..self.scans_in_function(function)? {
@@ -870,10 +871,12 @@ impl RawData {
                 }
             }
         }
-        Ok(best.map(|(_, g)| {
-            self.drift_grids.lock().expect("drift grids").insert(p, g);
-            g
-        }))
+        let grid = best.map(|(_, g)| g);
+        self.drift_grids
+            .lock()
+            .expect("drift grids")
+            .insert(p, grid);
+        Ok(grid)
     }
 
     fn decode_drift_block(&self, function: i32, block: usize) -> Result<Vec<Points>> {

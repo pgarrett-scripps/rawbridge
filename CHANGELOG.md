@@ -67,6 +67,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`--chromatogramFilter lockmassRefiner`.** Was ignored with a warning;
+  now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
+  chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
+  Invalid values now stop the conversion, as in pwiz. The spectrum filter is unchanged. See
+  docs/differences/filters-lockmass.md.
 - **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
   profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
   the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
