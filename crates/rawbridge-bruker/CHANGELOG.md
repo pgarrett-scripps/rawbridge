@@ -47,6 +47,11 @@ histories follow, unchanged, below the merge.
 
 ### BAF (formerly rawbridge-bruker-baf)
 
+- m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
+  0.02 ppm off in the run where this was seen.
+- A recalibration in `calibration.sqlite` is applied, as pwiz applies it; it was ignored, which gave m/z several ppm off
+  with no error. It takes precedence over `Calibrator.ami`. Without feature `tdf`, for a source that is not a local
+  directory, or for an FT-ICR run, such a directory is refused; so is an FT-ICR run with a `Calibrator.ami`.
 - Breaking (behaviour): m/z are refused, not guessed, when the calibration's inputs are missing or
   unexpected: no `TOF_SwitchTempCompensation` (read as off before), a spectrum with another kind,
   delay, time base or t0 than the first (it got the first one's drift reference and recalibration),

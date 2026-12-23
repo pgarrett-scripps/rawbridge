@@ -42,17 +42,26 @@ impl CalibrationState {
         frames: impl Iterator<Item = u64> + Clone,
         mobility: bool,
     ) -> Result<Option<Self>> {
-        let path = directory.join(FILE);
-        match std::fs::metadata(&path) {
+        Self::open_file(&directory.join(FILE), limits, frames, mobility)
+    }
+
+    /// [`Self::open`] for the database at `path`.
+    pub(crate) fn open_file(
+        path: &Path,
+        limits: MetadataLimits,
+        frames: impl Iterator<Item = u64> + Clone,
+        mobility: bool,
+    ) -> Result<Option<Self>> {
+        match std::fs::metadata(path) {
             // an empty file is an empty database
             Ok(m) if m.is_file() && m.len() == 0 => return Ok(None),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         }
-        Self::read(&path, limits, frames, mobility).map_err(|error| {
+        Self::read(path, limits, frames, mobility).map_err(|error| {
             error.with_context(ErrorContext {
-                path: Some(path),
+                path: Some(path.to_owned()),
                 ..Default::default()
             })
         })
