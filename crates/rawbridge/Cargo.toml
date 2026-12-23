@@ -131,6 +131,10 @@ name = "bruker_reference"
 required-features = ["bruker"]
 
 [[test]]
+name = "placeholder_precursors"
+required-features = ["bruker", "waters", "sciex", "agilent", "mobilion", "uimf", "mzml"]
+
+[[test]]
 name = "sciex_dda"
 required-features = ["sciex"]
 

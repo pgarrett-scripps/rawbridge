@@ -8,6 +8,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: no invented precursor m/z for all-ion spectra.** `Precursor::selected_mz` held the placeholder
+  msconvert writes, the middle of the scan window, as if an ion had been selected: Waters MSe, HDMSe and SONAR, Agilent
+  All Ions, Bruker bbCID, Mobilion and UIMF; and the loss for constant neutral loss scans. It is `None` there now, also
+  when such an mzML is read. The isolation window, activation and collision energy stay, and `rawbridge convert`
+  writes the same mzML as before.
 - **Thermo: ETD scans with supplemental activation and one stored reaction** (LTQ Orbitrap Velos,
   Orbitrap Velos Pro and other ion traps) get "sa" in the filter string and the supplemental CID step. Both
   were left out.

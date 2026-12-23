@@ -192,6 +192,11 @@ impl MassAnalyzer {
 #[non_exhaustive]
 pub struct Precursor {
     /// Selected ion m/z (the monoisotopic m/z when the instrument refined it).
+    ///
+    /// `None` when no ion was selected: all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent
+    /// All Ions, Mobilion, Bruker bbCID), where the isolation window covers the whole scan window;
+    /// UIMF, which records no isolation; and constant neutral loss scans. msconvert's mzML, and
+    /// `rawbridge convert`'s, has a placeholder there: the middle of the scan window, or the loss.
     pub selected_mz: Option<f64>,
     /// Isolation window target m/z.
     pub isolation_target_mz: Option<f64>,
