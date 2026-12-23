@@ -1114,6 +1114,22 @@ fn public_synapt_xs_lockmass_matches_pwiz() {
                 "{run} {window}: {:?}",
                 assert_window(list.as_ref(), &r, first)
             );
+            let theirs = rawbridge_formats::mzml::read::read_mzml(&r).unwrap();
+            let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+            let mut ppm = Vec::new();
+            for k in 0..theirs.size() {
+                let ours = points(&list.spectrum(first + k, true).unwrap());
+                let theirs = points(&theirs.spectrum(k, true).unwrap());
+                let nonzero = ours.iter().zip(&theirs).filter(|(_, t)| t.1 != 0.0);
+                ppm.extend(nonzero.map(|(o, t)| (o.0 - t.0).abs() / t.0 * 1e6));
+            }
+            ppm.sort_by(f64::total_cmp);
+            println!(
+                "  m/z difference of {} non-zero points: median {:.3}, max {:.3} ppm",
+                ppm.len(),
+                ppm[ppm.len() / 2],
+                ppm[ppm.len() - 1]
+            );
         }
     }
 }

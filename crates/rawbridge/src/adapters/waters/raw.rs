@@ -72,7 +72,8 @@ impl LockMassFactors {
             }
             let sum: Vec<(f64, f64)> = sum.iter().map(|(&m, &i)| (f64::from_bits(m), i)).collect();
             if let Some(mz) = lock_mass_centroid(&sum) {
-                factors.push((rt, (f64::from(reference) / mz) as f32));
+                // the measured m/z is rounded to single precision first
+                factors.push((rt, reference / mz as f32));
             }
         }
         LockMassFactors(factors)
