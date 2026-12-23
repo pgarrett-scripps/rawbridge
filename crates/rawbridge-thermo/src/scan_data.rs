@@ -1333,7 +1333,7 @@ mod tests {
             bytes.extend_from_slice(&mz.to_le_bytes());
             bytes.extend_from_slice(&intensity.to_le_bytes());
         }
-        bytes.extend(std::iter::repeat(6).take(peaks.len()));
+        bytes.extend(std::iter::repeat_n(6, peaks.len()));
         let offset = bytes.len() as u64;
         for k in 0..=channels {
             let address = match k {
