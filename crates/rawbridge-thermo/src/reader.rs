@@ -617,13 +617,13 @@ impl RawFileReader {
                 Vec::new()
             };
 
-        // 10. Scan parameters (trailer extra) - GenericData format in v64+.
+        // 10. Scan parameters (trailer extra) - GenericData format from v57 on.
         //     The schema (GDH) is written just after the error-log entries;
         //     the records are written at `scan_params_addr` (tail of file)
         //     with NO stream preamble - records begin directly at
         //     scan_params_addr. Any bytes after the last record are trailing
         //     padding and can be ignored.
-        let (scan_parameters_header, scan_parameters, scan_trailers) = if version >= 64 {
+        let (scan_parameters_header, scan_parameters, scan_trailers) = if version >= 57 {
             // Search from after the error log entries up to scan_trailer.
             // This skips any scan_index data that may sit in between.
             let scan_distance = run_header.scan_trailer_addr.saturating_sub(after_error_log);
@@ -642,6 +642,15 @@ impl RawFileReader {
                 None
             };
             match GenericDataHeader::find_forward(&mut r, scan_distance, expected_record_size)? {
+                // Below format 64 the records are the last thing in the file, so a schema of
+                // another size is not theirs.
+                Some(hdr)
+                    if version < 64 && Some(hdr.fixed_record_size()) != expected_record_size =>
+                {
+                    return Err(Error::UnsupportedLayout(
+                        "scan trailer schema does not match its records",
+                    ))
+                }
                 Some(hdr) => {
                     // Records start directly at scan_params_addr - no stream preamble.
                     r.seek_to(run_header.scan_params_addr)?;
