@@ -109,19 +109,9 @@ impl RawFile {
             OpenOptions::default().with_scan_parameters(),
         )
         .map_err(|e| raw_error("cannot open RAW file", e))?;
-        // 63 is read for TSQ Quantum SRM files (PXD020246) only: one controller, no per-scan
-        // events (checked below)
-        if !(63..=66).contains(&raw.version)
-            || (raw.version == 63
-                && !v63_layout_verified(
-                    raw.flat_peaks,
-                    raw.scan_events.is_empty(),
-                    raw.run_header.ntrailer,
-                    !raw.scan_event_templates.is_empty(),
-                ))
-        {
+        if !(57..=66).contains(&raw.version) {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 64 to 66, and 63 for TSQ SRM files, have been qualified against ProteoWizard",
+                "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 57, 60 and 62 to 66 have been qualified against ProteoWizard",
                 raw.version
             )));
         }
@@ -142,35 +132,45 @@ impl RawFile {
                 "[Reader_Thermo] implausible filter mass precision {filter_mass_precision}"
             )));
         }
-        let run_header_size = if raw.version == 63 {
+        let run_header_size = if raw.version < 64 {
             RUN_HEADER_SIZE_V63
         } else {
             RUN_HEADER_SIZE_V64
         };
         let instrument_data = read_inst_id(&mut f, own + run_header_size)?;
-        // format 63 is verified on one TSQ Quantum file only (PXD020246)
-        if raw.version == 63 && instrument_data.model != "TSQ Quantum" {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] RAW format 63 from a {:?} is not verified against ProteoWizard: only the TSQ Quantum is",
-                instrument_data.model
-            )));
+        if raw.version < 64 {
+            let srm_layout = v63_layout_verified(
+                raw.flat_peaks,
+                raw.scan_events.is_empty(),
+                raw.run_header.ntrailer,
+                !raw.scan_event_templates.is_empty(),
+            );
+            let srm = raw.scan_format.is_flat();
+            if !old_format_verified(&instrument_data.model, raw.version, srm)
+                || raw.flat_peaks != srm_layout
+            {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57 to 63), LTQ Orbitrap (60 to 63), LTQ FT (62), and LTQ XL, LTQ Velos, LTQ FT Ultra, LTQ Orbitrap Discovery, LTQ Orbitrap XL, and TSQ Quantum and Vantage SRM (63) are",
+                    raw.version, instrument_data.model
+                )));
+            }
         }
-        let controllers = if raw.version == 63 {
-            // the format-63 controller table is not decoded; a single run header is the MS
-            // controller (PXD020246: one controller)
-            match raw.raw_file_info.preamble.run_header_addrs.as_slice() {
-                [addr] | [addr, 0] if raw.raw_file_info.preamble.controller_count == 1 => {
-                    vec![Controller {
-                        type_: ControllerType::Ms,
-                        addr: *addr,
-                    }]
-                }
-                _ => {
-                    return Err(Error::Unsupported(
-                        "[Reader_Thermo] a format-63 file with more than one controller is not supported".into(),
-                    ));
+        let controllers = if raw.version < 64 {
+            let preamble = &raw.raw_file_info.preamble;
+            let mut out = Vec::new();
+            for (&addr, &t) in preamble
+                .run_header_addrs
+                .iter()
+                .zip(&preamble.controller_types)
+            {
+                if addr != 0 {
+                    out.push(Controller {
+                        type_: controller_type(out.len(), t)?,
+                        addr,
+                    });
                 }
             }
+            check_ms_controller(&raw, out)?
         } else {
             read_controller_table(&mut f, &raw)?
         };
@@ -211,6 +211,26 @@ impl RawFile {
         self.instrument_method_text()
             .and_then(|m| method_isolation_width(m, segment, event))
             .unwrap_or(0.0)
+    }
+
+    /// pwiz `getDefaultIsolationWidth(scanSegment, msLevel)`: the "MSn Isolation Width:" the method
+    /// lists after a segment's scan events, 0 when not found (PXD000967: 3.00 gives the oracle's
+    /// offsets of 1.5; PXD000874 has one list per segment).
+    pub fn default_isolation_width(&self, segment: i32, ms_level: i32) -> f64 {
+        self.instrument_method_text()
+            .and_then(|m| {
+                let tag = format!("MS{ms_level} Isolation Width:");
+                method_scan_events(m, segment)?
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(&tag)?.trim().parse().ok())
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Whether the method text lists the scan events of `segment`.
+    pub fn method_lists_scan_events(&self, segment: i32) -> bool {
+        self.instrument_method_text()
+            .is_some_and(|m| method_scan_events(m, segment).is_some())
     }
 
     /// Runs `f` with a file handle from the pool (one per concurrent caller).
@@ -434,8 +454,13 @@ impl RawFile {
     }
 }
 
-/// Isolation width of `event` in `segment` from LTQ-style method text.
-pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<f64> {
+/// A segment's part of LTQ-style method text from "Scan Event Details:" on. A method of one segment
+/// may have no "Segment 1 Information" heading (PXD000594).
+fn method_scan_events(method: &str, segment: i32) -> Option<&str> {
+    let details = |text: &'_ str| text.find("Scan Event Details:");
+    if segment == 1 && !method.contains("Segment 1 Information") {
+        return details(method).map(|at| &method[at..]);
+    }
     let seg_header = format!("Segment {segment} Information");
     let seg_start = method.find(&seg_header)?;
     let rest = &method[seg_start + seg_header.len()..];
@@ -449,9 +474,13 @@ pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<
         }
         _ => rest,
     };
-    let details = rest.find("Scan Event Details:")?;
+    details(rest).map(|at| &rest[at..])
+}
+
+/// Isolation width of `event` in `segment` from LTQ-style method text.
+pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<f64> {
     let mut in_event = false;
-    for line in rest[details..].lines().skip(1) {
+    for line in method_scan_events(method, segment)?.lines().skip(1) {
         let t = line.trim();
         if let Some((n, _)) = t.split_once(':')
             && !n.is_empty()
@@ -554,27 +583,39 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
     // a PDA, written by pwiz as controllerType=4).
     let mut out = Vec::with_capacity(addrs.len());
     for (k, &addr) in addrs.iter().enumerate() {
-        let type_ = match u32_at(p + 16 * k - 8) {
-            0 => ControllerType::Ms,
-            2 => ControllerType::Type2,
-            3 => ControllerType::Pda,
-            4 => ControllerType::Type4,
-            5 => ControllerType::Other,
-            t => {
-                return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
-                )));
-            }
-        };
-        out.push(Controller { type_, addr });
+        out.push(Controller {
+            type_: controller_type(k, u32_at(p + 16 * k - 8))?,
+            addr,
+        });
     }
+    check_ms_controller(raw, out)
+}
+
+/// The device type of controller `k` from its table entry.
+fn controller_type(k: usize, table_type: u32) -> Result<ControllerType> {
+    Ok(match table_type {
+        0 => ControllerType::Ms,
+        2 => ControllerType::Type2,
+        3 => ControllerType::Pda,
+        4 => ControllerType::Type4,
+        5 => ControllerType::Other,
+        t => {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
+            )));
+        }
+    })
+}
+
+/// `out` when its one MS controller is the run header the decoder read.
+fn check_ms_controller(raw: &RawFileReader, out: Vec<Controller>) -> Result<Vec<Controller>> {
     let ms: Vec<&Controller> = out
         .iter()
         .filter(|c| c.type_ == ControllerType::Ms)
         .collect();
     if ms.len() != 1 || ms[0].addr != raw.run_header.own_addr {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] {} MS controllers, or sage-plus-raw chose a run header (0x{:x}) other than the MS controller's; only files with one MS controller are read",
+            "[Reader_Thermo] {} MS controllers, or the decoder chose a run header (0x{:x}) other than the MS controller's; only files with one MS controller are read",
             ms.len(),
             raw.run_header.own_addr
         )));
@@ -643,13 +684,16 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
         1 => (activation::CID, "cid"),
         9 => (activation::ETD, "etd"),
         11 => (activation::HCD, "hcd"),
+        // proton transfer (MSV000092002, Orbitrap Eclipse) and UVPD (MSV000102883, Fusion Lumos)
+        17 => (activation::PTR, "ptr"),
+        23 => (activation::UVPD, "uvpd"),
         // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
         // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
         // unknown activation; accepted on SRM scans only (see `build_precursors`)
         12 => (activation::UNKNOWN, ""),
         w => {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD and 11 HCD are read)"
+                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)"
             )));
         }
     })
@@ -715,6 +759,8 @@ pub struct ScanInfo<'a> {
     pub precursors: Vec<PrecursorInfo>,
     /// SPS MS3 (pwiz `isSPS`).
     pub is_sps: bool,
+    /// More than one SPS mass in the trailer.
+    several_sps_masses: bool,
     /// Multiplexed (MSX) MS2.
     pub is_msx: bool,
     /// pwiz `supplementalActivationType`: HCD for EThcD, CID for ETciD, else unknown.
@@ -728,22 +774,28 @@ pub struct ScanInfo<'a> {
 /// Observed (Peng2021 Herceptin lysC/chymo, format 66, filter
 /// `... d sa Full ms2 449.3022@etd150.00 449.3022@hcd27.00 [...]`): the event has two
 /// reactions with the same precursor m/z, ETD (word 9) first and the supplemental HCD
-/// (word 11) second, and the electron-transfer flag set. The oracle writes one precursor with
+/// (word 11) second, and the supplemental activation flag set. The oracle writes one precursor with
 /// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
 /// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
-/// the same pwiz path. The supplemental word may carry the `CHAINED` flag (PXD070496:
+/// the same pwiz path. An ion trap stores one ETD reaction and the flag alone: the oracle writes
+/// "sa" and a supplemental CID step of energy 0 (PXD000312, format 63; the method says
+/// "Supplemental Activation: Enabled"). The supplemental word may carry the `CHAINED` flag (PXD070496:
 /// `766.3613@etd123.04@hcd28.00`, the same oracle activation). Any other shape is not a
 /// supplemental activation.
 pub fn supplemental_reaction(
     reactions: &[rawbridge_thermo::scan_event::Reaction],
     ms_order: i32,
-    electron_transfer: bool,
+    flagged: bool,
 ) -> Option<(u32, f64)> {
+    if let [only] = reactions {
+        let etd = only.unknown_long1 == 9 && only.unknown_long2 == 0;
+        return (ms_order == 2 && flagged && etd).then_some((activation::CID, 0.0));
+    }
     let [primary, supplemental] = reactions else {
         return None;
     };
     if ms_order != 2
-        || !electron_transfer
+        || !flagged
         || primary.unknown_long1 != 9
         || primary.unknown_long2 != 0
         || supplemental.unknown_long2 != 0
@@ -797,6 +849,30 @@ fn v63_layout_verified(
     flat_peaks && no_scan_events && ntrailer == 0 && has_templates
 }
 
+/// Whether an oracle verifies RAW formats below 64 from this instrument model; `srm` for SRM
+/// packets. The files are listed in docs/differences/reader-thermo.md.
+fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
+    if srm {
+        return version == 63 && matches!(model, "TSQ Quantum" | "TSQ Vantage Standard");
+    }
+    match version {
+        57 => model == "LTQ",
+        60 => matches!(model, "LTQ" | "LTQ Orbitrap"),
+        62 => matches!(model, "LTQ" | "LTQ FT" | "LTQ Orbitrap"),
+        63 => matches!(
+            model,
+            "LTQ"
+                | "LTQ XL"
+                | "LTQ Velos"
+                | "LTQ FT Ultra"
+                | "LTQ Orbitrap"
+                | "LTQ Orbitrap Discovery"
+                | "LTQ Orbitrap XL"
+        ),
+        _ => false,
+    }
+}
+
 /// Analyzer byte 40 = 6 (RawFileReader's "any") is verified on TSQ SRM scans only (PXD072595,
 /// PXD064022, PXD020246): on any other scan type it stays refused, as before SRM was read.
 fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Result<()> {
@@ -808,21 +884,31 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Res
     Ok(())
 }
 
-/// The SRM files an oracle verifies: (instrument model, RAW format version, Xcalibur version).
-/// PXD072595 and PXD064022 (TSQ Altis), PXD020246 (TSQ Quantum); all positive polarity.
-const VERIFIED_SRM: [(&str, u32, &str); 2] =
-    [("TSQ Altis", 66, "3.4.3268.22"), ("TSQ Quantum", 63, "1.4")];
+/// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
+/// Format 66 is the same on every model and writer version tried: TSQ Altis with Xcalibur
+/// 3.4.3268.22 (PXD072595, PXD064022) and 3.0.2039 (yeast osmotic stress SRM), TSQ Altis Plus
+/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). PXD036704 is a TSQ Vantage. Format 64: TSQ Vantage (PXD042394)
+/// and TSQ Quantum Ultra. Format 63: TSQ Quantum (PXD020246) and TSQ Vantage (PXD041914). All
+/// positive polarity.
+fn srm_verified(model: &str, version: u32, software: &str) -> bool {
+    match version {
+        66 => matches!(
+            model,
+            "TSQ Altis" | "TSQ Altis Plus" | "TSQ Quantiva" | "TSQ Vantage Standard"
+        ),
+        64 => matches!(model, "TSQ Vantage Standard" | "TSQ Quantum Ultra"),
+        63 => model == "TSQ Vantage Standard" || (model == "TSQ Quantum" && software == "1.4"),
+        _ => false,
+    }
+}
 
-/// SRM scans read only on the instrument, format and writer versions an oracle verifies, and
-/// with positive polarity, the only one any SRM fixture has.
+/// SRM scans read only on the instruments and formats an oracle verifies, and with positive
+/// polarity, the only one any SRM fixture has.
 fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
     let id = &raw.instrument_data;
-    let verified = VERIFIED_SRM.iter().any(|&(model, version, software)| {
-        id.model == model && raw.raw.version == version && id.software_version == software
-    });
-    if !verified {
+    if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis (format 66, Xcalibur 3.4.3268.22) and TSQ Quantum (format 63, Xcalibur 1.4) are",
+            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63, 64 and 66), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) are",
             id.model, raw.raw.version, id.software_version
         )));
     }
@@ -843,7 +929,7 @@ impl<'a> ScanInfo<'a> {
         check_named_codes(event, scan)?;
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
-        check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
+        check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
         check_analyzer_byte(event, scan_type, scan)?;
         if scan_type == ScanType::Srm {
             check_srm_scan(raw, event, scan)?;
@@ -858,6 +944,7 @@ impl<'a> ScanInfo<'a> {
             scan_type,
             precursors: Vec::new(),
             is_sps: false,
+            several_sps_masses: false,
             is_msx: false,
             supplemental_activation_type: activation::UNKNOWN,
             supplemental_activation_energy: 0.0,
@@ -903,7 +990,7 @@ impl<'a> ScanInfo<'a> {
         let reactions = match supplemental_reaction(
             reactions,
             self.ms_order,
-            self.event.preamble.is_electron_transfer(),
+            event.preamble.has_supplemental_activation(),
         ) {
             Some((kind, energy)) => {
                 self.supplemental_activation_type = kind;
@@ -914,6 +1001,7 @@ impl<'a> ScanInfo<'a> {
         };
         let sps: Vec<f64> = self.sps_masses()?;
         self.is_sps = !sps.is_empty() && self.ms_order >= 3;
+        self.several_sps_masses = self.is_sps && sps.len() > 1;
         // MSn chains above MS2 without SPS: verified on format 64 (LTQ Velos, MS3 CID chains)
         // and format 66 (PXD021708, Fusion Lumos MS2-MS3 crosslink); no format-65 file.
         if self.ms_order > 2 && !self.is_sps && self.raw.raw.version == 65 {
@@ -960,7 +1048,16 @@ impl<'a> ScanInfo<'a> {
                 });
                 continue;
             }
-            // cross-check with sage-plus-raw's own activation evidence
+            // Formats 57 to 62 have no supplemental activation flag, so "sa" would be left out.
+            if activation_type == activation::ETD && self.raw.raw.version < 63 {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] scan {scan}: ETD in RAW format {} is not supported: its supplemental activation is not decoded",
+                    self.raw.raw.version
+                )));
+            }
+            // cross-check with rawbridge-thermo's own activation evidence; it has none for PTR
+            // and UVPD
+            let named = activation_type & (activation::PTR | activation::UVPD) == 0;
             let mine = if activation_type == activation::ETD {
                 rawbridge_thermo::Activation::ETD
             } else if activation_type == activation::HCD {
@@ -968,25 +1065,24 @@ impl<'a> ScanInfo<'a> {
             } else {
                 rawbridge_thermo::Activation::CID
             };
-            // rawbridge-thermo names the supplemental HCD step (EThcD); ETciD has no variant.
-            let expected = if self.supplemental_activation_type == activation::HCD {
-                rawbridge_thermo::Activation::EThcD
-            } else {
-                mine
+            let expected = match self.supplemental_activation_type {
+                activation::HCD => rawbridge_thermo::Activation::EThcD,
+                activation::CID => rawbridge_thermo::Activation::ETciD,
+                _ => mine,
             };
             if let Some(q) = self.event.qualified_activation(self.raw.raw.version)
-                && q != expected
+                && (q != expected || !named)
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] scan {scan}: reaction word {} ({mine:?}) disagrees with sage-plus-raw's qualified activation {q:?}",
+                    "[Reader_Thermo] scan {scan}: reaction word {} ({mine:?}) disagrees with the decoder's qualified activation {q:?}",
                     r.unknown_long1
                 )));
             }
-            if self.event.preamble.is_electron_transfer()
+            if self.event.preamble.has_supplemental_activation()
                 && mine != rawbridge_thermo::Activation::ETD
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] scan {scan}: electron-transfer flag set but reaction word {} is not ETD",
+                    "[Reader_Thermo] scan {scan}: supplemental activation flag set but reaction word {} is not ETD",
                     r.unknown_long1
                 )));
             }
@@ -1196,12 +1292,13 @@ impl<'a> ScanInfo<'a> {
         p.isolation_mz
     }
 
-    /// pwiz `precursorCharge`: the trailer charge state, except for SPS scans (observed: the
-    /// oracle reports no charge for SPS MS3 precursors although the trailer has one). Verified
+    /// pwiz `precursorCharge`: the trailer charge state, except for scans with several SPS masses
+    /// (observed: the oracle reports no charge for their MS3 precursors although the trailer has
+    /// one, and the trailer's for one SPS mass, MSV000095009). Verified
     /// on MS2, zoom scans (LTQ Velos zoom scan 24 with simAsSpectra) and non-SPS MS3 (PXD021708,
     /// charge on both precursors).
     pub fn precursor_charge(&self) -> i64 {
-        if self.is_sps {
+        if self.several_sps_masses {
             return 0;
         }
         self.trailer_long("Charge State:")
@@ -1246,6 +1343,12 @@ impl<'a> ScanInfo<'a> {
                     self.scan
                 ))
             })
+    }
+
+    /// Enhanced scan, the filter token "E" (preamble byte 45: 0 on the 869 MS1 scans of
+    /// PXD000312 the oracle writes it for, 1 or 2 elsewhere).
+    pub fn enhanced(&self) -> bool {
+        self.event.preamble.bytes.get(45) == Some(&0)
     }
 
     /// Lock mass correction on, the filter token "lock" (preamble byte 42 = 0, as byte 8 = 0
@@ -1369,14 +1472,18 @@ mod tests {
             supplemental_reaction(&etcid, 2, true),
             Some((activation::CID, 35.0))
         );
-        // not supplemental: no electron-transfer flag, MS3, different m/z (MSX), HCD first
+        // not supplemental: no supplemental activation flag, MS3, different m/z (MSX), HCD first
         assert_eq!(supplemental_reaction(&ethcd, 2, false), None);
         assert_eq!(supplemental_reaction(&ethcd, 3, true), None);
         let msx = [reaction(449.30, 150.0, 9), reaction(512.1, 27.0, 11)];
         assert_eq!(supplemental_reaction(&msx, 2, true), None);
         let swapped = [reaction(449.3, 27.0, 11), reaction(449.3, 150.0, 9)];
         assert_eq!(supplemental_reaction(&swapped, 2, true), None);
-        assert_eq!(supplemental_reaction(&ethcd[..1], 2, true), None);
+        // one ETD reaction with the flag: supplemental CID of energy 0
+        let single = supplemental_reaction(&ethcd[..1], 2, true);
+        assert_eq!(single, Some((activation::CID, 0.0)));
+        assert_eq!(supplemental_reaction(&ethcd[..1], 2, false), None);
+        assert_eq!(supplemental_reaction(&ethcd[1..], 2, true), None);
     }
 
     #[test]
@@ -1445,6 +1552,90 @@ mod tests {
     }
 
     /// Review finding 2: format 63 needs the whole verified layout, not only flat peaks.
+    #[test]
+    fn srm_is_read_on_verified_instruments_only() {
+        for (model, version, software) in [
+            ("TSQ Altis", 66, "3.4.3268.22"),
+            ("TSQ Altis", 66, "3.0.2039"),
+            ("TSQ Altis Plus", 66, "3.4.3279"),
+            ("TSQ Quantiva", 66, "2.0.1292.15"),
+            ("TSQ Quantum", 63, "1.4"),
+            ("TSQ Vantage Standard", 64, "2.3.0.1214 SP3"),
+            ("TSQ Vantage Standard", 66, "3.0"),
+            ("TSQ Vantage Standard", 63, "2.3.0.1206 SP1"),
+            ("TSQ Quantum Ultra", 64, "2.2.0.1089"),
+        ] {
+            assert!(srm_verified(model, version, software), "{model} {version}");
+        }
+        for (model, version, software) in [
+            ("TSQ Quantum Ultra", 63, "2.2.0.1089"),
+            ("TSQ Quantum", 64, "2.1"),
+            ("TSQ Fortis", 66, "3.0.2039"),
+            ("TSQ Altis", 65, "3.0.2039"),
+        ] {
+            assert!(!srm_verified(model, version, software), "{model} {version}");
+        }
+    }
+
+    #[test]
+    fn isolation_widths_come_from_the_methods_segment() {
+        let events = |first: &str, default: &str| {
+            format!(
+                "Scan Event Details:\n 1:  ITMS + c norm o(400.0-1600.0)\n 2:  ITMS + c norm Dep MS/MS\n{first}      MS2 Isolation Width:         {default}\n      MS3 Isolation Width:         2.00\n"
+            )
+        };
+        let width = "      Isolation Width:         5.00\n";
+        let one = events(width, "3.00");
+        assert_eq!(method_isolation_width(&one, 1, 2), Some(5.0));
+        assert_eq!(method_isolation_width(&one, 1, 1), None);
+        assert_eq!(method_isolation_width(&one, 2, 2), None);
+        let two = format!(
+            "Segment 1 Information\n{}Segment 2 Information\n{}",
+            events("", "3.00"),
+            events(width, "4.00")
+        );
+        assert_eq!(method_isolation_width(&two, 1, 2), None);
+        assert_eq!(method_isolation_width(&two, 2, 2), Some(5.0));
+        for (segment, expected) in [(1, "3.00"), (2, "4.00")] {
+            let text = method_scan_events(&two, segment).unwrap();
+            let found = text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("MS2 Isolation Width:"));
+            assert_eq!(found.map(str::trim), Some(expected));
+        }
+        assert_eq!(method_scan_events(&two, 3), None);
+    }
+
+    #[test]
+    fn old_formats_are_read_on_verified_instruments_only() {
+        for (model, version, srm) in [
+            ("LTQ", 57, false),
+            ("LTQ", 60, false),
+            ("LTQ Orbitrap", 62, false),
+            ("LTQ Orbitrap XL", 63, false),
+            ("TSQ Quantum", 63, true),
+        ] {
+            assert!(
+                old_format_verified(model, version, srm),
+                "{model} {version}"
+            );
+        }
+        for (model, version, srm) in [
+            ("LCQ", 62, false),
+            ("LTQ FT", 63, false),
+            ("LTQ Orbitrap", 57, false),
+            ("LTQ", 61, false),
+            ("TSQ Quantum", 63, false),
+            ("TSQ Vantage Standard", 62, true),
+            ("LTQ", 63, true),
+        ] {
+            assert!(
+                !old_format_verified(model, version, srm),
+                "{model} {version}"
+            );
+        }
+    }
+
     #[test]
     fn v63_needs_the_verified_layout() {
         assert!(v63_layout_verified(true, true, 0, true));

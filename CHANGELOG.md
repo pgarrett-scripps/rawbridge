@@ -6,13 +6,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
-### Changed
-
-- **Agilent Q-TOF profiles are read faster**, with the same output: the mass calibration runs only on
-  the flight-time bins that are written, not on the empty ones between peaks.
-
 ### Fixed
 
+- **Thermo: ETD scans with supplemental activation and one stored reaction** (LTQ Orbitrap Velos,
+  Orbitrap Velos Pro and other ion traps) get "sa" in the filter string and the supplemental CID step. Both
+  were left out.
 - **Bruker timsTOF: recalibrated runs are read with their recalibration.** A run recalibrated in
   DataAnalysis, MetaboScape or TASQ, or with an online lock mass, holds the result in
   `calibration.sqlite`, which was ignored without a warning: TSF m/z, and TDF m/z and 1/K0 for
@@ -74,6 +72,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Thermo: more instruments and scan types.** SRM on TSQ Altis (any Xcalibur version), TSQ Altis Plus and
+  TSQ Quantiva, on TSQ Vantage (RAW 63, 64 and 66) and on TSQ Quantum Ultra (RAW 64); UVPD and proton transfer
+  scans; UV channels ("UV n") and files whose pump channels have no label; enhanced scans (filter token "E")
+  on plain full MS1 scans.
+- **Thermo: older RAW formats 57, 60, 62 and 63** from LTQ, LTQ XL, LTQ Velos, LTQ FT, LTQ FT Ultra, LTQ
+  Orbitrap, LTQ Orbitrap Discovery and LTQ Orbitrap XL; ETD in format 63 only.
 - **`--chromatogramFilter lockmassRefiner`.** Was ignored with a warning;
   now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
   chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
@@ -162,6 +166,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Agilent Q-TOF profiles are read faster**, with the same output: the mass calibration runs only on
+  the flight-time bins that are written, not on the empty ones between peaks.
 - **Licences.** rawbridge-cv ships Unimod's notice and the Design Science License for its UNIMOD rows
   (accession, name and relations) in `LICENSE-unimod.txt`; release archives carry it in
   `THIRD-PARTY-LICENSES.txt`.

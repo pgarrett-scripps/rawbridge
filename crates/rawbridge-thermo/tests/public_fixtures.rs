@@ -817,3 +817,23 @@ fn multi_range_sim_scans_decode_one_peak_list_per_range() {
             .all(|&mz| ranges.iter().any(|&(lo, hi)| mz >= lo && mz <= hi)));
     }
 }
+
+#[test]
+#[ignore = "requires downloaded public fixtures, run by CI"]
+fn multiplexed_reactions_are_all_read() {
+    let path = fixture("FT-HCD-MSX.raw");
+    let raw = RawFileReader::open_path(&path).unwrap();
+    let expected = [522.987607, 698.067188, 502.978512, 768.099021];
+    assert_eq!(raw.scan_events[0].reactions.len(), expected.len());
+    for (r, mz) in raw.scan_events[0].reactions.iter().zip(expected) {
+        assert!((r.precursor_mz - mz).abs() < 1e-9);
+        assert_eq!(r.unknown_double, 5.0);
+    }
+    // The precursor describes the first multiplexed reaction.
+    let precursor = rawbridge_thermo::scan_metadata(&raw, 0)
+        .unwrap()
+        .precursor
+        .unwrap();
+    assert!((precursor.target_mz.unwrap() - expected[0]).abs() < 1e-9);
+    assert!(RawFileReader::open_path(fixture("source_cid_test_3scans.raw")).is_ok());
+}

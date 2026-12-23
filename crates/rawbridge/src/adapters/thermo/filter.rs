@@ -6,10 +6,10 @@
 //!
 //! Grammar, in the order the oracle writes the tokens:
 //! `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa]
-//! <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+//! [E] <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
 //! [<low>-<high>[, ...]]`.
 //! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
-//! voltages with two. Tokens whose source fields are not known (for example enhanced "E",
+//! voltages with two. Tokens whose source fields are not known (for example
 //! ultra "u") are never written.
 
 use crate::adapters::thermo::detail::ScanType;
@@ -224,6 +224,23 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     if has_sa(info) {
         // observed for EThcD: "FTMS + c NSI d sa Full ms2 ..."
         out.push_str(" sa");
+    }
+    if info.enhanced() {
+        // "ITMS + c NSI E Full ms" (PXD000312); no other token beside it is observed
+        let plain = !(info.source_cid_on()
+            || faims_cv.is_some()
+            || info.turbo_scan()
+            || rapid
+            || info.is_dependent()
+            || info.lock_mass()
+            || info.is_msx);
+        if !plain || info.scan_type != ScanType::Full || info.ms_order != 1 {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {}: the enhanced token \"E\" is verified on plain full MS1 scans only",
+                info.scan
+            )));
+        }
+        out.push_str(" E");
     }
     out.push(' ');
     out.push_str(match info.scan_type {

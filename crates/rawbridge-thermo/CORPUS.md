@@ -222,6 +222,22 @@ and whole-file decoding still require a complete target fixture.
 | SPS-MS3 (TMT) | Synchronous precursor selection MS3 for isobaric quantification; differs from standard MS3 in the number of simultaneous precursor m/z in the scan event body. |
 | ECD / IRMPD | Both enum variants implemented; no corpus files yet. |
 
+## Where the ignored tests find their files
+
+`lumos_profile`, `local_metadata`, `source_cid` and `lock_mass_counts` read
+`~/Data/public/rawbridge/thermo/<accession>/<file>` (`RAWBRIDGE_PUBLIC_THERMO` replaces the
+directory); the variable named for each file overrides its path. msconvert 3.0.26121 converts every
+one of them to the same spectra as rawbridge (m/z and intensity compared at 1e-2).
+
+| Variable | Public acquisition | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `OPENTFRAW_LUMOS_PROFILE_RAW` | PXD031322/OFL001513-YLL-GPF-15K-1.raw | 394409572 | `8a3f389950e078e03d85bdd7377798ac6075916447ce4687aa1dd1bba6b978ac` |
+| `THERMO_LARGE_RAW` | MSV000098979/A_1_neg_2100u15c_BEH130_18Jul2025.raw (MassIVE) | 35488261 | `b8f8fe0986a03388ac582bd8a49812a8ad8d78d3cec70bce01c345774a13e3b0` |
+| `OPENTFRAW_SOURCE_CID_RAW` | PXD068962/insource-CID.raw | 15228955 | `f3001ce3a9a6f91985e1edd846d451c96366d7d85f90ee754a299cfe99287135` |
+| `OPENTFRAW_SOURCE_CID_PLUS_RAW` | GPST000122/NGlycans_Serum_Fetuin_File1.raw (GlycoPOST) | 28102388 | `ea19fe225a38e370f63dcdc7bba4d551706d61f06ec98dc2edc6b8334d7ab819` |
+
+The lock-mass files are listed next.
+
 ## Lock-mass count controls (#58)
 
 These intentionally published original acquisitions are used by the opt-in
@@ -232,7 +248,7 @@ version control; the test takes local paths through the variables below.
 | --- | --- | ---: | --- |
 | `OPENTFRAW_LOCK_MASS_PLUS_RAW` | [MTBLS5657/20200612_01_Neg_DOPAEx2_ZH04.RAW](https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/MTBLS5657/FILES/RAW_FILES/NEG/20200612_01_Neg_DOPAEx2_ZH04.RAW) | 5902616 | `83b38b0523361a6babcc21bcb2c112250aecd3a3a56fce5ab7f7b3f56a36bf42` |
 | `OPENTFRAW_LOCK_MASS_HFX_RAW` | [PXD071477/RS_300825_3.raw](https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/03/PXD071477/RS_300825_3.raw) | 210873724 | `853a4291744a1ec93636073483ecc38fd67862a0e6baa8d2e9bde8eb121c2270` |
-| `OPENTFRAW_LOCK_MASS_EXPLORIS_RAW` | [PXD064947/X6212FD_2.raw](https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/04/PXD064947/X6212FD_2.raw) | 655224569 | `7d686792c803e347bad482a733cab93012c75bbefe630dfd8672b06076d656a5` |
+| `OPENTFRAW_LOCK_MASS_EXPLORIS_RAW` | [PXD055586/01_TK_THP-1_ADPr_inSource_26V.raw](https://ftp.pride.ebi.ac.uk/pride/data/archive/2024/12/PXD055586/01_TK_THP-1_ADPr_inSource_26V.raw) | 448266207 | `fe03b217f55b6eec58e9cf7114390a8cf5619b9f3368b658575a5f898c7b78ff` |
 
 MTBLS5657 contains 138 negative-mode Q Exactive Plus scans, each configured
 for nine lock masses and reporting one match with a nonzero correction.
@@ -240,8 +256,8 @@ Its [study announcement](https://ftp.ebi.ac.uk/pub/databases/metabolights/studie
 specifies EMBL-EBI Terms of Use. The two PRIDE project records specify CC0.
 
 PXD071477 has 27832 Q Exactive HF-X scans, of which 3559 report a match and
-24273 report zero matches. PXD064947 has 51254 Exploris 480 scans, of which
-16033 report a match and 35221 report zero matches. In both files every
+24273 report zero matches. PXD055586 has 14541 Exploris 480 scans, of which
+1473 report a match and 13068 report zero matches. In both files every
 zero-match scan retains the latest matched scan's nonzero correction; their
 MS1 event also contains both matched and zero-match scans. These are count
 and correction controls, not proof of the exact `lock` filter-token meaning.

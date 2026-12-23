@@ -32,8 +32,12 @@ const MAX_PDA_SAMPLES: u32 = 1 << 20;
 
 /// Size of a format 64+ run header on disk, the offset of the instrument block after it.
 const RUN_HEADER_SIZE_V64: u64 = 7576;
+/// The same before format 64 (PXD000985: the Dionex channel blocks start here).
+const RUN_HEADER_SIZE_V63: u64 = 7408;
 /// Size of one analog scan index entry.
 const ANALOG_INDEX_ENTRY: usize = 72;
+/// The same before format 64, which has no 64-bit offset at the end (PXD000985).
+const ANALOG_INDEX_ENTRY_V63: usize = 64;
 
 /// The instrument block of a non-MS controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,10 @@ pub struct ControllerInstrument {
     pub hardware_version: String,
     /// The three `u32` after the version strings, zero in every file seen.
     pub flags: [u32; 3],
+    /// The second `u32` of the block's head. It goes with the channel's unit: 2 on an absorbance
+    /// channel in mAU, 3 on pressure and temperature channels, 5 on a charged aerosol channel, 8 on
+    /// the unlabelled pumps of LTQ Orbitrap Velos files.
+    pub channel_code: u32,
     /// The axis label ProteoWizard tests to name the chromatogram ("CAD_1 pA" ends with "pA":
     /// "CAD n"; "LoadingPump_Pressure bar" contains "Pressure": "Pump Pressure n").
     pub axis_label: String,
@@ -72,10 +80,6 @@ impl RawFileReader {
         r: &mut BinaryReader<R>,
         controller: usize,
     ) -> Result<(u64, RunHeader)> {
-        if self.version < 64 {
-            // the run header size before the instrument block is verified on format 64+
-            return Err(Error::UnsupportedVersion(self.version));
-        }
         let addr = *self
             .raw_file_info
             .preamble
@@ -97,10 +101,15 @@ impl RawFileReader {
     ) -> Result<ControllerInstrument> {
         let mut r = BinaryReader::new(source);
         let (addr, _) = self.controller_run_header(&mut r, controller)?;
-        r.seek_to(addr + RUN_HEADER_SIZE_V64)?;
-        for _ in 0..3 {
-            r.read_u32()?;
-        }
+        let size = if self.version >= 64 {
+            RUN_HEADER_SIZE_V64
+        } else {
+            RUN_HEADER_SIZE_V63
+        };
+        r.seek_to(addr + size)?;
+        r.read_u32()?;
+        let channel_code = r.read_u32()?;
+        r.read_u32()?;
         let name = r.read_pascal_string()?;
         let model = r.read_pascal_string()?;
         let serial_number = r.read_pascal_string()?;
@@ -115,12 +124,13 @@ impl RawFileReader {
             software_version,
             hardware_version,
             flags,
+            channel_code,
             axis_label,
         })
     }
 
     /// The (time, value) points of analog controller `controller`, one per scan, from its scan
-    /// index. Fails on an index whose entries are not numbered 1, 2, 3, ... in 72-byte steps.
+    /// index. Fails on an index whose entries are not numbered 1, 2, 3, ...
     pub fn analog_points<R: Read + Seek>(
         &self,
         source: &mut R,
@@ -135,20 +145,25 @@ impl RawFileReader {
         }
         let n = u64::from(last - first) + 1;
         r.seek_to(rh.scan_index_addr)?;
-        r.check_count(n, ANALOG_INDEX_ENTRY as u64)?;
-        let mut points = Vec::with_capacity(n as usize);
         let mut entry = [0u8; ANALOG_INDEX_ENTRY];
+        let entry = if self.version >= 64 {
+            &mut entry[..]
+        } else {
+            &mut entry[..ANALOG_INDEX_ENTRY_V63]
+        };
+        r.check_count(n, entry.len() as u64)?;
+        let mut points = Vec::with_capacity(n as usize);
         for k in 0..n {
-            r.read_bytes_into(&mut entry)?;
-            let number = crate::bytes::read_u32_le(&entry, 4)?;
+            r.read_bytes_into(entry)?;
+            let number = crate::bytes::read_u32_le(entry, 4)?;
             if u64::from(number) != k + 1 {
                 return Err(Error::CorruptData(
-                    "analog scan index entries are not numbered 1, 2, 3, ... in 72-byte steps",
+                    "analog scan index entries are not numbered 1, 2, 3, ...",
                 ));
             }
             points.push(AnalogPoint {
-                time: crate::bytes::read_f64_le(&entry, 32)?,
-                value: crate::bytes::read_f64_le(&entry, 56)?,
+                time: crate::bytes::read_f64_le(entry, 32)?,
+                value: crate::bytes::read_f64_le(entry, 56)?,
             });
         }
         Ok(points)
@@ -188,6 +203,9 @@ impl RawFileReader {
         source: &mut R,
         controller: usize,
     ) -> Result<Vec<PdaScanInfo>> {
+        if self.version < 64 {
+            return Err(Error::UnsupportedLayout("PDA data below format 64"));
+        }
         let mut r = BinaryReader::new(source);
         let (_, rh) = self.controller_run_header(&mut r, controller)?;
         let first = rh.sample_info.first_scan_number;

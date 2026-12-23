@@ -1,3 +1,4 @@
+mod support;
 use rawbridge_thermo::generic_data::{GenericRecord, GenericValue};
 use rawbridge_thermo::{scan_metadata, RawFileReader, ScanParams, StatusLogEntry};
 
@@ -123,11 +124,21 @@ fn negative_counts_do_not_establish_matches_or_configuration() {
 // supplied by the caller; neither acquisition data nor vendor output is stored
 // in this repository. Exact sources and hashes are documented in CORPUS.md.
 #[test]
-#[ignore = "requires public MTBLS5657, PXD071477 and PXD064947 lock-mass fixtures"]
+#[ignore = "requires public MTBLS5657, PXD071477 and PXD055586 lock-mass fixtures"]
 fn public_lock_mass_counts_and_inherited_correction() {
-    for (variable, instrument, expected_scans, expected_matches, expected_ms1_zero) in [
+    for (
+        variable,
+        accession,
+        name,
+        instrument,
+        expected_scans,
+        expected_matches,
+        expected_ms1_zero,
+    ) in [
         (
             "OPENTFRAW_LOCK_MASS_PLUS_RAW",
+            "MTBLS5657",
+            "20200612_01_Neg_DOPAEx2_ZH04.RAW",
             "Q Exactive Plus",
             138,
             138,
@@ -135,6 +146,8 @@ fn public_lock_mass_counts_and_inherited_correction() {
         ),
         (
             "OPENTFRAW_LOCK_MASS_HFX_RAW",
+            "PXD071477",
+            "RS_300825_3.raw",
             "Q Exactive HF-X",
             27832,
             3559,
@@ -142,13 +155,15 @@ fn public_lock_mass_counts_and_inherited_correction() {
         ),
         (
             "OPENTFRAW_LOCK_MASS_EXPLORIS_RAW",
+            "PXD055586",
+            "01_TK_THP-1_ADPr_inSource_26V.raw",
             "Orbitrap Exploris 480",
-            51254,
-            16033,
-            161,
+            14541,
+            1473,
+            1, // scan 212, the only one of 1474 MS1 scans
         ),
     ] {
-        let path = std::env::var(variable).unwrap_or_else(|_| panic!("set {variable}"));
+        let path = support::public(variable, accession, name);
         // Lock-mass counts are trailer fields decoding does not read, so
         // this asks for the records.
         let raw =

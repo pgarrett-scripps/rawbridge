@@ -124,51 +124,55 @@ impl ScanEventPreamble {
         self.bytes.get(24).copied().unwrap_or(0)
     }
 
-    /// Electron-transfer flag: byte 120 of a 136-byte (version 66) preamble,
-    /// `true` only for 1.
+    /// Supplemental activation flag, the filter token "sa": byte 120, `true` only for 1. Preambles
+    /// before version 63 have no such byte.
     ///
-    /// Byte 24 is identical on the MS1 and MS2 events of electron-transfer
-    /// files, so it cannot carry the method. The evidence for byte 120 is
-    /// upstream OpenTFRaw commit 47e2b76 (see ATTRIBUTION.md), which reports
-    /// it as 1 on all 10,836 MS2 events and 0 on every MS1 event of the
-    /// PRIDE PXD006767 Orbitrap Velos Pro files whose embedded method says
-    /// "Activation Type: ETD"; 1 on all 59,034 MS2 events of the PXD077396
-    /// and PXD070648 files whose method says "Is EThcD Active = True"; 0 on
-    /// Velos-family and tribrid files declaring only CID or HCD; and 2 on
-    /// Q Exactive, Exploris and Astral files.
-    ///
-    /// Version 63 and 64 preambles also have a byte 120, but no file of
-    /// those versions is known to use electron transfer, so it is not read
-    /// there. [`ScanEvent::qualified_activation`] additionally requires that
-    /// byte 24 hold a named activation code, because misread scan events
-    /// also show 1 here, mostly with byte 24 zero or out of range.
-    pub fn is_electron_transfer(&self) -> bool {
-        self.bytes.len() == 136 && self.bytes.get(120) == Some(&1)
+    /// 0 on plain ETD scans and 1 on the EThcD and ETciD scans of the same files (PRIDE PXD070496,
+    /// Fusion Lumos); 1 on ETD scans with one reaction whose method says "Supplemental Activation:
+    /// Enabled" and whose msconvert filter has "sa" (PXD000312 and PXD000192, version 63;
+    /// PXD000474, version 64). 0 on CID and HCD scans, 2 on Q Exactive, Exploris, Astral and TSQ
+    /// files. Byte 24 is the same on MS1 and MS2 events, so it cannot carry the method.
+    pub fn has_supplemental_activation(&self) -> bool {
+        self.bytes.get(120) == Some(&1)
     }
 }
 
 impl ScanEvent {
-    /// Activation supported by independent v66 HCD and ETD references.
-    /// The byte-24 preamble value is identical for both methods. The reaction
-    /// tag distinguishes them in the qualified v66 layouts. Other tags and
-    /// mixed reactions remain unknown. Raw reaction words are preserved.
+    /// Activation of an MS2 event from its reaction tags and the supplemental activation flag
+    /// ([`ScanEventPreamble::has_supplemental_activation`]).
     ///
-    /// The reaction tag is tried first and its result is returned unchanged,
-    /// so no scan that already resolves keeps a different method. Only an
-    /// event the tag leaves unresolved falls through to the preamble
-    /// electron-transfer flag ([`ScanEventPreamble::is_electron_transfer`]),
-    /// which yields [`crate::Activation::ETD`], or
-    /// [`crate::Activation::EThcD`] when a supplemental reaction accompanies
-    /// it ([`Self::has_supplemental_reaction`]).
+    /// Version 66: HCD and ETD, [`crate::Activation::EThcD`] and [`crate::Activation::ETciD`].
+    /// Versions 63 and 64: ETD, with or without supplemental activation. Everything else, CID
+    /// included, is `None`; the raw reaction words are preserved.
+    ///
+    /// One ETD reaction with the flag is ETciD: an ion trap stores no second reaction, and
+    /// msconvert writes a supplemental CID step (PXD000312, PXD000192, PXD000474).
     pub fn qualified_activation(&self, version: u32) -> Option<crate::Activation> {
-        if version != 66
-            || self.preamble.bytes.len() != 136
-            || self.preamble.ms_power() != Some(crate::MsPower::Ms2)
-        {
+        if self.preamble.ms_power() != Some(crate::MsPower::Ms2) {
             return None;
         }
-        self.reaction_tag_activation()
-            .or_else(|| self.electron_transfer_activation())
+        let tagged = match version {
+            66 if self.preamble.bytes.len() == 136 => self.reaction_tag_activation(),
+            63 | 64 => {
+                let etd = self.reaction_tag_activation() == Some(crate::Activation::ETD);
+                return etd.then(|| self.etd_activation());
+            }
+            _ => return None,
+        };
+        match tagged {
+            Some(crate::Activation::ETD) => Some(self.etd_activation()),
+            Some(other) => Some(other),
+            None => self.flagged_activation(),
+        }
+    }
+
+    /// ETD, or ETciD when its only reaction has the supplemental activation flag.
+    fn etd_activation(&self) -> crate::Activation {
+        if self.preamble.has_supplemental_activation() && self.reactions.len() == 1 {
+            crate::Activation::ETciD
+        } else {
+            crate::Activation::ETD
+        }
     }
 
     /// Activation from the reaction tag of a qualified v66 layout.
@@ -188,16 +192,16 @@ impl ScanEvent {
         }
     }
 
-    /// Activation from the preamble electron-transfer flag, for events whose
-    /// reaction tag is unresolved.
+    /// Activation from the supplemental activation flag, for events whose reaction tags are
+    /// unresolved: only electron transfer has supplemental activation.
     ///
     /// The flag is only read when byte 24 holds a named activation code,
     /// which is HCD (1) or CID (4) and nothing else: misread scan events also
     /// set it, mostly with byte 24 zero or out of range (upstream OpenTFRaw
     /// 47e2b76), and no public source documents the other codes (upstream
     /// OpenTFRaw eb79dff).
-    fn electron_transfer_activation(&self) -> Option<crate::Activation> {
-        if !self.preamble.is_electron_transfer()
+    fn flagged_activation(&self) -> Option<crate::Activation> {
+        if !self.preamble.has_supplemental_activation()
             || !crate::Activation::from_byte(self.preamble.activation_byte())
                 .is_some_and(|activation| activation.is_named_code())
         {
@@ -205,9 +209,25 @@ impl ScanEvent {
         }
         if self.has_supplemental_reaction() {
             Some(crate::Activation::EThcD)
+        } else if self.has_supplemental_cid_reaction() {
+            Some(crate::Activation::ETciD)
         } else {
-            Some(crate::Activation::ETD)
+            Some(self.etd_activation())
         }
+    }
+
+    /// ETD (tag 9) then CID (tag 1, or 4097 with flag 0x1000) at the same precursor m/z: ETciD
+    /// (PXD070496 scan 417).
+    pub(crate) fn has_supplemental_cid_reaction(&self) -> bool {
+        matches!(
+            &self.reactions[..],
+            [etd, cid] if etd.unknown_long1 == 9
+                && matches!(cid.unknown_long1, 1 | 0x1001)
+                && etd.unknown_long2 == 0
+                && cid.unknown_long2 == 0
+                && etd.precursor_mz > 0.0
+                && etd.precursor_mz.to_bits() == cid.precursor_mz.to_bits()
+        )
     }
 
     /// Whether this event carries a supplemental reaction, so that an
@@ -224,8 +244,7 @@ impl ScanEvent {
     ///   The HCD tag may carry flag 0x1000 (4107): ProteomeTools PXD070496,
     ///   instrument filter `766.3613@etd123.04@hcd28.00`.
     ///
-    /// The Orbitrap Velos Pro ETD files store one reaction per event and stay
-    /// ETD.
+    /// Ion traps store one ETD reaction and the flag alone: ETciD, not this.
     pub fn has_supplemental_reaction(&self) -> bool {
         let precursorless = self.preamble.analyzer() == Some(crate::Analyzer::FTMS)
             && self.reactions.len() >= 2

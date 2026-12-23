@@ -1,3 +1,4 @@
+mod support;
 use rawbridge_thermo::generic_data::{GenericRecord, GenericValue};
 use rawbridge_thermo::{scan_metadata, RawFileReader};
 
@@ -7,7 +8,11 @@ use rawbridge_thermo::{scan_metadata, RawFileReader};
 #[test]
 #[ignore = "requires public GPST000122 Q Exactive Plus source-CID fixture"]
 fn public_negative_plus_source_cid_method_fallback() {
-    let path = std::env::var("OPENTFRAW_SOURCE_CID_PLUS_RAW").expect("set fixture path");
+    let path = support::public(
+        "OPENTFRAW_SOURCE_CID_PLUS_RAW",
+        "GPST000122",
+        "NGlycans_Serum_Fetuin_File1.raw",
+    );
     // Asserting what the trailer records do not hold needs the records.
     let raw = RawFileReader::open_path_with(&path, rawbridge_thermo::OpenOptions::with_records())
         .unwrap();
@@ -41,11 +46,10 @@ fn public_negative_plus_source_cid_method_fallback() {
 }
 
 // Public PRIDE PXD068962 insource-CID.raw, already used by OpenMassSpec CI.
-// Run explicitly with OPENTFRAW_SOURCE_CID_RAW set to this public acquisition.
 #[test]
 #[ignore = "requires public PXD068962 insource-CID.raw fixture"]
 fn public_source_cid_method_and_trailer_precedence() {
-    let path = std::env::var("OPENTFRAW_SOURCE_CID_RAW").expect("set fixture path");
+    let path = support::public("OPENTFRAW_SOURCE_CID_RAW", "PXD068962", "insource-CID.raw");
     let mut raw =
         RawFileReader::open_path_with(path, rawbridge_thermo::OpenOptions::with_records()).unwrap();
     assert_eq!(raw.num_scans, 3047);

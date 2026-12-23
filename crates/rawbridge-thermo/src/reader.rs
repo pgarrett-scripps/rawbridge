@@ -9,7 +9,9 @@ use crate::header::FileHeader;
 use crate::metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};
 use crate::raw_file_info::RawFileInfo;
 use crate::run_header::RunHeader;
-use crate::scan_data::{read_flat_peaks, read_scan_srm_v66, Peak, ScanDataPacket};
+use crate::scan_data::{
+    read_flat_peaks, read_scan_srm_v66, read_srm_packet, Peak, ScanDataPacket, SRM_PACKET_TYPE,
+};
 use crate::scan_event::ScanEvent;
 use crate::scan_index::ScanIndexEntry;
 use crate::seq_row::SeqRow;
@@ -470,12 +472,13 @@ impl RawFileReader {
 
         // 6. Select the MS controller RunHeader.
         // Multi-controller files (e.g. UV + MS) have one RunHeader per controller.
-        // The MS controller has ntrailer > 0 (v64+) or first_scan <= last_scan with
-        // nsegs > 0 (v63 and earlier). We iterate all addresses and pick the best.
+        // The MS controller has ntrailer > 0 (v64+) or type 0 in the controller table (v63 and
+        // earlier). We iterate all addresses and pick the first.
         let (run_header, run_header_end) = {
             let addrs = &raw_file_info.preamble.run_header_addrs;
             let mut chosen = None;
-            for &addr in addrs {
+            let types = &raw_file_info.preamble.controller_types;
+            for (&addr, &type_) in addrs.iter().zip(types) {
                 if addr == 0 {
                     continue;
                 }
@@ -486,12 +489,11 @@ impl RawFileReader {
                 // 2. For all versions: RunHeader.data_addr == preamble.data_addr - the MS
                 //    controller's scan data begins at the same address the preamble declares.
                 //    This catches TSQ/triple-quad instruments where ntrailer=0 (no scan events).
-                // 3. Pre-v64 fallback: valid scan range with nsegs > 0.
+                // 3. Pre-v64: type 0 in the controller table.
                 let is_ms = if version >= 64 {
                     rh.ntrailer > 0 || rh.data_addr == data_addr
                 } else {
-                    rh.sample_info.last_scan_number >= rh.sample_info.first_scan_number
-                        && rh.nsegs > 0
+                    type_ == 0
                 };
                 if is_ms {
                     chosen = Some((rh, r.position()));
@@ -501,6 +503,9 @@ impl RawFileReader {
             // Fall back to first address if no MS controller found
             match chosen {
                 Some(found) => found,
+                None if version < 64 => {
+                    return Err(Error::UnsupportedLayout("RAW format below 64 without a mass spectrometer (type 0) in its controller table"));
+                }
                 None => {
                     r.seek_to(addrs[0])?;
                     let rh = RunHeader::read(&mut r, version)?;
@@ -562,9 +567,9 @@ impl RawFileReader {
         let n_errors = run_header.sample_info.error_log_length;
         let error_log = if n_errors > 0 {
             r.seek_to(run_header.error_log_addr)?;
-            if version >= 64 {
-                let _preamble = r.read_u32()?;
-            }
+            // The log starts with its own entry count, in formats 57 and 63 too (PRIDE PXD001199,
+            // PXD001340 and PXD000212: 4, 6 and 4805, as the run header says).
+            let _count = r.read_u32()?;
             // Minimum on-disk size of one entry: f32 time (4) + u32 pascal
             // string char count (4), i.e. an empty message.
             r.check_count(n_errors as u64, 8)?;
@@ -612,13 +617,13 @@ impl RawFileReader {
                 Vec::new()
             };
 
-        // 10. Scan parameters (trailer extra) - GenericData format in v64+.
+        // 10. Scan parameters (trailer extra) - GenericData format from v57 on.
         //     The schema (GDH) is written just after the error-log entries;
         //     the records are written at `scan_params_addr` (tail of file)
         //     with NO stream preamble - records begin directly at
         //     scan_params_addr. Any bytes after the last record are trailing
         //     padding and can be ignored.
-        let (scan_parameters_header, scan_parameters, scan_trailers) = if version >= 64 {
+        let (scan_parameters_header, scan_parameters, scan_trailers) = if version >= 57 {
             // Search from after the error log entries up to scan_trailer.
             // This skips any scan_index data that may sit in between.
             let scan_distance = run_header.scan_trailer_addr.saturating_sub(after_error_log);
@@ -637,6 +642,15 @@ impl RawFileReader {
                 None
             };
             match GenericDataHeader::find_forward(&mut r, scan_distance, expected_record_size)? {
+                // Below format 64 the records are the last thing in the file, so a schema of
+                // another size is not theirs.
+                Some(hdr)
+                    if version < 64 && Some(hdr.fixed_record_size()) != expected_record_size =>
+                {
+                    return Err(Error::UnsupportedLayout(
+                        "scan trailer schema does not match its records",
+                    ))
+                }
                 Some(hdr) => {
                     // Records start directly at scan_params_addr - no stream preamble.
                     r.seek_to(run_header.scan_params_addr)?;
@@ -719,7 +733,19 @@ impl RawFileReader {
         let flat_peaks = run_header.ntrailer == 0;
 
         // Classify scan format and device family.
-        let scan_format = crate::scan_format::ScanDataFormat::detect(version, flat_peaks);
+        let srm_packets = scan_index
+            .iter()
+            .filter(|e| e.packet_type == SRM_PACKET_TYPE)
+            .count();
+        let scan_format = if srm_packets == 0 {
+            crate::scan_format::ScanDataFormat::detect(version, flat_peaks)
+        } else if srm_packets == scan_index.len() {
+            crate::scan_format::ScanDataFormat::FlatV63
+        } else {
+            return Err(Error::UnsupportedLayout(
+                "SRM packets together with other scan packets",
+            ));
+        };
         let first_analyzer = scan_events.first().and_then(|e| e.preamble.analyzer());
 
         // 64 KB for instrument model detection.
@@ -882,7 +908,7 @@ impl RawFileReader {
             let is_ms = if self.version >= 64 {
                 rh.ntrailer > 0 || rh.data_addr == self.data_addr
             } else {
-                rh.nsegs > 0
+                self.raw_file_info.preamble.controller_types.get(i) == Some(&0)
             };
             let ct = if is_ms {
                 ControllerType::Ms
@@ -1041,6 +1067,10 @@ impl RawFileReader {
         scan_number: u32,
     ) -> Result<Vec<Peak>> {
         let entry = self.scan_index_entry(scan_number)?;
+        if entry.packet_type == SRM_PACKET_TYPE {
+            let (offset, entries) = (entry.offset, entry.data_size);
+            return read_srm_packet(source, self.data_addr, offset, entries, self.version);
+        }
         read_flat_peaks(source, self.data_addr, entry.offset, entry.data_size)
     }
 

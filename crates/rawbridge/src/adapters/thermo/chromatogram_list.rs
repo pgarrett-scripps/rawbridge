@@ -131,7 +131,7 @@ impl ChromatogramListThermo {
         let mut sim_polarity = None;
         let mut last_sim_low = f64::NEG_INFINITY;
         let mut first_use: Vec<(String, u32)> = first_use.into_iter().collect();
-        first_use.sort_by_cached_key(|(filter, _)| filter_sort_key(filter));
+        first_use.sort_by_cached_key(|(filter, _)| filter_order(filter));
         for (filter, scan) in first_use {
             let info = raw.scan_info(scan)?;
             match info.scan_type {
@@ -149,8 +149,14 @@ impl ChromatogramListThermo {
                     })?;
                     let q1 = round_to(precursor.isolation_mz, raw.filter_mass_precision)?;
                     // pwiz reparses the filter string, which keeps two decimals (PXD020246:
-                    // 14.557 in the event, 14.56 in the oracle); this is the filter's first scan
-                    let srm_energy = (precursor.activation_energy * 100.0).round() / 100.0;
+                    // 14.557 in the event, 14.56 in the oracle) and has no energy when the
+                    // activation is unknown (PXD052260, TSQ Quantiva: 25 in the event, 0 in the
+                    // oracle); this is the filter's first scan
+                    let srm_energy = if precursor.activation_token.is_empty() {
+                        0.0
+                    } else {
+                        (precursor.activation_energy * 100.0).round() / 100.0
+                    };
                     let ranges = info.scan_ranges();
                     // an SRM scan without Q3 ranges would give no chromatogram and no spectrum:
                     // no oracle shows what pwiz does, so it is refused
@@ -243,11 +249,11 @@ impl ChromatogramListThermo {
     /// and `_UV`): one chromatogram per controller whose axis label names it, numbered within
     /// its controller type. Verified: controller table type 2 ("Pump Pressure 1/2",
     /// PXD015669 and the lumos-dda fixture) and type 4 ("CAD 1", MSV000096510; nothing for the
-    /// hcdot-phospho fixture's pumps, labelled "bar"). A file with chromatograms from both types is refused: their order is unseen.
+    /// hcdot-phospho fixture's pumps, labelled "bar"). Type 2 comes before
+    /// type 4 (PXD029252: "Pump Pressure 1", "Pump Pressure 2", "UV 1").
     fn create_analog_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         use crate::adapters::thermo::raw::ControllerType;
         let raw = self.raw.clone();
-        let mut written_types = Vec::new();
         for type_ in [ControllerType::Type2, ControllerType::Type4] {
             let mut n = 0;
             for (k, c) in raw.controllers.iter().enumerate() {
@@ -269,30 +275,17 @@ impl ChromatogramListThermo {
                     )));
                 }
                 let label = inst.axis_label.as_str();
-                // pwiz tests UV first: absorbance units and a label that is empty or starts
-                // with "UV"; the units field is not decoded, so such a label is refused
-                if label.is_empty() || label.starts_with("UV") {
-                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[ChromatogramList_Thermo] controller {k}: axis label {label:?} may be a UV channel, which is not supported"
-                    )));
-                }
-                let (id, kind) = if label.ends_with("pA") {
-                    (format!("CAD {n}"), MS_TIC_chromatogram)
-                } else if label.to_lowercase().contains("pressure") {
-                    (format!("Pump Pressure {n}"), MS_pressure_chromatogram)
-                } else {
+                let channel = analog_channel(label, inst.channel_code).map_err(|e| {
+                    rawbridge_msdata::io::Error::Unsupported(format!(
+                        "[ChromatogramList_Thermo] controller {k}: {e}"
+                    ))
+                })?;
+                let Some((name, kind)) = channel else {
                     continue;
                 };
-                if !written_types.contains(&type_) {
-                    written_types.push(type_);
-                }
+                let id = format!("{name} {n}");
                 self.add_chromatogram(id, kind).controller = Some(k);
             }
-        }
-        if written_types.len() > 1 {
-            return Err(rawbridge_msdata::io::Error::Unsupported(
-                "[ChromatogramList_Thermo] analog chromatograms from controller table types 2 and 4 in one file are not supported (their order is not verified)".into(),
-            ));
         }
         // pwiz Controller_PDA comes after the analog types: "PDA n", the total scan
         // (MSV000096510: TIC, "CAD 1", "PDA 1")
@@ -593,6 +586,11 @@ impl ChromatogramList for ChromatogramListThermo {
                     v.push(points[0].value * 1e5);
                 }
                 (t, v, UO_pascal)
+            } else if ci.chromatogram_type == MS_emission_chromatogram {
+                // PXD029252: -0.0893 in the file is -89.298 in the oracle
+                let t = points.iter().map(|p| p.time).collect::<Vec<_>>();
+                let v = points.iter().map(|p| p.value * 1e3).collect::<Vec<_>>();
+                (t, v, UO_absorbance_unit)
             } else {
                 // pwiz: "Thermo seems to store CAD intensities as attoAmps but shows them as
                 // picoAmps in QualBrowser", so it scales by 1e-6
@@ -688,6 +686,35 @@ impl ChromatogramList for ChromatogramListThermo {
     }
 }
 
+/// The chromatogram pwiz writes for an analog channel, by its axis label and channel code: the name
+/// before the number and its type, or `None` for no chromatogram.
+///
+/// pwiz tests UV first: absorbance units and a label that is empty or starts with "UV". Seen:
+/// "UV_VIS_1 mAU" with code 2 ("UV 1", PXD029252 20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw),
+/// no label with code 2 ("UV 1", PXD000985) and no label with code 8 (pumps, no chromatogram,
+/// PXD001819, PXD000985). Any other such pair is refused.
+fn analog_channel(
+    label: &str,
+    code: u32,
+) -> std::result::Result<Option<(&'static str, CVID)>, String> {
+    if label.is_empty() || label.starts_with("UV") {
+        return match (label.is_empty(), code) {
+            (true, 8) => Ok(None),
+            (_, 2) => Ok(Some(("UV", MS_emission_chromatogram))),
+            _ => Err(format!(
+                "axis label {label:?} with channel code {code} may be a UV channel; this pair is not verified"
+            )),
+        };
+    }
+    Ok(if label.ends_with("pA") {
+        Some(("CAD", MS_TIC_chromatogram))
+    } else if label.to_lowercase().contains("pressure") {
+        Some(("Pump Pressure", MS_pressure_chromatogram))
+    } else {
+        None
+    })
+}
+
 /// `value` rounded as the filter string prints it.
 fn round_to(value: f64, precision: usize) -> rawbridge_msdata::io::Result<f64> {
     crate::adapters::thermo::filter::fixed(value, precision)
@@ -768,9 +795,47 @@ fn filter_sort_key(s: &str) -> Vec<FilterToken> {
     out
 }
 
+/// The order RawFileReader lists a file's filters in: the text before the scan ranges, then the
+/// number of ranges, then the ranges (PXD052260, TSQ Quantiva: "485.308 [615.381-615.383]" before
+/// "485.308 [516.313-516.315, 743.440-743.442]").
+fn filter_order(filter: &str) -> (Vec<FilterToken>, usize, Vec<FilterToken>) {
+    let (head, ranges) = filter.split_at(filter.find('[').unwrap_or(filter.len()));
+    (
+        filter_sort_key(head),
+        ranges.matches(',').count(),
+        filter_sort_key(ranges),
+    )
+}
+
 #[cfg(test)]
 mod natural_order_tests {
-    use super::filter_sort_key;
+    use super::{analog_channel, filter_order, filter_sort_key};
+
+    #[test]
+    fn fewer_scan_ranges_come_first() {
+        let one = "+ c NSI SRM ms2 485.308 [615.381-615.383]";
+        let two = "+ c NSI SRM ms2 485.308 [516.313-516.315, 743.440-743.442]";
+        let next = "+ c NSI SRM ms2 486.263 [357.211-357.213]";
+        assert!(filter_order(one) < filter_order(two));
+        assert!(filter_order(two) < filter_order(next));
+    }
+
+    #[test]
+    fn analog_channels_by_label_and_code() {
+        let name = |label, code| analog_channel(label, code).map(|c| c.map(|c| c.0));
+        assert_eq!(name("UV_VIS_1 mAU", 2), Ok(Some("UV")));
+        assert_eq!(name("", 2), Ok(Some("UV")));
+        assert_eq!(name("", 8), Ok(None));
+        assert_eq!(
+            name("LoadingPump_Pressure bar", 3),
+            Ok(Some("Pump Pressure"))
+        );
+        assert_eq!(name("CAD_1 pA", 5), Ok(Some("CAD")));
+        assert_eq!(name("ColumnOven_Temp °C", 3), Ok(None));
+        for (label, code) in [("", 0), ("", 3), ("UV_VIS_1 mAU", 3), ("UV", 8)] {
+            assert!(name(label, code).is_err(), "{label:?} {code}");
+        }
+    }
 
     #[test]
     fn numbers_compare_as_numbers() {

@@ -16,6 +16,9 @@ pub struct ScanIndexEntry {
     pub index: u32,
     pub scan_event: u16,
     pub scan_segment: u16,
+    /// Scan packet type. Seen: 15 (LCQ), 18 to 21 (ion trap, FT and format 66 TSQ) and 24 (SRM
+    /// of TSQ Quantum and Vantage: [`crate::scan_data::read_srm_packet`]).
+    pub packet_type: u16,
     pub data_size: u32,
     pub start_time: f64,
     pub total_current: f64,
@@ -51,7 +54,8 @@ impl ScanIndexEntry {
         let scan_event = r.read_u16()?;
         let scan_segment = r.read_u16()?;
         let _next = r.read_u32()?;
-        let _unk = r.read_u32()?;
+        let packet_type = r.read_u16()?;
+        let _unk = r.read_u16()?;
         let data_size = r.read_u32()?;
         let start_time = r.read_f64()?;
         let total_current = r.read_f64()?;
@@ -76,6 +80,7 @@ impl ScanIndexEntry {
             index,
             scan_event,
             scan_segment,
+            packet_type,
             data_size,
             start_time,
             total_current,
@@ -105,7 +110,7 @@ mod tests {
         bytes.extend_from_slice(&2u16.to_le_bytes()); // scan_event
         bytes.extend_from_slice(&1u16.to_le_bytes()); // scan_segment
         bytes.extend_from_slice(&0u32.to_le_bytes()); // next
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // unk
+        bytes.extend_from_slice(&(24u32 | 2 << 16).to_le_bytes()); // packet type, unk
         bytes.extend_from_slice(&1234u32.to_le_bytes()); // data_size
         for value in [12.5f64, 1.0e6, 5.0e5, 445.12, 100.0, 1500.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -125,6 +130,7 @@ mod tests {
         assert_eq!(entry.index, 7);
         assert_eq!(entry.scan_event, 2);
         assert_eq!(entry.scan_segment, 1);
+        assert_eq!(entry.packet_type, 24);
         assert_eq!(entry.data_size, 1234);
         assert_eq!(entry.start_time, 12.5);
         assert_eq!(entry.total_current, 1.0e6);
