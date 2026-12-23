@@ -1719,9 +1719,6 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
 
-    /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
-    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
-    /// verified instrument, writer and polarity (G6545B, B.08.00, negative) are read.
     #[test]
     fn ccs_calibration_needs_the_verified_layout() {
         use super::CcsCalibration;
@@ -1750,6 +1747,9 @@ mod tests {
         assert_eq!(CcsCalibration::parse(""), None);
     }
 
+    /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
+    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
+    /// verified instrument, writer and polarity (G6545B, B.08.00, negative) are read.
     #[test]
     fn self_referencing_qtof_precursor_is_read() {
         let verified = super::ModeGates::of(
