@@ -25,6 +25,8 @@ READER_DOC = {
     "agilent": "reader-agilent.md",
     "sciex": "reader-sciex.md",
     "shimadzu": "reader-shimadzu.md",
+    "mobilion": "reader-mobilion.md",
+    "uimf": "reader-uimf.md",
 }
 
 
