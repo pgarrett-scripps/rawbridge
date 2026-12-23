@@ -145,6 +145,7 @@ The statistics come from the spectra the writer pulls (a pass-through spectrum l
 | Waters MassLynx `.raw` | `crates/rawbridge-waters` |
 | SCIEX `.wiff` | `crates/rawbridge-sciex` |
 | Shimadzu `.lcd` | `crates/rawbridge-shimadzu` |
+| Mobilion `.mbi` | `crates/rawbridge/src/adapters/mobilion`, on `hdf5-pure` |
 
 The vendor readers were imported from sage-plus-raw, sage-plus-tdf and the OpenReadout-derived sage-plus forks; [docs/rawbridge/IMPORT.md](docs/rawbridge/IMPORT.md) records where each came from.
 
@@ -197,10 +198,10 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | SCIEX | unscheduled positive MRM (QTRAP), `--srmAsSpectra` | reads and matches pwiz | `crates/rawbridge/tests/sciex_reference.rs` |
 | SCIEX | scheduled MRM (sMRM, QTRAP 6500+, public MTBLS6084) | reads and matches pwiz (TIC, BPC, every SRM chromatogram) | `crates/rawbridge/tests/sciex_scheduled_mrm.rs` |
 | SCIEX | positive SWATH (ZenoTOF 7600) | reads and matches pwiz (three oracle slices) | `crates/rawbridge/tests/sciex_swath.rs` |
-| SCIEX | IDA/DDA TOF, positive and negative (TripleTOF 5600+ and 6600, ZenoTOF 7600; public PXD069939, PXD070374, MTBLS11360) | reads and matches pwiz (oracle slices); no precursor charge, as pwiz | `crates/rawbridge/tests/sciex_dda.rs` |
-| SCIEX | negative MRM (QTRAP 5500, 6500), polarity switching with scheduled MRM (QTRAP 6500), MRM-triggered EPI (QTRAP 5500, 6500+; m/z within 0.002), files of several methods with Q1 and product ion scans (QTRAP 5500), negative SWATH (MTBLS851), Analyst TF SWATH with rolling CE (PXD066161) | reads and matches pwiz | `crates/rawbridge/tests/sciex_round2.rs` |
+| SCIEX | IDA/DDA TOF, positive and negative (TripleTOF 5600, 5600+ and 6600, ZenoTOF 7600; public PXD028735, PXD069939, PXD070374, MTBLS11360) | reads and matches pwiz (oracle slices); no precursor charge, as pwiz | `crates/rawbridge/tests/sciex_dda.rs` |
+| SCIEX | negative MRM (QTRAP 5500, 6500), polarity switching with scheduled MRM (QTRAP 6500), scheduled MRM without stored windows (QTRAP 4500, 6500+, Triple Quad 7500), MRM-triggered EPI (QTRAP 5500, 6500+), EMS and ER surveys with EPI (4000 QTRAP, PXD001824), precursor ion and neutral loss scans in either polarity, over one or several periods (QTRAP 5500, MTBLS143), files of several methods with Q1 and product ion scans (QTRAP 5500), negative SWATH (MTBLS851), Analyst TF SWATH with rolling CE (PXD066161) | reads and matches pwiz | `crates/rawbridge/tests/sciex_round2.rs` |
 | SCIEX | precursor ion and neutral loss scans, negative (QTRAP 5500, public MTBLS143, 64 runs) | reads and matches pwiz | `crates/rawbridge/tests/sciex_round2.rs` (`precursor_ion_and_neutral_loss_scans`) |
-| SCIEX | `--srmAsSpectra` on negative MRM, on several MRM experiments (so polarity switching) or on MRM-triggered EPI; DynaMRM; scheduled MRM without stored windows; positive precursor ion / neutral loss, Q1 or product ion scans; enhanced resolution (ER), Q3, EMS and SIM scans | fails closed | `crates/rawbridge/tests/sciex_round2.rs` (`polarity_switching_srm_as_spectra_fails_closed`, `scheduled_mrm_without_windows_is_refused`, `positive_precursor_ion_methods_are_refused`, `enhanced_resolution_is_refused`); other modes: checks in `crates/rawbridge/src/adapters/sciex/`, untested |
+| SCIEX | `--srmAsSpectra` on negative MRM, on several MRM experiments (so polarity switching) or on MRM-triggered EPI; DynaMRM; positive Q1 or product ion scans; other methods with ER or EMS scans; Q3 and SIM scans; several periods of other scan types | fails closed | `crates/rawbridge/tests/sciex_round2.rs` (`polarity_switching_srm_as_spectra_fails_closed`); other modes: checks in `crates/rawbridge/src/adapters/sciex/`, untested |
 | SCIEX | `.wiff2` | unsupported (encrypted) | `crates/rawbridge/tests/sciex_reference.rs` |
 | Agilent | QQQ scan, product ion, neutral loss, MRM (6410) | reads and matches pwiz | `crates/rawbridge/tests/agilent_reference.rs` |
 | Agilent | TOF centroids with DAD (G6220A), TOF profile (G6230B) | reads and matches pwiz | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
@@ -216,6 +217,8 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Shimadzu | triple-quadrupole SRM chromatograms (LCMS-8050/8060, positive; pwiz fixture, public PXD041820, PXD080316, PXD080393) | reads; 81-99.9% of points equal to pwiz, whose SDK changes some intensities after a cycle-time change | `crates/rawbridge/tests/shimadzu_round2.rs` (`srm_*`) |
 | Shimadzu | IT-TOF, GC-MS, PDA only | fails closed | none (no-`QTFL RawData`, no-`Mass Raw Data`, no-`TLM Raw Data` check in `crates/rawbridge-shimadzu/src/lcd.rs`) |
 | Shimadzu | SRM with `--srmAsSpectra` (and so LCMS-8060RX files), negative-polarity SRM, triple-quadrupole files without the LCMS-8050/8060 method storage | fails closed | `crates/rawbridge/tests/shimadzu_reference.rs` (`srm_as_spectra_fails_closed`); the others: checks in `crates/rawbridge-shimadzu/src/srm.rs`, untested |
+| Mobilion | positive polarity, MS1 and all-ions MS2 frames: drift scans, or combined frames with `--combineIonMobilitySpectra`; TIC (Agilent 6545/6546; two pwiz files, public PXD068773) | reads and matches pwiz | `crates/rawbridge/tests/mobilion_public_data.rs` |
+| Mobilion | negative polarity, multiplexed frames, several collision energies per frame | fails closed | `crates/rawbridge/tests/mobilion_public_data.rs` (negative polarity) and `crates/rawbridge/src/adapters/mobilion/data.rs` (all three) |
 
 ## Crates
 

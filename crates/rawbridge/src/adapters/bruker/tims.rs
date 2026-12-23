@@ -266,6 +266,8 @@ pub(crate) struct Tsf {
     mz_models: Mutex<HashMap<u32, MzModel>>,
 }
 
+// One per open run, never moved around: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Backend {
     Tdf(Tdf),
     Tsf(Tsf),

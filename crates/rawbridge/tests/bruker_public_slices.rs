@@ -427,6 +427,20 @@ fn the_calibration_state_is_chosen_as_the_sdk_does() {
     }
 }
 
+/// A MALDI TDF (ScanMode 20) of a timsTOF fleX, frames 5001-5006 of MassIVE's iprm
+/// 250321_JB182_Pen12.d, and a copy with InstrumentSourceType 18 instead of 1: the oracle writes
+/// electrospray ionization for both, since TimsDataImpl looks at the code only.
+#[test]
+fn maldi_tdf_matches_the_oracle() {
+    for name in [
+        "iprm_JB182_Pen12_5001-5006",
+        "iprm_JB182_Pen12_5001-5006_source18",
+    ] {
+        assert_synthetic(name, false);
+        assert_synthetic(name, true);
+    }
+}
+
 /// The linear scales ignore a recalibration, so the reader refuses them when one applies.
 #[test]
 fn linear_scales_are_refused_on_a_recalibrated_run() {
@@ -533,4 +547,95 @@ fn unverified_or_oversized_runs_fail_closed() {
             .to_string();
         assert!(err.contains(expected), "{name}: {err}");
     }
+}
+
+/// `recalibrated_mz` moves the recorded precursor m/z, which keep the calibration of the
+/// acquisition, onto the recalibrated MS1 peaks: median distance in ppm between
+/// `Precursors.LargestPeakMz` and the nearest peak of the parent frame within three scans of
+/// `ScanNumber`, as recorded and as mapped.
+#[test]
+fn recalibrated_precursors_hit_their_ms1_peaks() {
+    use rawbridge::bruker::tdf::{MzModel, TdfReader, TsfReader};
+    let distances = |d: &Path| -> (f64, f64) {
+        let reader = TdfReader::open(d).unwrap();
+        let mut pairs = Vec::new();
+        for p in reader.precursors().unwrap() {
+            let (parent, scan) = (p.parent.unwrap(), p.scan_number.unwrap() as usize);
+            let frame = reader.read_frame(parent).unwrap();
+            let model = reader.mz_model(parent).unwrap();
+            let last = frame.scan_offsets.len() - 1;
+            let first = frame.scan_offsets[scan.saturating_sub(3)];
+            let end = frame.scan_offsets[(scan + 4).min(last)];
+            let nearest = |mz: f64| {
+                frame.tof_indices[first..end]
+                    .iter()
+                    .map(|&t| ((model.mz(f64::from(t)).unwrap() - mz) / mz * 1e6).abs())
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let recorded = nearest(p.largest_peak_mz);
+            let mapped = nearest(reader.recalibrated_mz(parent, p.largest_peak_mz).unwrap());
+            // a precursor whose peak is not in the slice's (denoised) parent frame says nothing
+            if recorded.min(mapped) < 60.0 {
+                pairs.push((recorded, mapped));
+            }
+        }
+        assert!(
+            pairs.len() >= 6,
+            "{}: {} precursors",
+            d.display(),
+            pairs.len()
+        );
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        (
+            median(pairs.iter().map(|p| p.0).collect()),
+            median(pairs.iter().map(|p| p.1).collect()),
+        )
+    };
+    // measured: 15.6 to 2.4 ppm, and 5.7 to 1.7 ppm over 61 precursors
+    let mut runs = vec![fixtures().join("MSV000098263_recalibrated_frames_163-172.d")];
+    let local = public().join("synthetic/recal_MSV000096293_864-875.d");
+    if local.exists() {
+        runs.push(local);
+    } else {
+        require_fixtures::skip(local.display());
+    }
+    for d in runs {
+        let (recorded, mapped) = distances(&d);
+        assert!(
+            mapped < 3.0 && mapped < recorded / 2.0,
+            "{}: {recorded} ppm as recorded, {mapped} ppm mapped",
+            d.display()
+        );
+    }
+
+    // TSF, exactly: a peak's m/z in the calibration of the acquisition maps to its m/z now.
+    let d = public().join("synthetic/recal_MSV000094039_1-12.d");
+    if d.exists() {
+        let reader = TsfReader::open(&d).unwrap();
+        let rows = reader.mz_calibrations().unwrap();
+        for frame in reader.frames() {
+            let row = rows.iter().find(|r| Some(r.id) == frame.mz_calibration_id);
+            let (t1, t2) = (frame.t1.unwrap(), frame.t2.unwrap());
+            let acquisition = MzModel::new(row.unwrap(), t1, t2).unwrap();
+            let now = reader.mz_model(frame.id).unwrap();
+            for index in [50_000.0, 150_000.0, 300_000.0] {
+                let old = acquisition.mz(index).unwrap();
+                let (mz, mapped) = (
+                    now.mz(index).unwrap(),
+                    reader.recalibrated_mz(frame.id, old).unwrap(),
+                );
+                assert!((mapped - mz).abs() < 1e-9, "{mapped} {mz}");
+                assert!((old - mz).abs() > 1e-6, "the state moves {mz}");
+            }
+        }
+        assert!(reader.recalibrated_mz(9999, 500.0).is_err());
+    } else {
+        require_fixtures::skip(d.display());
+    }
+
+    let plain = TdfReader::open(fixtures().join("PXD036134_EV1106_frames_327-343.d")).unwrap();
+    assert_eq!(plain.recalibrated_mz(1, 622.0290).unwrap(), 622.0290);
 }

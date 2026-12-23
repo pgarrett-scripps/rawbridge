@@ -157,6 +157,28 @@ impl TsfReader {
         })
     }
 
+    /// A m/z recorded in the metadata for `frame`, moved to the calibration [`Self::mz_model`]
+    /// uses. Those of `FrameMsMsInfo` (`TriggerMass`) are in the calibration of the
+    /// acquisition; when a [`CalibrationState`] applies, the peaks are not. The value goes to its
+    /// TOF index through the acquisition's model and back through the state's. Without a state it
+    /// is returned unchanged.
+    pub fn recalibrated_mz(&self, frame: u64, mz: f64) -> Result<f64> {
+        if self.state.is_none() {
+            return Ok(mz);
+        }
+        let new = self.mz_model(frame)?;
+        let result = self
+            .frames
+            .get(&frame)
+            .ok_or_else(|| invalid("unknown frame"))
+            .and_then(|info| {
+                self.metadata
+                    .mz_model_for(info.mz_calibration_id, info.t1, info.t2)
+            })
+            .and_then(|acquisition| new.mz(acquisition.tof_index(mz)?));
+        self.in_tsf(result)
+    }
+
     /// The uncalibrated scale timsrust 0.6 applies to TSF, as for TDF. An error if a
     /// [`CalibrationState`] applies.
     pub fn linear_mz_scale(&self) -> Result<LinearMzScale> {

@@ -1,5 +1,6 @@
 // Ported from ProteoWizard pwiz/data/msdata/MSDataTest.cpp, ReferencesTest.cpp, SpectrumListBaseTest.cpp,
-// ChromatogramListBaseTest.cpp, SpectrumListWrapperTest.cpp, SpectrumInfoTest.cpp and
+// ChromatogramListBaseTest.cpp, SpectrumListWrapperTest.cpp, SpectrumInfoTest.cpp,
+// pwiz/analysis/chromatogram_processing/ChromatogramListWrapperTest.cpp and
 // pwiz/data/common/ParamTypesTest.cpp at ed8dc8a (Apache-2.0). See NOTICE.
 
 use crate::model::*;
@@ -1168,6 +1169,49 @@ fn spectrum_list_wrapper_test() {
         );
         assert_eq!(filter.spectrum_identity(i).unwrap().id, id);
         assert_eq!(filter.spectrum(i, false).unwrap().identity.id, id);
+    }
+}
+
+/// pwiz ChromatogramListWrapperTest.cpp `MyWrapper`.
+struct MyChromatogramWrapper {
+    base: ChromatogramListWrapper,
+}
+
+impl ChromatogramList for MyChromatogramWrapper {
+    fn size(&self) -> usize {
+        self.base.inner.size()
+    }
+    fn chromatogram_identity(&self, index: usize) -> Result<&ChromatogramIdentity> {
+        self.base.inner.chromatogram_identity(index)
+    }
+    fn chromatogram(&self, index: usize, get_binary_data: bool) -> Result<ChromatogramPtr> {
+        self.base.inner.chromatogram(index, get_binary_data)
+    }
+    fn wrapper(&self) -> Option<&ChromatogramListWrapper> {
+        Some(&self.base)
+    }
+}
+
+#[test]
+fn chromatogram_list_wrapper_test() {
+    let mut simple = ChromatogramListSimple::default();
+    for i in 0..10 {
+        let mut c = Chromatogram::default();
+        c.identity.index = i;
+        c.identity.id = format!("S{i}");
+        simple.chromatograms.push(Arc::new(c));
+    }
+    let wrapper = MyChromatogramWrapper {
+        base: ChromatogramListWrapper::new(Arc::new(simple)),
+    };
+    // pwiz verifySize: the wrapper sees the inner list
+    assert_eq!(wrapper.base.inner.size(), 10);
+    assert_eq!(wrapper.size(), 10);
+    for i in 0..10 {
+        let id = format!("S{i}");
+        assert_eq!(wrapper.find(&id), i);
+        assert_eq!(wrapper.chromatogram_identity(i).unwrap().id, id);
+        assert_eq!(wrapper.chromatogram(i, false).unwrap().identity.id, id);
     }
 }
 

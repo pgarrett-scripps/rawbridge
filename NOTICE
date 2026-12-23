@@ -63,6 +63,10 @@ repository, commit and SPDX licence.
   (adapters/agilent/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
 - crates/rawbridge/src/adapters/{thermo,bruker,shimadzu} (rawbridge): adapters over rawbridge-thermo,
   rawbridge-bruker (module tdf) and rawbridge-shimadzu.
+- crates/rawbridge/src/adapters/mobilion: ported from
+  pwiz/data/vendor_readers/Mobilion/{Reader_Mobilion,Reader_Mobilion_Detail,SpectrumList_Mobilion,ChromatogramList_Mobilion}.cpp at
+  ed8dc8a (Copyright 2009 Vanderbilt University, Apache-2.0). data.rs, which stands in for Mobilion's MBI SDK, was
+  written from public data files and msconvert's output for them; no SDK code, header or binary was used.
 - pwiz vendor_api ports (pwiz-authored files only, Apache-2.0, Copyright the ProteoWizard contributors; no vendor SDK code, headers or binaries are included):
   - crates/rawbridge/src/adapters/thermo: instrument model tables from
     pwiz_aux/msrc/utility/vendor_api/thermo/RawFileTypes.h (`nameToModelMapping`, `parseInstrumentModelType`)
@@ -77,6 +81,8 @@ repository, commit and SPDX licence.
 - crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
   (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
   ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
+- crates/formats/tests/ms12/data/10-spec.*: MS1/MS2 test files from ProteoWizard at ed8dc8a (example_data,
+  Apache-2.0), unchanged.
 - crates/formats/src/mzpeak (rawbridge-formats, feature `mzpeak`; experimental mzPeak writer and reader, a rawbridge extra): written from the HUPO-PSI mzPeak
   specification 0.9 Draft 6 (https://github.com/HUPO-PSI/mzPeak-specification, commit
   c376de7209f83b134eddcf8bd3ec6c3f94fa8a5d; specification text CC BY-NC 4.0, not copied here). No code is taken

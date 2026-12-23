@@ -46,6 +46,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   run, whose second polarity was given the first one's calibration reference, or a broad-band CID
   scan reported as MS1. Every acquisition that matched pwiz still does. See
   docs/differences/reader-bruker-baf.md.
+- **SCIEX TOF: a file-level calibration is honoured.** A file whose calibration table is flagged to use
+  its file-level calibration, as pwiz does, was read with each scan's original one, without a
+  warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
+
+- **SCIEX library: wrong m/z in EPI scans with overlapping segments fixed.** `rawbridge-sciex` counted each
+  segment of an ion-trap scan to its own end instead of the next segment's start, so points after
+  the first segment were up to about 5 m/z too low (PXD009850, PXD001824); after an ER scan, EPI
+  precursors and charge states came from the wrong slot. `rawbridge convert` had the right m/z.
 
 ### Added
 
@@ -54,6 +62,33 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
   `chromatography-data.sqlite` are written after TIC and BPC, as pwiz does; such runs were refused. All m/z of the runs
   compared equal pwiz's to 2e-15 (relative). See docs/differences/reader-bruker-baf.md.
+- **Drift time to CCS conversion for Agilent and Waters.** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one
+  for Waters, so the Waters formula is checked on one value. Limited to the two verified instruments and
+  charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
+- **Mobilion `.mbi` reader (feature `mobilion`, on in `rawbridge-cli`).** SLIM ion mobility
+  TOF data reads as msconvert reads it: one spectrum per drift scan, or per frame with
+  `--combineIonMobilitySpectra`, and the TIC, for MS1 and all-ions MS2 frames, with or without
+  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity, multiplexed frames
+  and several collision energies in one frame are refused: no public file verifies them. The library's
+  setting is `Settings::mobilion.combine_ion_mobility_spectra`, off by default. Older
+  files whose stored residual m/z correction msconvert does not apply are read the same way, with a
+  warning. See docs/differences/reader-mobilion.md.
+- **SCIEX: scheduled MRM without stored windows.** Files whose samples
+  store no acquisition windows are read, on the QTRAP 6500+, QTRAP 4500 and Triple Quad 7500 (new
+  instruments), with polarity switching and `--srmAsSpectra` as before. Every chromatogram of
+  ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
+  are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
+  docs/differences/reader-sciex.md.
+- **SCIEX: enhanced MS and enhanced resolution scans, and several periods.** Methods of EMS, ER and
+  EPI scans on the 4000 QTRAP (PXD001824), and positive precursor ion / neutral loss methods over
+  several periods on the QTRAP 5500 (MTBLS143 SGP) are read; every spectrum and chromatogram equals
+  pwiz. EPI m/z, up to 0.001 off before on some files, is now exact. See docs/differences/reader-sciex.md.
+- **SCIEX: TripleTOF 5600 without the plus.** Files whose log names the instrument `TripleTOF 5600`
+  are read (PXD028735). The base peak m/z of TOF spectra with their largest count at the first point
+  now equals pwiz's on every one; on some it was the only value that differed.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
