@@ -585,6 +585,10 @@ mod tests {
         assert_eq!(ev.qualified_activation(64), None);
         let ev = event(etd_preamble(4), vec![reaction(467.1021, 9)]);
         assert_eq!(ev.qualified_activation(62), None);
+        // MSV000081157, LTQ FT: ECD has tag 5
+        let ev = event(etd_preamble(4), vec![reaction(865.0, 5)]);
+        assert_eq!(ev.qualified_activation(62), Some(Activation::ECD));
+        assert_eq!(ev.qualified_activation(66), Some(Activation::ETciD));
     }
 
     #[test]

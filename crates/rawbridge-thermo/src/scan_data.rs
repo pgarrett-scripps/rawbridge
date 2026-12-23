@@ -738,6 +738,115 @@ pub fn read_srm_packet<R: Read + Seek>(
     Ok(peaks)
 }
 
+/// Scan packet types of the LCQ packets [`read_lcq_packet`] reads: profile and centroid.
+pub(crate) const LCQ_PROFILE_PACKET_TYPE: u16 = 14;
+pub(crate) const LCQ_CENTROID_PACKET_TYPE: u16 = 15;
+
+/// Read a scan of an LCQ (scan packet types 14 and 15, formats 57 to 62).
+///
+/// Centroids (15): `data_size` in the scan index is the number of peaks, each 8 bytes: a `u32`
+/// whose low byte is an exponent of 8 for the 24-bit intensity above it, then the m/z as `u16`
+/// integer part and `u16` fraction in 1/65536.
+///
+/// Profile (14): the index points at a 40-byte descriptor, `u32` address of the points from the
+/// data address, `f32` first and last m/z, `f64` step, `u32` size in bytes and 16 bytes of 0xff.
+/// The points are a zero word and one `u32` for each m/z, the intensity with the top bit set.
+///
+/// Evidence: the 1,714 centroid and 1,462 profile spectra of PRIDE PXD000187 (LCQ Deca XP, 57) equal
+/// ProteoWizard's, but for one peak of 4,450,130,944, which is also the base peak in the scan
+/// index: ProteoWizard has it 2^32 lower. So do all 10,887 centroid spectra of PXD000012, PXD000162,
+/// PXD000301 (62) and PXD000233 (60), which were not used while this was worked out.
+pub(crate) fn read_lcq_packet<R: Read + Seek>(
+    source: &mut R,
+    data_addr: u64,
+    entry: &crate::scan_index::ScanIndexEntry,
+    scratch: &mut Vec<u8>,
+) -> Result<ScanDataPacket> {
+    let start = data_addr.saturating_add(entry.offset);
+    source.seek(SeekFrom::Start(start))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let mut packet = ScanDataPacket {
+        header: PacketHeader {
+            profile_size: 0,
+            peak_list_size: 0,
+            layout: 0,
+            descriptor_list_size: 0,
+            unknown_stream_size: 0,
+            triplet_stream_size: 0,
+            low_mz: entry.low_mz as f32,
+            high_mz: entry.high_mz as f32,
+        },
+        profile: None,
+        peaks: Vec::new(),
+        resolutions: Vec::new(),
+        noise_nodes: Vec::new(),
+    };
+    if entry.packet_type == LCQ_CENTROID_PACKET_TYPE {
+        let block = r.read_items_into(scratch, entry.data_size as usize, 8)?;
+        packet.peaks.reserve(entry.data_size as usize);
+        for item in block.chunks_exact(8) {
+            let intensity = u32::from_le_bytes([item[0], item[1], item[2], item[3]]);
+            let whole = u16::from_le_bytes([item[4], item[5]]);
+            let fraction = u16::from_le_bytes([item[6], item[7]]);
+            let exponent = intensity & 0xff;
+            // 8^34 times 24 bits is the most an f32 holds; no file has more than 3
+            if exponent > 34 {
+                return Err(Error::CorruptData("LCQ peak intensity out of range"));
+            }
+            packet.peaks.push(Peak {
+                mz: f64::from(whole) + f64::from(fraction) / 65536.0,
+                intensity: (f64::from(intensity >> 8) * 8f64.powi(exponent as i32)) as f32,
+            });
+        }
+        return Ok(packet);
+    }
+    let descriptor = r.read_items_into(scratch, 40, 1)?;
+    let address = crate::bytes::read_u32_le(descriptor, 0)?;
+    let single = |at: usize| crate::bytes::read_u32_le(descriptor, at).map(f32::from_bits);
+    let (first, last) = (f64::from(single(4)?), f64::from(single(8)?));
+    let step = f64::from_bits(crate::bytes::read_u64_le(descriptor, 12)?);
+    let size = crate::bytes::read_u32_le(descriptor, 20)?;
+    let unused = descriptor[24..].iter().all(|&b| b == 0xff);
+    let count = (size / 4).saturating_sub(1);
+    let spans = step > 0.0 && ((last - first) / step + 1.0 - f64::from(count)).abs() < 0.5;
+    if entry.data_size != 2 || !unused || size % 4 != 0 || !spans {
+        return Err(Error::CorruptData(
+            "LCQ profile descriptor does not match its points",
+        ));
+    }
+    source.seek(SeekFrom::Start(
+        data_addr.saturating_add(u64::from(address)),
+    ))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let block = r.read_items_into(scratch, count as usize + 1, 4)?;
+    let mut words = block
+        .chunks_exact(4)
+        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+    if words.next() != Some(0) {
+        return Err(Error::CorruptData("LCQ profile without its zero word"));
+    }
+    let mut signal = Vec::with_capacity(count as usize);
+    for word in words {
+        if word >> 31 == 0 {
+            return Err(Error::CorruptData("LCQ profile point without its flag"));
+        }
+        signal.push((word & 0x7fff_ffff) as f32);
+    }
+    packet.profile = Some(Profile {
+        // an ion-trap profile has bin k at first_value + (k + 1) * step
+        first_value: first - step,
+        step,
+        peak_count: 1,
+        nbins: count,
+        chunks: vec![ProfileChunk {
+            first_bin: 0,
+            signal,
+            fudge: None,
+        }],
+    });
+    Ok(packet)
+}
+
 /// Read a flat-peak scan (TSQ/SRM format).
 ///
 /// In this format, the scan data stream at `data_addr` contains variable-length records.
@@ -1211,6 +1320,74 @@ mod tests {
             ),
             "got {error:?}"
         );
+    }
+
+    fn lcq(packet_type: u16, data_size: u32, bytes: Vec<u8>) -> Result<ScanDataPacket> {
+        let entry = crate::scan_index::ScanIndexEntry {
+            index: 0,
+            scan_event: 0,
+            scan_segment: 0,
+            packet_type,
+            data_size,
+            start_time: 0.0,
+            total_current: 0.0,
+            base_intensity: 0.0,
+            base_mz: 0.0,
+            low_mz: 608.0,
+            high_mz: 618.0,
+            offset: 0,
+        };
+        read_lcq_packet(&mut Cursor::new(bytes), 0, &entry, &mut Vec::new())
+    }
+
+    #[test]
+    fn lcq_centroids() {
+        // PXD000187: the first peak of scan 1, and peak 225 of scan 2574 (exponent 3)
+        let mut bytes = vec![0x00, 0xd7, 0xfd, 0x00, 0x2c, 0x01, 0x14, 0x1c];
+        bytes.extend_from_slice(&[0x03, 0xce, 0x9f, 0x84, 0x19, 0x03, 0x00, 0x80]);
+        let peaks = lcq(15, 2, bytes.clone()).unwrap().peaks;
+        assert_eq!(peaks[0].mz, 300.10968017578125);
+        assert_eq!(peaks[0].intensity, 64983.0);
+        assert_eq!(peaks[1].mz, 793.5);
+        assert_eq!(peaks[1].intensity, 4_450_130_944.0);
+        assert!(lcq(15, 0, Vec::new()).unwrap().peaks.is_empty());
+        // more peaks than bytes, and an exponent no f32 holds
+        assert!(lcq(15, u32::MAX, bytes.clone()).is_err());
+        bytes[0] = 200;
+        assert!(lcq(15, 2, bytes).is_err());
+    }
+
+    #[test]
+    fn lcq_profile() {
+        // the shape of PXD000187 scan 2, with four points
+        let packet = |step: f64, size: u32, words: [u32; 5]| {
+            let mut bytes = 40u32.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&608.5f32.to_le_bytes());
+            bytes.extend_from_slice(&610.0f32.to_le_bytes());
+            bytes.extend_from_slice(&step.to_le_bytes());
+            bytes.extend_from_slice(&size.to_le_bytes());
+            bytes.extend_from_slice(&[0xff; 16]);
+            bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+            bytes
+        };
+        let words = [0, 0x8000_0cc6, 0x8000_12d9, 0x8000_0000, 0x8110_8341];
+        let read = |bytes| lcq(14, 2, bytes);
+        let profile = read(packet(0.5, 20, words)).unwrap().profile.unwrap();
+        let (mz, intensity) = profile.padded_mz_intensity(&[]).unwrap();
+        assert_eq!(mz, [608.5, 609.0, 609.5, 610.0]);
+        // 17,859,393 is not an f32
+        assert_eq!(intensity, [3270.0, 4825.0, 0.0, 17_859_392.0]);
+
+        let refused = |bytes| assert!(read(bytes).is_err());
+        refused(packet(0.25, 20, words)); // the step does not span the range
+        refused(packet(0.0, 20, words));
+        refused(packet(f64::NAN, 20, words));
+        refused(packet(0.5, u32::MAX, words));
+        refused(packet(0.5, 20, [1, words[1], words[2], words[3], words[4]]));
+        refused(packet(0.5, 20, [0, 0x0cc6, words[2], words[3], words[4]]));
+        refused(packet(0.5, 20, words)[..55].to_vec());
+        refused(vec![0; 12]);
+        assert!(lcq(14, 3, packet(0.5, 20, words)).is_err());
     }
 
     #[test]

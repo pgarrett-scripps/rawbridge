@@ -142,8 +142,8 @@ impl ScanEvent {
     /// ([`ScanEventPreamble::has_supplemental_activation`]).
     ///
     /// Version 66: HCD and ETD, [`crate::Activation::EThcD`] and [`crate::Activation::ETciD`].
-    /// Versions 63 and 64: ETD, with or without supplemental activation. Everything else, CID
-    /// included, is `None`; the raw reaction words are preserved.
+    /// Versions 63 and 64: ETD, with or without supplemental activation. Version 62: ECD. Everything
+    /// else, CID included, is `None`; the raw reaction words are preserved.
     ///
     /// One ETD reaction with the flag is ETciD: an ion trap stores no second reaction, and
     /// msconvert writes a supplemental CID step (PXD000312, PXD000192, PXD000474).
@@ -153,6 +153,13 @@ impl ScanEvent {
         }
         let tagged = match version {
             66 if self.preamble.bytes.len() == 136 => self.reaction_tag_activation(),
+            // MassIVE MSV000081157 (LTQ FT); preambles of version 62 have no byte 120
+            62 => match &self.reactions[..] {
+                [only] if (only.unknown_long1, only.unknown_long2) == (5, 0) => {
+                    return Some(crate::Activation::ECD)
+                }
+                _ => return None,
+            },
             63 | 64 => {
                 let etd = self.reaction_tag_activation() == Some(crate::Activation::ETD);
                 return etd.then(|| self.etd_activation());

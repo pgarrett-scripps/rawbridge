@@ -85,6 +85,16 @@
 //! | PXD000474 | 110712_15_phospho_10ETDFT_110min.raw | 218223233 | 339761269a9ddf98b5f6b56beb4b1e5671ac1d5feed8811e308f31cf08f58483 |
 //! | PXD006767 | EFM7_lysargiNase_ETD_22032016.raw | 117596940 | b4faf4c75c7ff6d7f6941a2a026a92cab4202d7de60ab4b1b9460cb34f40e96c |
 //! | PXD066701 | CW0710_OldFAIMS_500pg__RA8_rep2_ch2_DIA200pg.raw | 585494345 | 208f25a9b19d7d57e606b0eabcade2650fa282ee7a13009760b2fbf173923fb6 |
+//! | PXD000187 | AV_120522_Bin4_10.raw | 18581684 | 85e8f780f7445626bf46a37525f76592f8717de2e65333120c5d2b1267a40dbd |
+//! | PXD000233 | sample31.RAW | 10971129 | 492b57bf12a72b78a58706405895cb2c5eeb4c006936a0d2ff3174fc81bf2012 |
+//! | MSV000081157 | 20151117-GAS_24m_Tm_G2_F25-1_ECD_1.8_35ms_iso_862_width_6_FT_res100k_wsim_700-1200mz_1020scans.raw | 2570950 | 26ab7c0d57e35d5e75fc98a6d09a3e2e6b8d9c7d233b8f8ee0bccb0dfe926bae |
+//! | MSV000081157 | 20151208_GAS_G3_6m_F9-2_ECD_4e_60ms_iso_930_3w_FT_res100K_750-1200mz_687scans.raw | 3088726 | 93fc95f1e9892a08cc92b36e2e9f884f6fa815efe94f9d63a09b0ef8cb86dd11 |
+//! | MSV000081157 | 20160204_GAS_SOL_Tm_ECD_3.2e_20ms_iso_784.0_FT_res200K_318X10scans.raw | 5592116 | ee02bc3971e71f4df0de23bbbb081ef205ca5531dcb2768d8b46d2d3801dc58c |
+//! | MSV000100578 | 08202025_NEB_IST30_30S_iso14-19k_HCDce2_IT50_R100k_TG0.7_IRMPD35%20ms_1.RAW | 311875 | 487657f6b713b1b569bd69362a573f1cc21edba2cbda6c4fd51a27a97e5b5bc4 |
+//! | MSV000100578 | 08202025_NEB_IST30_50S_iso19-23k_HCDce2_IT50_R100k_TG0.7_IRMPD35%20ms_1.RAW | 522167 | 2a1af56333d8b30c40b9a62e5755b6f5defdd3600fa54476b04e7c477c30e94a |
+//! | MSV000100579 | 07312025_Ecoli-1.3OD_IST30_30S_iso14-19k_HCDce5_IT25_100k_TG0.7_IRMPD25%40ms_5.RAW | 166391 | 1e10b14eaa7ec3cfafd17d34910c5d2f7c93ea58f2cfeb041b0bda2db1d6a8d6 |
+//! | MTBLS3415 | arunJ_20210318_o24433_neg_AIF_SOP4_Kar2_1.raw | 246491124 | 8770c79fffefb1159a6c155a307bc10d97e4df1acbb9f3a5907196ab8b4ee959 |
+//! | MTBLS4938 | 1[Pool1]n-aif_Neg.raw | 361991970 | 473cc9e7b8a45452eee8bfb049166fc229f59b221f86300a0658869562dcb34d |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/02/PXD066701/<file>`, `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -1809,4 +1819,179 @@ fn damaged_centroids_are_refused_and_the_profile_is_read() {
     assert!(format!("{error:?}").contains("m/z order"), "{error:?}");
     assert_eq!(profile.mz, expected.mz);
     assert_eq!(centroids.mz.len(), 266);
+}
+
+/// HCD scans whose isolation window is not around an ion (second reaction tag word 1): all-ion
+/// fragmentation (MTBLS3415, MTBLS4938) and windows of 4000 to 5000 m/z on a Q Exactive UHMR. The
+/// laser activation in the names of the MSV files is not in the scan: msconvert writes HCD.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn hcd_over_a_range_matches_oracle() {
+    let ir = "HCDce2_IT50_R100k_TG0.7_IRMPD35%20ms_1.RAW";
+    let small = format!("08202025_NEB_IST30_30S_iso14-19k_{ir}");
+    let large = format!("08202025_NEB_IST30_50S_iso19-23k_{ir}");
+    let ecoli =
+        "07312025_Ecoli-1.3OD_IST30_30S_iso14-19k_HCDce5_IT25_100k_TG0.7_IRMPD25%40ms_5.RAW";
+    for (accession, name, scan, text, offset, mz) in [
+        (
+            "MTBLS3415",
+            "arunJ_20210318_o24433_neg_AIF_SOP4_Kar2_1.raw",
+            2,
+            "FTMS - p NSI Full ms2 853.3500@hcd30.00 [106.7000-1600.0000]",
+            746.650024414063,
+            853.349975585938,
+        ),
+        (
+            "MTBLS4938",
+            "1[Pool1]n-aif_Neg.raw",
+            2,
+            "FTMS - p ESI Full ms2 1200.0000@hcd25.00 [146.7000-1080.0000]",
+            1000.0,
+            1200.0,
+        ),
+        (
+            "MSV000100579",
+            ecoli,
+            1,
+            "FTMS + p NSI Full ms2 16500.0000@hcd5.00 [500.0000-40000.0000]",
+            2500.0,
+            16500.0,
+        ),
+        (
+            "MSV000100578",
+            &small,
+            1,
+            "FTMS + p NSI Full ms2 16500.0000@hcd2.00 [500.0000-40000.0000]",
+            2500.0,
+            16500.0,
+        ),
+        (
+            "MSV000100578",
+            &large,
+            1,
+            "FTMS + p NSI Full ms2 21000.0000@hcd2.00 [500.0000-40000.0000]",
+            2000.0,
+            21000.0,
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text);
+        let p = &s.precursors[0];
+        let value = |c: &ParamContainer, id| c.cv_param(id).value_as::<f64>().unwrap();
+        for id in [
+            MS_isolation_window_lower_offset,
+            MS_isolation_window_upper_offset,
+        ] {
+            assert!((value(&p.isolation_window, id) - offset).abs() < 1e-9);
+        }
+        let target = value(&p.isolation_window, MS_isolation_window_target_m_z);
+        assert!((target - mz).abs() < 1e-9);
+        let selected = value(&p.selected_ions[0], MS_selected_ion_m_z);
+        assert!((selected - mz).abs() < 1e-9);
+        assert!(
+            p.activation
+                .has_cv_param(MS_beam_type_collision_induced_dissociation)
+        );
+    }
+}
+
+/// ECD on an LTQ FT (format 62): alone, and after two CID steps as MS4. The library names the
+/// activation of the MS2 scan.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000081157_ecd_matches_oracle() {
+    let ms2 = "20151117-GAS_24m_Tm_G2_F25-1_ECD_1.8_35ms_iso_862_width_6_FT_res100k_wsim_700-1200mz_1020scans.raw";
+    for (name, text) in [
+        (
+            ms2,
+            "FTMS + p ESI sid=5.00 Full ms2 865.00@ecd1.80 [235.00-2000.00]",
+        ),
+        (
+            "20160204_GAS_SOL_Tm_ECD_3.2e_20ms_iso_784.0_FT_res200K_318X10scans.raw",
+            "FTMS + p ESI Full ms4 786.00@cid0.00 786.00@cid0.00 785.70@ecd3.20 [215.00-2000.00]",
+        ),
+        (
+            "20151208_GAS_G3_6m_F9-2_ECD_4e_60ms_iso_930_3w_FT_res100K_750-1200mz_687scans.raw",
+            "FTMS + p ESI sid=10.00 Full ms4 932.00@cid0.00 932.00@cid0.00 932.00@ecd4.00 [200.00-2000.00]",
+        ),
+    ] {
+        let path = public("MSV000081157", name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, 1);
+        assert_eq!(filter(&s), text);
+        let ecd = |p: &Precursor| p.activation.has_cv_param(MS_electron_capture_dissociation);
+        assert_eq!(s.precursors.iter().filter(|p| ecd(p)).count(), 1);
+    }
+    let run = rawbridge::open(public("MSV000081157", ms2)).unwrap();
+    let s = run.get(0).unwrap();
+    assert_eq!(s.precursors[0].activation, [rawbridge::Dissociation::Ecd]);
+}
+
+/// LCQ Deca XP (format 57): centroid scans, and zoom scans stored as profile.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000187_lcq_deca_xp_matches_oracle() {
+    let path = public("PXD000187", "AV_120522_Bin4_10.raw");
+    // as `rawbridge convert`: a scan without a matching instrument configuration is an error
+    let config = ReaderConfig {
+        unknown_instrument_is_error: true,
+        ..ReaderConfig::default()
+    };
+    let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+    assert_eq!(msd.run.spectrum_list_ptr.clone().unwrap().size(), 3176);
+    for (scan, text, points, mz, intensity) in [
+        (
+            1,
+            "+ c NSI Full ms [300.00-1600.00]",
+            830,
+            [300.10968017578125, 303.05377197265625],
+            [64983.0, 304465.0],
+        ),
+        (
+            2,
+            "+ p NSI d Z ms [608.00-618.00]",
+            2000,
+            [608.0050048828125, 608.0100048828125],
+            [3270.0, 4825.0],
+        ),
+        (
+            5,
+            "+ c NSI d w Full ms2 699.74@cid35.00 [180.00-1410.00]",
+            251,
+            [208.41952514648438, 220.80374145507812],
+            [7402.0, 10148.0],
+        ),
+    ] {
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text);
+        let found = &s.get_mz_array().unwrap().data;
+        assert_eq!(found.len(), points);
+        assert!(found.iter().zip(mz).all(|(a, b)| (a - b).abs() < 1e-9));
+        assert_eq!(s.get_intensity_array().unwrap().data[..2], intensity);
+    }
+    // the base peak of the scan index; msconvert writes it 2^32 lower, 155,163,648
+    let s = spectrum_by_scan(&msd, 2574);
+    assert_eq!(s.get_intensity_array().unwrap().data[225], 4_450_130_944.0);
+}
+
+/// The model "LCQ", which msconvert does not know: the library reads it, `rawbridge convert`
+/// refuses it as msconvert does. Values from msconvert's `--ignoreUnknownInstrumentError`.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000233_lcq_is_read_by_the_library_only() {
+    let path = public("PXD000233", "sample31.RAW");
+    let s = rawbridge::open(&path).unwrap().get(0).unwrap();
+    assert_eq!(s.mz.len(), 787);
+    assert_eq!(s.mz[..2], [270.28106689453125, 271.9754638671875]);
+    assert_eq!(s.intensity[..2], [18365.0, 66321.0]);
+    assert!(
+        ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .is_err()
+    );
 }

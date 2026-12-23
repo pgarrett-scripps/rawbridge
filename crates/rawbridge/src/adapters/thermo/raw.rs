@@ -227,6 +227,11 @@ impl RawFile {
             .unwrap_or(0.0)
     }
 
+    /// Whether the file has instrument method text.
+    pub fn has_method_text(&self) -> bool {
+        self.instrument_method_text().is_some()
+    }
+
     /// Whether the method text lists the scan events of `segment`.
     pub fn method_lists_scan_events(&self, segment: i32) -> bool {
         self.instrument_method_text()
@@ -330,7 +335,7 @@ impl RawFile {
     }
 
     /// The analyzer of a scan as pwiz's vendor API reports it.
-    pub fn mass_analyzer(&self, event: &ScanEvent) -> MassAnalyzerType {
+    pub fn mass_analyzer(&self, event: &ScanEvent, entry: &ScanIndexEntry) -> MassAnalyzerType {
         // analyzer byte 6 (RawFileReader's "any"), on the SRM scans of TSQ Altis files: the
         // oracle gives those scans the triple-quadrupole configuration (PXD072595,
         // --srmAsSpectra), so it is read as the TQMS analyzer
@@ -338,6 +343,8 @@ impl RawFile {
         let srm = scan_type(event, 0).ok() == Some(ScanType::Srm);
         let analyzer = match event.preamble.bytes.get(40) {
             Some(6) if srm => Some(rawbridge_thermo::Analyzer::TQMS),
+            // an LCQ names no analyzer; the oracle gives its scans the ion-trap configuration
+            Some(6) if is_lcq(entry) => Some(rawbridge_thermo::Analyzer::ITMS),
             _ => event.preamble.analyzer(),
         };
         rawbridge_thermo::pwiz::mass_analyzer_type(analyzer, self.model)
@@ -381,7 +388,7 @@ impl RawFile {
                     if !centroid {
                         rawbridge_thermo::validate_profile_calibration(
                             &event.coefficients,
-                            event.preamble.analyzer(),
+                            self.raw.scan_analyzer(idx as usize),
                         )
                         .map_err(|e| raw_error(&format!("scan {scan}"), e))?;
                         return pad_profile(profile, &event.coefficients, scan);
@@ -682,6 +689,8 @@ pub fn scan_type(event: &ScanEvent, scan: u32) -> Result<ScanType> {
 fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
     Ok(match word {
         1 => (activation::CID, "cid"),
+        // LTQ FT, format 62 (MSV000081157), at MS2 and as last step of MS4
+        5 => (activation::ECD, "ecd"),
         9 => (activation::ETD, "etd"),
         11 => (activation::HCD, "hcd"),
         // proton transfer (MSV000092002, Orbitrap Eclipse) and UVPD (MSV000102883, Fusion Lumos)
@@ -693,7 +702,7 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
         12 => (activation::UNKNOWN, ""),
         w => {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)"
+                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 5 ECD, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)"
             )));
         }
     })
@@ -828,16 +837,6 @@ fn check_flat_peak_scan(flat_peaks: bool, scan_type: ScanType, scan: u32) -> Res
     Ok(())
 }
 
-/// A trailer value, with 0 for a missing label on SRM scans only (TSQ Altis and Quantum, where
-/// the oracle writes 0); elsewhere a missing label stays missing, as before SRM was read.
-fn trailer_value_or_zero(scan_type: ScanType, value: Option<f64>) -> Option<f64> {
-    if scan_type == ScanType::Srm {
-        Some(value.unwrap_or(0.0))
-    } else {
-        value
-    }
-}
-
 /// Format 63 is read only in the layout PXD020246 (TSQ Quantum) verifies: flat peak records,
 /// no per-scan events, no trailer, and a scan event template table.
 fn v63_layout_verified(
@@ -856,7 +855,7 @@ fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
         return version == 63 && matches!(model, "TSQ Quantum" | "TSQ Vantage Standard");
     }
     match version {
-        57 => model == "LTQ",
+        57 => matches!(model, "LTQ" | "LCQ Deca XP"),
         60 => matches!(model, "LTQ" | "LTQ Orbitrap"),
         62 => matches!(model, "LTQ" | "LTQ FT" | "LTQ Orbitrap"),
         63 => matches!(
@@ -873,12 +872,17 @@ fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
     }
 }
 
+/// Whether the scan is stored in the packets of an LCQ.
+pub(crate) fn is_lcq(entry: &ScanIndexEntry) -> bool {
+    matches!(entry.packet_type, 14 | 15)
+}
+
 /// Analyzer byte 40 = 6 (RawFileReader's "any") is verified on TSQ SRM scans only (PXD072595,
-/// PXD064022, PXD020246): on any other scan type it stays refused, as before SRM was read.
-fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Result<()> {
-    if event.preamble.bytes.get(40) == Some(&6) && scan_type != ScanType::Srm {
+/// PXD064022, PXD020246) and on an LCQ (PXD000187): on any other scan it stays refused.
+fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, lcq: bool, scan: u32) -> Result<()> {
+    if event.preamble.bytes.get(40) == Some(&6) && scan_type != ScanType::Srm && !lcq {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: mass analyzer code 6 on a {scan_type:?} scan is not verified against ProteoWizard (only on SRM scans)"
+            "[Reader_Thermo] scan {scan}: mass analyzer code 6 on a {scan_type:?} scan is not verified against ProteoWizard (only on SRM scans and on an LCQ)"
         )));
     }
     Ok(())
@@ -930,7 +934,7 @@ impl<'a> ScanInfo<'a> {
         let ms_order = ms_order(event, scan)?;
         let scan_type = scan_type(event, scan)?;
         check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
-        check_analyzer_byte(event, scan_type, scan)?;
+        check_analyzer_byte(event, scan_type, is_lcq(entry), scan)?;
         if scan_type == ScanType::Srm {
             check_srm_scan(raw, event, scan)?;
         }
@@ -981,7 +985,12 @@ impl<'a> ScanInfo<'a> {
                 "[Reader_Thermo] scan {scan}: supplemental activation (a reaction without precursor m/z, e.g. EThcD or ETciD) is not supported"
             )));
         }
-        if reactions.iter().any(|r| r.unknown_long2 != 0) {
+        // Second tag word 1: one HCD reaction with a window that is not around an ion, all-ion
+        // fragmentation (MTBLS3415, MTBLS4938) or a window of 4000 to 5000 m/z (MSV000100578,
+        // MSV000100579). pwiz writes such a scan like any other HCD scan.
+        let whole_range = self.ms_order == 2
+            && matches!(reactions[..], [ref only] if (only.unknown_long1, only.unknown_long2) == (11, 1));
+        if !whole_range && reactions.iter().any(|r| r.unknown_long2 != 0) {
             return Err(Error::Unsupported(format!(
                 "[Reader_Thermo] scan {scan}: unqualified reaction flags in the scan event"
             )));
@@ -1062,6 +1071,8 @@ impl<'a> ScanInfo<'a> {
                 rawbridge_thermo::Activation::ETD
             } else if activation_type == activation::HCD {
                 rawbridge_thermo::Activation::HCD
+            } else if activation_type == activation::ECD {
+                rawbridge_thermo::Activation::ECD
             } else {
                 rawbridge_thermo::Activation::CID
             };
@@ -1179,17 +1190,21 @@ impl<'a> ScanInfo<'a> {
         }
     }
 
-    /// pwiz `trailerExtraValueDouble(label)` for a label the trailer schema lacks: 0, as the
-    /// oracle writes "Ion Injection Time (ms):" and "Monoisotopic M/Z:" for the SRM scans of
-    /// PXD072595, whose three-field TSQ trailer has neither. None without a trailer, except on
-    /// SRM scans, where the oracle writes 0 for a TSQ Quantum file with no trailer (PXD020246).
-    pub fn trailer_double_or_zero(&self, label: &str) -> Option<f64> {
-        trailer_value_or_zero(self.scan_type, self.trailer_double(label))
+    /// pwiz `trailerExtraValueDouble(label)`: 0 when absent. The oracle writes 0 for "Ion Injection
+    /// Time (ms):" and "Monoisotopic M/Z:" where the trailer lacks the label (TSQ Altis PXD072595, LCQ
+    /// Deca XP PXD000187) and where there is no trailer (TSQ Quantum PXD020246, LTQ FT MSV000081157).
+    pub fn trailer_double_or_zero(&self, label: &str) -> f64 {
+        self.trailer_double(label).unwrap_or(0.0)
     }
 
     /// pwiz `trailerExtraValueLong(label)`: 0 when absent.
     pub fn trailer_long(&self, label: &str) -> i64 {
         self.trailer_double(label).map(|v| v as i64).unwrap_or(0)
+    }
+
+    /// Whether the file has a trailer record for the scan.
+    pub fn has_trailer_record(&self) -> bool {
+        self.trailer.is_some()
     }
 
     /// Whether the scan has a trailer field.
@@ -1240,7 +1255,7 @@ impl<'a> ScanInfo<'a> {
 
     /// pwiz `massAnalyzerType`.
     pub fn mass_analyzer_type(&self) -> MassAnalyzerType {
-        self.raw.mass_analyzer(self.event)
+        self.raw.mass_analyzer(self.event, self.entry)
     }
 
     /// pwiz `lowMass` (scan index).
@@ -1546,9 +1561,10 @@ mod tests {
         let mut event = ScanEvent::default();
         event.preamble.bytes = bytes;
         for t in [ScanType::Full, ScanType::Sim, ScanType::Zoom, ScanType::Crm] {
-            assert!(check_analyzer_byte(&event, t, 3).is_err(), "{t:?}");
+            assert!(check_analyzer_byte(&event, t, false, 3).is_err(), "{t:?}");
         }
-        assert!(check_analyzer_byte(&event, ScanType::Srm, 3).is_ok());
+        assert!(check_analyzer_byte(&event, ScanType::Srm, false, 3).is_ok());
+        assert!(check_analyzer_byte(&event, ScanType::Full, true, 3).is_ok());
     }
 
     /// Review finding 2: format 63 needs the whole verified layout, not only flat peaks.
@@ -1643,14 +1659,6 @@ mod tests {
         assert!(!v63_layout_verified(true, true, 3, true)); // a trailer
         assert!(!v63_layout_verified(true, true, 0, false)); // no templates
         assert!(!v63_layout_verified(false, true, 0, true)); // packet scan data
-    }
-
-    /// Review finding 6: zeros for missing trailer labels on SRM scans only.
-    #[test]
-    fn missing_trailer_labels_are_zero_on_srm_only() {
-        assert_eq!(trailer_value_or_zero(ScanType::Srm, None), Some(0.0));
-        assert_eq!(trailer_value_or_zero(ScanType::Full, None), None);
-        assert_eq!(trailer_value_or_zero(ScanType::Full, Some(2.5)), Some(2.5));
     }
 
     /// Preamble byte 32 is the wideband activation flag (filter token "w", written by
