@@ -9,7 +9,7 @@
 //! The MassLynx data the Waters reader needs, read from the `.raw` directory.
 
 use rawbridge_msdata::io::{Error, Result};
-use rawbridge_waters::drift::decode_drift_scan;
+use rawbridge_waters::drift::{DriftBin, decode_drift_scan};
 use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, STAT_SET_MASS, parse_chroms};
 use rawbridge_waters::{
     Calibration, WatersFunction, WatersRawDataset, decode_packed16, decode_value6, parse_extern,
@@ -45,6 +45,100 @@ pub(crate) const DDA_MERGE_MZ: f64 = 2e-5;
 /// `--ddaProcessing` intensity floor of merged spectra: between 1.33 (reported as 0) and 2.36
 /// (kept) on ATEHLSTLSEK_LM_684.3469.raw.
 pub(crate) const DDA_MIN_INTENSITY: f32 = 2.0;
+
+/// How many times the span of a scan's non-zero points its grid line may be extended to the
+/// farthest stored point. Stored masses are within 0.02 of an index, so a line extended this far
+/// stays well within half an index and cannot place a point on a neighbouring one.
+const MAX_GRID_REACH: f64 = 10.0;
+
+/// The line that maps the square root of a stored mass to a time-of-flight index.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct IndexGrid {
+    /// An index on the line and the square root of its stored mass.
+    index: f64,
+    root: f64,
+    /// Square root of the stored mass per index.
+    slope: f64,
+}
+
+impl IndexGrid {
+    fn index_of(&self, stored: f64) -> f64 {
+        self.index + (stored.sqrt() - self.root) / self.slope
+    }
+
+    fn stored_mass(&self, index: f64) -> f64 {
+        (self.root + self.slope * (index - self.index)).powi(2)
+    }
+}
+
+/// One scan's drift bins and drift-summed points.
+struct DriftScanData {
+    bins: Vec<DriftBin>,
+    /// (stored mass, calibrated m/z, intensity)
+    summed: Vec<(f64, f64, f64)>,
+    /// Position in `summed` and time-of-flight index of each non-zero point.
+    nonzero: Vec<(usize, i64)>,
+}
+
+impl DriftScanData {
+    /// The line through the scan's first and last non-zero points, whose indices the bins give,
+    /// and how far it must be extended to reach every stored point, in spans of those two points.
+    fn own_grid(&self) -> Option<(IndexGrid, f64)> {
+        let (&(kl, tl), &(kh, th)) = (self.nonzero.first()?, self.nonzero.last()?);
+        let root = |k: usize| self.summed[k].0.sqrt();
+        let (lo, hi) = (root(kl), root(kh));
+        if th <= tl || hi <= lo {
+            return None;
+        }
+        let grid = IndexGrid {
+            index: tl as f64,
+            root: lo,
+            slope: (hi - lo) / (th as f64 - tl as f64),
+        };
+        let beyond = (root(self.summed.len() - 1) - hi).max(lo - root(0));
+        Some((grid, beyond / (hi - lo)))
+    }
+
+    /// The time-of-flight index of every summed point: the square root of the stored mass is
+    /// linear in the index, and a point must lie within 0.05 of one (SONAR_Short.raw needs more
+    /// than 0.01). The first point frames the bins and sits off the index grid (the start of the
+    /// acquisition range); it gets `i64::MIN`.
+    fn place(&self, grid: &IndexGrid) -> std::result::Result<Vec<i64>, String> {
+        let mut tof_of: Vec<i64> = vec![i64::MIN; self.summed.len()];
+        let mut nonzero = self.nonzero.iter().peekable();
+        for (k, point) in self.summed.iter().enumerate().skip(1) {
+            let x = grid.index_of(point.0);
+            let t = x.round();
+            if !x.is_finite() || (x - t).abs() > 0.05 {
+                return Err(format!(
+                    "stored mass {} is off the square-root index grid (index {x})",
+                    point.0
+                ));
+            }
+            let t = t as i64;
+            if let Some(&(_, index)) = nonzero.next_if(|p| p.0 == k)
+                && index != t
+            {
+                return Err(format!(
+                    "the non-zero point at index {index} does not fit between its neighbours"
+                ));
+            }
+            if k > 1 && tof_of[k - 1] >= t {
+                return Err(format!("summed point {k} does not follow index {t}"));
+            }
+            tof_of[k] = t;
+        }
+        Ok(tof_of)
+    }
+}
+
+fn drift_error(function: i32, block: usize, what: String) -> Error {
+    unsupported(format!(
+        "[Reader_Waters] drift bins of function {} scan {}: {what}",
+        function + 1,
+        block + 1
+    ))
+}
 
 /// One acquisition function (an entry of pwiz `FunctionIndexList()`).
 #[derive(Debug)]
@@ -95,6 +189,8 @@ pub(crate) struct RawData {
     /// Bytes 16..22 of every index record, per function (base peak, see `base_peak`).
     idx_tail: Vec<Vec<[u8; 6]>>,
     drift_cache: Mutex<Option<((usize, usize), DriftBlock)>>,
+    /// The index grid of each function (by position) that has a scan too narrow to give its own.
+    drift_grids: Mutex<BTreeMap<usize, IndexGrid>>,
     /// `_FUNCTNS.INF`.
     records: Vec<u8>,
     /// Pusher period (ms) per function, checked constant over the function's scans.
@@ -286,6 +382,7 @@ impl RawData {
             pushes_per_drift_bin: extern_info.pushes_per_drift_bin,
             idx_tail,
             drift_cache: Mutex::new(None),
+            drift_grids: Mutex::new(BTreeMap::new()),
             records,
             pusher_period: Mutex::new(BTreeMap::new()),
         })
@@ -681,15 +778,10 @@ impl RawData {
         Ok(d)
     }
 
-    fn decode_drift_block(&self, function: i32, block: usize) -> Result<Vec<Points>> {
+    /// The drift bins of a scan and its drift-summed DAT points, checked against each other.
+    fn drift_scan(&self, function: i32, block: usize) -> Result<DriftScanData> {
         let f = self.wf(function)?;
-        let fail = |what: String| {
-            unsupported(format!(
-                "[Reader_Waters] drift bins of function {} scan {}: {what}",
-                function + 1,
-                block + 1
-            ))
-        };
+        let fail = |what: String| drift_error(function, block, what);
         let Some((ix, cdt)) = &f.drift else {
             return Err(fail("no drift index".into()));
         };
@@ -702,7 +794,6 @@ impl RawData {
 
         // Map time-of-flight index -> m/z from the drift-summed spectrum.
         let summed = self.decode_points(function, block)?;
-        let cal = Self::calibration(f);
         let mut sums: BTreeMap<u64, i64> = BTreeMap::new();
         for b in &bins {
             for (&t, &v) in b.tof.iter().zip(&b.intensity) {
@@ -722,59 +813,88 @@ impl RawData {
                 nonzero.len()
             )));
         }
-        let n = summed.len();
-        if n == 0 || summed[0].2 != 0.0 {
+        if summed.first().is_none_or(|p| p.2 != 0.0) {
             return Err(fail(
                 "the drift-summed spectrum does not start with a zero-intensity point".into(),
             ));
         }
-        // (summed point, index, sqrt(stored mass)) of the non-zero points
-        let nz: Vec<(usize, f64, f64)> = nonzero
+        let nonzero = nonzero
             .iter()
             .zip(sums.keys())
-            .map(|(&k, &t)| (k, t as f64, summed[k].0.sqrt()))
+            .map(|(&k, &t)| (k, t as i64))
             .collect();
-        if nz.len() < 2 {
-            return Err(fail(
-                "fewer than two non-zero points cannot place the zero-intensity points".into(),
-            ));
+        Ok(DriftScanData {
+            bins,
+            summed,
+            nonzero,
+        })
+    }
+
+    /// The index grid of a function, for scans whose own non-zero points are too few or too close
+    /// together to give it: that of its first scan whose non-zero points span at least the
+    /// distance to its farthest stored point, else of the scan with the best such ratio.
+    ///
+    /// All scans of a function share one grid: against one line per function, every point of the
+    /// SYNAPT XS runs of PXD028735 and of the pwiz ion-mobility fixtures lies within 0.05 of an
+    /// index.
+    fn drift_grid(&self, function: i32) -> Result<Option<IndexGrid>> {
+        let p = self.pos(function)?;
+        if let Some(g) = self.drift_grids.lock().expect("drift grids").get(&p) {
+            return Ok(Some(*g));
         }
-        // The square root of the stored mass is linear in the time-of-flight index: fit the
-        // line through the first and last non-zero points, whose indices the bins give, and
-        // place every summed point on it (within 0.05 of an index; SONAR_Short.raw needs more
-        // than 0.01).
-        let (lo, hi) = (nz[0], nz[nz.len() - 1]);
-        let slope = (hi.2 - lo.2) / (hi.1 - lo.1);
-        let place = |k: usize| -> f64 { lo.1 + (summed[k].0.sqrt() - lo.2) / slope };
-        // The first summed point frames the bins and sits off the index grid (the start of the
-        // acquisition range); every other point must land on an index.
-        let x_first = place(0);
-        let mut tof_of: Vec<i64> = vec![i64::MIN; n];
-        let mut next_nz = 0usize;
-        for k in 1..n {
-            let x = place(k);
-            let t = x.round();
-            if !x.is_finite() || (x - t).abs() > 0.05 {
-                return Err(fail(format!(
-                    "stored mass {} is off the square-root index grid (index {x})",
-                    summed[k].0
-                )));
+        let mut best: Option<(f64, IndexGrid)> = None;
+        for block in 0..self.scans_in_function(function)? {
+            // an unreadable scan reports its own error when it is read
+            let Ok(scan) = self.drift_scan(function, block) else {
+                continue;
+            };
+            let Some((grid, reach)) = scan.own_grid() else {
+                continue;
+            };
+            if reach <= MAX_GRID_REACH
+                && best.is_none_or(|(r, _)| reach < r)
+                && scan.place(&grid).is_ok()
+            {
+                best = Some((reach, grid));
+                if reach <= 1.0 {
+                    break;
+                }
             }
-            let t = t as i64;
-            while next_nz < nz.len() && nz[next_nz].0 < k {
-                next_nz += 1;
-            }
-            if next_nz < nz.len() && nz[next_nz].0 == k && nz[next_nz].1 as i64 != t {
-                return Err(fail(format!(
-                    "the non-zero point at index {} does not fit between its neighbours",
-                    nz[next_nz].1
-                )));
-            }
-            if k > 1 && tof_of[k - 1] >= t {
-                return Err(fail(format!("summed point {k} does not follow index {t}")));
-            }
-            tof_of[k] = t;
         }
+        Ok(best.map(|(_, g)| {
+            self.drift_grids.lock().expect("drift grids").insert(p, g);
+            g
+        }))
+    }
+
+    fn decode_drift_block(&self, function: i32, block: usize) -> Result<Vec<Points>> {
+        let fail = |what: String| drift_error(function, block, what);
+        let scan = self.drift_scan(function, block)?;
+        if scan.nonzero.is_empty() {
+            // no ions: every bin is empty
+            return Ok(vec![(Vec::new(), Vec::new()); scan.bins.len()]);
+        }
+        let own = scan
+            .own_grid()
+            .filter(|&(_, reach)| reach <= MAX_GRID_REACH)
+            .map(|(g, _)| g);
+        let (grid, tof_of) = match own.map(|g| (g, scan.place(&g))) {
+            Some((g, Ok(t))) => (g, t),
+            _ => {
+                let g = self.drift_grid(function)?.ok_or_else(|| {
+                    fail(
+                        "no scan of the function has non-zero points far enough apart to place \
+                         the zero-intensity points"
+                            .into(),
+                    )
+                })?;
+                (g, scan.place(&g).map_err(fail)?)
+            }
+        };
+        let DriftScanData { bins, summed, .. } = scan;
+        let n = summed.len();
+        let x_first = grid.index_of(summed[0].0);
+        let cal = Self::calibration(self.wf(function)?);
         let mut mz_of: BTreeMap<i64, f64> = BTreeMap::new();
         for k in 1..n {
             mz_of.insert(tof_of[k], summed[k].1);
@@ -782,7 +902,7 @@ impl RawData {
         let t_last = tof_of[n - 1];
         let first_mz = summed[0].1;
         // the frame point after the last index, on the fitted line
-        let end_stored = (lo.2 + slope * ((t_last + 1) as f64 - lo.1)).powi(2);
+        let end_stored = grid.stored_mass((t_last + 1) as f64);
         let end_mz = cal.map_or(end_stored, |c| c.apply(end_stored));
 
         let mut out = Vec::with_capacity(bins.len());
@@ -1181,6 +1301,68 @@ fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scan on the SYNAPT XS grid (PXD028735): zero points at the start of the acquisition range,
+    /// around the given non-zero indices, and at the last index.
+    fn synapt_xs_scan(nonzero: &[i64]) -> (IndexGrid, DriftScanData) {
+        let grid = IndexGrid {
+            index: -40195.0,
+            root: 0.0,
+            slope: 1.7591998e-4,
+        };
+        let mut summed = vec![(50.0005, 50.0005, 0.0)];
+        let mut positions = Vec::new();
+        for &t in nonzero {
+            if summed.len() == 1 || positions.last().is_some_and(|&(_, p)| p != t - 1) {
+                summed.push((grid.stored_mass((t - 1) as f64), 0.0, 0.0));
+            }
+            positions.push((summed.len(), t));
+            summed.push((grid.stored_mass(t as f64), 0.0, 5.0));
+        }
+        summed.push((grid.stored_mass(361_749.0), 0.0, 0.0));
+        let scan = DriftScanData {
+            bins: Vec::new(),
+            summed,
+            nonzero: positions,
+        };
+        (grid, scan)
+    }
+
+    #[test]
+    fn neighbouring_points_do_not_give_a_grid_but_a_wide_scan_places_them() {
+        let (_, wide) = synapt_xs_scan(&[1503, 200_000]);
+        let (grid, reach) = wide.own_grid().unwrap();
+        assert!(reach <= 1.0, "{reach}");
+        for nonzero in [&[55_243, 55_244][..], &[55_243][..]] {
+            let (_, narrow) = synapt_xs_scan(nonzero);
+            assert!(narrow.own_grid().is_none_or(|(_, r)| r > MAX_GRID_REACH));
+            let t = narrow.place(&grid).unwrap();
+            assert_eq!(t[1], 55_242);
+            for &(k, index) in &narrow.nonzero {
+                assert_eq!(t[k], index);
+            }
+            assert_eq!(*t.last().unwrap(), 361_749);
+        }
+    }
+
+    #[test]
+    fn a_grid_that_does_not_fit_the_scan_is_refused() {
+        let (grid, scan) = synapt_xs_scan(&[1503, 200_000]);
+        let other = IndexGrid {
+            index: grid.index + 1.0,
+            ..grid
+        };
+        assert!(scan.place(&other).unwrap_err().contains("does not fit"));
+        let other = IndexGrid {
+            index: grid.index + 0.3,
+            ..grid
+        };
+        assert!(
+            scan.place(&other)
+                .unwrap_err()
+                .contains("off the square-root")
+        );
+    }
 
     #[test]
     fn read_range_past_end_is_an_error_without_allocating_the_claim() {

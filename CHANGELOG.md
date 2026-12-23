@@ -10,6 +10,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: ion-mobility scans with few points are read.** A drift-resolved scan with no non-zero
+  points, one, or a few close together stopped the conversion with "off the square-root index grid"
+  or "fewer than two non-zero points" (SYNAPT XS DDA, PXD028735). Its zero-intensity points are now
+  placed with the index grid of another scan of the same function.
 - **Thermo: five silent defaults that could give wrong data.**
   In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
