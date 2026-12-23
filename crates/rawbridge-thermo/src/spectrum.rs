@@ -653,6 +653,7 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
             mz,
             intensity,
         );
+        check_centroid_order(mz, event)?;
         return Ok((Some(crate::ScanMode::Centroid), dropped));
     }
     if raw.scan_format == crate::scan_format::ScanDataFormat::PacketHeader {
@@ -676,6 +677,7 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
                 dropped += 1;
             }
         });
+        check_centroid_order(mz, event)?;
         return Ok((Some(crate::ScanMode::Centroid), dropped));
     }
     let peaks = raw.read_peaks_only_with(source, scan_number, scratch)?;
@@ -687,9 +689,85 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
     Ok((Some(crate::ScanMode::Centroid), dropped))
 }
 
+/// How far below the centroid before it a stored centroid may lie. Orbitrap Astral lists have
+/// neighbours out of order by up to 0.057 m/z (1932 scans of 31 PRIDE PXD066701 files), which
+/// msconvert writes in stored order; no other list among 24.4 million local scans is out of order.
+const MAX_CENTROID_STEP_BACK: f64 = 1.0;
+
+/// Refuse a centroid list whose m/z order shows damaged data. Two scans of a damaged copy of PRIDE
+/// PXD015669 QEHF1_10931_JB.raw have m/z values and intensities up to 1e34, which msconvert writes
+/// without a message.
+///
+/// Not checked: SRM scans and scans with several mass ranges (multi-range SIM), whose peaks follow
+/// the order of the method's transitions or ranges. TSQ files do not come here: their scan
+/// formats are flat. A non-finite m/z does not either, [`valid_peak`] has dropped and counted it.
+fn check_centroid_order(mz: &[f64], event: Option<&ScanEvent>) -> Result<()> {
+    let in_method_order = event.is_some_and(|event| {
+        event.fraction_collectors.len() > 1
+            || matches!(
+                event.preamble.scan_type(),
+                Some(crate::ScanType::Srm | crate::ScanType::Crm)
+            )
+    });
+    if in_method_order {
+        return Ok(());
+    }
+    if mz
+        .windows(2)
+        .any(|pair| pair[1] < pair[0] - MAX_CENTROID_STEP_BACK)
+    {
+        return Err(crate::Error::CorruptData(
+            "centroid list is not in m/z order",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centroids_out_of_order_are_refused() {
+        let check = |mz: &[f64]| check_centroid_order(mz, None);
+        // scan 1204 of the damaged file
+        assert!(check(&[566.8, 3.906666453443792e30, 1.7654466323662907e22]).is_err());
+        assert!(check(&[375.1, 375.1, 566.8]).is_ok());
+        assert!(check(&[]).is_ok());
+        // PXD066701 500pg__RA8_rep2 scan 17138, as msconvert writes it
+        assert!(check(&[559.2518920898438, 559.2518310546875, 559.343994140625]).is_ok());
+    }
+
+    #[test]
+    fn peaks_in_method_order_are_not_refused() {
+        let event = |scan_type: u8, ranges: &[(f64, f64)]| {
+            let mut bytes = vec![0u8; 136];
+            bytes[7] = scan_type;
+            ScanEvent {
+                preamble: crate::scan_event::ScanEventPreamble { bytes },
+                reactions: Vec::new(),
+                fraction_collectors: ranges
+                    .iter()
+                    .map(|&(low_mz, high_mz)| crate::scan_event::FractionCollector {
+                        low_mz,
+                        high_mz,
+                    })
+                    .collect(),
+                coefficients: Vec::new(),
+                source_fragmentations: Vec::new(),
+            }
+        };
+        let (one, two) = ((400.0, 900.0), (200.0, 300.0));
+        let descending = [850.4, 620.3, 250.1];
+        let full = event(0, &[one]);
+        assert_eq!(full.preamble.scan_type(), Some(crate::ScanType::Full));
+        assert!(check_centroid_order(&descending, Some(&full)).is_err());
+        let ranges = event(0, &[one, two]);
+        assert!(check_centroid_order(&descending, Some(&ranges)).is_ok());
+        let srm = event(3, &[one]);
+        assert_eq!(srm.preamble.scan_type(), Some(crate::ScanType::Srm));
+        assert!(check_centroid_order(&descending, Some(&srm)).is_ok());
+    }
 
     const MIXED_PEAKS: [(f64, f64); 7] = [
         (100.0, 1.0),

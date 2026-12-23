@@ -239,7 +239,11 @@ pub struct Spectrum {
     pub polarity: Polarity,
     /// True when the peaks are centroids, false for profile data.
     pub centroided: bool,
-    /// m/z values, ascending.
+    /// m/z values, ascending. A few files store peaks out of order (Orbitrap Astral MS2, by up to
+    /// 0.06 m/z) and msconvert writes them so; here they are sorted, with `intensity`.
+    ///
+    /// The exception is a spectrum with `ion_mobility`, a frame combined over its mobility scans:
+    /// its peaks keep msconvert's order, which is by m/z for Bruker but by mobility for others.
     pub mz: Vec<f64>,
     /// Intensities, parallel to `mz`.
     pub intensity: Vec<f32>,
@@ -282,8 +286,56 @@ impl Spectrum {
         self.mz.is_empty()
     }
 
+    /// Put the peaks in m/z order, as [`Spectrum::mz`] says.
+    pub(crate) fn sort_by_mz(&mut self) {
+        let sorted = self.mz.windows(2).all(|pair| pair[0] <= pair[1]);
+        if sorted || self.ion_mobility.is_some() || self.intensity.len() != self.mz.len() {
+            return;
+        }
+        let mut peaks: Vec<(f64, f32)> = std::mem::take(&mut self.mz)
+            .into_iter()
+            .zip(std::mem::take(&mut self.intensity))
+            .collect();
+        peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (self.mz, self.intensity) = peaks.into_iter().unzip();
+    }
+
     /// Retention time in minutes.
     pub fn rt_minutes(&self) -> f64 {
         self.rt / 60.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spectrum(ion_mobility: Option<Vec<f64>>) -> Spectrum {
+        Spectrum {
+            mz: vec![100.0, 300.0, 200.0, 200.0],
+            intensity: vec![1.0, 3.0, 2.0, 4.0],
+            ion_mobility: ion_mobility.map(|values| IonMobilityArray {
+                values,
+                unit: IonMobilityUnit::DriftTimeMs,
+            }),
+            ..Spectrum::default()
+        }
+    }
+
+    #[test]
+    fn peaks_are_sorted_together() {
+        let mut s = spectrum(None);
+        s.sort_by_mz();
+        assert_eq!(s.mz, [100.0, 200.0, 200.0, 300.0]);
+        // equal m/z values keep their order
+        assert_eq!(s.intensity, [1.0, 2.0, 4.0, 3.0]);
+    }
+
+    #[test]
+    fn combined_ion_mobility_spectra_keep_their_order() {
+        let mut s = spectrum(Some(vec![1.0, 1.0, 2.0, 2.0]));
+        let before = s.clone();
+        s.sort_by_mz();
+        assert_eq!(s, before);
     }
 }

@@ -229,7 +229,8 @@ impl Run {
             return Err(Error::IndexOutOfRange { index, len });
         }
         match self.backend.get(index, peaks) {
-            Ok((s, dropped)) => {
+            Ok((mut s, dropped)) => {
+                s.sort_by_mz();
                 self.recorder.ok(&s, dropped);
                 Ok(s)
             }

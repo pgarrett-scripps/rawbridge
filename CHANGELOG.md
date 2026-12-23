@@ -8,6 +8,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
+  centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
+  they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's
+  order, which is by mobility for some vendors. `rawbridge convert` keeps msconvert's order everywhere.
+- **Thermo: damaged centroids are refused.** A centroid list whose m/z falls by more than 1 from one peak to the next
+  is an error; msconvert writes it, with intensities up to 1e34 in one damaged download. Profile spectra of
+  such a scan are still read.
 - **Library: no invented precursor m/z for all-ion spectra.** `Precursor::selected_mz` held the placeholder
   msconvert writes, the middle of the scan window, as if an ion had been selected: Waters MSe, HDMSe and SONAR, Agilent
   All Ions, Bruker bbCID, Mobilion and UIMF; and the loss for constant neutral loss scans. It is `None` there now, also
