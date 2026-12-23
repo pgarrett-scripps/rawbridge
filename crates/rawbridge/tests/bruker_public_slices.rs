@@ -555,7 +555,7 @@ fn unverified_or_oversized_runs_fail_closed() {
 /// `ScanNumber`, as recorded and as mapped.
 #[test]
 fn recalibrated_precursors_hit_their_ms1_peaks() {
-    use rawbridge::bruker::tdf::TdfReader;
+    use rawbridge::bruker::tdf::{MzModel, TdfReader, TsfReader};
     let distances = |d: &Path| -> (f64, f64) {
         let reader = TdfReader::open(d).unwrap();
         let mut pairs = Vec::new();
@@ -609,6 +609,31 @@ fn recalibrated_precursors_hit_their_ms1_peaks() {
             "{}: {recorded} ppm as recorded, {mapped} ppm mapped",
             d.display()
         );
+    }
+
+    // TSF, exactly: a peak's m/z in the calibration of the acquisition maps to its m/z now.
+    let d = public().join("synthetic/recal_MSV000094039_1-12.d");
+    if d.exists() {
+        let reader = TsfReader::open(&d).unwrap();
+        let rows = reader.mz_calibrations().unwrap();
+        for frame in reader.frames() {
+            let row = rows.iter().find(|r| Some(r.id) == frame.mz_calibration_id);
+            let (t1, t2) = (frame.t1.unwrap(), frame.t2.unwrap());
+            let acquisition = MzModel::new(row.unwrap(), t1, t2).unwrap();
+            let now = reader.mz_model(frame.id).unwrap();
+            for index in [50_000.0, 150_000.0, 300_000.0] {
+                let old = acquisition.mz(index).unwrap();
+                let (mz, mapped) = (
+                    now.mz(index).unwrap(),
+                    reader.recalibrated_mz(frame.id, old).unwrap(),
+                );
+                assert!((mapped - mz).abs() < 1e-9, "{mapped} {mz}");
+                assert!((old - mz).abs() > 1e-6, "the state moves {mz}");
+            }
+        }
+        assert!(reader.recalibrated_mz(9999, 500.0).is_err());
+    } else {
+        require_fixtures::skip(d.display());
     }
 
     let plain = TdfReader::open(fixtures().join("PXD036134_EV1106_frames_327-343.d")).unwrap();
