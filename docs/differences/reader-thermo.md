@@ -86,6 +86,9 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   intensity up to 1e34, PXD015669 damaged download) and an empty spectrum for a packet it cannot read, both without a
   message; rawbridge stops with an error. The check is an m/z more than 1 below the one before; the small
   steps back in Orbitrap Astral lists (at most 0.057 m/z, PXD066701) are written as pwiz writes them.
+- **One LCQ intensity above 2^32 (2026-12-23).** PRIDE PXD000187 scan 2574 stores a peak of
+  4,450,130,944, which is also the base peak of its scan index; pwiz writes 155,163,648, 2^32 less.
+  rawbridge writes the stored value. The other 659,144 centroids of the file are equal.
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 SRM files
@@ -122,8 +125,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
   - RAW formats 57, 60, 62 and 63 from an instrument model without oracle output
-    (`old_formats_are_read_on_verified_instruments_only`), LCQ files (scan packet type 15, not
-    decoded) and every other format below 64.
+    (`old_formats_are_read_on_verified_instruments_only`), LCQ files other than from an LCQ Deca XP, and
+    every other format below 64.
   - Source CID (preamble byte 8) switched on in a scan event without a source fragmentation
     value.
   - SIM chromatograms of SIM scans above MS1 (no file found), of a file with SIM scans of both
@@ -232,7 +235,10 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
 | SRM, TSQ Vantage and Quantum Ultra (RAW 63, 64, 66) | Vantage: PXD041914 (63), PXD042394, PXD008606, PXD011263, PXD014272 (64), PXD036704 (66); Quantum Ultra: PXD006054 (64) | reads, default and `--srmAsSpectra`: scan packet type 24, whose descriptors give the address and size of the peaks (rawbridge-thermo `read_srm_packet`); TSQ Quantum files use the same packets |
-| RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199, PXD000730); 60 LTQ (PXD000235, PXD000967, PXD001191), LTQ Orbitrap (PXD000238); 62 LTQ (PXD000297, PXD000763, PXD000393), LTQ FT (PXD000129), LTQ Orbitrap (PXD001014); 63 LTQ (PXD000594), LTQ XL (PXD001156), LTQ Velos (PXD000212, PXD000593), LTQ FT Ultra (PXD001353, PXD001020), LTQ Orbitrap (PXD000117, PXD000341), LTQ Orbitrap Discovery (PXD000689), LTQ Orbitrap XL (PXD000985, PXD001340, PXD000016, PXD000023, PXD000268, PXD000417, PXD001101) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, a format 57 peak list has 4-byte m/z whatever its flag says, the scan trailer is the last thing in the file, and an isolation width missing from it comes from the scan event or the segment default of the method. ETD is read in format 63 (PXD000312, PXD000192). Refused: ETD in formats 57 to 62 (no supplemental activation flag), ECD (MSV000081157), LCQ |
+| RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199, PXD000730), LCQ Deca XP (PXD000187); 60 LTQ (PXD000235, PXD000967, PXD001191), LTQ Orbitrap (PXD000238); 62 LTQ (PXD000297, PXD000763, PXD000393), LTQ FT (PXD000129), LTQ Orbitrap (PXD001014); 63 LTQ (PXD000594), LTQ XL (PXD001156), LTQ Velos (PXD000212, PXD000593), LTQ FT Ultra (PXD001353, PXD001020), LTQ Orbitrap (PXD000117, PXD000341), LTQ Orbitrap Discovery (PXD000689), LTQ Orbitrap XL (PXD000985, PXD001340, PXD000016, PXD000023, PXD000268, PXD000417, PXD001101) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, a format 57 peak list has 4-byte m/z whatever its flag says, the scan trailer is the last thing in the file, and an isolation width missing from it comes from the scan event or the segment default of the method. ETD is read in format 63 (PXD000312, PXD000192). Refused: ETD in formats 57 to 62 (no supplemental activation flag) |
+| LCQ (scan packet types 14 and 15) | LCQ Deca XP, RAW 57 (PXD000187, 3176 spectra) | reads: packets of their own, decoded from the file against the oracle (rawbridge-thermo `read_lcq_packet`); no analyzer token in the filter, no isolation offsets. The model "LCQ" (PXD000012, PXD000162, PXD000301, RAW 62; PXD000233, RAW 60) and RAW 50 (PXD000211) stay refused, no gap: pwiz fails on them. The library reads the first four; their 10,887 spectra equal pwiz with `--ignoreUnknownInstrumentError` |
+| ECD | LTQ FT, RAW 62 (three files of MSV000081157: MS2, and MS4 after two CID steps) | reads: reaction word 5 |
+| HCD over a range (second reaction word 1) | Q Exactive all-ion fragmentation (MTBLS3415, MTBLS4938); Q Exactive UHMR windows of 4000 and 5000 m/z (MSV000100578, MSV000100579) | reads, on MS2 with one HCD reaction only. The word is 1 where the window is not around an ion; full MS1 scans of Q Exactive files have it too. The UHMR files were acquired with IRMPD, going by their names, but the scan records HCD, and pwiz writes `@hcd`: so does rawbridge |
 | ETD with supplemental activation (`sa`) | PXD000312, PXD000192 (RAW 63), PXD000474 (RAW 64), PXD006767 (Orbitrap Velos Pro, RAW 66) | reads: preamble byte 120 is the supplemental activation flag, 0 on plain ETD (PXD070496); with one ETD reaction the oracle writes a supplemental CID step of energy 0. It was left out |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 

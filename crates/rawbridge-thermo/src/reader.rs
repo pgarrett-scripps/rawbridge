@@ -737,6 +737,11 @@ impl RawFileReader {
             .iter()
             .filter(|e| e.packet_type == SRM_PACKET_TYPE)
             .count();
+        if version >= 63 && scan_index.iter().any(|e| e.is_lcq_packet()) {
+            return Err(Error::UnsupportedLayout(
+                "LCQ scan packets in format 63 or later",
+            ));
+        }
         let scan_format = if srm_packets == 0 {
             crate::scan_format::ScanDataFormat::detect(version, flat_peaks)
         } else if srm_packets == scan_index.len() {
@@ -945,6 +950,15 @@ impl RawFileReader {
             .ok_or(Error::InvalidScanNumber(scan_number))
     }
 
+    /// The mass analyzer of a scan: the scan event's, or the ion trap for an LCQ, whose events name
+    /// none.
+    pub fn scan_analyzer(&self, idx: usize) -> Option<crate::Analyzer> {
+        if self.scan_index.get(idx).is_some_and(|e| e.is_lcq_packet()) {
+            return Some(crate::Analyzer::ITMS);
+        }
+        self.scan_event_at(idx).and_then(|e| e.preamble.analyzer())
+    }
+
     pub(crate) fn scan_context(
         &self,
         scan_number: u32,
@@ -999,6 +1013,9 @@ impl RawFileReader {
         scratch: &mut Vec<u8>,
     ) -> Result<ScanDataPacket> {
         let entry = self.scan_index_entry(scan_number)?;
+        if entry.is_lcq_packet() {
+            return crate::scan_data::read_lcq_packet(source, self.data_addr, entry, scratch);
+        }
         // Both are untrusted u64 values read from the file (a
         // RawFileInfo address and a ScanIndexEntry offset); saturate
         // instead of panicking on overflow for a corrupt combination.
@@ -1037,6 +1054,9 @@ impl RawFileReader {
             ));
         }
         let entry = self.scan_index_entry(scan_number)?;
+        if entry.is_lcq_packet() {
+            return crate::scan_data::read_lcq_packet(source, self.data_addr, entry, scratch);
+        }
         // Both are untrusted u64 values read from the file (a
         // RawFileInfo address and a ScanIndexEntry offset); saturate
         // instead of panicking on overflow for a corrupt combination.
@@ -1191,6 +1211,11 @@ impl RawFileReader {
             ));
         }
         let entry = self.scan_index_entry(scan_number)?;
+        if entry.is_lcq_packet() {
+            return Err(Error::UnsupportedOperation(
+                "LCQ packets have no peak-list block",
+            ));
+        }
         // Both are untrusted u64 values read from the file (a
         // RawFileInfo address and a ScanIndexEntry offset); saturate
         // instead of panicking on overflow for a corrupt combination.
@@ -1210,6 +1235,11 @@ impl RawFileReader {
         match self.scan_format {
             ScanDataFormat::PacketHeader => {
                 let entry = self.scan_index_entry(scan_number)?;
+                if entry.is_lcq_packet() {
+                    let addr = self.data_addr;
+                    let packet = crate::scan_data::read_lcq_packet(source, addr, entry, scratch)?;
+                    return Ok(packet.peaks);
+                }
                 // Both are untrusted u64 values read from the file (a
                 // RawFileInfo address and a ScanIndexEntry offset); saturate
                 // instead of panicking on overflow for a corrupt combination.

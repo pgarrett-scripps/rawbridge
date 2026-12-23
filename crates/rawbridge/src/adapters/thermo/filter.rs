@@ -115,6 +115,8 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
         // byte 40 = 6 on the SRM scans of TSQ Altis files (PXD072595, PXD064022), for which
         // the oracle writes no analyzer token ("+ c ESI SRM ms2 ...")
         None if p.bytes.get(40) == Some(&6) && info.scan_type == ScanType::Srm => "",
+        // nor on an LCQ ("+ c NSI Full ms", PXD000187)
+        None if p.bytes.get(40) == Some(&6) && super::raw::is_lcq(info.entry) => "",
         Some(A::ITMS) => "ITMS",
         Some(A::TQMS) => "TQMS",
         Some(A::SQMS) => "SQMS",

@@ -24,6 +24,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   All Ions, Bruker bbCID, Thermo AIF, Mobilion and UIMF; and the loss for constant neutral loss scans. It is `None` there now, also
   when such an mzML is read. The isolation window, activation and collision energy stay, and `rawbridge convert`
   writes the same mzML as before. Thermo AIF spectra also name their activation, HCD, which was empty.
+- **Thermo: LCQ, ECD and all-ion fragmentation.** `rawbridge convert` reads LCQ Deca XP files (RAW 57), ECD on LTQ
+  FT (RAW 62), and HCD scans whose window is not around an ion: Q Exactive AIF and wide windows. All were refused.
+  The library also reads files of the model "LCQ", which msconvert does not know, and names ECD. An ion
+  injection time or monoisotopic m/z that a file does not store is written as 0, as msconvert does.
 - **Thermo: ETD scans with supplemental activation and one stored reaction** (LTQ Orbitrap Velos,
   Orbitrap Velos Pro and other ion traps) get "sa" in the filter string and the supplemental CID step. Both
   were left out.

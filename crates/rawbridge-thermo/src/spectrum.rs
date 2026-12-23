@@ -211,7 +211,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
                 ce_is_nce: false,
                 master_scan_number: None,
                 activation: event.and_then(|e| e.qualified_activation(raw.version)),
-                analyzer: event.and_then(|e| e.preamble.analyzer()),
+                analyzer: raw.scan_analyzer(idx as usize),
             }
         } else {
             let reaction = event.and_then(|e| e.reactions.first());
@@ -244,7 +244,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
                 ce_is_nce: ae_is_nce,
                 master_scan_number: master,
                 activation: event.and_then(|e| e.qualified_activation(raw.version)),
-                analyzer: event.and_then(|e| e.preamble.analyzer()),
+                analyzer: raw.scan_analyzer(idx as usize),
             }
         };
         Some(info)
@@ -272,7 +272,7 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
         is_wideband,
         polarity,
         scan_mode,
-        analyzer: event.and_then(|e| e.preamble.analyzer()),
+        analyzer: raw.scan_analyzer(idx as usize),
         filter,
         retention_time_min: entry.start_time,
         total_ion_current: entry.total_current,
@@ -638,11 +638,14 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
     intensity: &mut Vec<I>,
     scratch: &mut Vec<u8>,
 ) -> Result<(Option<crate::ScanMode>, usize)> {
-    if include_profile && !raw.scan_format.is_flat() {
+    let first_scan = raw.run_header.sample_info.first_scan_number;
+    let idx = scan_number.saturating_sub(first_scan) as usize;
+    let lcq = raw.scan_index.get(idx).is_some_and(|e| e.is_lcq_packet());
+    if (include_profile || lcq) && !raw.scan_format.is_flat() {
         let packet = raw.read_scan_with(source, scan_number, scratch)?;
-        if let Some(profile) = packet.profile {
+        if let Some(profile) = packet.profile.filter(|_| include_profile) {
             let coeffs = event.map(|e| e.coefficients.as_slice()).unwrap_or(&[]);
-            validate_profile_calibration(coeffs, event.and_then(|e| e.preamble.analyzer()))?;
+            validate_profile_calibration(coeffs, raw.scan_analyzer(idx))?;
             mz.reserve(profile.signal_len());
             intensity.reserve(profile.signal_len());
             let dropped = extend_valid_peaks(profile.mz_intensity_iter(coeffs), mz, intensity);

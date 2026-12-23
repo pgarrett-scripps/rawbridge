@@ -118,6 +118,8 @@ pub enum Activation {
     /// reaction with the supplemental activation flag.
     /// Filter string: `@etd@cid<se>`, or `sa` and `@etd` with one reaction.
     ETciD,
+    /// Electron capture dissociation, from the reaction tag 5 (LTQ FT, version 62).
+    ECD,
     /// A non-zero byte-24 code with no established meaning. Holds the raw byte.
     Unknown(u8),
 }
@@ -301,6 +303,7 @@ impl Activation {
             Self::ETD => "etd",
             Self::EThcD => "ethcd",
             Self::ETciD => "etcid",
+            Self::ECD => "ecd",
             Self::Unknown(_) => "unknown",
         }
     }

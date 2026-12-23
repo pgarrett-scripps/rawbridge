@@ -581,9 +581,8 @@ impl SpectrumListThermo {
             ));
         }
 
-        if ms_level > 1
-            && let Some(mz_monoisotopic) = scan_info.trailer_double_or_zero("Monoisotopic M/Z:")
-        {
+        if ms_level > 1 {
+            let mz_monoisotopic = scan_info.trailer_double_or_zero("Monoisotopic M/Z:");
             scan.user_params.push(UserParam::new(
                 "[Thermo Trailer Extra]Monoisotopic M/Z:",
                 lexical_cast_string(&mz_monoisotopic),
@@ -592,9 +591,8 @@ impl SpectrumListThermo {
             ));
         }
 
-        if let Some(injection_time) = scan_info.trailer_double_or_zero("Ion Injection Time (ms):") {
-            scan.set(MS_ion_injection_time, injection_time, UO_millisecond);
-        }
+        let injection_time = scan_info.trailer_double_or_zero("Ion Injection Time (ms):");
+        scan.set(MS_ion_injection_time, injection_time, UO_millisecond);
 
         let precursor_count = scan_info.precursors.len();
         // validate that dependent scans have as many precursors as their ms level minus one
@@ -846,8 +844,12 @@ impl SpectrumListThermo {
                     // events but no width for this one (PXD000594: "Scan Events 2 and 3 repeated for
                     // top 3 peaks"); without such a list it is refused.
                     // SRM scans (TSQ Altis, PXD072595): no width anywhere, no offsets in the
-                    // oracle either
+                    // oracle either. A file with neither trailer records nor a method (MSV000081157,
+                    // LTQ FT) has no width to find.
+                    let nothing_stored =
+                        !scan_info.has_trailer_record() && !self.raw.has_method_text();
                     if isolation_width == 0.0
+                        && !nothing_stored
                         && ms_level < 3
                         && ie.scan_type != ScanType::Srm
                         && !self.raw.method_lists_scan_events(scan_segment)

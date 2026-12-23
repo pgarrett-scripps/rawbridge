@@ -16,7 +16,7 @@ pub struct ScanIndexEntry {
     pub index: u32,
     pub scan_event: u16,
     pub scan_segment: u16,
-    /// Scan packet type. Seen: 15 (LCQ), 18 to 21 (ion trap, FT and format 66 TSQ) and 24 (SRM
+    /// Scan packet type. Seen: 14 and 15 (LCQ), 18 to 21 (ion trap, FT and format 66 TSQ) and 24 (SRM
     /// of TSQ Quantum and Vantage: [`crate::scan_data::read_srm_packet`]).
     pub packet_type: u16,
     pub data_size: u32,
@@ -31,6 +31,15 @@ pub struct ScanIndexEntry {
 }
 
 impl ScanIndexEntry {
+    /// Whether the scan is stored in the packets of an LCQ (types 14 and 15).
+    pub(crate) fn is_lcq_packet(&self) -> bool {
+        use crate::scan_data::{LCQ_CENTROID_PACKET_TYPE, LCQ_PROFILE_PACKET_TYPE};
+        matches!(
+            self.packet_type,
+            LCQ_PROFILE_PACKET_TYPE | LCQ_CENTROID_PACKET_TYPE
+        )
+    }
+
     /// Minimum on-disk size in bytes of one entry for the given file version.
     /// Used to bound `Vec::with_capacity(num_scans)` against the file's
     /// actual remaining size before allocating.
