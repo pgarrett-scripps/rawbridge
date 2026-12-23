@@ -643,13 +643,16 @@ fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
         1 => (activation::CID, "cid"),
         9 => (activation::ETD, "etd"),
         11 => (activation::HCD, "hcd"),
+        // proton transfer (MSV000092002, Orbitrap Eclipse) and UVPD (MSV000102883, Fusion Lumos)
+        17 => (activation::PTR, "ptr"),
+        23 => (activation::UVPD, "uvpd"),
         // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
         // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
         // unknown activation; accepted on SRM scans only (see `build_precursors`)
         12 => (activation::UNKNOWN, ""),
         w => {
             return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD and 11 HCD are read)"
+                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)"
             )));
         }
     })
@@ -715,6 +718,8 @@ pub struct ScanInfo<'a> {
     pub precursors: Vec<PrecursorInfo>,
     /// SPS MS3 (pwiz `isSPS`).
     pub is_sps: bool,
+    /// More than one SPS mass in the trailer.
+    several_sps_masses: bool,
     /// Multiplexed (MSX) MS2.
     pub is_msx: bool,
     /// pwiz `supplementalActivationType`: HCD for EThcD, CID for ETciD, else unknown.
@@ -808,21 +813,26 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Res
     Ok(())
 }
 
-/// The SRM files an oracle verifies: (instrument model, RAW format version, Xcalibur version).
-/// PXD072595 and PXD064022 (TSQ Altis), PXD020246 (TSQ Quantum); all positive polarity.
-const VERIFIED_SRM: [(&str, u32, &str); 2] =
-    [("TSQ Altis", 66, "3.4.3268.22"), ("TSQ Quantum", 63, "1.4")];
+/// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
+/// Format 66 is the same on every model and writer version tried: TSQ Altis with Xcalibur
+/// 3.4.3268.22 (PXD072595, PXD064022) and 3.0.2039 (yeast osmotic stress SRM), TSQ Altis Plus
+/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). Format 63: TSQ Quantum
+/// (PXD020246). All positive polarity.
+fn srm_verified(model: &str, version: u32, software: &str) -> bool {
+    match version {
+        66 => matches!(model, "TSQ Altis" | "TSQ Altis Plus" | "TSQ Quantiva"),
+        63 => model == "TSQ Quantum" && software == "1.4",
+        _ => false,
+    }
+}
 
-/// SRM scans read only on the instrument, format and writer versions an oracle verifies, and
-/// with positive polarity, the only one any SRM fixture has.
+/// SRM scans read only on the instruments and formats an oracle verifies, and with positive
+/// polarity, the only one any SRM fixture has.
 fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
     let id = &raw.instrument_data;
-    let verified = VERIFIED_SRM.iter().any(|&(model, version, software)| {
-        id.model == model && raw.raw.version == version && id.software_version == software
-    });
-    if !verified {
+    if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis (format 66, Xcalibur 3.4.3268.22) and TSQ Quantum (format 63, Xcalibur 1.4) are",
+            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66) and TSQ Quantum (format 63, Xcalibur 1.4) are",
             id.model, raw.raw.version, id.software_version
         )));
     }
@@ -858,6 +868,7 @@ impl<'a> ScanInfo<'a> {
             scan_type,
             precursors: Vec::new(),
             is_sps: false,
+            several_sps_masses: false,
             is_msx: false,
             supplemental_activation_type: activation::UNKNOWN,
             supplemental_activation_energy: 0.0,
@@ -914,6 +925,7 @@ impl<'a> ScanInfo<'a> {
         };
         let sps: Vec<f64> = self.sps_masses()?;
         self.is_sps = !sps.is_empty() && self.ms_order >= 3;
+        self.several_sps_masses = self.is_sps && sps.len() > 1;
         // MSn chains above MS2 without SPS: verified on format 64 (LTQ Velos, MS3 CID chains)
         // and format 66 (PXD021708, Fusion Lumos MS2-MS3 crosslink); no format-65 file.
         if self.ms_order > 2 && !self.is_sps && self.raw.raw.version == 65 {
@@ -960,7 +972,9 @@ impl<'a> ScanInfo<'a> {
                 });
                 continue;
             }
-            // cross-check with sage-plus-raw's own activation evidence
+            // cross-check with rawbridge-thermo's own activation evidence; it has none for PTR
+            // and UVPD
+            let named = activation_type & (activation::PTR | activation::UVPD) == 0;
             let mine = if activation_type == activation::ETD {
                 rawbridge_thermo::Activation::ETD
             } else if activation_type == activation::HCD {
@@ -975,7 +989,7 @@ impl<'a> ScanInfo<'a> {
                 mine
             };
             if let Some(q) = self.event.qualified_activation(self.raw.raw.version)
-                && q != expected
+                && (q != expected || !named)
             {
                 return Err(Error::Unsupported(format!(
                     "[Reader_Thermo] scan {scan}: reaction word {} ({mine:?}) disagrees with sage-plus-raw's qualified activation {q:?}",
@@ -1196,12 +1210,13 @@ impl<'a> ScanInfo<'a> {
         p.isolation_mz
     }
 
-    /// pwiz `precursorCharge`: the trailer charge state, except for SPS scans (observed: the
-    /// oracle reports no charge for SPS MS3 precursors although the trailer has one). Verified
+    /// pwiz `precursorCharge`: the trailer charge state, except for scans with several SPS masses
+    /// (observed: the oracle reports no charge for their MS3 precursors although the trailer has
+    /// one, and the trailer's for one SPS mass, MSV000095009). Verified
     /// on MS2, zoom scans (LTQ Velos zoom scan 24 with simAsSpectra) and non-SPS MS3 (PXD021708,
     /// charge on both precursors).
     pub fn precursor_charge(&self) -> i64 {
-        if self.is_sps {
+        if self.several_sps_masses {
             return 0;
         }
         self.trailer_long("Charge State:")
@@ -1445,6 +1460,28 @@ mod tests {
     }
 
     /// Review finding 2: format 63 needs the whole verified layout, not only flat peaks.
+    #[test]
+    fn srm_is_read_on_verified_instruments_only() {
+        for (model, version, software) in [
+            ("TSQ Altis", 66, "3.4.3268.22"),
+            ("TSQ Altis", 66, "3.0.2039"),
+            ("TSQ Altis Plus", 66, "3.4.3279"),
+            ("TSQ Quantiva", 66, "2.0.1292.15"),
+            ("TSQ Quantum", 63, "1.4"),
+        ] {
+            assert!(srm_verified(model, version, software), "{model} {version}");
+        }
+        for (model, version, software) in [
+            ("TSQ Vantage Standard", 64, "2.3.0.1214 SP3"),
+            ("TSQ Quantum Ultra", 64, "2.2.0.1089"),
+            ("TSQ Vantage", 63, "2.1"),
+            ("TSQ Fortis", 66, "3.0.2039"),
+            ("TSQ Altis", 65, "3.0.2039"),
+        ] {
+            assert!(!srm_verified(model, version, software), "{model} {version}");
+        }
+    }
+
     #[test]
     fn v63_needs_the_verified_layout() {
         assert!(v63_layout_verified(true, true, 0, true));
