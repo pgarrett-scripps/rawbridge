@@ -47,6 +47,8 @@ These follow msconvert and may surprise a user of the data:
 
 ## Differences from pwiz
 
+- `total ion current` of a spectrum is the same number in another notation: `9.578853e06` here, `9578853` in
+  pwiz, which holds it as an integer. This is why the Mobilion parity cells are tier A and not B.
 - pwiz refuses paths with characters outside ASCII (a limit of the SDK); they are read here.
 
 ## Fails closed
