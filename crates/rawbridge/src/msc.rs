@@ -13,7 +13,7 @@ use rawbridge_msdata::model::{
     CVID, CVParam, MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_base_peak_intensity,
     MS_base_peak_m_z, MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum,
     MS_charge_state, MS_collision_energy, MS_collision_induced_dissociation,
-    MS_deconvoluted_inverse_reduced_ion_mobility_array,
+    MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
     MS_electron_transfer_dissociation, MS_filter_string, MS_intensity_array,
     MS_inverse_reduced_ion_mobility, MS_ion_injection_time, MS_ion_mobility_array,
@@ -337,6 +337,37 @@ fn mobility(c: &ParamContainer) -> Option<IonMobility> {
     })
 }
 
+/// Whether msconvert's selected ion m/z (of an ion without a charge) stands for no selected ion:
+///
+/// - all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent All Ions, Mobilion, Bruker bbCID):
+///   the target of an isolation window that covers the whole scan window;
+/// - UIMF, which records no isolation: the middle of the scan window, without an isolation window;
+/// - a constant neutral loss scan: the loss.
+fn is_placeholder(
+    s: &rawbridge_msdata::model::Spectrum,
+    p: &Precursor,
+    scan_window: Option<(f64, f64)>,
+    mz: f64,
+) -> bool {
+    if s.params.has_cv_param(MS_constant_neutral_loss_spectrum) {
+        return true;
+    }
+    let Some(target) = p.isolation_target_mz else {
+        // only UIMF's native ids have a frame type
+        return s.id().starts_with("frame=") && s.id().contains(" frameType=");
+    };
+    let (Some(lower), Some(upper), Some((low, high))) = (
+        p.isolation_lower_offset,
+        p.isolation_upper_offset,
+        scan_window,
+    ) else {
+        return false;
+    };
+    // the windows are the same numbers, up to the rounding of the offsets in single precision
+    let rounding = high.abs() * 1e-6;
+    mz == target && target - lower <= low + rounding && target + upper >= high - rounding
+}
+
 /// A msconvert spectrum as a rawbridge [`Spectrum`].
 pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     let p = &s.params;
@@ -409,8 +440,11 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         }
         for ion in &pre.selected_ions {
             let ip = &ion.params;
+            let selected_mz = f64_of(ip, MS_selected_ion_m_z).filter(|&mz| {
+                ip.has_cv_param(MS_charge_state) || !is_placeholder(s, &base, scan_window, mz)
+            });
             precursors.push(Precursor {
-                selected_mz: f64_of(ip, MS_selected_ion_m_z),
+                selected_mz,
                 charge: value(ip.cv_param_ref(MS_charge_state)),
                 intensity: f64_of(ip, MS_peak_intensity),
                 ion_mobility: mobility(ip),
@@ -514,4 +548,54 @@ fn dissociation(c: &ParamContainer) -> Vec<Dissociation> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rawbridge_msdata::model;
+
+    /// The library's selected m/z of an MS2 spectrum scanned over m/z 100 to 900.
+    fn selected(id: &str, window: Option<(f64, f64)>, ion: model::SelectedIon) -> Option<f64> {
+        let mut s = model::Spectrum::default();
+        s.identity.id = id.into();
+        let mut scan = model::Scan::default();
+        scan.scan_windows
+            .push(model::ScanWindow::new(100.0, 900.0, model::MS_m_z));
+        s.scan_list.scans.push(scan);
+        let mut p = model::Precursor::default();
+        if let Some((target, offset)) = window {
+            let w = &mut p.isolation_window;
+            w.set(MS_isolation_window_target_m_z, target, model::MS_m_z);
+            w.set(MS_isolation_window_lower_offset, offset, model::MS_m_z);
+            w.set(MS_isolation_window_upper_offset, offset, model::MS_m_z);
+        }
+        p.selected_ions.push(ion);
+        s.precursors.push(p);
+        convert(&s).precursors[0].selected_mz
+    }
+
+    #[test]
+    fn only_placeholders_are_dropped() {
+        let ion = model::SelectedIon::new;
+        let id = "function=2 process=0 scan=1";
+        assert_eq!(selected(id, Some((500.0, 400.0)), ion(500.0)), None);
+        // an isolated ion in the middle of the scan window, with and without an isolation window
+        assert_eq!(selected(id, Some((500.0, 1.5)), ion(500.0)), Some(500.0));
+        assert_eq!(selected(id, None, ion(500.0)), Some(500.0));
+        // a wide isolation window inside the scan window
+        assert_eq!(selected(id, Some((500.0, 399.0)), ion(500.0)), Some(500.0));
+        // an ion of its own in a window over everything
+        assert_eq!(
+            selected(id, Some((500.0, 400.0)), ion(445.12)),
+            Some(445.12)
+        );
+        let charged = model::SelectedIon::with_charge(500.0, 2);
+        assert_eq!(selected(id, Some((500.0, 400.0)), charged), Some(500.0));
+        assert_eq!(
+            selected("frame=2 scan=7 frameType=2", None, ion(500.0)),
+            None
+        );
+        assert_eq!(selected("frame=2 scan=7", None, ion(500.0)), Some(500.0));
+    }
 }

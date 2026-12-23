@@ -26,7 +26,8 @@ pub struct ReadReport {
     pub failures: BTreeMap<String, usize>,
     /// Peaks the reader dropped for an invalid m/z or intensity.
     pub dropped_peaks: usize,
-    /// MSn spectra without a precursor m/z.
+    /// MSn spectra without a selected ion m/z, all-ion fragmentation spectra included (see
+    /// [`Precursor::selected_mz`](crate::Precursor::selected_mz)).
     pub msn_without_precursor_mz: usize,
     /// Scans that exist in the file but are not spectra in this run, and why (e.g. SIM or SRM
     /// scans that msconvert reports as chromatograms under the current settings). Filled at open

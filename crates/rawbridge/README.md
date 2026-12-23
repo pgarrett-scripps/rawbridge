@@ -199,6 +199,12 @@ selected (monoisotopic) m/z, else the isolation target; a charge of 0 is `None`.
 plausibility filter (50 to 20,000 m/z) and its MS3 reporter-ion rule stay in sage-plus. Where the
 Thermo defaults differ from msconvert, and why, is measured in `docs/rawbridge/PHASE3.md`.
 
+`selected_mz` is `None` when no ion was selected: all-ion fragmentation (Waters MSe, HDMSe and SONAR,
+Agilent All Ions, Mobilion, Bruker bbCID), UIMF, and constant neutral loss scans. msconvert writes a
+placeholder selected ion there (the middle of the scan window, or the loss), and so does
+`rawbridge convert`; the library does not pass it on. The isolation window, activation and collision
+energy are returned as the file has them.
+
 ## Layering
 
 - **Thermo**: directly on rawbridge-thermo, the reader sage-plus-raw became. This is sage-plus's
