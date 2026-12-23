@@ -14,16 +14,16 @@ The Waters reader implements `WatersLockmassSpectrumList` (`crates/rawbridge/src
 
 1. For each scan of the lock mass function, the points of all its scans within 5 minutes are summed (equal single-precision m/z).
 2. Within the reference m/z +- `tol`, the measured m/z is the centroid of the tallest peak: the contiguous points higher than 20% of the way from its foot to its top, weighted by the height above that level.
-3. The factor is reference / measured, linear in retention time between lock mass scans.
+3. The factor is reference / measured (the measured m/z in single precision), linear in retention time between lock mass scans.
 4. All m/z, the selected ion m/z and the isolation target are multiplied by it. Intensities and chromatograms stay as they are.
 
-| Data | Largest factor difference from pwiz |
-|---|---|
-| 30 made-up peak shapes | 0.15 ppm |
-| PXD028735 SYNAPT XS run A (used to find the rule), 86 lock mass scans | 0.13 ppm |
-| PXD028735 run B (not used to find it), 87 lock mass scans | 0.18 ppm (86 within 0.12) |
+| Data | Factors equal to pwiz's | Largest difference |
+|---|---|---|
+| 30 made-up peak shapes | within 0.15 ppm | 0.15 ppm |
+| PXD028735 SYNAPT XS run A (used to find the rule) | 66 of 86 | 0.12 ppm |
+| PXD028735 run B | 66 of 87 | 0.24 ppm |
 
-pwiz writes the factors in steps of about 0.12 ppm. Refused, because no pwiz output shows a rule: a run without a lock mass function, centroid data or a centroid lock mass function (the rule fits only 23 of 33 factors of PXD084819), data stored already calibrated, SONAR, MRM functions, a spectrum whose polarity differs from the lock mass function's, and a reference m/z without a peak. pwiz itself returns uncorrected spectra without a warning in some of these (PXD026505, HDMSe_Short_noLM, Minimal_DDA).
+The measured m/z is rounded to single precision, as in pwiz, so a difference is one or two steps of 0.11 ppm. Refused, because no pwiz output shows a rule: a run without a lock mass function, centroid data or a centroid lock mass function (the rule fits only 23 of 33 factors of PXD084819), data stored already calibrated, SONAR, MRM functions, a spectrum whose polarity differs from the lock mass function's, and a reference m/z without a peak. pwiz itself returns uncorrected spectra without a warning in some of these (PXD026505, HDMSe_Short_noLM, Minimal_DDA).
 
 `peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: there `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.
 

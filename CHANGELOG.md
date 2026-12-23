@@ -35,7 +35,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - **Waters: `--filter "lockmassRefiner mz=..."` corrects profile data.** The lock mass correction MassLynx
   applies in msconvert is reconstructed for runs whose data and lock mass function are both profile; the
-  factors differ from msconvert's by at most 0.18 ppm on two public SYNAPT XS runs. Other runs are still
+  factors differ from msconvert's by at most 0.24 ppm (median 0) on two public SYNAPT XS runs. Other runs are still
   refused. See docs/differences/filters-lockmass.md.
 - **`--chromatogramFilter lockmassRefiner`.** Was ignored with a warning;
   now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
