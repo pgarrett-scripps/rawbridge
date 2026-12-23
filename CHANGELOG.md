@@ -6,8 +6,6 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-22
-
 ### Fixed
 
 - **Waters: ion-mobility scans with few points are read.** A drift-resolved scan with no non-zero
