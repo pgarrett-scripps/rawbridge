@@ -585,6 +585,8 @@ fn more_writers_match_pwiz() {
         "MSV000096835/Qercetin  neg",
         // The same, positive, centroids
         "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
+        // otofControl 3.3, a lock-mass calibration
+        "MSV000078567/Plate3_41_60_GG11_01_16500",
         // otofControl 3.4
         "MSV000081080/Wash_BA1_01_26594",
         // maXis

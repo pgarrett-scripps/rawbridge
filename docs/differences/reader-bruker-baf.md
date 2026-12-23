@@ -173,7 +173,7 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 | | solariX | both | MSV000088109 (a), MSV000083374 (a) |
 | `AIDA4.7.374.0` (otofControl 3.2) | maXis | + | PXD013039 |
 | `AIDA4.7.378.0` (3.2) | maXis | both | MSV000092141, MSV000096835, MSV000102267 (a) |
-| `AIDA4.7.428.0` (3.3) | maXis | + | MSV000078567 (a) |
+| `AIDA4.7.428.0` (3.3) | maXis | + | MSV000078567 |
 | `AIDA4.7.436.7` (3.4) | maXis, impact | both | MSV000081080, MSV000080036, MSV000080382, MSV000089596, MSV000095821 (a) |
 | `AIDA5.2.0.3` (4.0) | maXis, impact, compact | both | PXD078006, PXD073886, PXD071586, MTBLS7727, MSV000081681, MSV000083777 |
 | `AIDA5.5.0.7` (4.1) | impact | both | MSV000087224, MSV000089104 (a) |
