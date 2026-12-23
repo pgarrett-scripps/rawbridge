@@ -159,7 +159,8 @@ impl SpectrumListMobilion {
         // pwiz writes the total of the whole frame on each of its drift scans
         result.set(
             MS_total_ion_current,
-            self.file.frame_data(entry.frame)?.total(),
+            // an integer in pwiz, so written without an exponent
+            self.file.frame_data(entry.frame)?.total() as i64,
             CVID_Unknown,
         );
         let max_mz = self.file.max_mz;
