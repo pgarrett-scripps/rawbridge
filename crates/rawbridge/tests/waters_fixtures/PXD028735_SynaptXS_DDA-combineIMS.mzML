@@ -1,0 +1,731 @@
+<?xml version="1.0" encoding="utf-8"?>
+<indexedmzML xmlns="http://psi.hupo.org/ms/mzml" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://psi.hupo.org/ms/mzml http://psidev.info/files/ms/mzML/xsd/mzML1.1.2_idx.xsd">
+  <mzML xmlns="http://psi.hupo.org/ms/mzml" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://psi.hupo.org/ms/mzml http://psidev.info/files/ms/mzML/xsd/mzML1.1.0.xsd" id="PXD028735_SynaptXS_DDA" version="1.1.0">
+    <cvList count="2">
+      <cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" version="4.1.232" URI="https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/master/psi-ms.obo"/>
+      <cv id="UO" fullName="Unit Ontology" version="releases/2026-01-16" URI="https://raw.githubusercontent.com/bio-ontology-research-group/unit-ontology/master/uo.obo"/>
+    </cvList>
+    <fileDescription>
+      <fileContent>
+        <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+      </fileContent>
+      <sourceFileList count="10">
+        <sourceFile id="_FUNC001.DAT" name="_FUNC001.DAT" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000769" name="Waters nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000526" name="Waters raw format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="27bafdc7095fb70d9af0aac7d365dafd45d3f517"/>
+        </sourceFile>
+        <sourceFile id="mob_cal.csv" name="mob_cal.csv" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="4407dded5cec9a3c359abe64055803e5e0fdb361"/>
+        </sourceFile>
+        <sourceFile id="_extern.inf" name="_extern.inf" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="311b19c4b7b6efa31ce8418a1cce4f9cc31c6b33"/>
+        </sourceFile>
+        <sourceFile id="_func001.cdt" name="_func001.cdt" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="22a8497da169ab324e774e568d6f4ec048fd7a78"/>
+        </sourceFile>
+        <sourceFile id="_FUNC001.IDX" name="_FUNC001.IDX" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="e6bd121c1d61c315ff315b465699fbb59a057b37"/>
+        </sourceFile>
+        <sourceFile id="_func001.ind" name="_func001.ind" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="ca441a2654dafeab042200294cc22870f236a326"/>
+        </sourceFile>
+        <sourceFile id="_FUNC001.STS" name="_FUNC001.STS" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="6419a9e2af370cec0c0665f69eb5195e7a21771e"/>
+        </sourceFile>
+        <sourceFile id="_FUNCTNS.INF" name="_FUNCTNS.INF" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="5e114b2bfd7bb4ff16fc9f630a385fbdb786910b"/>
+        </sourceFile>
+        <sourceFile id="_HEADER.TXT" name="_HEADER.TXT" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="3e3b6d38acfa4390cef6912418578ad31e483725"/>
+        </sourceFile>
+        <sourceFile id="_INLET.INF" name="_INLET.INF" location="file://Z:\in\PXD028735_SynaptXS_DDA.raw">
+          <cvParam cvRef="MS" accession="MS:1000824" name="no nativeID format" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000569" name="SHA-1" value="1cdc7dc5460cfb2d51e2e32077e1db0f9ec8d3d4"/>
+        </sourceFile>
+      </sourceFileList>
+    </fileDescription>
+    <softwareList count="2">
+      <software id="MassLynx" version="4.1">
+        <cvParam cvRef="MS" accession="MS:1000534" name="MassLynx" value=""/>
+      </software>
+      <software id="pwiz_Reader_Waters" version="3.0.26121">
+        <cvParam cvRef="MS" accession="MS:1000615" name="ProteoWizard software" value=""/>
+      </software>
+    </softwareList>
+    <instrumentConfigurationList count="1">
+      <instrumentConfiguration id="IC">
+        <cvParam cvRef="MS" accession="MS:1000126" name="Waters instrument model" value=""/>
+      </instrumentConfiguration>
+    </instrumentConfigurationList>
+    <dataProcessingList count="1">
+      <dataProcessing id="pwiz_Reader_Waters_conversion">
+        <processingMethod order="0" softwareRef="pwiz_Reader_Waters">
+          <cvParam cvRef="MS" accession="MS:1000544" name="Conversion to mzML" value=""/>
+        </processingMethod>
+      </dataProcessing>
+    </dataProcessingList>
+    <run id="PXD028735_SynaptXS_DDA" defaultInstrumentConfigurationRef="IC" startTimeStamp="2021-01-06T00:58:52Z" defaultSourceFileRef="_FUNC001.DAT">
+      <spectrumList count="14" defaultDataProcessingRef="pwiz_Reader_Waters_conversion">
+        <spectrum index="0" id="merged=1 function=1 block=1" defaultArrayLength="6">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="281.896362"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="13.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="19.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.032333333045" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="56">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxjYGA48JrB04GBgUHBfl4hiE4Ih9AN+RD6QDuEdiju2OwAACCnDOs=</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="28">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBAEcGhgMOMB4AEYUBkg==</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="6" encodedLength="28">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBQUE6xdGAgkgYAmWwGwQ==</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="1" id="merged=2 function=1 block=2" defaultArrayLength="0">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="0.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.036150000989" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="0" encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary></binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="2" id="merged=3 function=1 block=3" defaultArrayLength="0">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="0.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.039966665208" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="0" encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary></binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="3" id="merged=4 function=1 block=4" defaultArrayLength="6">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="640.769104"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="9.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="18.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.043783333153" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="52">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxjYGA48JrB04EBSIuwtYDoB2oQ2sESQid4Q/nFHZsdAPmQCok=</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="24">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYIABAUcIhgAABy4Aow==</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="6" encodedLength="28">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGB4MP26hQMDkTQAiLUQpQ==</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="4" id="merged=5 function=1 block=5" defaultArrayLength="0">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="0.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.047600001097" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="0" encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary></binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="5" id="merged=6 function=1 block=6" defaultArrayLength="0">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="0.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="0.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.051416665316" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary></binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="0" encodedLength="0">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary></binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="6" id="merged=7 function=1 block=7" defaultArrayLength="36">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="310.839691"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="28.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="172.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.05523333326" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="180">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxjYGA48JrB04GBgeHBrr2lIHrBVSj9AUI3cO8D0w7FHZtBNEy9Q+mbCrC+iRD6wDoI3XAaQqOrT9hZWwxWfwlCO7yB0AtY64qxqT8QmgsRz4fQCzogNMOiXKzqE+6EVIHlf0HoBeKhYNrBFEqjqVeIVikDi5dB6YkQOmENlA9SDwBEVFAs</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="68">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBBw4MDBMcGTBAAlDMAYt4A1DsgAOm+AOgeIM9FnGg2hNYzFFwhOiBAADbxQpg</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="36" encodedLength="64">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBoEIt6Zc9APL0gf987UuiGvV+/kkizOpBAH9j1S4MUeoF+ngXRNADjTV0H</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="7" id="merged=8 function=1 block=8" defaultArrayLength="76">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="98.984352"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="46.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="397.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.059050001204" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="344">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxtz79LQlEUB/DjfyC0Ob3V1UnI4RI0OIVREE0Xh6LhDakN2g9ekCDkKK4+amrWoSF8V8G2goYWQbirBC3iomTxzve0XJ0+fC/fe+65RGS+KK+ISEc/F7HBWJyLyRWryo1u7H/f1HOX7CO0A0gWuv1gtriO9baWrMlAtS86fVscYc4tDDuQ+qPN8/cmNdaH+h6qJ9Gd//x2zucfMJhCm3hnzelLld+rQ/UAdSTZmacOPu84n0BdhdSEa/u2t33+11D8FlM5f2Pfm2C/LFQFGJ5Jdvp0eHXDuQLDFtQ96Pa91/4Rv/MLbTZiVUl090nvlvjeDjTHUJch9/8AvuKvyw==</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="116">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBAEcGhg5HBgwAEj/ggCnO4wQkSFAPFnPCFC8AqndAUt8AZEtgUacAVJeAxT4DoJgAFvEFQLEHWNzRYM/AsAGLegsn7OpBYhxw9wAAqLQREg==</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="76" encodedLength="116">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBgeKX+w56BeFqhdIuEAwm0wzkJWVJoBdMUJVLoA7t+aZBCJ0Qu1aUmraBVoUcKnZAy0ZAUeoFGlDEptIJNhTkp9IO42STRDus+WBJNAwCnwokv</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="8" id="merged=9 function=1 block=9" defaultArrayLength="54">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="408.796417"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="46.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="326.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.062866665423" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="252">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxjYGA48JrB04GBgSFB0LEBRD9QhNAORhD6gBOUX9yxGcyHql+g7TcJRDNYQGgHFwi9IADKR1Pf8D64Amw+dwiYTtCA0AdcIDS6+gfNPZVg8xdCaIV9ENrhNpRGd0+LbhVY3SIIvWA/lH8XQqOrdyhTKQPTEyF0whoI3XAcKo6mXsH5Ux3YPckQ2qEZSi+G0mjqGeashYTfGgidsBdCPzi7Fnt4bvcFhwPDFQjd8AFCP+DxQ4QPAF4Qceg=</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="88">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYIABA0cGhgeODBgAJC6ARbwBKBaATdyBgcHCCVP8B1CtAxb1IDEOLOpBZh/Aon4DDntBbpwAFwcA1NcLnA==</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="54" encodedLength="88">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBwuMki6MBAPN2w96soKfSC/H1yJNFVq5RIoROMMlVJoh0m6pNCN/C7mZJCPyhfTxLNcFHYimgaAOFBYnc=</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="9" id="merged=10 function=1 block=10" defaultArrayLength="72">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="351.839478"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="45.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="376.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.066683329642" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="324">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxt0K9rAzEYxvGM/QeDVY6I6rqVwShEbrqmMqJ2Z47dRE/kju4XzBXKmYOoQs0mTlQdiz0YW83EXAoVg6m2cgwK7xMY5E59eMOXJLyMMfPDLgVjzEa9hLyHJnPOoQgfCppdL8/+rsm+M4DqEdb6t2RIbqBopSQ/h37PzIei/yyhWkG+hX6vDropzUdQtKE+dbPX65s8oncmUD5DU8FaP1gH1N9BWUBtod+L9yvag/2G+jAg+UnQuB/7Ow7p/PiWNB0oLpxeb7J4RP9ZQP4J5Q7W9hPndA+fQv3i5ipvvF8/lTifQfsK1Vf53+8BEAOjGw==</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="112">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBBgcGhgWODBgAJG7ihCkeAFQrgE29I0QOHYDUrsAi/gModgOL+AagmIMDpjgH0C0LsIjvwOEeBqCYARbxF0CxBntMcZCdDXD1ADKSEFg=</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="72" encodedLength="116">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBISJn40J6BeHpB1SomBxLoBg4jBVLohKKd2qTQDPNf65JCH/jlpU8K7bD8jgkpdIJRpikp9IO42eak0Ayv1C1IoROCJpJEH/hsZkU0DQAM7Y1z</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="10" id="merged=11 function=1 block=11" defaultArrayLength="151">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="393.205658"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="54.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="812.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.07051666826" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="576">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJx10ztIA0EQBuDttNNKhDTXWQUFQUQUtrGIBvFRKSmuUZRgES9oDJGchJj4wCaIFiJHVMRasZBoDgQFUYL4wCLCYiFIONMJWohk/sXibq0+dndumNmdY4zZFRbgjDE+2puqycLSBSjWITeyRzX/4gfPZmkdhjwj13nILv1p+v4ZmhWo/0BPvqnVBYrLQnEA+ZXUFa833szXtPxQ9EFtEnril0IJOt+H4gJar9Adr8UTyLcJ+THU7xLK/HbEmaG8K5DtSc+gp998AfmK0CpD8VVQ5mct6UWyE2oB6Rj01BPOzZEZ6S60itAdb26XDdo/gXYJmu9Qq64kqd6GVVK0Qm0Qevord6OPL2lTD2zvUfYnhgyqS0xDexla+4ayXnY+TPdqP0G9CrX6EfV9zwXx7hvQPIb8Pqh8f/PQoTm1C9ISFK+Ocn7N0ECEjErXoGcO03Ju85DZcl5f/pnb8n2c9r+h1vxAsg7ouce2nSid90NtHPKk1BVvbd2atH8I2Sm0ruW+e658PvyfXdJRacyn/E/5o4O8b1B8QrPuQ5nf8udiVHcftCegnoIU/wux7FVL</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="196">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYIABBwcGhgmODBjgAVA8AEl8B5DdYI+p7gNQfAYW/SC9B7CI47JvAVD8Ag5zBLCIT8Ah3gA0ZwM2e50gdqCDBEeIX2GgwBG7ugc4zAWJJ2ARB4XJASzm4DIf5M8bWMxZgUUMHBdYzLiA5hcYQPcjDIDipwGL+QxAtSZOmMKg8C7Aoj4CqFYCrh4A61kn6g==</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="151" encodedLength="200">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYCAZJKRMPGhPRfrBhMOfSaEX5O/7RwoN1MfsQALtwODISQqdELmUlxR6gUeTGCk0wyt1CVLoBrEoKVJoh3MSstSkFUxTlEihFyROUyGFdpAMVSeFZpj/WpcketV1Q1JooD+MiKET5p4liT7wRsmUFPpB+XrSaNV4M1LoAzzeFqTQCzJWWZJCJ3SfJZ4GADkQFBc=</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="11" id="merged=12 function=1 block=12" defaultArrayLength="89">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="296.875854"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="42.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="438.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.074333332479" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="384">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxt0iFLREEUBeC7rCBi3KYbbtiHwRUsaxDDFBW1GkQMzyAIgsGVVZTF0STimkyG9f2AfUURjAOLRQwiYlCDRRAN/gTl3XMt95k+hjkzHO4MEYUvmnFE5Psa+5nxAPTD6gR09cPLzL98UmgeZHIJhgp0Y6rJ02zLy32LkNdgsgtt/m20vSnn5iCvQLenmnx4qGxL7hvG/ZEYhqDNx3x1Kn1G1HEYpqHNu+bSjvQ6g/4a8hPM9RksLsj+PAzH0N2oJs/py7r0eoah91WkGsz1v4jkXbirPkb/vhPfdhrS9x1SIcW6DG3ef7Y25P7iiejKkGq6tj0mf5ZlfxUmR9Clqv0Hd+0t8UPtOYcMc3Mv3ddl7lXopyDHUPK/iEW3bg==</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="112">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYIABAUcIRgcdQLEELOIFQLEJOMRPYBHHZb6DA8QOdLAAKH4BizjILQ8csKjHIc7ihCkGUrcDi9kaQLUHsJjRgcPsAzjEQeFSADcfABz9Fjw=</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="89" encodedLength="140">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBo2Pv1qz0D8fSBy3zsDiTQDWJRXKTQD3SKuUmhFfwqBEihGV6pS5BCPyhfr0oKrdB3Qo0UOsG71pgUWiG0x5QY2uGBhBkp9APVeJLoBfp5FqTQDBeFrUihHZ7rWBNNAwCPIp63</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="12" id="merged=13 function=1 block=13" defaultArrayLength="160">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="353.848541"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="61.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="791.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.078149996698" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="600">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxt1E8og2EcB/DntIMSpaSknrhoBxcpxfSWC2qllJrT6zRly2pLy5/tkUJhVi47mF4HKWqSQuzwnAhNLMqBeilJ0zhyWfh9H5e9z+nTr+fbr+f9/Z5expgssF6D/XrwIv4UZ9C4h+xN1eGFfcr951s9kT8tr9IPxQwsz/Pu0gQ5DFlcmYbledtXP01GIUtBfgjL82JiapLqFGSHkN/B8rx14QlR/QTZNzSqu0K6vPl1Q32s2jz6t0ExkNf2N+a8mIOlPIb81qudj9Hswvzbod0Duc+lnb+INozTfVahzED7HDrmv9cRo/NrKD6hUd0Z085/KYD57SjPofka0M8zG8R7yUHxCHkxqL2/kQxOUX4XyhwU79Ax/0AJfaYhS0C5XtL2t7/HaM52TYhkLcoeyPsK2OcI5POq3ixov0+0X9G74P1Q+qEZv9K+F3slS3swd6B9qurnrHY/oiIRplwTND2qHoSOebtjcTrvg3wUikXouM9QBn0j0F6GYiuj7c9EZZTya9A6gvIWOvY5lsY+4tBIQraR1u//8QPnRShLUFR96v83rsQs3bsOSreqO6HjvW83zlD/EygvlQ+Q8j9/+2Eq</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="188">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBBEcGhgcODBhAwREihw4OANWKOGGKFwDVOmAxxwAo3oHFHHzqObCYD3LjBCzm4HJ/CdCMBiziAo4QjM38EzjciU09SHwBFvNx+Qvk9gNI5gSA9GMxlwGodwcWcZAbsPm/gMTwBYUJNntXAMVeYHOPIyROsIk/wCI+AUd4NQDFNsDFAZ0bJQ0=</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="160" encodedLength="216">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYGBYULWKyYGBeJrhlToHKXSDWBQXKXRCykRBUmigPRKk0A4MjpKk0Ad+ecmTQjvcZFEkhW64xqlCCn3gjZIqSfRlPnWS6IXPtEihHc5J6JJCN2x7aEAKrWCaYkQKDUyn1KU1ooxJoRO8a0miFfIWkEQ7LL9jQhItGWpOCq1gU0ES/WD6dQtS6AO7fpFEA/OhJSl0QvdZ4mkA6I0iNA==</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+        <spectrum index="13" id="merged=14 function=1 block=14" defaultArrayLength="123">
+          <cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+          <cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+          <cvParam cvRef="MS" accession="MS:1000504" name="base peak m/z" value="359.236298"/>
+          <cvParam cvRef="MS" accession="MS:1000505" name="base peak intensity" value="55.0"/>
+          <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="648.0"/>
+          <scanList count="1">
+            <cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+            <scan>
+              <cvParam cvRef="MS" accession="MS:1000616" name="preset scan configuration" value="1"/>
+              <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.081966668367" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <cvParam cvRef="MS" accession="MS:1002476" name="ion mobility drift time" value="13.72495174408" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <scanWindowList count="1">
+                <scanWindow>
+                  <cvParam cvRef="MS" accession="MS:1000501" name="scan window lower limit" value="50.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                  <cvParam cvRef="MS" accession="MS:1000500" name="scan window upper limit" value="5000.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+                </scanWindow>
+              </scanWindowList>
+            </scan>
+          </scanList>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="484">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+              <binary>eJxt0T0sg0EYB/DrIBjFRyTtcINEB62GkeG2BjGbyNvWRxNLeSkVH5eoKKOYpMMZJd0EE95B0hhsTF3eFGlEWLuoSJ//SeTO9Ms9+d/dc88xxrx3NiYYY6oyvdZU1qHTOUOKQa1bOG/6m/fj7jKtHShzUBxpzXzDWaVcb4Lkw9CfhFa+bXaB6jHoTUG2o+tG3ssEUlQ/hv4VdCq6buSdoegS1cchT0K2oetGXrLNfcp1QRaGagRa/Vc/XNr3BUXPJ8li0OpnMUJz83ehLEJ+Efl3nk6ib53WW5CfQOcSWv2X3CydX4b8GcpvaOb5w9wKWYMiMA+DWiMvblWS7q9C1XJK+mFo/VeqtEdmoTrQ6yK0zr8r0bt8H8qG9uUxT33Wodf+RIqQ1nzXYX6bzjmD3j1Ub9D6x9frDO6DrPuGVAPQzKuO0RwZhXJCm4ZWP+XgDs2tBmVriPT6oTU3XffikKe1hT/5H5D2BHk=</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="160">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYICBBw4MDAmODBigASh2wAFTHCT2A5t6oLiIE6Y4LvMvOELk0IGDA0QOHSgAxVSwmI9LPYMjdvEYoBkLsIhPAIqdwCIOcrsDFnGQvR1YxG8gie3A4UeQWAEWvQKOEIwOwPZgEQeZ4YDFfFDcKcDVAwCCOR7F</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="123" encodedLength="164">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1003007" name="raw ion mobility array" value="" unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond"/>
+              <binary>eJxjYCAZNOz9+tWeNJrVgQT6wGU+dpJoVnNhUugFHk1ipNAJ3WclSaEdbrIokkQf+KBECg0MJ1VS6AO7fmmQQjeIRWmRQi/ouKRDEp2/T48UuoHDyIAatEL7FkNS6ATvWmNSaAZmGzNS6AfTr1uQRLu2WxJNAwAA0+l3</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>
+      </spectrumList>
+      <chromatogramList count="1" defaultDataProcessingRef="pwiz_Reader_Waters_conversion">
+        <chromatogram index="0" id="TIC" defaultArrayLength="14">
+          <cvParam cvRef="MS" accession="MS:1000235" name="total ion current chromatogram" value=""/>
+          <binaryDataArrayList count="3">
+            <binaryDataArray encodedLength="120">
+              <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+              <binary>eJxjYGBY8K93gT0DA8MBh6ZFYLqpbAmIfnAkaxmIZmCPXwGmPYNXgWiFbvc1INrhrPU6EL2AXWIDmNYQ2giiExJ5N4HpJvbNYHox4xYQ3XDk9xZ7ALVLHhs=</binary>
+            </binaryDataArray>
+            <binaryDataArray encodedLength="60">
+              <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+              <binary>eJxjYJjhyAAHE5DYOs4MDcecGRgWA/EeIPZ2YWC47cxwwBVIK7kAAMUJCOQ=</binary>
+            </binaryDataArray>
+            <binaryDataArray arrayLength="14" encodedLength="20">
+              <cvParam cvRef="MS" accession="MS:1000522" name="64-bit integer" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+              <cvParam cvRef="MS" accession="MS:1000786" name="non-standard data array" value="function" unitCvRef="UO" unitAccession="UO:0000186" unitName="dimensionless unit"/>
+              <binary>eJxjZIAARjrRAAO4AA8=</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </chromatogram>
+      </chromatogramList>
+    </run>
+  </mzML>
+  <indexList count="2">
+    <index name="spectrum">
+      <offset idRef="merged=1 function=1 block=1">5766</offset>
+      <offset idRef="merged=2 function=1 block=2">9133</offset>
+      <offset idRef="merged=3 function=1 block=3">12376</offset>
+      <offset idRef="merged=4 function=1 block=4">15619</offset>
+      <offset idRef="merged=5 function=1 block=5">18977</offset>
+      <offset idRef="merged=6 function=1 block=6">22220</offset>
+      <offset idRef="merged=7 function=1 block=7">25463</offset>
+      <offset idRef="merged=8 function=1 block=8">29033</offset>
+      <offset idRef="merged=9 function=1 block=9">32869</offset>
+      <offset idRef="merged=10 function=1 block=10">36556</offset>
+      <offset idRef="merged=11 function=1 block=11">40371</offset>
+      <offset idRef="merged=12 function=1 block=12">44608</offset>
+      <offset idRef="merged=13 function=1 block=13">48508</offset>
+      <offset idRef="merged=14 function=1 block=14">52778</offset>
+    </index>
+    <index name="chromatogram">
+      <offset idRef="TIC">56966</offset>
+    </index>
+  </indexList>
+  <indexListOffset>58865</indexListOffset>
+  <fileChecksum>9f6b18e1c7ca7f0a2e5a8bde9378f6dfdfd2599d</fileChecksum>
+</indexedmzML>

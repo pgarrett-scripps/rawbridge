@@ -29,6 +29,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Bruker BAF: recalibrated runs are read with `calibration.sqlite`,** as pwiz reads them. The reader crate ignored it
   (median 4.4 ppm, at most 59 ppm off on one public run). `rawbridge convert` refused the affected public runs tested,
   or found the same recalibration in `Calibrator.ami`. See docs/differences/reader-bruker-baf.md.
+- **Waters: ion-mobility scans with few points are read.** A drift-resolved scan with no non-zero
+  points, one, or a few close together stopped the conversion with "off the square-root index grid"
+  or "fewer than two non-zero points" (SYNAPT XS DDA, PXD028735). Its zero-intensity points are now
+  placed with the index grid of another scan of the same function.
 - **Thermo: five silent defaults that could give wrong data.**
   In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
