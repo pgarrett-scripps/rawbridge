@@ -637,6 +637,16 @@ fn bruker_tdf() {
     );
 }
 
+/// `calibration.sqlite`: the calibration states of a recalibrated run.
+#[test]
+fn bruker_tdf_calibration_states() {
+    let name = "MSV000098263_recalibrated_frames_163-172.d";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rawbridge/tests/bruker_fixtures")
+        .join(name);
+    mutate_source("Bruker", name, &source, &["calibration.sqlite"], 160);
+}
+
 /// The round-2 modes: whole diaPASEF frames (Synchro-PASEF) and prm-PASEF, from the
 /// committed public slices.
 #[test]

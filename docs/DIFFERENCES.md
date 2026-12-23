@@ -22,9 +22,8 @@ Matrix of 2026-12-21 (candidate `9e098788856d`: `msconvert` built from bda14226 
 | Metadata value, last digit | A | 20 | A float metadata value (CCS, ion mobility limits, lowest observed m/z, msprefix score) prints with a different last digit (1-4 ulp). | [bruker](differences/reader-bruker.md), [thermo](differences/reader-thermo.md), [precursor](differences/filters-precursor.md) |
 | Oracle error reproduced | E | 106 | The oracle exits non-zero without output; the candidate gives the same exit code and stderr. A pass. | [parity README](../parity/README.md#tiers) |
 | Oracle undefined behaviour | UB | 12 | The oracle crashes or writes uninitialised memory (turbocharger divide by zero, MS2Denoise on ion mobility data, zeroSamples `addMissing` heap reads, demux `overlap_only` on MSX). The candidate fails cleanly. | [fixtures.toml](../parity/fixtures.toml), [demux](differences/filters-demux.md) |
-| `peakPicking` on vendor input | fail | 34 | The open local maximum picker ran where pwiz used a vendor algorithm: `peakPicking true` (open by design) and `peakPicking vendor` on files without stored centroids (Thermo ion trap, Bruker BAF, Waters). 3 are diaPASEF `peakPicking vendor` cells whose spectra match (`WindowGroup` digit). | [Vendor peak picking](#vendor-peak-picking) |
+| `peakPicking` on vendor input | fail | 34 | The open local maximum picker ran where pwiz used a vendor algorithm: `peakPicking true` (open by design) and `peakPicking vendor` on files without stored centroids (Thermo ion trap, Bruker BAF, Waters). | [Vendor peak picking](#vendor-peak-picking) |
 | Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2e-7 relative, so the local maximum picker, which both programs use here, picks other peaks on some spectra. | [waters](differences/reader-waters.md) |
-| Bruker diaPASEF: `WindowGroup` last digit | fail | 2 | 1 of 64 numbers in a text userParam differs by 1 ulp. Spectra match. (The 4 diaPASEF `peakPicking` cells are counted under `peakPicking`.) | [bruker](differences/reader-bruker.md) |
 
 ## Vendor peak picking
 
@@ -41,7 +40,7 @@ centroids that the instrument software wrote to the file. An algorithm inside a 
 | --- | --- | --- | --- |
 | Thermo, FT scans | stored: the centroid list beside the profile | returns them | tier B: bsa-ft-hcd, bsa-ft-etd, ft-hcd-msx, isolation-offset, source-cid |
 | Thermo, ion-trap profile scans | not stored (RawFileReader computes them) | open picker, warning | below tier A: it-hcd-sps, ltqvelos |
-| Bruker TDF | stored: the file holds only centroids | returns them | tier A: pasef-6frames, prm-pasef; diapasef differs only in one `WindowGroup` digit, as without picking |
+| Bruker TDF | stored: the file holds only centroids | returns them | tier A: pasef-6frames, prm-pasef, diapasef |
 | Bruker TSF | stored: line spectra (`HasLineSpectra`) | returns them; open picker, warning if the file has none | tier A: tsf-urine-neg, tsf-maldi |
 | Shimadzu Q-TOF | stored: `Centroid Data` | returns them | tier A: qtof-neg |
 | Agilent TOF and Q-TOF | stored: the peak list in `MSPeak.bin` | returns them; an empty list stays empty, as in pwiz | tier A or B: 3T3-L1_LD, PXD073416 (G6230B TOF), MTBLS1334 targeted MS/MS, MTBLS8088 all-ions |

@@ -68,4 +68,24 @@ if "Segments" in tables:
 c.commit()
 c.execute("vacuum")
 c.close()
+cal = src / "calibration.sqlite"
+if cal.exists():
+    # The calibration rows and mappings of the kept frames, renumbered with them.
+    shutil.copyfile(cal, dst / "calibration.sqlite")
+    k = sqlite3.connect(dst / "calibration.sqlite")
+    k.execute("pragma journal_mode=wal")
+    k.execute("create temp table remap (old integer primary key, new integer)")
+    k.executemany("insert into remap values (?, ?)", new_id.items())
+    for t in ("FrameMzCalibrationMapping", "TimsCalibrationMapping"):
+        k.execute(f"delete from {t} where FrameId not in (select old from remap)")
+        k.execute(f"update {t} set FrameId = (select new from remap where old = {t}.FrameId)")
+    k.execute("delete from FrameMzCalibration where not exists (select 1 from FrameMzCalibrationMapping m "
+              "where m.CalibrationState = FrameMzCalibration.CalibrationState and m.FrameMzCalibrationId = FrameMzCalibration.Id)")
+    k.execute("delete from LcMsLockMassCalibrationDiagnostic")
+    k.commit()
+    k.execute("vacuum")
+    k.execute("pragma wal_checkpoint(truncate)")
+    k.close()
+    for x in ("-wal", "-shm"):
+        (dst / ("calibration.sqlite" + x)).unlink(missing_ok=True)
 print(dst, len(kept), "frames", sum(p.stat().st_size for p in dst.iterdir()), "bytes; dropped", sorted(orphans))

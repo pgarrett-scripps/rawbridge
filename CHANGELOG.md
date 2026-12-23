@@ -8,6 +8,19 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Bruker timsTOF: recalibrated runs are read with their recalibration.** A run recalibrated in
+  DataAnalysis, MetaboScape or TASQ, or with an online lock mass, holds the result in
+  `calibration.sqlite`, which was ignored without a warning: TSF m/z, and TDF m/z and 1/K0 for
+  users of the reader crate (`rawbridge convert` refused the eight TDF runs tested for another
+  reason, next entry). On one public run that is a median of 17 ppm, at most 733 ppm, and 4% in 1/K0.
+  m/z and 1/K0 now equal pwiz's. A calibration state that cannot be applied is refused.
+- **Bruker TDF: runs whose accumulation time varies from frame to frame convert.** They were
+  refused; each frame's intensities are scaled by its own time, as pwiz does.
+- **Bruker TDF: 1/K0 equals pwiz's in every bit**, the diaPASEF `WindowGroup` userParams included,
+  and is right for runs with negative TIMS voltages (timsTOF HT, negative mode), where it was
+  negative or missing.
+- **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
+  a timsTOF fleX MALDI 2 run with LC).
 - **Thermo: five silent defaults that could give wrong data.**
   In the library, SRM (TSQ) precursor m/z and collision energies were wrong on up to 22% of a
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the

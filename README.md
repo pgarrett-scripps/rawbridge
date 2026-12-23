@@ -176,7 +176,7 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Bruker TDF | MS/MS (MsMsType 2, ThyroglobMRM) | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | prm-PASEF (MsMsType 10), Synchro-PASEF (whole diaPASEF frames), per scan and combined | reads and matches pwiz | `crates/rawbridge/tests/bruker_public_slices.rs` (PXD036594, PXD037766, committed) |
 | Bruker TDF | `sortAndJitter` with `--combineIonMobilitySpectra`, overlapping isolation windows, MS/MS frames without isolation rows | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs`, `crates/rawbridge/tests/bruker_public_slices.rs` (edited slices, local) |
-| Bruker TDF | diaPASEF | reads and matches pwiz (spectra; one `WindowGroup` userParam digit differs) | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
+| Bruker TDF | diaPASEF | reads and matches pwiz | `parity/fixtures.toml` (`pwiz-bruker-diapasef`) |
 | Bruker TSF | profile and line spectra (LC, MALDI) | reads and matches pwiz | `crates/rawbridge/tests/bruker_reference.rs` |
 | Bruker TDF | schema major version above 3, MsMsType other than 0/2/8/9/10 | fails closed, as the SDK does | `crates/rawbridge/tests/bruker_public_slices.rs` (`schema_4_fails_as_the_sdk_does`); `tims.rs` (`schema_versions`) |
 | Bruker TDF | prm-PASEF and whole diaPASEF frames (Synchro-PASEF, `--passEntireDiaPasefFrame`, including on ordinary diaPASEF) on an instrument, writer, polarity or scan mode other than the verified run (timsTOF Pro 2.0.18.0; impacTEM-pt 3.0.21) | fails closed | none (check `verified_mode` in `crates/rawbridge/src/adapters/bruker/tims.rs`) |
