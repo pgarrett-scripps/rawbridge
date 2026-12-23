@@ -10,6 +10,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - Thermo: SRM on TSQ Altis (any Xcalibur version), TSQ Altis Plus and TSQ Quantiva; UVPD and proton
   transfer scans; UV channels ("UV n") and files whose pump channels have no label.
+- Thermo: RAW formats 57, 60, 62 and 63 from LTQ, LTQ Velos, LTQ FT, LTQ FT Ultra, LTQ Orbitrap and
+  LTQ Orbitrap XL.
 
 ## [0.1.0] - 2026-12-22
 
