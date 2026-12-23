@@ -84,9 +84,10 @@
 //! | PXD000192 | 10.23.11TrypDig2_ETD.RAW | 111478861 | 20d2600194529d360d5cd6f13d48fdace85a4bdda189fc7a6e2a78354837e81e |
 //! | PXD000474 | 110712_15_phospho_10ETDFT_110min.raw | 218223233 | 339761269a9ddf98b5f6b56beb4b1e5671ac1d5feed8811e308f31cf08f58483 |
 //! | PXD006767 | EFM7_lysargiNase_ETD_22032016.raw | 117596940 | b4faf4c75c7ff6d7f6941a2a026a92cab4202d7de60ab4b1b9460cb34f40e96c |
+//! | PXD066701 | CW0710_OldFAIMS_500pg__RA8_rep2_ch2_DIA200pg.raw | 585494345 | 208f25a9b19d7d57e606b0eabcade2650fa282ee7a13009760b2fbf173923fb6 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
-//! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
+//! `.../2026/02/PXD066701/<file>`, `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
 //! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
 //! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`. The MTBLS files are on MetaboLights:
 //! `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/<accession>/FILES/`, in
@@ -1752,4 +1753,60 @@ fn library_separates_etd_ethcd_and_etcid() {
             "{filter}"
         );
     }
+}
+
+/// An Orbitrap Astral MS2 scan with two centroids stored out of order: msconvert keeps the stored
+/// order, the library returns the peaks in m/z order.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd066701_centroids_stored_out_of_order() {
+    let file = "CW0710_OldFAIMS_500pg__RA8_rep2_ch2_DIA200pg.raw";
+    let path = public("PXD066701", file);
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let s = spectrum_by_scan(&msd, 17138);
+    let (low, high) = (559.2518310546875, 559.2518920898438);
+    let mz = &s.get_mz_array().unwrap().data;
+    assert_eq!((mz.len(), &mz[618..620]), (1017, &[high, low][..]));
+    let intensity = &s.get_intensity_array().unwrap().data;
+    let (of_low, of_high) = (intensity[619], intensity[618]);
+    assert!(of_low != of_high);
+
+    let s = rawbridge::open(&path).unwrap().get(17137).unwrap();
+    assert_eq!((s.mz.len(), &s.mz[618..620]), (1017, &[low, high][..]));
+    assert_eq!(s.intensity[618..620], [of_low as f32, of_high as f32]);
+    assert!(s.mz.is_sorted());
+}
+
+/// A server's error message inside the centroid list, as an interrupted download left it in a copy
+/// of PXD015669 QEHF1_10931_JB.raw (scans 1204 and 1669): the centroids are refused, and the
+/// profile, which is stored apart, reads as before. msconvert writes the damaged centroids.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn damaged_centroids_are_refused_and_the_profile_is_read() {
+    let good = public("PXD029089", "ACE_0298_JP01.raw");
+    let dir = std::env::temp_dir().join(format!("rawbridge-damaged-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("damaged.raw");
+    let mut bytes = std::fs::read(&good).unwrap();
+    // from the 101st of the 266 centroids of scan 14
+    let message = b"<Error><Code>ConnectionClosedException</Code><Message>Premature end of \
+        Content-Length delimited message body (expected: 2,879,389,775; received: 53,096,431)\
+        </Message><ErrorMessage/><RequestId/></Error>";
+    bytes[159_235..159_235 + message.len()].copy_from_slice(message);
+    std::fs::write(&path, bytes).unwrap();
+
+    let run = rawbridge::open(&path).unwrap();
+    let error = run.get(13).unwrap_err();
+    assert!(run.get(14).is_ok());
+    let profile = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let profile = profile.get(13).unwrap();
+    let expected = rawbridge::open_with(&good, &library_profiles()).unwrap();
+    let expected = expected.get(13).unwrap();
+    let centroids = rawbridge::open(&good).unwrap().get(13).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(format!("{error:?}").contains("m/z order"), "{error:?}");
+    assert_eq!(profile.mz, expected.mz);
+    assert_eq!(centroids.mz.len(), 266);
 }
