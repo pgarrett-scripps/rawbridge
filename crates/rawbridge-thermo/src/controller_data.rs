@@ -51,6 +51,10 @@ pub struct ControllerInstrument {
     pub hardware_version: String,
     /// The three `u32` after the version strings, zero in every file seen.
     pub flags: [u32; 3],
+    /// The second `u32` of the block's head. It goes with the channel's unit: 2 on an absorbance
+    /// channel in mAU, 3 on pressure and temperature channels, 5 on a charged aerosol channel, 8 on
+    /// the unlabelled pumps of LTQ Orbitrap Velos files.
+    pub channel_code: u32,
     /// The axis label ProteoWizard tests to name the chromatogram ("CAD_1 pA" ends with "pA":
     /// "CAD n"; "LoadingPump_Pressure bar" contains "Pressure": "Pump Pressure n").
     pub axis_label: String,
@@ -98,9 +102,9 @@ impl RawFileReader {
         let mut r = BinaryReader::new(source);
         let (addr, _) = self.controller_run_header(&mut r, controller)?;
         r.seek_to(addr + RUN_HEADER_SIZE_V64)?;
-        for _ in 0..3 {
-            r.read_u32()?;
-        }
+        r.read_u32()?;
+        let channel_code = r.read_u32()?;
+        r.read_u32()?;
         let name = r.read_pascal_string()?;
         let model = r.read_pascal_string()?;
         let serial_number = r.read_pascal_string()?;
@@ -115,6 +119,7 @@ impl RawFileReader {
             software_version,
             hardware_version,
             flags,
+            channel_code,
             axis_label,
         })
     }
