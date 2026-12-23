@@ -561,15 +561,28 @@ pub fn parse_windows(b: &[u8]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The (a, t₀) TOF calibration of index record `i` (`TOFCalibrationData`).
+/// The (a, t₀) TOF calibration of index record `i` (`TOFCalibrationData`), by ProteoWizard's rule.
+///
+/// The stream's head holds a file-level pair, a u32 flag (at 0x30) and the record count (u32 at
+/// 0x34); a record holds a scan's own pair and a u32 flag. The scan's own pair counts only if both
+/// flags are 0, the record is within the count and its a is positive; otherwise the file-level
+/// pair does. Found by editing these fields in a file and converting it: a recalibrated file read
+/// without this rule would get its original m/z. `None` if the pair to use is missing or unusable.
 pub fn tof_calibration(b: &[u8], i: usize) -> Option<(f64, f64)> {
-    let at = TOF_CAL_FIRST.checked_add(i.checked_mul(TOF_CAL_RECORD)?)?;
-    let a = le_f64(b, at)?;
-    let t0 = le_f64(b, at + 8)?;
-    (a.is_finite() && t0.is_finite() && a > 0.0).then_some((a, t0))
+    let usable =
+        |(a, t0): (f64, f64)| (a.is_finite() && t0.is_finite() && a > 0.0).then_some((a, t0));
+    let count = le_u32(b, TOF_CAL_FIRST - 4)? as usize;
+    if le_u32(b, TOF_CAL_FIRST - 8)? == 0 && i < count {
+        let at = TOF_CAL_FIRST.checked_add(i.checked_mul(TOF_CAL_RECORD)?)?;
+        let (a, t0) = (le_f64(b, at)?, le_f64(b, at + 8)?);
+        if le_u32(b, at + 16)? == 0 && a > 0.0 {
+            return usable((a, t0));
+        }
+    }
+    tof_default_calibration(b)
 }
 
-/// The default (a, t₀) pair at the head of `TOFCalibrationData`.
+/// The file-level (a, t₀) pair at the head of `TOFCalibrationData`.
 pub fn tof_default_calibration(b: &[u8]) -> Option<(f64, f64)> {
     let a = le_f64(b, STREAM_PREAMBLE)?;
     let t0 = le_f64(b, STREAM_PREAMBLE + 8)?;
@@ -845,5 +858,33 @@ mod tests {
         b.extend(&r);
         assert_eq!(dependent_charges(&b), [((5, 3), 2)]);
         assert!(dependent_charges(&b[..b.len() - 1]).is_empty());
+    }
+
+    /// The scan's own calibration, or the file-level one (rules checked against ProteoWizard on
+    /// edited files, see [`tof_calibration`]).
+    #[test]
+    fn calibration_of_a_scan() {
+        let table = |flag: u32, count: u32, record: (f64, f64, u32)| {
+            let mut b = vec![0u8; STREAM_PREAMBLE];
+            b.extend(2.0f64.to_le_bytes());
+            b.extend(0.5f64.to_le_bytes());
+            b.extend(flag.to_le_bytes());
+            b.extend(count.to_le_bytes());
+            b.extend(record.0.to_le_bytes());
+            b.extend(record.1.to_le_bytes());
+            b.extend(record.2.to_le_bytes());
+            b
+        };
+        let (own, file) = (Some((3.0, 0.25)), Some((2.0, 0.5)));
+        assert_eq!(tof_calibration(&table(0, 1, (3.0, 0.25, 0)), 0), own);
+        assert_eq!(tof_calibration(&table(1, 1, (3.0, 0.25, 0)), 0), file);
+        assert_eq!(tof_calibration(&table(0, 1, (3.0, 0.25, 7)), 0), file);
+        assert_eq!(tof_calibration(&table(0, 0, (3.0, 0.25, 0)), 0), file);
+        for a in [0.0, -1.0, f64::NAN] {
+            assert_eq!(tof_calibration(&table(0, 1, (a, 0.25, 0)), 0), file);
+        }
+        // a record the count promises but the stream does not hold
+        assert_eq!(tof_calibration(&table(0, 2, (3.0, 0.25, 0)), 1), None);
+        assert_eq!(tof_calibration(&[0u8; STREAM_PREAMBLE], 0), None);
     }
 }

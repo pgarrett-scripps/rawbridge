@@ -1,5 +1,6 @@
 // Ported from ProteoWizard pwiz/data/msdata/Serializer_mz5_Test.cpp (testWriteRead,
-// testThreadSafety) at ed8dc8a (Apache-2.0). See NOTICE.
+// testThreadSafety), SpectrumList_mz5_Test.cpp and ChromatogramList_mz5_Test.cpp at ed8dc8a
+// (Apache-2.0). See NOTICE.
 
 //! Write/read round trips of the tiny example document, compared with the pwiz Diff port.
 
@@ -188,6 +189,125 @@ fn mz5_contacts_are_read_twice() {
         back.file_description.contacts.len(),
         2 * msd.file_description.contacts.len()
     );
+}
+
+/// The tiny example read back from mz5: the committed file in every build and, with the C
+/// library, a file written now with the default configuration, as the pwiz list tests do.
+#[cfg_attr(not(feature = "hdf5-c-write"), allow(unused_variables))]
+fn tiny_mz5_readings(name: &str) -> Vec<MSData> {
+    vec![
+        mz5::read_mz5(&tiny_mz5()).unwrap(),
+        #[cfg(feature = "hdf5-c-write")]
+        mz5_write_read(&tiny(), &WriteConfig::default(), name),
+    ]
+}
+
+/// pwiz SpectrumList_mz5_Test `test`.
+#[test]
+fn spectrum_list_mz5() {
+    for msd in tiny_mz5_readings("spectrum-list.mz5") {
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        let ms_level = |s: &Spectrum| s.params.cv_param(cv::MS_ms_level).value_as::<i32>();
+        let pairs = |s: &Spectrum| {
+            let mut out = Vec::new();
+            s.get_mz_intensity_pairs(&mut out).unwrap();
+            out.iter().map(|p| (p.mz, p.intensity)).collect::<Vec<_>>()
+        };
+
+        // check easy functions
+        assert_eq!(sl.size(), 5);
+        for (index, scan) in ["19", "20", "21"].into_iter().enumerate() {
+            assert_eq!(sl.find(&format!("scan={scan}")), index);
+            assert_eq!(sl.find_name_value("scan", scan).unwrap(), [index]);
+        }
+        let maldi = "sample=1 period=1 cycle=23 experiment=1";
+        assert_eq!(sl.find(maldi), 4);
+        for (name, value) in [
+            ("sample", "1"),
+            ("period", "1"),
+            ("cycle", "23"),
+            ("experiment", "1"),
+        ] {
+            assert_eq!(sl.find_name_value(name, value).unwrap(), [4], "{name}");
+        }
+        assert!(sl.find_spot_id("A1").is_empty());
+        assert_eq!(sl.find_spot_id("A1,42x42,4242x4242"), [4]);
+
+        // check scan 19, without and with binary data
+        let s = sl.spectrum(0, false).unwrap();
+        assert_eq!(s.identity.id, "scan=19");
+        assert!(s.identity.spot_id.is_empty());
+        assert_eq!(ms_level(&s).unwrap(), 1);
+        assert!(s.binary_data_array_ptrs.is_empty());
+        let identity = sl.spectrum_identity(0).unwrap();
+        assert_eq!(identity.index, 0);
+        assert_eq!(identity.id, "scan=19");
+        assert!(identity.spot_id.is_empty());
+        let s = sl.spectrum(0, true).unwrap();
+        let expected: Vec<_> = (0..15).map(|i| (f64::from(i), f64::from(15 - i))).collect();
+        assert_eq!(pairs(&s), expected);
+        assert_eq!(s.scan_list.scans.len(), 1);
+        let groups = &s.params.param_group_ptrs;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].id, "CommonMS1SpectrumParams");
+        assert_eq!(groups[0].params.cv_params.len(), 2);
+
+        // check scan 20
+        let s = sl.spectrum(1, true).unwrap();
+        assert_eq!(s.identity.id, "scan=20");
+        assert!(s.identity.spot_id.is_empty());
+        assert_eq!(ms_level(&s).unwrap(), 2);
+        let identity = sl.spectrum_identity(1).unwrap();
+        assert_eq!(identity.index, 1);
+        assert_eq!(identity.id, "scan=20");
+        assert!(identity.spot_id.is_empty());
+        let expected: Vec<_> = (0..10)
+            .map(|i| (f64::from(2 * i), f64::from((10 - i) * 2)))
+            .collect();
+        assert_eq!(pairs(&s), expected);
+        assert_eq!(s.scan_list.scans.len(), 1);
+        let groups = &s.params.param_group_ptrs;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].id, "CommonMS2SpectrumParams");
+        assert_eq!(groups[0].params.cv_params.len(), 2);
+
+        // check scan 22 (MALDI)
+        let s = sl.spectrum(4, true).unwrap();
+        assert_eq!(s.identity.id, maldi);
+        assert_eq!(s.identity.spot_id, "A1,42x42,4242x4242");
+        assert_eq!(ms_level(&s).unwrap(), 1);
+        let identity = sl.spectrum_identity(4).unwrap();
+        assert_eq!(identity.index, 4);
+        assert_eq!(identity.id, maldi);
+        assert_eq!(identity.spot_id, "A1,42x42,4242x4242");
+    }
+}
+
+/// pwiz ChromatogramList_mz5_Test `test`.
+#[test]
+fn chromatogram_list_mz5() {
+    for msd in tiny_mz5_readings("chromatogram-list.mz5") {
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), 2);
+        for (index, id, n) in [(0, "tic", 15), (1, "sic", 10)] {
+            assert_eq!(cl.find(id), index);
+            let identity = cl.chromatogram_identity(index).unwrap();
+            assert_eq!(identity.index, index);
+            assert_eq!(identity.id, id);
+
+            let c = cl.chromatogram(index, false).unwrap();
+            assert_eq!(c.identity.id, id);
+            assert!(c.binary_data_array_ptrs.is_empty());
+
+            let c = cl.chromatogram(index, true).unwrap();
+            assert_eq!(c.identity.id, id);
+            let mut pairs = Vec::new();
+            c.get_time_intensity_pairs(&mut pairs).unwrap();
+            let pairs: Vec<_> = pairs.iter().map(|p| (p.time, p.intensity)).collect();
+            let expected: Vec<_> = (0..n).map(|i| (f64::from(i), f64::from(n - i))).collect();
+            assert_eq!(pairs, expected, "{id}");
+        }
+    }
 }
 
 /// Serializer_mzML_Test `testWriteRead` cases, through mzMLb.

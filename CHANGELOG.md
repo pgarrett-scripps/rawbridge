@@ -36,13 +36,21 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   run, whose second polarity was given the first one's calibration reference, or a broad-band CID
   scan reported as MS1. Every acquisition that matched pwiz still does. See
   docs/differences/reader-bruker-baf.md.
+- **SCIEX TOF: a file-level calibration is honoured.** A file whose calibration table is flagged to use
+  its file-level calibration, as pwiz does, was read with each scan's original one, without a
+  warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
 
 ### Added
 
 - **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
   profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
   the last bit of a few.
-
+- **Drift time to CCS conversion for Agilent and Waters.** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one
+  for Waters, so the Waters formula is checked on one value. Limited to the two verified instruments and
+  charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker

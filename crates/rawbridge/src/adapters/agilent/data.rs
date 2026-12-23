@@ -242,10 +242,68 @@ pub(crate) struct ImsFrame {
     pub drift_mid_ms: f64,
 }
 
+/// 6560 single-field CCS calibration: pwiz's SpectrumList_IonMobility_Test on ImsSynth_Chrom.d.
+const CCS_VERIFIED: Verified = &[(
+    "G6560sim",
+    "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
+)];
+
+/// The single-field CCS calibration of a 6560 acquisition (AcqData/OverrideImsCal.xml):
+/// drift time = TFix + Beta * CCS * sqrt(m / (m + drift gas mass)) for a singly charged ion of
+/// m/z `m`. The equation is the published single-field one; it gives the six CCS values of pwiz's
+/// SpectrumList_IonMobility_Test to 1e-5 square angstrom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CcsCalibration {
+    gas_mass: f64,
+    t_fix: f64,
+    beta: f64,
+}
+
+impl CcsCalibration {
+    /// `None` for anything but the verified layout: file version 1, one single-field calibration
+    /// in nitrogen, usable numbers.
+    fn parse(xml: &str) -> Option<Self> {
+        if tag_text(xml, "FileVersion")? != "1" {
+            return None;
+        }
+        let cal = tag_text(xml, "SingleFieldCcsCalibration")?;
+        let gas = cal.split_once("<DriftGas mass=\"")?.1;
+        let (mass, rest) = gas.split_once('"')?;
+        if !rest.starts_with(">N2</DriftGas>") {
+            return None;
+        }
+        let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let c = Self {
+            gas_mass: number(mass)?,
+            t_fix: number(&tag_text(&cal, "TFix")?)?,
+            beta: number(&tag_text(&cal, "Beta")?)?,
+        };
+        (c.gas_mass > 0.0 && c.beta > 0.0).then_some(c)
+    }
+
+    /// Drift time per CCS, less TFix; NaN for the charges and m/z no fixture verifies.
+    fn slope(&self, mz: f64, charge: i32) -> f64 {
+        if charge != 1 || !(mz.is_finite() && mz > 0.0) {
+            return f64::NAN;
+        }
+        self.beta * (mz / (mz + self.gas_mass)).sqrt()
+    }
+
+    pub fn drift_time_to_ccs(&self, drift_time_ms: f64, mz: f64, charge: i32) -> f64 {
+        (drift_time_ms - self.t_fix) / self.slope(mz, charge)
+    }
+
+    pub fn ccs_to_drift_time(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        self.t_fix + ccs * self.slope(mz, charge)
+    }
+}
+
 /// The ion-mobility frames of a 6560 acquisition.
 #[derive(Clone, Debug)]
 pub(crate) struct ImsData {
     pub frames: Vec<ImsFrame>,
+    /// MIDAC's drift time to CCS conversion, where the acquisition has a verified calibration.
+    pub ccs: Option<CcsCalibration>,
     /// MIDAC `getDriftBinsPresent()` of the first frame.
     pub drift_bins_per_frame: i64,
 }
@@ -727,6 +785,10 @@ impl MassHunterData {
             dad: None,
             ims: Some(ImsData {
                 frames: out,
+                ccs: is_verified(CCS_VERIFIED, ms_model, software_version.trim())
+                    .then(|| read_text(acq, "OverrideImsCal.xml"))
+                    .flatten()
+                    .and_then(|xml| CcsCalibration::parse(&xml)),
                 drift_bins_per_frame,
             }),
             software_version,
@@ -1764,6 +1826,34 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 #[cfg(test)]
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
+
+    #[test]
+    fn ccs_calibration_needs_the_verified_layout() {
+        use super::CcsCalibration;
+        let xml = "<OverrideImsCalibration><FileVersion>1</FileVersion><SingleFieldCcsCalibration>\
+            <DriftGas mass=\"28.006148\">N2</DriftGas><TFix>-0.22205625910733318</TFix>\
+            <Beta>0.13744107258824212</Beta></SingleFieldCcsCalibration></OverrideImsCalibration>";
+        let c = CcsCalibration::parse(xml).unwrap();
+        assert!((c.drift_time_to_ccs(32.62, 922.01, 1) - 242.55569).abs() < 1e-4);
+        for (mz, charge) in [(0.0, 1), (-5.0, 1), (f64::NAN, 1), (922.01, 0), (922.01, 2)] {
+            assert!(c.drift_time_to_ccs(32.62, mz, charge).is_nan());
+            assert!(c.ccs_to_drift_time(242.55569, mz, charge).is_nan());
+        }
+        for (good, bad) in [
+            ("<FileVersion>1", "<FileVersion>2"),
+            ("N2", "He"),
+            ("28.006148", "0"),
+            ("28.006148", "NaN"),
+            ("-0.22205625910733318", "inf"),
+            ("0.13744107258824212", "0"),
+            ("0.13744107258824212", "x"),
+            ("SingleFieldCcs", "MultiFieldCcs"),
+        ] {
+            let text = xml.replace(good, bad);
+            assert_eq!(CcsCalibration::parse(&text), None, "{good} -> {bad}");
+        }
+        assert_eq!(CcsCalibration::parse(""), None);
+    }
 
     /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
     /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
