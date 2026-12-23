@@ -550,6 +550,17 @@ fn stored_calibration_matches_pwiz() {
     }
 }
 
+/// Packed profiles of a micrOTOF-Q (micrOTOFcontrol 2.3), where large steps are stored as values.
+#[test]
+fn golomb_profiles_match_pwiz() {
+    let name = "MSV000080312/05162013_nMix_C1_GC1_01_13089";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_decoder_matches(&d, &reference);
+    }
+}
+
 /// Which state applies, on edited copies (`bruker_tools/edit_baf_states.py`): the highest Id
 /// whatever its date, only if it covers every spectrum, with its own delay, before Calibrator.ami.
 #[test]

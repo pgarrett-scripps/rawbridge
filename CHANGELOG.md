@@ -21,6 +21,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   negative or missing.
 - **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
   a timsTOF fleX MALDI 2 run with LC).
+- **Bruker BAF: micrOTOF-Q profiles with steep peaks had wrong intensities.** From the first step of about 2000 counts or
+  more between two samples, the rest of the spectrum was wrong, without a warning. All 601 profiles of a public run now
+  equal pwiz's.
 - **Bruker BAF: `Calibrator.ami` is read as pwiz reads it.** After a lock-mass calibration it holds one calibration per
   spectrum, but the first was used for all: up to 1.1 ppm off in one public run, without a warning. A calibration of
   another form than the spectra's was ignored (110 ppm in one run that `rawbridge convert` refuses for its writer). m/z

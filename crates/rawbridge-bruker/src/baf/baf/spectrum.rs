@@ -381,25 +381,26 @@ pub fn decode_packed(data: &[u8]) -> Result<Vec<i64>> {
 /// count, a word that is 1) and a bit stream, most significant bit first, whose first byte is
 /// the first sample and whose codes are the deltas to the next samples. A code is q zero
 /// bits, a one, then 5 + q bits r; with w = 5 + q, u = 2^w - 2^5 + r (exponential Golomb of
-/// order 5) and the delta is u / 2, negative when u is odd. Derived from the one profile of
-/// the micrOTOF-Q II acquisition of MetaboLights MTBLS2 (69056 samples, every one equal to the
-/// vendor API's); other values of the header word or of the first byte are refused.
+/// order 5) and the delta is u / 2, negative when u is odd. q = 7 is an escape: the next 32
+/// bits are the sample itself. Derived from the one profile of the micrOTOF-Q II acquisition of
+/// MetaboLights MTBLS2 and the 601 of the micrOTOF-Q acquisition MSV000080312 (25 million
+/// samples, every one equal to the vendor API's; 2136 escapes, first samples 0 to 15). Another
+/// header word, a longer run of zero bits and a first byte of 255 are refused.
 pub fn decode_golomb(data: &[u8]) -> Result<Vec<i64>> {
     const K: u32 = 5;
+    const ESCAPE: u32 = 7;
     let n = le_u32(data, 4).ok_or_else(|| bad("packed profile too short"))? as usize;
     let word = le_u32(data, 8).ok_or_else(|| bad("packed profile too short"))?;
     if n > MAX_SAMPLES {
         return Err(bad(format!("packed profile of {n} samples")));
     }
     let stream = data.get(12..).unwrap_or(&[]);
-    if word != 1 || stream.first() != Some(&0) {
+    let first = stream.first().copied().unwrap_or(u8::MAX);
+    if word != 1 || first == u8::MAX {
         return Err(Error::unsupported(
             FORMAT_ID,
-            format!(
-                "a 0xBCA2 packed profile with header word {word} and first byte {:?}",
-                stream.first()
-            ),
-            "Only header word 1 and a first sample of 0 are known; read the centroids instead (`spectrum --view centroid`).",
+            format!("a 0xBCA2 packed profile with header word {word} and first byte {first}"),
+            "Only header word 1 and a first sample below 255 are known; read the centroids instead (`spectrum --view centroid`).",
         ));
     }
     // The first sample is one byte and every later code at least 6 bits (q = 0: a one and 5
@@ -415,16 +416,21 @@ pub fn decode_golomb(data: &[u8]) -> Result<Vec<i64>> {
     if n == 0 {
         return Ok(out);
     }
-    out.push(0i64);
+    let mut cur = i64::from(first);
+    out.push(cur);
     let mut r = Bits { d: stream, pos: 8 };
-    let mut cur = 0i64;
     while out.len() < n {
         let mut q = 0u32;
         while r.bit()? == 0 {
             q += 1;
-            if q > 32 - K {
+            if q > ESCAPE {
                 return Err(bad(format!("bad exponential-Golomb code at bit {}", r.pos)));
             }
+        }
+        if q == ESCAPE {
+            cur = r.bits(32)? as i64;
+            out.push(cur);
+            continue;
         }
         let w = K + q;
         let u = (1u64 << w) - (1u64 << K) + r.bits(w)?;
@@ -513,23 +519,36 @@ mod tests {
     fn golomb_packed_profiles() {
         let mut data = Vec::new();
         data.extend_from_slice(&GOLOMB_MARKER.to_le_bytes());
-        data.extend_from_slice(&6u32.to_le_bytes());
+        data.extend_from_slice(&8u32.to_le_bytes());
         data.extend_from_slice(&1u32.to_le_bytes());
-        // first sample 0, then +0, +6, +21 (u = 42: q 1), -31 (u = 63: q 1), -1 (u = 3)
+        // first sample 0, then +0, +6, +21 (u = 42: q 1), -31 (u = 63: q 1), -1 (u = 3), the
+        // value 6582 (q 7) and -1
         let mut w = W(vec![0], 0);
         w.put(0b1_00000, 6);
         w.put(0b1_01100, 6);
         w.put(0b01_001010, 8);
         w.put(0b01_011111, 8);
         w.put(0b1_00011, 6);
+        w.put(1, 8);
+        w.put(6582, 32);
+        w.put(0b1_00011, 6);
         data.extend_from_slice(&w.0);
-        assert_eq!(decode_packed(&data).unwrap(), [0, 0, 6, 27, -4, -5]);
-        // another header word or first sample is refused (exit 6); a cut stream is corrupt (exit 4)
+        let want = [0, 0, 6, 27, -4, -5, 6582, 6581];
+        assert_eq!(decode_packed(&data).unwrap(), want);
+        // The first byte is the first sample.
+        let mut other = data.clone();
+        other[12] = 15;
+        assert_eq!(decode_packed(&other).unwrap()[..4], [15, 15, 21, 42]);
+        // More than 7 zero bits are corrupt.
+        let mut other = data.clone();
+        other[13] = 0;
+        assert_eq!(decode_packed(&other).unwrap_err().exit_code(), 4);
+        // another header word or first byte 255 is refused (exit 6); a cut stream is corrupt (exit 4)
         let mut other = data.clone();
         other[8] = 2;
         assert_eq!(decode_packed(&other).unwrap_err().exit_code(), 6);
         let mut other = data.clone();
-        other[12] = 7;
+        other[12] = 255;
         assert_eq!(decode_packed(&other).unwrap_err().exit_code(), 6);
         assert_eq!(decode_packed(&data[..14]).unwrap_err().exit_code(), 4);
     }
