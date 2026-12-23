@@ -84,6 +84,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Waters: `--filter "lockmassRefiner mz=..."` corrects profile data.** The lock mass correction MassLynx
+  applies in msconvert is reconstructed for runs whose data and lock mass function are both profile; the
+  corrected m/z differ from msconvert's by at most 0.21 ppm (median 0) in the windows compared of two public SYNAPT XS runs. Other runs are still
+  refused. See docs/differences/filters-lockmass.md.
 - **Thermo: more instruments and scan types.** SRM on TSQ Altis (any Xcalibur version), TSQ Altis Plus and
   TSQ Quantiva, on TSQ Vantage (RAW 63, 64 and 66) and on TSQ Quantum Ultra (RAW 64); UVPD and proton transfer
   scans; UV channels ("UV n") and files whose pump channels have no label; enhanced scans (filter token "E")

@@ -46,6 +46,112 @@ pub(crate) const DDA_MERGE_MZ: f64 = 2e-5;
 /// (kept) on ATEHLSTLSEK_LM_684.3469.raw.
 pub(crate) const DDA_MIN_INTENSITY: f32 = 2.0;
 
+/// Lock mass scans within this time (min) of one are summed to measure its lock mass peak.
+const LOCK_MASS_WINDOW_MIN: f32 = 5.0;
+/// Part of a lock mass peak's height above its foot that is left out of its centroid.
+const LOCK_MASS_CENTROID_CUT: f64 = 0.2;
+/// pwiz gives no factor for a weak lock mass peak. Its limit is not known exactly: summed peaks up
+/// to `LOCK_MASS_IGNORED` counts were always left out, and peaks of at least half of
+/// `LOCK_MASS_ACCEPTED` counts per summed scan always used. A peak in between is refused.
+const LOCK_MASS_IGNORED: f64 = 900.0;
+const LOCK_MASS_ACCEPTED: f64 = 2200.0;
+
+/// Retention time (min) and factor (reference / measured m/z) of the lock mass scans.
+#[derive(Debug)]
+pub(crate) struct LockMassFactors(Vec<(f32, f32)>);
+
+impl LockMassFactors {
+    /// `scans`: retention time and the points around the reference of every lock mass scan. A
+    /// scan without a peak in its window, or with a weak one, gets no factor.
+    fn new(
+        scans: &[(f32, Vec<(f64, f64)>)],
+        reference: f32,
+    ) -> std::result::Result<LockMassFactors, String> {
+        let mut factors = Vec::new();
+        for &(rt, _) in scans {
+            let mut sum: BTreeMap<u64, f64> = BTreeMap::new();
+            let mut summed = 0u32;
+            for (t, points) in scans {
+                if (t - rt).abs() <= LOCK_MASS_WINDOW_MIN {
+                    summed += 1;
+                    for &(mz, intensity) in points {
+                        // positive numbers sort like their bits
+                        *sum.entry(mz.to_bits()).or_default() += intensity;
+                    }
+                }
+            }
+            let sum: Vec<(f64, f64)> = sum.iter().map(|(&m, &i)| (f64::from_bits(m), i)).collect();
+            let Some((mz, height)) = lock_mass_centroid(&sum) else {
+                continue;
+            };
+            if height <= LOCK_MASS_IGNORED {
+                continue;
+            }
+            if height < LOCK_MASS_ACCEPTED * f64::from(summed) {
+                return Err(format!(
+                    "the lock mass peak at {rt} min is weak ({height} counts in {summed} scans); whether pwiz uses it is unverified"
+                ));
+            }
+            // the measured m/z is rounded to single precision first
+            factors.push((rt, reference / mz as f32));
+        }
+        Ok(LockMassFactors(factors))
+    }
+
+    /// The factor at `rt` (min): linear between the lock mass scans around it, in single
+    /// precision; the first or last one's outside them.
+    pub(crate) fn at(&self, rt: f32) -> f32 {
+        let k = self.0.partition_point(|p| p.0 <= rt);
+        if k == 0 {
+            return self.0[0].1;
+        }
+        let (t0, f0) = self.0[k - 1];
+        let Some(&(t1, f1)) = self.0.get(k) else {
+            return f0;
+        };
+        let (t0, f0, t1, f1) = (f64::from(t0), f64::from(f0), f64::from(t1), f64::from(f1));
+        (f0 + (f1 - f0) * (f64::from(rt) - t0) / (t1 - t0)) as f32
+    }
+}
+
+/// The m/z and height of the tallest peak of `points` (ascending m/z). The m/z is the mean of the contiguous points
+/// higher than a fifth of the way from the peak's foot to its top, weighted by their height above
+/// that level. The foot is the lower of the two points where the peak stops falling. `None`
+/// when the tallest point is not a local maximum.
+fn lock_mass_centroid(points: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let mut top = 0;
+    for (k, p) in points.iter().enumerate() {
+        if p.1 > points[top].1 {
+            top = k;
+        }
+    }
+    if top == 0 || top + 1 >= points.len() || points[top].1 <= 0.0 {
+        return None;
+    }
+    let (mut a, mut b) = (top, top);
+    while a > 0 && points[a - 1].1 <= points[a].1 {
+        a -= 1;
+    }
+    while b + 1 < points.len() && points[b + 1].1 <= points[b].1 {
+        b += 1;
+    }
+    let foot = points[a].1.min(points[b].1);
+    let level = foot + LOCK_MASS_CENTROID_CUT * (points[top].1 - foot);
+    let (mut a, mut b) = (top, top);
+    while a > 0 && points[a - 1].1 > level {
+        a -= 1;
+    }
+    while b + 1 < points.len() && points[b + 1].1 > level {
+        b += 1;
+    }
+    let (mut weighted, mut weight) = (0.0, 0.0);
+    for &(mz, intensity) in &points[a..=b] {
+        weighted += mz * (intensity - level);
+        weight += intensity - level;
+    }
+    (weight > 0.0).then(|| (weighted / weight, points[top].1))
+}
+
 /// How many times the span of a scan's non-zero points its grid line may be extended to the
 /// farthest stored point. Stored masses are within 0.02 of an index, so a line extended this far
 /// stays well within half an index and cannot place a point on a neighbouring one.
@@ -194,6 +300,8 @@ pub(crate) struct RawData {
     /// The index grid of each function (by position) that has a scan too narrow to give its own;
     /// `None` when no scan of the function gives one.
     drift_grids: Mutex<BTreeMap<usize, Option<IndexGrid>>>,
+    /// Lock mass factors by (reference m/z, tolerance), see `lock_mass_factors`.
+    lock_masses: Mutex<BTreeMap<(u32, u32), Arc<LockMassFactors>>>,
     /// `_FUNCTNS.INF`.
     records: Vec<u8>,
     /// Pusher period (ms) per function, checked constant over the function's scans.
@@ -393,6 +501,7 @@ impl RawData {
             idx_tail,
             drift_cache: Mutex::new(None),
             drift_grids: Mutex::new(BTreeMap::new()),
+            lock_masses: Mutex::new(BTreeMap::new()),
             records,
             pusher_period: Mutex::new(BTreeMap::new()),
         })
@@ -877,6 +986,84 @@ impl RawData {
             .expect("drift grids")
             .insert(p, grid);
         Ok(grid)
+    }
+
+    /// The factors pwiz's `ApplyLockMass(reference, tolerance)` gives for spectra of `function`.
+    ///
+    /// The rule was found from pwiz's output only (`lmgt.inf`, which it writes, and the corrected
+    /// spectra); docs/differences/filters-lockmass.md has the evidence. Runs outside that evidence
+    /// fail closed: no lock mass function, centroid or already corrected data, another polarity.
+    pub(crate) fn lock_mass_factors(
+        &self,
+        function: i32,
+        reference: f64,
+        tolerance: f64,
+    ) -> Result<Arc<LockMassFactors>> {
+        let refuse = |why: String| {
+            unsupported(format!(
+                "[Reader_Waters] lockmass correction (lockmassRefiner): {why}"
+            ))
+        };
+        let Some(lock) = self.lockmass_function else {
+            return Err(refuse("the run has no lock mass function".into()));
+        };
+        let (f, l) = (self.function(function)?, self.function(lock)?);
+        for g in [f, l] {
+            if g.continuum != Some(true) {
+                return Err(refuse(format!(
+                    "function {} holds centroid data, for which the correction is not reconstructed",
+                    g.number
+                )));
+            }
+        }
+        if self.sonar {
+            return Err(refuse("SONAR data are unverified".into()));
+        }
+        for (n, g) in [(function, f), (lock, l)] {
+            if Self::calibration(self.wf(n)?).is_none() {
+                return Err(refuse(format!(
+                    "function {} is stored calibrated, so it may be corrected already",
+                    g.number
+                )));
+            }
+        }
+        if f.is_negative() != l.is_negative() {
+            return Err(refuse(format!(
+                "function {} and the lock mass function {} differ in polarity",
+                f.number, l.number
+            )));
+        }
+        let (reference, tolerance) = (reference as f32, tolerance as f32);
+        let key = (reference.to_bits(), tolerance.to_bits());
+        if let Some(c) = self.lock_masses.lock().expect("lock masses").get(&key) {
+            return Ok(c.clone());
+        }
+        let (lo, hi) = (
+            f64::from(reference) - f64::from(tolerance),
+            f64::from(reference) + f64::from(tolerance),
+        );
+        let mut scans = Vec::new();
+        for scan in 0..self.scans_in_function(lock)? {
+            let points = self.decode_points(lock, scan)?;
+            let near = points
+                .iter()
+                .map(|p| (f64::from(p.1 as f32), p.2))
+                .filter(|p| p.0 >= lo && p.0 <= hi)
+                .collect();
+            scans.push((self.retention_time(lock, scan)?, near));
+        }
+        let factors = LockMassFactors::new(&scans, reference).map_err(refuse)?;
+        if factors.0.is_empty() {
+            return Err(refuse(format!(
+                "no lock mass scan has a peak at m/z {reference} +- {tolerance}"
+            )));
+        }
+        let factors = Arc::new(factors);
+        self.lock_masses
+            .lock()
+            .expect("lock masses")
+            .insert(key, factors.clone());
+        Ok(factors)
     }
 
     fn decode_drift_block(&self, function: i32, block: usize) -> Result<Vec<Points>> {
@@ -1379,6 +1566,73 @@ fn continuum_of(bytes_per_value: u64, idx_record_len: usize, flags: u16) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pwiz 3.0.26121 `lockmassRefiner mz=556.2771 tol=0.5` on made-up lock mass scans: 17 points
+    /// 80 ppm apart on a flat background, one per scan; the shift of the measured m/z in ppm.
+    #[test]
+    fn lock_mass_centroid_of_made_up_peaks() {
+        const R: f64 = 556.2771;
+        for (background, peak, shift) in [
+            (1.0, &[9.0][..], 0.0),
+            (1.0, &[1.0, 9.0, 2.0], 0.0),
+            (1.0, &[1.0, 9.0, 3.0], 4.71),
+            (1.0, &[1.0, 9.0, 6.0], 27.78),
+            (1.0, &[1.0, 9.0, 8.9], 39.70),
+            (1.0, &[1.0, 1.0, 9.0, 1.0, 8.0], 0.0),
+            (1.0, &[1.0, 1.0, 9.0, 3.0, 6.0], 56.51),
+            (1.0, &[1.0, 1.0, 9.0, 6.0, 3.0], 33.02),
+            (1.0, &[1.0, 1.0, 1.0, 9.0, 8.0, 7.0, 6.0], 99.61),
+            (0.01, &[0.01, 9.0, 3.0], 11.38),
+            (2.0, &[2.0, 9.0, 3.0], 0.0),
+            (2.0, &[2.0, 9.0, 8.0], 36.12),
+        ] {
+            let mut points: Vec<(f64, f64)> = (-8..=8)
+                .map(|k| (R * (1.0 + 80e-6 * f64::from(k)), background))
+                .collect();
+            for (k, &v) in peak.iter().enumerate() {
+                points[8 - peak.len() / 2 + k].1 = v;
+            }
+            let got = (lock_mass_centroid(&points).unwrap().0 / R - 1.0) * 1e6;
+            assert!(
+                (got - shift).abs() < 0.15,
+                "{peak:?}: {got} ppm, pwiz {shift}"
+            );
+        }
+        assert_eq!(lock_mass_centroid(&[(1.0, 1.0), (2.0, 2.0)]), None);
+        assert_eq!(lock_mass_centroid(&[]), None);
+    }
+
+    /// ATEHLSTLSEK_profile.raw's first lock mass scan peaks at 231 counts and gets no factor in pwiz;
+    /// scaled copies of its second one were left out up to 900 counts and used from 1100.
+    #[test]
+    fn weak_lock_mass_peaks_are_left_out_or_refused() {
+        let scan = |rt: f32, h: f64| (rt, vec![(684.3, 0.0), (684.35, h), (684.4, 0.0)]);
+        let new = |scans: &[_]| LockMassFactors::new(scans, 684.3469);
+        let f = new(&[scan(0.03, 231.0), scan(22.45, 55120.0)]).unwrap();
+        assert_eq!(f.0.len(), 1);
+        assert_eq!(f.0[0].0, 22.45);
+        assert!(new(&[scan(0.03, 231.0)]).unwrap().0.is_empty());
+        assert!(new(&[scan(0.03, 1500.0)]).unwrap_err().contains("weak"));
+        // three scans summed: 6000 counts, 2000 per scan
+        let three = [scan(1.0, 2000.0), scan(2.0, 2000.0), scan(3.0, 2000.0)];
+        assert!(new(&three).unwrap_err().contains("weak"));
+    }
+
+    /// Precursors of PXD028735 run A between its first two lock mass scans, from pwiz 3.0.26121.
+    #[test]
+    fn lock_mass_factor_is_interpolated_in_single_precision() {
+        let f = LockMassFactors(vec![(0.026983334, 0.99998444), (2.80595, 0.99998397)]);
+        for (rt, factor) in [
+            (0.0, 0.999984443),
+            (1.3743, 0.999984205),
+            (1.5921, 0.999984145),
+            (2.0123, 0.999984086),
+            (2.2869, 0.999984026),
+            (9.0, 0.999983966),
+        ] {
+            assert!((f64::from(f.at(rt)) - factor).abs() < 2e-9, "{rt}");
+        }
+    }
 
     /// A scan on the SYNAPT XS grid (PXD028735): zero points at the start of the acquisition range,
     /// around the given non-zero indices, and at the last index.
