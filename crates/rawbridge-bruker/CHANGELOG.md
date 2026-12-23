@@ -29,6 +29,9 @@ histories follow, unchanged, below the merge.
   same). A state that cannot be applied, or a `calibration.sqlite` with a journal, makes `open`
   fail. `mz_calibrations` and `tims_calibrations` still return the rows of the acquisition. New:
   `CalibrationState`, `TdfReader::calibration_state`, `TsfReader::calibration_state`.
+- Add `TdfReader::recalibrated_mz` and `TsfReader::recalibrated_mz`: a m/z recorded in the metadata
+  (`Precursors`, `PasefFrameMsMsInfo`, `FrameMsMsInfo`) stays in the calibration of the acquisition,
+  as Bruker's library leaves it; these move it to the calibration of the frame's peaks.
 - Breaking (behaviour): `linear_mz_scale` and `linear_mobility_scale` return an error when a
   calibration state applies, because they do not know it. Use `mz_model` and `mobility_model`.
 - `MobilityModel::one_over_k0` equals Bruker's library bit for bit, and accepts rows with negative
