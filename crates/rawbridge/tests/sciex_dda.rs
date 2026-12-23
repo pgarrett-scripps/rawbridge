@@ -242,3 +242,21 @@ fn low_q1_resolution_dda_mid_gradient() {
 fn low_q1_resolution_dda_end() {
     case_ending("PXD015129", "naive_esp_f28.wiff", 5968, 6267, true);
 }
+
+/// The TOF calibration pwiz uses, on copies of MTBLS11360 `Col-0-1_N.wiff` whose
+/// `TOFCalibrationData` was edited (its file-level slope raised by 0.1 %, then per folder) and then
+/// converted by pwiz: the file-level pair replaces a scan's own one if the table's flag is set
+/// (`headflag`), the record's flag is set (`rfodd`, every other record), the record lies past the
+/// table's count (`cnt5`) or holds zeros (`zeroh`). `<folder>/run.wiff`, its scan file linked,
+/// `<folder>/oracle/` spectra 0-29.
+#[test]
+fn file_level_tof_calibration() {
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME or USERPROFILE");
+        return;
+    };
+    for edit in ["headflag", "rfodd", "cnt5", "zeroh"] {
+        let dir = root.join("MTBLS11360/recalibrated").join(edit);
+        assert_slice_matches(&dir.join("run.wiff"), &dir.join("oracle"), 0, false);
+    }
+}
