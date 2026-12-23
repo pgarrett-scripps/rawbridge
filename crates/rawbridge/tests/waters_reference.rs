@@ -987,11 +987,11 @@ fn chromatogram_lockmass_refiner() {
     }
 }
 
-fn lockmass_list(raw: &Path, cfg: &ReaderConfig, mz: f64) -> SpectrumListPtr {
+fn lockmass_list(raw: &Path, cfg: &ReaderConfig, mz: f64, tol: f64) -> SpectrumListPtr {
     let mut msd = ReaderWaters
         .read(raw.to_str().unwrap(), &[], 0, cfg)
         .unwrap_or_else(|e| panic!("{}: {e}", raw.display()));
-    rawbridge_filters::wrap(&mut msd, &format!("lockmassRefiner mz={mz} tol=0.5")).unwrap();
+    rawbridge_filters::wrap(&mut msd, &format!("lockmassRefiner mz={mz} tol={tol}")).unwrap();
     msd.run.spectrum_list_ptr.clone().unwrap()
 }
 
@@ -1012,21 +1012,28 @@ fn spectrum_lockmass_refiner() {
         dda_processing: true,
         ..Default::default()
     };
-    for (name, reference, cfg, mz) in [
-        ("ATEHLSTLSEK_profile", pwiz, &default, 684.3469),
+    for (name, reference, cfg, mz, tol) in [
+        ("ATEHLSTLSEK_profile", pwiz, &default, 684.3469, 0.1),
         (
             "ATEHLSTLSEK_profile",
             refs.join("ATEHLSTLSEK_profile-ddaProcessing.mzML"),
             &dda,
             684.3469,
+            0.5,
         ),
-        ("MSe_Short", refs.join("MSe_Short.mzML"), &default, 785.8426),
+        (
+            "MSe_Short",
+            refs.join("MSe_Short.mzML"),
+            &default,
+            785.8426,
+            0.5,
+        ),
     ] {
         let raw = data().join(format!("{name}.raw"));
         if !present(&[&raw, &reference]) {
             continue;
         }
-        let got = assert_window(lockmass_list(&raw, cfg, mz).as_ref(), &reference, 0);
+        let got = assert_window(lockmass_list(&raw, cfg, mz, tol).as_ref(), &reference, 0);
         assert!(got.2 > 0, "{name}");
         // the uncorrected run differs
         let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
@@ -1054,7 +1061,7 @@ fn unverified_lockmass_corrections_are_refused() {
         if !present(&[&raw]) {
             continue;
         }
-        let e = lockmass_list(&raw, &default, 556.2771)
+        let e = lockmass_list(&raw, &default, 556.2771, 0.5)
             .spectrum(0, true)
             .expect_err(name)
             .to_string();
@@ -1062,7 +1069,7 @@ fn unverified_lockmass_corrections_are_refused() {
     }
     let raw = data().join("ATEHLSTLSEK_profile.raw");
     if present(&[&raw]) {
-        let list = lockmass_list(&raw, &default, 100.0);
+        let list = lockmass_list(&raw, &default, 100.0, 0.5);
         let e = list.spectrum(0, true).expect_err("no peak").to_string();
         assert!(e.contains("no lock mass scan has a peak"), "{e}");
     }
@@ -1099,7 +1106,7 @@ fn public_synapt_xs_lockmass_matches_pwiz() {
         if !present(&[&raw]) {
             continue;
         }
-        let list = lockmass_list(&raw, cfg, 556.2771);
+        let list = lockmass_list(&raw, cfg, 556.2771, 0.5);
         for &(window, first) in windows {
             let r = root.join(format!("pwiz-3.0.26121/{window}/{name}.mzML"));
             println!(
