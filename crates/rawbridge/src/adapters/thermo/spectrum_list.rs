@@ -836,12 +836,22 @@ impl SpectrumListThermo {
                         .raw
                         .isolation_width_from_method(scan_segment, scan_event)
                         / 2.0;
+                    if isolation_width == 0.0 {
+                        isolation_width =
+                            self.raw.default_isolation_width(scan_segment, ms_level) / 2.0;
+                    }
                     // neither: no isolation offsets, as the oracle writes them (PXD021708,
                     // Fusion Lumos MS2-MS3 crosslink: no "MS3 Isolation Width:" value, no
-                    // method width). Verified for MS3 only; an MS2 without either is refused.
+                    // method width). An MS2 has none either when the method lists the segment's scan
+                    // events but no width for this one (PXD000594: "Scan Events 2 and 3 repeated for
+                    // top 3 peaks"); without such a list it is refused.
                     // SRM scans (TSQ Altis, PXD072595): no width anywhere, no offsets in the
                     // oracle either
-                    if isolation_width == 0.0 && ms_level < 3 && ie.scan_type != ScanType::Srm {
+                    if isolation_width == 0.0
+                        && ms_level < 3
+                        && ie.scan_type != ScanType::Srm
+                        && !self.raw.method_lists_scan_events(scan_segment)
+                    {
                         return Err(runtime(format!(
                             "[SpectrumList_Thermo] no \"{tag}\" trailer value and no isolation width in the instrument method; the isolation window cannot be verified"
                         )));

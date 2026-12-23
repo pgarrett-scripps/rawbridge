@@ -46,6 +46,31 @@
 //! | PXD019525 | TQ1682_RAIZ_CS_PEN_BIO3_2.raw | 3868120 | 0c093340a600f3b9b4d5e5796c61d0f0011cf6b2dad2e0cfe0b4a91e01c677b1 |
 //! | PXD017262 | Kr_C1_9B.raw | 4226230 | f5bc9f0ee23c569e76ea38c5d30fe71598b829281da952681a719da72e62d2b5 |
 //! | GPST000122 | NGlycans_Serum_Fetuin_File1.raw (GlycoPOST) | 28102388 | ea19fe225a38e370f63dcdc7bba4d551706d61f06ec98dc2edc6b8334d7ab819 |
+//! | PXD000016 | CHOI_150c.RAW | 16690890 | 50045da38bedb66edd041565d6d575fdf4d827c3b167a1241f8eb77e1064fc76 |
+//! | PXD000023 | Jason_EHEC_Intracellular_ITRAQ_01_25.RAW | 17512456 | bf698167f713215d1a2f6705b8ec7e50ca76e649ca180c2710f15d195f91b4e4 |
+//! | PXD000117 | 1709wb9svo5_20exl.RAW | 27344805 | 0838e89be6e369849feb4d842c38f237045a576253d902f91b3052f299575142 |
+//! | PXD000129 | Dredd_2h_N_1_G091212_0933_c_ymv.RAW | 8649382 | 0446ba8d905159b3874424aabc14e0a50dbb29b5c4ad0b0ce551da872a99e06d |
+//! | PXD000238 | Batch2_BS88112Cancerr1-11.RAW | 48679243 | cf7b0543bebfd9fd542831a5b7ec9530f9dcf4e373eb12291a0bf72020d03bda |
+//! | PXD000268 | 110907_DML2_25.RAW | 34533886 | 702a2024861283185b288bb5a99964c2e71607f60ccf7894a81351b26540a720 |
+//! | PXD000297 | 2DE_2DE_10-2D.raw | 14696049 | 232008709ede756a21cc8f4d907f4577abea4fb2f4deffbcccf0aee656def17e |
+//! | PXD000341 | B0101213_012.RAW | 30110716 | 2eca8936ccef5d9dd2e1b27cd401a712f762fe0441bba38184d81349baa2d74e |
+//! | PXD000393 | SBEP_YSTB_011_09_20Apr10_Sphinx_10-01-08.raw | 27069533 | 1d99a76fe35733cddfdc631bd43c1d9a1c1dbcb748e81721347f03ef05545619 |
+//! | PXD000417 | Sato27_080404005149.RAW | 28163703 | 10d395de5256d73a97e03c5b35044f87216b26cc49daf84d19ed8bdde3a91766 |
+//! | PXD000593 | 23103.RAW | 26484886 | 608d84b7f2d176963b4b592fbf9cfa6bd7e2360f2fb049a9974d689a4bec564a |
+//! | PXD000689 | 6.RAW | 19583788 | e1de31ed84db627a85030d049186916fd20e13f995ea017f33ad6d66ad76c78c |
+//! | PXD000730 | 20071023_KcNuc_Subfr_4_41_43.RAW | 67342460 | b32c524c3f6135b437fd226c2f6bbbda423c547a0a0593118710d7773c46077d |
+//! | PXD000763 | 1-7.RAW | 22103636 | d543fb4efa88c22882304bd7bc00ed2a381a13f7e15f145cfbf160ccfbd24da5 |
+//! | PXD001020 | C4_02.RAW | 30594897 | 196db9f7a4a17952075f38f22daa89abce3b1ddd9709c2c6f22f5a18d4adfbbe |
+//! | PXD001101 | Harrys_20101126_H3255_3SILAC_Erlotinib_f04.RAW | 24792997 | 993394f82c9273532cb0e167307cd84f363ef1b9469dd91135f7a7fbeefedecf |
+//! | PXD001156 | Tackett_072010_12.RAW | 17830507 | b3fefc494d48c4c261321f37fef861a92caa724f95db1019fa7d9c33721f0e52 |
+//! | PXD001191 | Exp3_FLAG_MKRN1-MG132_IP590.RAW | 67280986 | b32d815ca72b4922ad2253e2d6e511e14b8cf4cb62b23bf0c1c6b676a3a3fe89 |
+//! | PXD001383 | 35656.RAW | 22160355 | cbeb53055f2799623ba0acc31f34e18074441e27c405c0b0997e52e467749674 |
+//! | PXD000212 | 24797.RAW | 22107134 | ef742d2ae87a9730979ef92220536345a519682f520aa935430a00cff05a86de |
+//! | PXD000594 | ingel_5.RAW | 11215638 | 7298a9cde89213e62674b27e0a77557ebba02bf43790c34d085c1759af225419 |
+//! | PXD000967 | EH_212216_TN1_MP_11.RAW | 19617153 | 265f54e5e7ce43e0e4283cc306e69d7496362f59456bd532d62d811d6cf58340 |
+//! | PXD001199 | PJ_C_DnaA_Ctr_8.RAW | 17568317 | e1f7cec0fb0a85c73559764a94fac566de14fec7911b06aa5e3340b0a394280f |
+//! | PXD001340 | 033010Rlr1mycIIrTopBandp48po4chymo.RAW | 43329952 | bdf12fc1628fb7bb98483f357dece6ea3b98f729f969fd90f0a3032ae8859d1a |
+//! | PXD001353 | Sample8_AspN.RAW | 19839584 | 342aada7c8fa0ce3f8be87c9f7ade7cb55f7066bfb2757e120d9226087f21c9b |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -1173,4 +1198,309 @@ fn unseen_altis_and_quantiva_srm_match_oracle() {
         assert_eq!(sl.size(), spectra, "{name}");
         sl.spectrum(spectra - 1, true).unwrap();
     }
+}
+
+/// RAW formats 57 to 63 through `convert`: spectra, and for the last MS2 scan (with a charge state,
+/// where the file has any) the filter string, isolation offset, selected ion m/z and charge from the
+/// oracle. The files of PXD000016 to PXD001383 in the first block were not used while the reader
+/// was written.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn formats_below_64_ms2_match_oracle() {
+    for (accession, name, spectra, scan, text, offset, mz, charge) in [
+        (
+            "PXD000016",
+            "CHOI_150c.RAW",
+            2636,
+            2627,
+            "ITMS + c ESI d Full ms2 536.16@cid35.00 [135.00-550.00]",
+            Some(1.0),
+            536.163452148438,
+            Some(1),
+        ),
+        (
+            "PXD000023",
+            "Jason_EHEC_Intracellular_ITRAQ_01_25.RAW",
+            3504,
+            3502,
+            "FTMS + p NSI d Full ms2 373.10@hcd40.00 [100.00-385.00]",
+            Some(1.5),
+            371.101135253906,
+            Some(1),
+        ),
+        (
+            "PXD000117",
+            "1709wb9svo5_20exl.RAW",
+            2433,
+            3849,
+            "ITMS + c NSI d Full ms2 430.39@cid35.00 [105.00-875.00]",
+            Some(1.0),
+            430.391296386719,
+            Some(2),
+        ),
+        (
+            "PXD000129",
+            "Dredd_2h_N_1_G091212_0933_c_ymv.RAW",
+            1899,
+            1871,
+            "ITMS + c NSI d Full ms2 578.33@cid35.00 [145.00-1170.00]",
+            Some(2.0),
+            578.32568359375,
+            Some(2),
+        ),
+        (
+            "PXD000238",
+            "Batch2_BS88112Cancerr1-11.RAW",
+            16677,
+            16621,
+            "ITMS + c NSI d Full ms2 621.71@cid35.00 [160.00-2000.00]",
+            Some(1.25),
+            621.782836914063,
+            Some(13),
+        ),
+        (
+            "PXD000268",
+            "110907_DML2_25.RAW",
+            1556,
+            1528,
+            "ITMS + c NSI d Full ms2 418.82@cid35.00 [105.00-850.00]",
+            Some(1.0),
+            418.817962646484,
+            Some(2),
+        ),
+        (
+            "PXD000297",
+            "2DE_2DE_10-2D.raw",
+            1967,
+            1543,
+            "ITMS + c NSI d Full ms2 596.62@cid35.00 [150.00-1205.00]",
+            Some(1.0),
+            596.2392578125,
+            Some(2),
+        ),
+        (
+            "PXD000341",
+            "B0101213_012.RAW",
+            4392,
+            3798,
+            "ITMS + c NSI d w Full ms2 1582.47@cid35.00 [425.00-2000.00]",
+            Some(1.0),
+            1582.467407226563,
+            Some(3),
+        ),
+        (
+            "PXD000393",
+            "SBEP_YSTB_011_09_20Apr10_Sphinx_10-01-08.raw",
+            16225,
+            16225,
+            "ITMS + c NSI d Full ms2 562.05@cid35.00 [140.00-2000.00]",
+            None,
+            562.049377441406,
+            None,
+        ),
+        (
+            "PXD000417",
+            "Sato27_080404005149.RAW",
+            4447,
+            4416,
+            "ITMS + c NSI d Full ms2 462.15@cid35.00 [115.00-475.00]",
+            Some(1.0),
+            462.145935058594,
+            Some(1),
+        ),
+        (
+            "PXD000593",
+            "23103.RAW",
+            5344,
+            5344,
+            "ITMS + c NSI d Full ms2 439.30@cid35.00 [110.00-890.00]",
+            Some(1.0),
+            439.299163818359,
+            None,
+        ),
+        (
+            "PXD000689",
+            "6.RAW",
+            2996,
+            2994,
+            "ITMS + c NSI d Full ms2 448.12@cid35.00 [110.00-460.00]",
+            Some(1.0),
+            448.119110107422,
+            Some(1),
+        ),
+        (
+            "PXD000730",
+            "20071023_KcNuc_Subfr_4_41_43.RAW",
+            8031,
+            6825,
+            "ITMS + c NSI d Full ms2 460.25@cid35.00 [115.00-935.00]",
+            Some(1.5),
+            460.254364013672,
+            None,
+        ),
+        (
+            "PXD000763",
+            "1-7.RAW",
+            3471,
+            3471,
+            "ITMS + c ESI d Full ms2 391.04@cid35.00 [95.00-1185.00]",
+            Some(1.0),
+            391.039245605469,
+            None,
+        ),
+        (
+            "PXD001020",
+            "C4_02.RAW",
+            2163,
+            2163,
+            "ITMS + c NSI d Full ms2 1019.86@cid30.00 [270.00-2000.00]",
+            Some(1.5),
+            1019.364013671875,
+            Some(6),
+        ),
+        (
+            "PXD001101",
+            "Harrys_20101126_H3255_3SILAC_Erlotinib_f04.RAW",
+            2245,
+            1645,
+            "ITMS + c NSI d Full ms2 881.79@cid35.00 [230.00-2000.00]",
+            Some(1.25),
+            881.454284667969,
+            Some(3),
+        ),
+        (
+            "PXD001156",
+            "Tackett_072010_12.RAW",
+            6974,
+            6974,
+            "ITMS + c ESI d Full ms2 419.05@cid35.00 [105.00-1270.00]",
+            Some(1.25),
+            419.050628662109,
+            None,
+        ),
+        (
+            "PXD001191",
+            "Exp3_FLAG_MKRN1-MG132_IP590.RAW",
+            16171,
+            16171,
+            "ITMS + c NSI d w Full ms2 920.78@cid32.00 [240.00-2000.00]",
+            Some(1.5),
+            920.780883789063,
+            None,
+        ),
+        (
+            "PXD001383",
+            "35656.RAW",
+            8058,
+            8058,
+            "ITMS + c NSI d Full ms2 464.14@cid35.00 [115.00-940.00]",
+            Some(1.0),
+            464.144805908203,
+            None,
+        ),
+        (
+            "PXD000212",
+            "24797.RAW",
+            5152,
+            5152,
+            "ITMS + c NSI d Full ms2 495.07@cid35.00 [125.00-1005.00]",
+            Some(1.0),
+            495.070739746094,
+            None,
+        ),
+        (
+            "PXD000594",
+            "ingel_5.RAW",
+            3451,
+            3449,
+            "ITMS + c NSI d Full ms2 428.96@cid35.00 [105.00-440.00]",
+            None,
+            428.964935302734,
+            Some(1),
+        ),
+        (
+            "PXD000874",
+            "050802_VanEykJ_ShewngS_MF01.RAW",
+            15429,
+            15079,
+            "ITMS + c NSI d Full ms2 477.28@cid35.00 [120.00-965.00]",
+            Some(1.0),
+            477.284545898438,
+            None,
+        ),
+        (
+            "PXD000967",
+            "EH_212216_TN1_MP_11.RAW",
+            7677,
+            7677,
+            "ITMS + c NSI d Full ms2 546.46@cid30.00 [140.00-1650.00]",
+            Some(1.5),
+            546.461791992188,
+            None,
+        ),
+        (
+            "PXD001199",
+            "PJ_C_DnaA_Ctr_8.RAW",
+            8272,
+            8200,
+            "ITMS + c NSI d Full ms2 467.77@cid35.00 [115.00-950.00]",
+            Some(1.0),
+            467.772430419922,
+            None,
+        ),
+        (
+            "PXD001340",
+            "033010Rlr1mycIIrTopBandp48po4chymo.RAW",
+            8427,
+            8427,
+            "ITMS + c NSI d Full ms2 711.96@cid35.00 [185.00-2000.00]",
+            Some(1.450000047684),
+            711.957580566406,
+            Some(3),
+        ),
+        (
+            "PXD001353",
+            "Sample8_AspN.RAW",
+            2267,
+            1901,
+            "ITMS + c NSI d Full ms2 605.35@cid35.00 [155.00-1225.00]",
+            Some(2.5),
+            605.35107421875,
+            Some(2),
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{accession}");
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text, "{accession}");
+        let p = &s.precursors[0];
+        let value = |c: &ParamContainer, id| -> Option<f64> {
+            c.has_cv_param(id)
+                .then(|| c.cv_param(id).value_as::<f64>().unwrap())
+        };
+        let found = value(&p.isolation_window, MS_isolation_window_lower_offset);
+        assert_eq!(found, offset, "{accession}");
+        let ion = &p.selected_ions[0];
+        let found = value(ion, MS_selected_ion_m_z).unwrap();
+        assert!((found - mz).abs() < 1e-9, "{accession}: {found} {mz}");
+        let found = value(ion, MS_charge_state);
+        assert_eq!(found, charge.map(f64::from), "{accession}");
+    }
+}
+
+/// Enhanced scans (filter token "E") and ETD in formats below 64 are refused, not written without
+/// their tokens.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000312_enhanced_scans_are_refused() {
+    let path = public("PXD000312", "Elution_rest_a9.RAW");
+    let config = ReaderConfig::default();
+    let error = match ReaderThermo.read(&path, &[], 0, &config) {
+        Ok(_) => panic!("read"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("enhanced"), "{error}");
 }

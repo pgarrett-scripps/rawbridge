@@ -149,7 +149,7 @@ impl RawFile {
                 || raw.flat_peaks != srm_layout
             {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57, 60, 63), LTQ FT and LTQ Orbitrap (62), and LTQ Velos, LTQ FT Ultra, LTQ Orbitrap XL and TSQ Quantum SRM (63) are",
+                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57 to 63), LTQ Orbitrap (60 to 63), LTQ FT (62), and LTQ XL, LTQ Velos, LTQ FT Ultra, LTQ Orbitrap Discovery, LTQ Orbitrap XL and TSQ Quantum SRM (63) are",
                     raw.version, instrument_data.model
                 )));
             }
@@ -210,6 +210,26 @@ impl RawFile {
         self.instrument_method_text()
             .and_then(|m| method_isolation_width(m, segment, event))
             .unwrap_or(0.0)
+    }
+
+    /// pwiz `getDefaultIsolationWidth(scanSegment, msLevel)`: the "MSn Isolation Width:" the method
+    /// lists after a segment's scan events, 0 when not found (PXD000967: 3.00 gives the oracle's
+    /// offsets of 1.5; PXD000874 has one list per segment).
+    pub fn default_isolation_width(&self, segment: i32, ms_level: i32) -> f64 {
+        self.instrument_method_text()
+            .and_then(|m| {
+                let tag = format!("MS{ms_level} Isolation Width:");
+                method_scan_events(m, segment)?
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(&tag)?.trim().parse().ok())
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Whether the method text lists the scan events of `segment`.
+    pub fn method_lists_scan_events(&self, segment: i32) -> bool {
+        self.instrument_method_text()
+            .is_some_and(|m| method_scan_events(m, segment).is_some())
     }
 
     /// Runs `f` with a file handle from the pool (one per concurrent caller).
@@ -433,8 +453,13 @@ impl RawFile {
     }
 }
 
-/// Isolation width of `event` in `segment` from LTQ-style method text.
-pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<f64> {
+/// A segment's part of LTQ-style method text from "Scan Event Details:" on. A method of one segment
+/// may have no "Segment 1 Information" heading (PXD000594).
+fn method_scan_events(method: &str, segment: i32) -> Option<&str> {
+    let details = |text: &'_ str| text.find("Scan Event Details:");
+    if segment == 1 && !method.contains("Segment 1 Information") {
+        return details(method).map(|at| &method[at..]);
+    }
     let seg_header = format!("Segment {segment} Information");
     let seg_start = method.find(&seg_header)?;
     let rest = &method[seg_start + seg_header.len()..];
@@ -448,9 +473,13 @@ pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<
         }
         _ => rest,
     };
-    let details = rest.find("Scan Event Details:")?;
+    details(rest).map(|at| &rest[at..])
+}
+
+/// Isolation width of `event` in `segment` from LTQ-style method text.
+pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<f64> {
     let mut in_event = false;
-    for line in rest[details..].lines().skip(1) {
+    for line in method_scan_events(method, segment)?.lines().skip(1) {
         let t = line.trim();
         if let Some((n, _)) = t.split_once(':')
             && !n.is_empty()
@@ -814,19 +843,24 @@ fn v63_layout_verified(
 }
 
 /// Whether an oracle verifies RAW formats below 64 from this instrument model; `srm` is the flat
-/// SRM layout. Files: 57 LTQ (PXD000874, PXD001199), 60 LTQ (PXD001014, PXD000967), 62 LTQ
-/// Orbitrap (PXD000235) and LTQ FT (MSV000081157), 63 LTQ (PXD000594), LTQ Velos (PXD000212),
-/// LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340), TSQ Quantum (PXD020246).
+/// SRM layout. The files are listed in docs/differences/reader-thermo.md.
 fn old_format_verified(model: &str, version: u32, srm: bool) -> bool {
     if srm {
         return version == 63 && model == "TSQ Quantum";
     }
     match version {
-        57 | 60 => model == "LTQ",
-        62 => matches!(model, "LTQ Orbitrap" | "LTQ FT"),
+        57 => model == "LTQ",
+        60 => matches!(model, "LTQ" | "LTQ Orbitrap"),
+        62 => matches!(model, "LTQ" | "LTQ FT" | "LTQ Orbitrap"),
         63 => matches!(
             model,
-            "LTQ" | "LTQ Velos" | "LTQ FT Ultra" | "LTQ Orbitrap XL"
+            "LTQ"
+                | "LTQ XL"
+                | "LTQ Velos"
+                | "LTQ FT Ultra"
+                | "LTQ Orbitrap"
+                | "LTQ Orbitrap Discovery"
+                | "LTQ Orbitrap XL"
         ),
         _ => false,
     }
@@ -885,6 +919,12 @@ impl<'a> ScanInfo<'a> {
         let scan_type = scan_type(event, scan)?;
         check_flat_peak_scan(raw.raw.flat_peaks, scan_type, scan)?;
         check_analyzer_byte(event, scan_type, scan)?;
+        // byte 45: 0 on the 869 enhanced scans of PXD000312 ("NSI E Full ms"), 1 or 2 elsewhere
+        if event.preamble.bytes.get(45) == Some(&0) {
+            return Err(Error::Unsupported(format!(
+                "[Reader_Thermo] scan {scan}: enhanced scans (filter token \"E\") are not supported"
+            )));
+        }
         if scan_type == ScanType::Srm {
             check_srm_scan(raw, event, scan)?;
         }
@@ -1001,6 +1041,14 @@ impl<'a> ScanInfo<'a> {
                     activation_token,
                 });
                 continue;
+            }
+            // An LTQ XL writes "sa" and a supplemental CID step for its ETD scans (PXD000312), and
+            // where the file says so is not known.
+            if activation_type == activation::ETD && self.raw.raw.version < 64 {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] scan {scan}: ETD in RAW format {} is not supported: its supplemental activation is not decoded",
+                    self.raw.raw.version
+                )));
             }
             // cross-check with rawbridge-thermo's own activation evidence; it has none for PTR
             // and UVPD
@@ -1513,12 +1561,40 @@ mod tests {
     }
 
     #[test]
+    fn isolation_widths_come_from_the_methods_segment() {
+        let events = |first: &str, default: &str| {
+            format!(
+                "Scan Event Details:\n 1:  ITMS + c norm o(400.0-1600.0)\n 2:  ITMS + c norm Dep MS/MS\n{first}      MS2 Isolation Width:         {default}\n      MS3 Isolation Width:         2.00\n"
+            )
+        };
+        let width = "      Isolation Width:         5.00\n";
+        let one = events(width, "3.00");
+        assert_eq!(method_isolation_width(&one, 1, 2), Some(5.0));
+        assert_eq!(method_isolation_width(&one, 1, 1), None);
+        assert_eq!(method_isolation_width(&one, 2, 2), None);
+        let two = format!(
+            "Segment 1 Information\n{}Segment 2 Information\n{}",
+            events("", "3.00"),
+            events(width, "4.00")
+        );
+        assert_eq!(method_isolation_width(&two, 1, 2), None);
+        assert_eq!(method_isolation_width(&two, 2, 2), Some(5.0));
+        for (segment, expected) in [(1, "3.00"), (2, "4.00")] {
+            let text = method_scan_events(&two, segment).unwrap();
+            let found = text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("MS2 Isolation Width:"));
+            assert_eq!(found.map(str::trim), Some(expected));
+        }
+        assert_eq!(method_scan_events(&two, 3), None);
+    }
+
+    #[test]
     fn old_formats_are_read_on_verified_instruments_only() {
         for (model, version, srm) in [
             ("LTQ", 57, false),
             ("LTQ", 60, false),
             ("LTQ Orbitrap", 62, false),
-            ("LTQ FT", 62, false),
             ("LTQ Orbitrap XL", 63, false),
             ("TSQ Quantum", 63, true),
         ] {
@@ -1529,7 +1605,8 @@ mod tests {
         }
         for (model, version, srm) in [
             ("LCQ", 62, false),
-            ("LTQ", 62, false),
+            ("LTQ FT", 63, false),
+            ("LTQ Orbitrap", 57, false),
             ("LTQ", 61, false),
             ("TSQ Quantum", 63, false),
             ("TSQ Vantage", 63, true),

@@ -148,8 +148,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     `w`, `sa`, scan type, `lock`, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source
     is unknown (enhanced `E`, ultra `u`, and others) are never written, so a file using
-    them gives a different filter string. Enhanced and ultra have no known preamble byte and are
-    not checked; lock is preamble byte 42 = 0 (round 2).
+    them gives a different filter string. Enhanced is preamble byte 45 = 0 (869 scans
+    of PXD000312) and is refused; ultra has no known byte and is not checked; lock is preamble byte 42 = 0 (round 2).
   - Profile arrays include the zero-intensity points RawFileReader adds (see `pad_profile`).
     One that its chunk's m/z correction puts at or below the point before it is written 1e-5 above
     that point (MTBLS5657, GPST000122); a point with signal there is an error.
@@ -223,7 +223,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | Proton transfer (reaction word 17) | MSV000092002 (two files), MSV000095009 | reads: `@ptr`, no activation term, as pwiz; an MS3 with one SPS mass keeps the trailer's charge state (MSV000095009), with several it has none (PXD016766) |
 | UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
-| RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199); 60 LTQ (PXD001014, PXD000967); 62 LTQ Orbitrap (PXD000235), LTQ FT (MSV000081157); 63 LTQ (PXD000594), LTQ Velos (PXD000212), LTQ FT Ultra (PXD001353), LTQ Orbitrap XL (PXD000985, PXD001340) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, and a format 57 peak list has 4-byte m/z whatever its flag says |
+| RAW formats 57 to 63 | 57 LTQ (PXD000874, PXD001199, PXD000730); 60 LTQ (PXD000235, PXD000967, PXD001191), LTQ Orbitrap (PXD000238); 62 LTQ (PXD000297, PXD000763, PXD000393), LTQ FT (PXD000129), LTQ Orbitrap (PXD001014); 63 LTQ (PXD000594), LTQ XL (PXD001156), LTQ Velos (PXD000212, PXD000593), LTQ FT Ultra (PXD001353, PXD001020), LTQ Orbitrap (PXD000117, PXD000341), LTQ Orbitrap Discovery (PXD000689), LTQ Orbitrap XL (PXD000985, PXD001340, PXD000016, PXD000023, PXD000268, PXD000417, PXD001101) | reads: the MS controller is type 0 in a table of 64 slots, the error log starts with its entry count, a format 57 peak list has 4-byte m/z whatever its flag says, the scan trailer is the last thing in the file, and an isolation width missing from it comes from the scan event or the segment default of the method. Refused: ETD (its supplemental activation is not decoded, PXD000312), ECD (MSV000081157), LCQ |
 | FAIMS with turbo ion trap | MSV000098360 60010_SJ_..._f06_FAIMS_....raw (Fusion Lumos, 49645 turbo and 59416 rapid MS2) | reads, tier A: `cv=-40.00 t d` |
 
 Found on the way: a zoom scan's trailer charge state is the selected-ion charge pwiz reports

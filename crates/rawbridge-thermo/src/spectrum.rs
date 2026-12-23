@@ -597,13 +597,16 @@ fn ms_level(power: MsPower) -> u32 {
 
 /// Whether a profile with these conversion coefficients can be put on an m/z axis. Without any, only
 /// an ion-trap profile is one already; elsewhere its axis holds frequencies.
+///
+/// The first coefficient is not part of the m/z formula ([`crate::scan_data::freq_to_mz`]) and may
+/// be NaN: it is on dependent scans of PRIDE PXD000117 and PXD000129, which msconvert reads.
 pub fn validate_profile_calibration(
     coeffs: &[f64],
     analyzer: Option<crate::Analyzer>,
 ) -> Result<()> {
     let valid_shape = matches!(coeffs.len(), 4 | 5 | 7)
         || (coeffs.is_empty() && analyzer == Some(crate::Analyzer::ITMS));
-    if coeffs.iter().any(|value| !value.is_finite()) {
+    if coeffs.iter().skip(1).any(|value| !value.is_finite()) {
         return Err(crate::Error::CorruptData("nonfinite profile calibration"));
     }
     if !valid_shape {
@@ -754,6 +757,11 @@ mod tests {
     fn profile_calibration_rejects_missing_ftms_and_nonfinite_values() {
         assert!(validate_profile_calibration(&[], Some(crate::Analyzer::FTMS)).is_err());
         assert!(validate_profile_calibration(&[], None).is_err());
+        let nan = f64::NAN;
+        for (coefficients, valid) in [([nan, 0.0, 1.0, 1.0], true), ([0.0, nan, 1.0, 1.0], false)] {
+            let result = validate_profile_calibration(&coefficients, Some(crate::Analyzer::FTMS));
+            assert_eq!(result.is_ok(), valid);
+        }
         assert!(validate_profile_calibration(&[], Some(crate::Analyzer::ITMS)).is_ok());
         assert!(validate_profile_calibration(&[0.0, 1.0], Some(crate::Analyzer::FTMS)).is_err());
         assert!(validate_profile_calibration(
