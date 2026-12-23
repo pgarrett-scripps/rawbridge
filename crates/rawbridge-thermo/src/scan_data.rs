@@ -32,6 +32,14 @@ pub struct ProfileChunk {
     pub fudge: Option<f32>,
 }
 
+impl ProfileChunk {
+    /// The chunk's first bin on the scan's grid. The file stores it as a signed number: a chunk
+    /// at the edge of the scan range can start before bin 0 (`first_bin` keeps the stored bits).
+    pub fn start_bin(&self) -> i64 {
+        i64::from(self.first_bin as i32)
+    }
+}
+
 /// Profile spectrum data.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -184,8 +192,9 @@ impl ScanDataPacket {
         mass_ranges: u32,
         scratch: &'a mut Vec<u8>,
     ) -> Result<(&'a [u8], bool)> {
-        // Layout bit 16 (0x10000) means m/z is f64 instead of f32.
-        let wide_mz = header.layout & 0x10000 != 0;
+        // Layout bit 16 (0x10000) means m/z is f64 instead of f32 in formats 60 and later. Format 57
+        // sets it on f32 lists too (PRIDE PXD000874, layout 0x3ffff), so one list's own size decides.
+        let mut wide_mz = header.layout & 0x10000 != 0;
         if header.peak_list_size == 0 {
             return Ok((&[], wide_mz));
         }
@@ -193,6 +202,19 @@ impl ScanDataPacket {
             return Self::read_ranged_peak_block(r, header, mass_ranges, wide_mz, scratch);
         }
         let count = r.read_u32()? as usize;
+        // The list is a count and that many peaks of 2 (f32 m/z) or 3 (f64 m/z) words.
+        if count != 0 {
+            let words = u64::from(header.peak_list_size - 1);
+            wide_mz = match words.checked_sub(2 * count as u64) {
+                Some(0) => false,
+                Some(rest) if rest == count as u64 => true,
+                _ => {
+                    return Err(Error::CorruptData(
+                        "peak count does not fill the packet's peak list size",
+                    ))
+                }
+            };
+        }
         // The whole peak list in one read, then parsed from the bytes: a
         // field at a time is two reads per peak, around 2,400 per scan.
         let block = r.read_items_into(scratch, count, peak_item_size(wide_mz))?;
@@ -443,11 +465,18 @@ impl Profile {
             for item in block.chunks_exact(4) {
                 signal.push(f32::from_le_bytes([item[0], item[1], item[2], item[3]]));
             }
-            chunks.push(ProfileChunk {
+            let chunk = ProfileChunk {
                 first_bin,
                 signal,
                 fudge,
-            });
+            };
+            // A chunk can start before the grid (PTCR scans: 35 and 43 bins, 163 and 249 long),
+            // but one with no bin on it is not a position on this scan's axis.
+            let start = chunk.start_bin();
+            if start > i64::from(nbins) || start + (chunk.signal.len() as i64) < 0 {
+                return Err(Error::CorruptData("profile chunk outside the scan's bins"));
+            }
+            chunks.push(chunk);
         }
 
         Ok(Self {
@@ -470,11 +499,18 @@ impl Profile {
     ///   `first_value + (q + 1) * step`, which is where the oracle and the instrument's own
     ///   scan-header base peak put it; an FT bin `q` is at `freq_to_mz(first_value + q * step)`
     ///   plus the chunk's m/z correction ("fudge").
+    /// - Unlike msconvert, a chunk that starts before bin 0 ([`ProfileChunk::start_bin`]) keeps its
+    ///   own m/z. msconvert moves such a chunk up to bin 1, away from the scan's stored centroids.
     /// - Zero bins: four before and four after every chunk (fewer where chunks are closer), and
     ///   `q` 1-4 and `nbins-3..=nbins` at the ends of the scan range, all where there is no signal,
     ///   placed with the same rule as the signal bins.
     /// - A zero bin takes the fudge of the next chunk at or after it, or of the last chunk past
     ///   the end.
+    /// - A zero-intensity point that this puts at or below the point before it goes 1e-5 above that
+    ///   point, as in msconvert; one with signal is an error
+    ///   (chunk corrections differ between neighbours: 3183 such points in MTBLS5657
+    ///   20200612_01_Neg_DOPAEx2_ZH04.RAW and 141 in GPST000122 NGlycans_Serum_Fetuin_File1.raw,
+    ///   whose 6674 profile spectra then all equal msconvert's).
     pub fn padded_mz_intensity(
         &self,
         coefficients: &[f64],
@@ -494,12 +530,11 @@ impl Profile {
         let signal = profile.to_mz_intensity(coefficients);
         // q -> (m/z, intensity)
         let mut bins: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-        let mut k = 0;
+        let mut signal = signal.into_iter();
         for (ci, c) in chunks.iter().enumerate() {
-            for i in 0..c.signal.len() {
-                let q = c.first_bin as i64 + i as i64 + shift;
-                let (m, v) = signal[k];
-                k += 1;
+            let first = c.start_bin() + shift;
+            for q in first..first + c.signal.len() as i64 {
+                let (m, v) = signal.next().ok_or("profile bins and signal differ")?;
                 // Guard: the zero bins below are placed by the same rule.
                 if m.to_bits() != position(q, ci).to_bits() {
                     return Err(format!(
@@ -514,7 +549,7 @@ impl Profile {
         let mut zeros: Vec<i64> = Vec::new();
         zeros.extend(1..=4);
         zeros.extend(nbins - 3..=nbins);
-        let starts: Vec<i64> = chunks.iter().map(|c| c.first_bin as i64 + shift).collect();
+        let starts: Vec<i64> = chunks.iter().map(|c| c.start_bin() + shift).collect();
         for (c, &first) in chunks.iter().zip(&starts) {
             let last = first + c.signal.len() as i64 - 1;
             zeros.extend(first - 4..first);
@@ -529,9 +564,23 @@ impl Profile {
         }
         let mut mz = Vec::with_capacity(bins.len());
         let mut intensity = Vec::with_capacity(bins.len());
-        for (m, v) in bins.into_values() {
+        for (mut m, v) in bins.into_values() {
             if !m.is_finite() || !v.is_finite() {
                 return Err("profile point with non-finite m/z or intensity".to_string());
+            }
+            if m <= 0.0 {
+                return Err(format!("profile point at m/z {m}"));
+            }
+            if let Some(&previous) = mz.last() {
+                if m <= previous {
+                    // no file is known to need this for a point with signal, so none is moved
+                    if v != 0.0 {
+                        return Err(format!(
+                            "profile point with signal at m/z {m} is not above the point before it ({previous})"
+                        ));
+                    }
+                    m = previous + 1e-5;
+                }
             }
             mz.push(m);
             intensity.push(v);
@@ -580,8 +629,9 @@ impl Profile {
         // the BSA-FT fixtures.
         let bin_offset = if coefficients.is_empty() { 1.0 } else { 0.0 };
         self.chunks.iter().flat_map(move |chunk| {
-            chunk.signal.iter().enumerate().map(move |(i, &intensity)| {
-                let bin_global = chunk.first_bin as f64 + i as f64 + bin_offset;
+            let bins = (chunk.start_bin()..).zip(&chunk.signal);
+            bins.map(move |(bin, &intensity)| {
+                let bin_global = bin as f64 + bin_offset;
                 let freq = self.first_value + bin_global * self.step;
                 // The per-chunk fudge is an additive m/z correction applied
                 // after frequency-to-m/z conversion, not a frequency offset.
@@ -630,6 +680,68 @@ pub fn freq_to_mz(freq: f64, coefficients: &[f64]) -> f64 {
         }
         _ => f64::NAN,
     }
+}
+
+/// Scan packet type of the SRM packets [`read_srm_packet`] reads.
+pub(crate) const SRM_PACKET_TYPE: u16 = 24;
+
+/// Read an SRM packet of a TSQ Quantum or Vantage (scan packet type 24, formats 63, 64 and 66).
+///
+/// The scan's `offset` (from the data address) points at `entries` descriptors of 20 bytes
+/// (format 63: `u32` address, two `f32` Q3 limits, a `u32` and an `f32`) or 28 (from format 64: an
+/// unused `u32`, the same fields, then a `u64` address). The first descriptor's address is where
+/// the scan's peaks start, from the data address; the last one, all zero otherwise, holds their
+/// size in bytes. The peaks are `(f32 m/z, f32 intensity)` pairs, then one flag byte each, and
+/// end where the descriptors start.
+///
+/// Evidence: all 97,089 scans of PXD041914 (TSQ Vantage, 63), PXD042394 (TSQ Vantage, 64), a TSQ
+/// Quantum Ultra file (64) and PXD020246 (TSQ Quantum, 63) have exactly this shape, and the
+/// peaks of the first three equal ProteoWizard's (`--srmAsSpectra`). So do all 10,643 of PXD036704
+/// (TSQ Vantage, 66) and 154,638 spectra of six files not used while this was written.
+pub fn read_srm_packet<R: Read + Seek>(
+    source: &mut R,
+    data_addr: u64,
+    offset: u64,
+    entries: u32,
+    version: u32,
+) -> Result<Vec<Peak>> {
+    if entries < 2 {
+        return Err(Error::CorruptData("SRM packet without a channel"));
+    }
+    let size = if version >= 64 { 28 } else { 20 };
+    source.seek(SeekFrom::Start(data_addr.saturating_add(offset)))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let mut scratch = Vec::new();
+    let table = r.read_items_into(&mut scratch, entries as usize, size)?;
+    let address = |k: usize| -> Result<u64> {
+        if version >= 64 {
+            crate::bytes::read_u64_le(table, k * size + 20)
+        } else {
+            crate::bytes::read_u32_le(table, k * size).map(u64::from)
+        }
+    };
+    let last = entries as usize - 1;
+    let (start, bytes) = (address(0)?, address(last)?);
+    let end = table[last * size + 4..last * size + 20]
+        .iter()
+        .all(|&b| b == 0);
+    let count = bytes / 8;
+    if !end
+        || bytes % 8 != 0
+        || start.checked_add(bytes).and_then(|p| p.checked_add(count)) != Some(offset)
+    {
+        return Err(Error::CorruptData(
+            "SRM packet descriptors do not match its peaks",
+        ));
+    }
+    source.seek(SeekFrom::Start(data_addr.saturating_add(start)))?;
+    let mut r = BinaryReader::new(&mut *source);
+    let block = r.read_items_into(&mut scratch, count as usize, 8)?;
+    let mut peaks = Vec::with_capacity(count as usize);
+    for_each_peak(block, false, |mz, intensity| {
+        peaks.push(Peak { mz, intensity });
+    });
+    Ok(peaks)
 }
 
 /// Read a flat-peak scan (TSQ/SRM format).
@@ -1032,12 +1144,15 @@ mod tests {
         // peak_list_size must be nonzero or read_peaks short-circuits to an
         // empty Vec before ever reading a count.
         let mut header = header_with(0, 0, 0);
-        header.peak_list_size = 1;
-        let mut bytes = u32::MAX.to_le_bytes().to_vec(); // declared peak count
-        bytes.extend_from_slice(&[0u8; 4]); // far short of what's needed
-        let mut r = BinaryReader::new(Cursor::new(bytes));
-        let err = ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new()).unwrap_err();
-        assert!(matches!(err, Error::AllocationTooLarge { .. }));
+        header.peak_list_size = 1 + 2 * 1_000_000;
+        let read = |count: u32| {
+            let mut bytes = count.to_le_bytes().to_vec(); // declared peak count
+            bytes.extend_from_slice(&[0u8; 4]); // far short of what's needed
+            let mut r = BinaryReader::new(Cursor::new(bytes));
+            ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new()).unwrap_err()
+        };
+        assert!(matches!(read(1_000_000), Error::AllocationTooLarge { .. }));
+        assert!(matches!(read(u32::MAX), Error::CorruptData(_)));
     }
 
     /// Peak-list bytes: a count word followed by `count` items, narrow
@@ -1057,10 +1172,11 @@ mod tests {
 
     #[test]
     fn read_peaks_decodes_the_block_the_same_in_both_layouts() {
-        for wide_mz in [false, true] {
+        // 0x3ffff: format 57 sets the f64 bit on f32 lists (PXD000874); the list size decides
+        for (layout, wide_mz) in [(0, false), (0x10000, true), (0x3ffff, false)] {
             let mut header = header_with(0, 0, 0);
-            header.peak_list_size = 1;
-            header.layout = if wide_mz { 0x10000 } else { 0 };
+            header.peak_list_size = if wide_mz { 10 } else { 7 };
+            header.layout = layout;
             let expected = [(500.5f64, 10.0f32), (700.25, 2.5), (1000.125, 0.0)];
             let bytes = peak_list_bytes(&expected, wide_mz);
             let item_size = if wide_mz { 12 } else { 8 };
@@ -1083,7 +1199,7 @@ mod tests {
         // three: the error is the one a peak-at-a-time read gave, at the
         // offset of the peak that could not be read whole.
         let mut header = header_with(0, 0, 0);
-        header.peak_list_size = 1;
+        header.peak_list_size = 7;
         let mut bytes = peak_list_bytes(&[(500.0, 1.0), (600.0, 2.0)], false);
         bytes[0] = 3;
         bytes.extend_from_slice(&700.0f32.to_le_bytes());
@@ -1101,6 +1217,18 @@ mod tests {
             ),
             "got {error:?}"
         );
+    }
+
+    #[test]
+    fn a_peak_count_that_does_not_fill_the_list_is_refused() {
+        let bytes = peak_list_bytes(&[(500.0, 1.0), (600.0, 2.0)], false);
+        for size in [1, 4, 6, 8, 100] {
+            let mut header = header_with(0, 0, 0);
+            header.peak_list_size = size;
+            let mut r = BinaryReader::new(Cursor::new(bytes.clone()));
+            let peaks = ScanDataPacket::read_peaks(&mut r, &header, 1, &mut Vec::new());
+            assert!(matches!(peaks, Err(Error::CorruptData(_))), "{size}");
+        }
     }
 
     /// A whole packet: the 40-byte header with `ranges` as its first word,
@@ -1195,6 +1323,79 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    /// Peaks, flag bytes and descriptors of one SRM packet; returns the bytes and the offset.
+    fn srm_packet(version: u32, peaks: &[(f32, f32)], channels: usize) -> (Vec<u8>, u64) {
+        let start = 5u64;
+        let mut bytes = vec![0xAA; start as usize];
+        for (mz, intensity) in peaks {
+            bytes.extend_from_slice(&mz.to_le_bytes());
+            bytes.extend_from_slice(&intensity.to_le_bytes());
+        }
+        bytes.extend(std::iter::repeat_n(6, peaks.len()));
+        let offset = bytes.len() as u64;
+        for k in 0..=channels {
+            let address = match k {
+                0 => start,
+                k if k == channels => 8 * peaks.len() as u64,
+                _ => 0,
+            };
+            let first = if version >= 64 { 0 } else { address as u32 };
+            bytes.extend_from_slice(&first.to_le_bytes());
+            let filler = if k == channels { 0u8 } else { 0x42 };
+            bytes.extend_from_slice(&[filler; 16]);
+            if version >= 64 {
+                bytes.extend_from_slice(&address.to_le_bytes());
+            }
+        }
+        (bytes, offset)
+    }
+
+    #[test]
+    fn srm_packets_are_read_through_their_descriptors() {
+        let expected = [(471.304f32, 0.905f32), (528.325, 1.0178), (0.0, 0.0)];
+        for version in [63, 64, 66] {
+            // a scan may store fewer peaks than it has channels
+            for channels in [3, 4] {
+                let (bytes, offset) = srm_packet(version, &expected, channels);
+                let peaks = read_srm_packet(
+                    &mut Cursor::new(bytes),
+                    0,
+                    offset,
+                    channels as u32 + 1,
+                    version,
+                )
+                .unwrap();
+                let peaks: Vec<_> = peaks.iter().map(|p| (p.mz as f32, p.intensity)).collect();
+                assert_eq!(peaks, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn srm_packets_with_other_descriptors_are_refused() {
+        let peaks = [(471.304f32, 0.905f32), (528.325, 1.0178)];
+        for version in [63, 64, 66] {
+            let (bytes, offset) = srm_packet(version, &peaks, 2);
+            let read = |bytes: &[u8], offset, entries| {
+                read_srm_packet(
+                    &mut Cursor::new(bytes.to_vec()),
+                    0,
+                    offset,
+                    entries,
+                    version,
+                )
+            };
+            assert!(read(&bytes, offset, 3).is_ok());
+            assert!(read(&bytes, offset, 0).is_err());
+            assert!(read(&bytes, offset, 2).is_err());
+            assert!(read(&bytes, offset + 1, 3).is_err());
+            assert!(read(&bytes, offset, u32::MAX).is_err());
+            let mut other = bytes.clone();
+            other[offset as usize + if version >= 64 { 20 } else { 0 }] ^= 1;
+            assert!(read(&other, offset, 3).is_err());
+        }
     }
 
     #[test]
@@ -1417,6 +1618,110 @@ mod tests {
         };
         let result = profile.to_mz_intensity(&[]);
         assert_eq!(result.len(), 3);
+    }
+
+    #[test]
+    fn a_chunk_can_start_before_the_first_bin() {
+        // Scan 20 of MassIVE MSV000092002 "IL22-Fc SA8 DIA-PTCR.raw" (Orbitrap Eclipse): the
+        // first chunk starts at bin -35, stored as 4294967261; its point 159 is the apex of the
+        // scan's first stored centroid, m/z 2003.302. Read as unsigned, the chunk's points were
+        // at m/z 0.00000005.
+        let coefficients = [
+            0.0,
+            0.0,
+            0.0,
+            211895361.2589756,
+            133440.73174025124,
+            0.0,
+            0.0,
+        ];
+        let profile = Profile {
+            first_value: 327.171875,
+            step: -0.015625,
+            peak_count: 1,
+            nbins: 13615,
+            chunks: vec![ProfileChunk {
+                first_bin: 4294967261,
+                signal: vec![1.0; 163],
+                fudge: Some(0.0),
+            }],
+        };
+        assert_eq!(profile.chunks[0].start_bin(), -35);
+        let signal = profile.to_mz_intensity(&coefficients);
+        assert_eq!(signal.len(), 163);
+        assert!((signal[159].0 - 2003.302).abs() < 0.1, "{}", signal[159].0);
+        let (mz, _) = profile.padded_mz_intensity(&coefficients).unwrap();
+        assert_eq!(mz[0], signal[0].0);
+        assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
+    }
+
+    #[test]
+    fn a_chunk_with_no_bin_on_the_grid_is_refused() {
+        let read = |first_bin: i32| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&327.171875f64.to_le_bytes());
+            bytes.extend_from_slice(&(-0.015625f64).to_le_bytes());
+            for v in [1u32, 100, first_bin as u32, 4] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0; 16]);
+            let mut r = BinaryReader::new(Cursor::new(bytes));
+            Profile::read(&mut r, 0, &mut Vec::new())
+        };
+        for ok in [-4, -1, 0, 96, 100] {
+            assert!(read(ok).is_ok(), "{ok}");
+        }
+        for bad in [i32::MIN, -1000, -5, 101, i32::MAX] {
+            assert!(matches!(read(bad), Err(Error::CorruptData(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn profile_points_at_or_below_zero_are_refused() {
+        let profile = Profile {
+            first_value: 0.02,
+            step: 0.01,
+            peak_count: 1,
+            nbins: 20,
+            chunks: vec![ProfileChunk {
+                first_bin: -4i32 as u32,
+                signal: vec![1.0; 6],
+                fudge: None,
+            }],
+        };
+        assert!(profile.padded_mz_intensity(&[]).is_err());
+    }
+
+    #[test]
+    fn zero_points_never_fall_below_the_signal_before_them() {
+        // Two chunks four bins apart, the second with a correction of -0.03: the zero bins
+        // between them take it, and the first would land below the last signal bin.
+        let chunk = |first_bin, fudge| ProfileChunk {
+            first_bin,
+            signal: vec![1.0; 2],
+            fudge: Some(fudge),
+        };
+        let profile = Profile {
+            first_value: 100.0,
+            step: 0.01,
+            peak_count: 2,
+            nbins: 20,
+            chunks: vec![chunk(8, 0.0), chunk(14, -0.03)],
+        };
+        let (mz, intensity) = profile.padded_mz_intensity(&[]).unwrap();
+        let last = intensity.iter().position(|&v| v > 0.0).unwrap() + 1;
+        assert!((mz[last] - 100.10).abs() < 1e-9);
+        assert_eq!(intensity[last + 1], 0.0);
+        assert_eq!(mz[last + 1], mz[last] + 1e-5);
+        assert!(mz.windows(2).all(|w| w[0] < w[1]), "{mz:?}");
+
+        // A correction that puts signal below the chunk before it is refused, not moved.
+        let profile = Profile {
+            chunks: vec![chunk(8, 0.0), chunk(14, -0.09)],
+            ..profile
+        };
+        let error = profile.padded_mz_intensity(&[]).unwrap_err();
+        assert!(error.contains("with signal"), "{error}");
     }
 
     #[test]

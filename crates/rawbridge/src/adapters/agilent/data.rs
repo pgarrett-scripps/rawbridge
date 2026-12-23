@@ -16,7 +16,7 @@ use rawbridge_agilent::AgilentDataset;
 use rawbridge_agilent::dataset::{Device, devices, tag_text};
 use rawbridge_agilent::layout::{
     DadRecord, FORMAT_PEAK, FORMAT_PROFILE, FORMAT_QUAD_PEAK, ScanLayout, ScanRecord, SignalDef,
-    dad_values, decode_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
+    dad_values, decode_file_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
     scan_file_header, signal_block, signal_directory,
 };
 use rawbridge_core::reader::{Dataset, SpectrumView};
@@ -45,14 +45,23 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
 /// `AcqSoftwareVersion`) of each oracle fixture that verifies a mode; any other instrument or
 /// writer fails closed for that mode.
 type Verified = &'static [(&'static str, &'static str)];
-/// 6560 ion mobility: MTBLS427 and the pwiz `ImsSynth*.d` fixtures, positive polarity.
+/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures and MSV000090864, positive polarity.
 const IMS_VERIFIED: Verified = &[
     ("G6560A", "6560 IM-QTOF B.06.00 (B6032)"),
     (
         "G6560sim",
         "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
     ),
+    IMS_MULTIPLEXED,
 ];
+/// Also the verified case of a recalibration by IM-MS Reprocessor (frames with a `MassCalOffset`).
+/// 6560 multiplexed acquisition that was not demultiplexed (`ImsGateMode` 2, `ImsMuxProcessing` 1),
+/// with pump signals, which pwiz does not write next to ion-mobility data: MSV000090864
+/// `60- Compound 14_1.d`.
+const IMS_MULTIPLEXED: (&str, &str) = (
+    "G6560A",
+    "6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)",
+);
 /// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`, positive.
 const ALL_IONS_VERIFIED: Verified = &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
 /// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334, negative.
@@ -64,6 +73,10 @@ const TARGETED_MSMS_VERIFIED: Verified = &[(
 const DAD_SIGNALS_VERIFIED: Verified =
     &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
 
+/// Q-TOF DDA acquired as profiles only (no centroid block, no MSPeak.bin): MSV000090781
+/// `210923_BlankMeOH_1_10uL_75-100.d`, positive; its Contents.xml names no writer.
+const PROFILE_ONLY_VERIFIED: Verified = &[("G6520B", "")];
+
 fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
     list.iter().any(|&(m, w)| m == model && w == writer)
 }
@@ -74,6 +87,7 @@ struct ModeGates {
     all_ions: bool,
     targeted_msms: bool,
     dad_signals: bool,
+    profile_only: bool,
 }
 
 impl ModeGates {
@@ -82,6 +96,7 @@ impl ModeGates {
             all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
             targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
             dad_signals: is_verified(DAD_SIGNALS_VERIFIED, model, writer),
+            profile_only: is_verified(PROFILE_ONLY_VERIFIED, model, writer),
         }
     }
 }
@@ -129,6 +144,9 @@ pub(crate) enum BlockKind {
     /// the file is MSStorageMode_PeakDetectedSpectrum (PXD007772, PXD020215, PXD020434,
     /// PXD032664).
     TofCentroidOnly,
+    /// Q-TOF scan whose record holds only a profile block (MSStorageMode_ProfileSpectrum), in a
+    /// directory without an MSPeak.bin (MSV000090781).
+    TofProfileOnly,
 }
 
 /// One MSScan.bin row with the vendor enumerations resolved.
@@ -184,6 +202,7 @@ pub(crate) struct DadSpectra {
 pub(crate) struct MassHunterData {
     ds: Mutex<AgilentDataset>,
     profile_path: Option<PathBuf>,
+    profile_compression: i32,
     pub rows: Vec<Row>,
     pub device_type: DeviceType,
     pub device_name: String,
@@ -223,10 +242,68 @@ pub(crate) struct ImsFrame {
     pub drift_mid_ms: f64,
 }
 
+/// 6560 single-field CCS calibration: pwiz's SpectrumList_IonMobility_Test on ImsSynth_Chrom.d.
+const CCS_VERIFIED: Verified = &[(
+    "G6560sim",
+    "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
+)];
+
+/// The single-field CCS calibration of a 6560 acquisition (AcqData/OverrideImsCal.xml):
+/// drift time = TFix + Beta * CCS * sqrt(m / (m + drift gas mass)) for a singly charged ion of
+/// m/z `m`. The equation is the published single-field one; it gives the six CCS values of pwiz's
+/// SpectrumList_IonMobility_Test to 1e-5 square angstrom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CcsCalibration {
+    gas_mass: f64,
+    t_fix: f64,
+    beta: f64,
+}
+
+impl CcsCalibration {
+    /// `None` for anything but the verified layout: file version 1, one single-field calibration
+    /// in nitrogen, usable numbers.
+    fn parse(xml: &str) -> Option<Self> {
+        if tag_text(xml, "FileVersion")? != "1" {
+            return None;
+        }
+        let cal = tag_text(xml, "SingleFieldCcsCalibration")?;
+        let gas = cal.split_once("<DriftGas mass=\"")?.1;
+        let (mass, rest) = gas.split_once('"')?;
+        if !rest.starts_with(">N2</DriftGas>") {
+            return None;
+        }
+        let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let c = Self {
+            gas_mass: number(mass)?,
+            t_fix: number(&tag_text(&cal, "TFix")?)?,
+            beta: number(&tag_text(&cal, "Beta")?)?,
+        };
+        (c.gas_mass > 0.0 && c.beta > 0.0).then_some(c)
+    }
+
+    /// Drift time per CCS, less TFix; NaN for the charges and m/z no fixture verifies.
+    fn slope(&self, mz: f64, charge: i32) -> f64 {
+        if charge != 1 || !(mz.is_finite() && mz > 0.0) {
+            return f64::NAN;
+        }
+        self.beta * (mz / (mz + self.gas_mass)).sqrt()
+    }
+
+    pub fn drift_time_to_ccs(&self, drift_time_ms: f64, mz: f64, charge: i32) -> f64 {
+        (drift_time_ms - self.t_fix) / self.slope(mz, charge)
+    }
+
+    pub fn ccs_to_drift_time(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        self.t_fix + ccs * self.slope(mz, charge)
+    }
+}
+
 /// The ion-mobility frames of a 6560 acquisition.
 #[derive(Clone, Debug)]
 pub(crate) struct ImsData {
     pub frames: Vec<ImsFrame>,
+    /// MIDAC's drift time to CCS conversion, where the acquisition has a verified calibration.
+    pub ccs: Option<CcsCalibration>,
     /// MIDAC `getDriftBinsPresent()` of the first frame.
     pub drift_bins_per_frame: i64,
 }
@@ -374,7 +451,7 @@ impl MassHunterData {
         for row in &rows {
             scan_types |= row.scan_type.bit();
             match row.block {
-                BlockKind::QuadProfile => has_profile = true,
+                BlockKind::QuadProfile | BlockKind::TofProfileOnly => has_profile = true,
                 BlockKind::QuadPoints | BlockKind::TofCentroidOnly => has_peak = true,
                 BlockKind::TofPeaksNoProfile | BlockKind::TofProfile => {
                     has_profile = true;
@@ -422,6 +499,7 @@ impl MassHunterData {
         }
 
         let mut data = MassHunterData {
+            profile_compression: ds.header().profile_compression,
             ds: Mutex::new(ds),
             profile_path,
             rows,
@@ -471,6 +549,7 @@ impl MassHunterData {
                 "ion-mobility data from {ms_model:?} written by {software_version:?} is not verified (verified: {IMS_VERIFIED:?})"
             )));
         }
+        let multiplexed = (ms_model, software_version.trim()) == IMS_MULTIPLEXED;
         let (frames, methods) = ds
             .ims_frames()
             .ok_or_else(|| unsupported("ion-mobility index without frames"))?;
@@ -544,9 +623,10 @@ impl MassHunterData {
             checked_drift_bins_per_frame(m.max_ms_per_frame)
                 .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
             let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
-            if modes != (Some(1), Some(1), Some(1), Some(1)) {
+            let gate = if multiplexed { 2 } else { 1 };
+            if modes != (Some(1), Some(gate), Some(1), Some(1)) {
                 return Err(unsupported(format!(
-                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, single gate, no demultiplexing, single trap)",
+                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, no demultiplexing, single trap, and single gate or, for {IMS_MULTIPLEXED:?}, multiplexed)",
                     m.id
                 )));
             }
@@ -614,6 +694,12 @@ impl MassHunterData {
                     m.id
                 )));
             };
+            if f.mass_cal_offset.is_some_and(|o| o != 0) && !multiplexed {
+                return Err(unsupported(format!(
+                    "frame {}: recalibrated ion-mobility data is verified only for {IMS_MULTIPLEXED:?}",
+                    f.frame_id
+                )));
+            }
             let mut probe = template.clone();
             probe.calibration_id = m.mass_cal_id;
             probe.mass_cal_offset = f.mass_cal_offset;
@@ -669,7 +755,11 @@ impl MassHunterData {
                 ));
             }
         }
-        if !signals(acq, devs, ModeGates::default())?.is_empty() || dad_spectra(acq)?.is_some() {
+        let mut signals = signals(acq, devs, ModeGates::default())?;
+        if multiplexed {
+            signals.retain(|s| s.kind == MS_absorption_chromatogram);
+        }
+        if !signals.is_empty() || dad_spectra(acq)?.is_some() {
             return Err(unsupported(
                 "device signals or DAD spectra next to ion-mobility data are not verified",
             ));
@@ -677,6 +767,7 @@ impl MassHunterData {
         let _ = dir;
         let profile_path = find_ci(acq, "MSProfile.bin");
         Ok(MassHunterData {
+            profile_compression: ds.header().profile_compression,
             ds: Mutex::new(ds),
             profile_path,
             rows: Vec::new(),
@@ -694,6 +785,10 @@ impl MassHunterData {
             dad: None,
             ims: Some(ImsData {
                 frames: out,
+                ccs: is_verified(CCS_VERIFIED, ms_model, software_version.trim())
+                    .then(|| read_text(acq, "OverrideImsCal.xml"))
+                    .flatten()
+                    .and_then(|xml| CcsCalibration::parse(&xml)),
                 drift_bins_per_frame,
             }),
             software_version,
@@ -753,7 +848,7 @@ impl MassHunterData {
                 pts.push((b + 1, 0));
             }
         }
-        let mz = |bin: u32| cal.mz(p.step_x.mul_add(f64::from(bin), p.first_x));
+        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
         let last = bins.last().expect("checked above").0;
         Ok((
             pts.iter().map(|&(b, _)| mz(b)).collect(),
@@ -855,8 +950,10 @@ impl MassHunterData {
     /// flight-time bin of the MSProfile.bin block calibrated to m/z, zeros included, plus one more
     /// zero-intensity bin past the last stored one. On 3T3-L1_LD.d the oracle's scan window is
     /// m/z(bin 0) to m/z(bin n) for n stored bins (equal to the block's MaxX), and a scan whose last
-    /// stored bin is non-zero ends with that extra zero point.
-    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f32>)> {
+    /// stored bin is non-zero ends with that extra zero point. The m/z values are computed on
+    /// demand ([`XAxis::Grid`]): the callers drop most of the zero bins (92% of the bins of
+    /// MTBLS8088 P_UV2_2_allions.d), and the calibration is the largest cost of reading a scan.
+    pub fn tof_profile(&self, i: usize) -> rawbridge_msdata::model::Result<(XAxis, Vec<f32>)> {
         let r = &self.rows[i].rec;
         let blk = r
             .blocks
@@ -877,8 +974,13 @@ impl MassHunterData {
                 ))
             })?;
         let bytes = read_block(path, blk.offset, blk.byte_count)?;
-        let prof = decode_profile(&bytes, n, blk.uncompressed_byte_count)
-            .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
+        let prof = decode_file_profile(
+            &bytes,
+            n,
+            blk.uncompressed_byte_count,
+            self.profile_compression,
+        )
+        .map_err(|e| runtime(format!("[Reader_Agilent] scan {}: {e}", r.scan_id)))?;
         let cal = self
             .ds
             .lock()
@@ -895,9 +997,13 @@ impl MassHunterData {
         // non-zero and reach m/z(bin n), 96 end at m/z(bin n-1); Q-TOF 3T3-L1_LD.d, MTBLS1334,
         // MTBLS8088)
         let extra = prof.counts.last().is_some_and(|&c| c != 0);
-        let x: Vec<f64> = (0..n + usize::from(extra))
-            .map(|k| cal.mz(prof.first_x + prof.step_x * k as f64))
-            .collect();
+        let x = XAxis::Grid {
+            calibration: cal,
+            first: prof.first_x,
+            step: prof.step_x,
+            len: n + usize::from(extra),
+            last: std::cell::Cell::new(None),
+        };
         let mut y: Vec<f32> = prof.counts.iter().map(|&c| c as f32).collect();
         if extra {
             y.push(0.0);
@@ -990,6 +1096,58 @@ impl MassHunterData {
 
     pub fn non_ms_scan_count(&self) -> usize {
         self.dad.as_ref().map_or(0, |d| d.records.len())
+    }
+}
+
+/// The m/z values of a spectrum.
+pub enum XAxis {
+    Values(Vec<f64>),
+    /// The flight-time bins `first + step * k` for `k` in `0..len`, calibrated when asked for.
+    Grid {
+        calibration: rawbridge_agilent::layout::Calibration,
+        first: f64,
+        step: f64,
+        len: usize,
+        /// see [`rawbridge_agilent::layout::Calibration::profile_mz_after`]
+        last: std::cell::Cell<Option<(f64, f64)>>,
+    },
+}
+
+impl XAxis {
+    pub fn len(&self) -> usize {
+        match self {
+            XAxis::Values(x) => x.len(),
+            XAxis::Grid { len, .. } => *len,
+        }
+    }
+
+    /// The m/z of point `k`, which must be below [`XAxis::len`].
+    pub fn at(&self, k: usize) -> f64 {
+        match self {
+            XAxis::Values(x) => x[k],
+            XAxis::Grid {
+                calibration,
+                first,
+                step,
+                last,
+                ..
+            } => {
+                let mut l = last.get();
+                let mz = calibration.profile_mz_after(first + step * k as f64, &mut l);
+                last.set(l);
+                mz
+            }
+        }
+    }
+
+    /// The first and last m/z, `None` without points.
+    pub fn ends(&self) -> Option<(f64, f64)> {
+        let last = self.len().checked_sub(1)?;
+        Some((self.at(0), self.at(last)))
+    }
+
+    pub fn to_vec(&self) -> Vec<f64> {
+        (0..self.len()).map(|k| self.at(k)).collect()
     }
 }
 
@@ -1237,9 +1395,21 @@ fn classify(
                 {
                     BlockKind::TofCentroidOnly
                 }
+                // Q-TOF MS1 and MS/MS acquired as profiles only
+                (Some(p), None)
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && gates.profile_only
+                        && polarity == IonPolarity::Positive
+                        && r.blocks.len() == 1
+                        && p.point_count > 0
+                        && has_profile_file
+                        && !has_peak_file =>
+                {
+                    BlockKind::TofProfileOnly
+                }
                 _ => {
                     return Err(unsupported(format!(
-                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, and Q-TOF centroids only)"
+                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, Q-TOF centroids only, and G6520B profiles only)"
                     )));
                 }
             }
@@ -1656,6 +1826,34 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 #[cfg(test)]
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
+
+    #[test]
+    fn ccs_calibration_needs_the_verified_layout() {
+        use super::CcsCalibration;
+        let xml = "<OverrideImsCalibration><FileVersion>1</FileVersion><SingleFieldCcsCalibration>\
+            <DriftGas mass=\"28.006148\">N2</DriftGas><TFix>-0.22205625910733318</TFix>\
+            <Beta>0.13744107258824212</Beta></SingleFieldCcsCalibration></OverrideImsCalibration>";
+        let c = CcsCalibration::parse(xml).unwrap();
+        assert!((c.drift_time_to_ccs(32.62, 922.01, 1) - 242.55569).abs() < 1e-4);
+        for (mz, charge) in [(0.0, 1), (-5.0, 1), (f64::NAN, 1), (922.01, 0), (922.01, 2)] {
+            assert!(c.drift_time_to_ccs(32.62, mz, charge).is_nan());
+            assert!(c.ccs_to_drift_time(242.55569, mz, charge).is_nan());
+        }
+        for (good, bad) in [
+            ("<FileVersion>1", "<FileVersion>2"),
+            ("N2", "He"),
+            ("28.006148", "0"),
+            ("28.006148", "NaN"),
+            ("-0.22205625910733318", "inf"),
+            ("0.13744107258824212", "0"),
+            ("0.13744107258824212", "x"),
+            ("SingleFieldCcs", "MultiFieldCcs"),
+        ] {
+            let text = xml.replace(good, bad);
+            assert_eq!(CcsCalibration::parse(&text), None, "{good} -> {bad}");
+        }
+        assert_eq!(CcsCalibration::parse(""), None);
+    }
 
     /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
     /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the

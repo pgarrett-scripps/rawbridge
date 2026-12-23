@@ -53,7 +53,8 @@ tables. Summing, smoothing, centroiding and window splitting belong to the appli
   `TdfReader::metadata`.
 - Calibration: the full ModelType 1 m/z model, agreeing with libtimsdata to better than 0.001 ppm;
   the ModelType 2 m/z model when its C3 and C4 equal C0 and C2; and the ModelType 2 mobility model.
-  Other models return `Unsupported`.
+  Other models return `Unsupported`. A recalibration stored in `calibration.sqlite` is applied, as
+  Bruker's library does (`calibration_state` tells which).
 - TSF (`TsfReader`): line and profile spectra, `FrameMsMsInfo` precursors.
 - miniTDF (`MiniTdfReader`, feature `minitdf`): `ms2spectrum.parquet` and `ms2spectrum.bin`.
 

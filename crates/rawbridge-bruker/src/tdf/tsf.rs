@@ -5,9 +5,10 @@
 //! The line spectrum layout follows MannLabs TimsRust `timsrust-tsf`; the
 //! `FrameMsMsInfo` precursor table follows ProteoWizard's Bruker TSF reader.
 use crate::tdf::{
-    DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum, LinearMzScale,
-    MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
-    TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at, schema::TdfMetadata,
+    CalibrationState, DecodeBuffers, Error, ErrorContext, GlobalMetadata, Limits, LineSpectrum,
+    LinearMzScale, MetadataDatabase, MzCalibration, MzModel, ProfileSpectrum, Result, TsfFrameInfo,
+    TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at,
+    recalibration::no_linear_scale, schema::TdfMetadata,
 };
 use std::{
     collections::BTreeMap,
@@ -25,6 +26,7 @@ pub struct TsfReader {
     binary_length: u64,
     frames: BTreeMap<u64, TsfFrameInfo>,
     limits: Limits,
+    state: Option<CalibrationState>,
 }
 
 impl TsfReader {
@@ -56,6 +58,8 @@ impl TsfReader {
         let binary = File::open(directory.join("analysis.tsf_bin"))?;
         let binary_length = binary.metadata()?.len();
         let frames = metadata.tsf_frames(limits, binary_length)?;
+        let state =
+            CalibrationState::open(&directory, limits.metadata, frames.keys().copied(), false)?;
         Ok(Self {
             directory,
             metadata,
@@ -64,11 +68,17 @@ impl TsfReader {
             binary_length,
             frames,
             limits,
+            state,
         })
     }
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+    /// The recalibration applied to m/z: the state of `calibration.sqlite` that Bruker's
+    /// library applies (see [`CalibrationState`]). `None` if there is none.
+    pub fn calibration_state(&self) -> Option<&CalibrationState> {
+        self.state.as_ref()
     }
     /// Untyped access to every table and view.
     pub fn metadata(&self) -> &MetadataDatabase {
@@ -133,7 +143,10 @@ impl TsfReader {
             .frames
             .get(&frame)
             .ok_or_else(|| invalid("unknown frame"))
-            .and_then(|f| self.metadata.mz_model_for(f.mz_calibration_id, f.t1, f.t2));
+            .and_then(|f| match &self.state {
+                Some(state) => state.mz_model(frame),
+                None => self.metadata.mz_model_for(f.mz_calibration_id, f.t1, f.t2),
+            });
         result.map_err(|error| {
             error.with_context(ErrorContext {
                 path: Some(self.directory.join("analysis.tsf")),
@@ -144,8 +157,32 @@ impl TsfReader {
         })
     }
 
-    /// The uncalibrated scale timsrust 0.6 applies to TSF, as for TDF.
+    /// A m/z recorded in the metadata for `frame`, moved to the calibration [`Self::mz_model`]
+    /// uses. Those of `FrameMsMsInfo` (`TriggerMass`) are in the calibration of the
+    /// acquisition; when a [`CalibrationState`] applies, the peaks are not. The value goes to its
+    /// TOF index through the acquisition's model and back through the state's. Without a state it
+    /// is returned unchanged.
+    pub fn recalibrated_mz(&self, frame: u64, mz: f64) -> Result<f64> {
+        if self.state.is_none() {
+            return Ok(mz);
+        }
+        let new = self.mz_model(frame)?;
+        let result = self
+            .frames
+            .get(&frame)
+            .ok_or_else(|| invalid("unknown frame"))
+            .and_then(|info| {
+                self.metadata
+                    .mz_model_for(info.mz_calibration_id, info.t1, info.t2)
+            })
+            .and_then(|acquisition| new.mz(acquisition.tof_index(mz)?));
+        self.in_tsf(result)
+    }
+
+    /// The uncalibrated scale timsrust 0.6 applies to TSF, as for TDF. An error if a
+    /// [`CalibrationState`] applies.
     pub fn linear_mz_scale(&self) -> Result<LinearMzScale> {
+        no_linear_scale(self.state.as_ref(), "mz_model")?;
         let (mut lower, mut upper) = self.global.mz_acq_range()?;
         if self.global.acquisition_software() == Some("Bruker otofControl") {
             lower -= 5.0;

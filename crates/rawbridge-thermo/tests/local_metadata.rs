@@ -1,10 +1,15 @@
+mod support;
 use rawbridge_thermo::RawFileReader;
-use std::path::PathBuf;
 
+// Public MassIVE MSV000098979 (Fusion Lumos, RNA oligonucleotides, negative mode).
 #[test]
-#[ignore = "requires THERMO_LARGE_RAW and THERMO_PUBLIC_CORPUS local fixture paths"]
+#[ignore = "requires the public MSV000098979 fixture"]
 fn local_metadata_regressions() {
-    let large = std::env::var("THERMO_LARGE_RAW").unwrap();
+    let large = support::public(
+        "THERMO_LARGE_RAW",
+        "MSV000098979",
+        "A_1_neg_2100u15c_BEH130_18Jul2025.raw",
+    );
     // `faims_voltage_on` below is read off the trailer record, so this asks
     // for the records.
     let raw = RawFileReader::open_path_with(&large, rawbridge_thermo::OpenOptions::with_records())
@@ -39,27 +44,4 @@ fn local_metadata_regressions() {
         2000
     );
     assert!(raw.scan_events.iter().all(|e| e.coefficients.len() == 7));
-    let corpus = PathBuf::from(std::env::var("THERMO_PUBLIC_CORPUS").unwrap());
-    let corpus = if corpus.is_absolute() {
-        corpus
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(corpus)
-    };
-    let path = corpus.join("FT-HCD-MSX.raw");
-    let raw = RawFileReader::open_path(&path).unwrap();
-    let expected = [522.987607, 698.067188, 502.978512, 768.099021];
-    assert_eq!(raw.scan_events[0].reactions.len(), expected.len());
-    for (r, mz) in raw.scan_events[0].reactions.iter().zip(expected) {
-        assert!((r.precursor_mz - mz).abs() < 1e-9);
-        assert_eq!(r.unknown_double, 5.0);
-    }
-    // The precursor describes the first multiplexed reaction.
-    let precursor = rawbridge_thermo::scan_metadata(&raw, 0)
-        .unwrap()
-        .precursor
-        .unwrap();
-    assert!((precursor.target_mz.unwrap() - expected[0]).abs() < 1e-9);
-    assert!(RawFileReader::open_path(corpus.join("source_cid_test_3scans.raw")).is_ok());
 }

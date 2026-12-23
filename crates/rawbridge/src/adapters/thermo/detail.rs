@@ -436,6 +436,10 @@ pub mod activation {
     pub const ETD: u32 = 16;
     /// Higher-energy collisional dissociation (beam-type CID).
     pub const HCD: u32 = 32;
+    /// Proton transfer reaction.
+    pub const PTR: u32 = 64;
+    /// Ultraviolet photodissociation.
+    pub const UVPD: u32 = 128;
 }
 
 /// pwiz `setActivationType`.
@@ -463,7 +467,10 @@ pub fn set_activation_type(activation_type: u32, supplemental: u32, act: &mut Ac
             act.set_cv(MS_supplemental_beam_type_collision_induced_dissociation);
         }
     }
-    // ActivationType_PTR: // what does this map to?
+    if activation_type & a::UVPD != 0 {
+        act.set_cv(MS_photodissociation);
+    }
+    // PTR: pwiz writes no activation term ("what does this map to?"; MSV000092002)
     if activation_type & a::MPD != 0 {
         act.set_cv(MS_multiphoton_dissociation);
     }

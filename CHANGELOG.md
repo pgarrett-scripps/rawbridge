@@ -8,6 +8,32 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Thermo: ETD scans with supplemental activation and one stored reaction** (LTQ Orbitrap Velos,
+  Orbitrap Velos Pro and other ion traps) get "sa" in the filter string and the supplemental CID step. Both
+  were left out.
+- **Bruker timsTOF: recalibrated runs are read with their recalibration.** A run recalibrated in
+  DataAnalysis, MetaboScape or TASQ, or with an online lock mass, holds the result in
+  `calibration.sqlite`, which was ignored without a warning: TSF m/z, and TDF m/z and 1/K0 for
+  users of the reader crate (`rawbridge convert` refused the eight TDF runs tested for another
+  reason, next entry). On one public run that is a median of 17 ppm, at most 733 ppm, and 4% in 1/K0.
+  m/z and 1/K0 now equal pwiz's. A calibration state that cannot be applied is refused.
+- **Bruker TDF: runs whose accumulation time varies from frame to frame convert.** They were
+  refused; each frame's intensities are scaled by its own time, as pwiz does.
+- **Bruker TDF: 1/K0 equals pwiz's in every bit**, the diaPASEF `WindowGroup` userParams included,
+  and is right for runs with negative TIMS voltages (timsTOF HT, negative mode), where it was
+  negative or missing.
+- **Bruker TDF: ion source code 18 is ESI, not MALDI,** as pwiz writes it (seen on a timsTOF HT and
+  a timsTOF fleX MALDI 2 run with LC).
+- **Bruker BAF: micrOTOF-Q profiles with steep peaks had wrong intensities.** From the first step of about 2000 counts or
+  more between two samples, the rest of the spectrum was wrong, without a warning. All 601 profiles of a public run now
+  equal pwiz's.
+- **Bruker BAF: `Calibrator.ami` is read as pwiz reads it.** After a lock-mass calibration it holds one calibration per
+  spectrum, but the first was used for all: up to 1.1 ppm off in one public run, without a warning. A calibration of
+  another form than the spectra's was ignored (110 ppm in one run that `rawbridge convert` refuses for its writer). m/z
+  now equal pwiz's to rounding; a file that cannot be used is refused.
+- **Bruker BAF: recalibrated runs are read with `calibration.sqlite`,** as pwiz reads them. The reader crate ignored it
+  (median 4.4 ppm, at most 59 ppm off on one public run). `rawbridge convert` refused the affected public runs tested,
+  or found the same recalibration in `Calibrator.ami`. See docs/differences/reader-bruker-baf.md.
 - **Waters: ion-mobility scans with few points are read.** A drift-resolved scan with no non-zero
   points, one, or a few close together stopped the conversion with "off the square-root index grid"
   or "fewer than two non-zero points" (SYNAPT XS DDA, PXD028735). Its zero-intensity points are now
@@ -17,6 +43,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
   TSQ peak layout. An undecodable scan event stream, a missing trailer schema, an unknown MS level
   and profile data without calibration are now refused. See `crates/rawbridge-thermo/CHANGELOG.md`.
+- **Agilent: a calibration saved after the acquisition is applied.** `MSUserCal.bin` (MassHunter
+  Qualitative Analysis, "save new calibration to whole datafile") was ignored without a message, so
+  m/z came from the original calibration (30 ppm away in a public run). Now as in pwiz. See
+  docs/differences/reader-agilent.md, "User calibrations".
+- **Agilent 6560: runs recalibrated with IM-MS Reprocessor** are read with the calibration pwiz uses,
+  the mean over the frames, or refused; each frame's own calibration gave m/z up to 11 ppm away.
+  The rule rests on one public run (MSV000090864, 29 frames), so only its instrument, acquisition
+  software and kind of recalibration are accepted.
 - **Waters: no silent defaults.** A file is refused when a value that decides m/z, intensity, drift
   time or precursor is missing or unexpected, instead of being read with a default (for example, a
   calibration line that could not be parsed left the m/z uncalibrated). No file on hand is affected.
@@ -31,17 +65,64 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   its file-level calibration, as pwiz does, was read with each scan's original one, without a
   warning. No public file on hand has the flag. See docs/differences/reader-sciex.md.
 
+- **SCIEX library: wrong m/z in EPI scans with overlapping segments fixed.** `rawbridge-sciex` counted each
+  segment of an ion-trap scan to its own end instead of the next segment's start, so points after
+  the first segment were up to about 5 m/z too low (PXD009850, PXD001824); after an ER scan, EPI
+  precursors and charge states came from the wrong slot. `rawbridge convert` had the right m/z.
+
 ### Added
 
 - **Waters: `--filter "lockmassRefiner mz=..."` corrects profile data.** The lock mass correction MassLynx
   applies in msconvert is reconstructed for runs whose data and lock mass function are both profile; the
-  factors differ from msconvert's by at most 0.24 ppm (median 0) on two public SYNAPT XS runs. Other runs are still
+  corrected m/z differ from msconvert's by at most 0.21 ppm (median 0) in the windows compared of two public SYNAPT XS runs. Other runs are still
   refused. See docs/differences/filters-lockmass.md.
+- **Thermo: more instruments and scan types.** SRM on TSQ Altis (any Xcalibur version), TSQ Altis Plus and
+  TSQ Quantiva, on TSQ Vantage (RAW 63, 64 and 66) and on TSQ Quantum Ultra (RAW 64); UVPD and proton transfer
+  scans; UV channels ("UV n") and files whose pump channels have no label; enhanced scans (filter token "E")
+  on plain full MS1 scans.
+- **Thermo: older RAW formats 57, 60, 62 and 63** from LTQ, LTQ XL, LTQ Velos, LTQ FT, LTQ FT Ultra, LTQ
+  Orbitrap, LTQ Orbitrap Discovery and LTQ Orbitrap XL; ETD in format 63 only.
 - **`--chromatogramFilter lockmassRefiner`.** Was ignored with a warning;
   now does what pwiz does, on every input. pwiz's filter changes no chromatogram data: it sets each
   chromatogram's `dataProcessingRef` and, for Waters raw input, records a lockmass processing method.
   Invalid values now stop the conversion, as in pwiz. The spectrum filter is unchanged. See
   docs/differences/filters-lockmass.md.
+- **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
+  profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
+  the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
+  2e-10, relative).
+- **Bruker BAF: most public runs now convert.** 16 more pairs of writer version and instrument are read, negative polarity
+  for most of them, more solariX calibrations, broad-band CID and timsTOF Pro runs stored as BAF. In a survey of 415 public
+  datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
+  `chromatography-data.sqlite` are written after TIC and BPC, as pwiz does; such runs were refused. All m/z of the runs
+  compared equal pwiz's to 2e-15 (relative). See docs/differences/reader-bruker-baf.md.
+- **Drift time to CCS conversion for Agilent and Waters.** The readers'
+  `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
+  `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one
+  for Waters, so the Waters formula is checked on one value. Limited to the two verified instruments and
+  charge 1. Converted files do not change. Ported with it: SpectrumList_SorterTest and the
+  parts of SpectrumListCacheTest that apply.
+- **Mobilion `.mbi` reader (feature `mobilion`, on in `rawbridge-cli`).** SLIM ion mobility
+  TOF data reads as msconvert reads it: one spectrum per drift scan, or per frame with
+  `--combineIonMobilitySpectra`, and the TIC, for MS1 and all-ions MS2 frames, with or without
+  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity, multiplexed frames
+  and several collision energies in one frame are refused: no public file verifies them. The library's
+  setting is `Settings::mobilion.combine_ion_mobility_spectra`, off by default. Older
+  files whose stored residual m/z correction msconvert does not apply are read the same way, with a
+  warning. See docs/differences/reader-mobilion.md.
+- **SCIEX: scheduled MRM without stored windows.** Files whose samples
+  store no acquisition windows are read, on the QTRAP 6500+, QTRAP 4500 and Triple Quad 7500 (new
+  instruments), with polarity switching and `--srmAsSpectra` as before. Every chromatogram of
+  ZEN7845394, PXD005017 and MTBLS14273 equals pwiz. All MRM: Q1, Q3 and expected retention times
+  are now rounded exactly as pwiz does; they could be one unit off in the 4th or 5th decimal. See
+  docs/differences/reader-sciex.md.
+- **SCIEX: enhanced MS and enhanced resolution scans, and several periods.** Methods of EMS, ER and
+  EPI scans on the 4000 QTRAP (PXD001824), and positive precursor ion / neutral loss methods over
+  several periods on the QTRAP 5500 (MTBLS143 SGP) are read; every spectrum and chromatogram equals
+  pwiz. EPI m/z, up to 0.001 off before on some files, is now exact. See docs/differences/reader-sciex.md.
+- **SCIEX: TripleTOF 5600 without the plus.** Files whose log names the instrument `TripleTOF 5600`
+  are read (PXD028735). The base peak m/z of TOF spectra with their largest count at the first point
+  now equals pwiz's on every one; on some it was the only value that differed.
 - **`peakPicking vendor` returns the centroids stored in the file.**
   Thermo FT scans, Bruker TDF/TSF, Shimadzu Q-TOF and Agilent TOF/Q-TOF, equal to msconvert's and
   recorded under the vendor's name. Everything else (Thermo ion-trap profiles, Waters, SCIEX, Bruker
@@ -89,6 +170,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Agilent Q-TOF profiles are read faster**, with the same output: the mass calibration runs only on
+  the flight-time bins that are written, not on the empty ones between peaks.
 - **Licences.** rawbridge-cv ships Unimod's notice and the Design Science License for its UNIMOD rows
   (accession, name and relations) in `LICENSE-unimod.txt`; release archives carry it in
   `THIRD-PARTY-LICENSES.txt`.

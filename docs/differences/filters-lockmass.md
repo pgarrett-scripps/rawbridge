@@ -24,7 +24,9 @@ The Waters reader implements `WatersLockmassSpectrumList` (`crates/rawbridge/src
 | PXD028735 SYNAPT XS run A (used to find the rule) | 66 of 86 | 0.12 ppm |
 | PXD028735 run B | 66 of 87 | 0.24 ppm |
 
-The measured m/z is rounded to single precision, as in pwiz, so a difference is one or two steps of 0.11 ppm. Refused, because no pwiz output shows a rule: a run without a lock mass function, centroid data or a centroid lock mass function (the rule fits only 23 of 33 factors of PXD084819), data stored already calibrated, SONAR, MRM functions, a spectrum whose polarity differs from the lock mass function's, a reference m/z without a peak, and a weak lock mass peak (rule 4). pwiz itself returns uncorrected spectra without a warning in some of these (PXD026505, HDMSe_Short_noLM, Minimal_DDA).
+**Corrected spectra against pwiz: median m/z difference 0.000 ppm, largest 0.21 ppm** (1.39 million non-zero points in windows of runs A and B). Cause: pwiz rounds the measured lock mass to single precision, where one step is 0.11 ppm at m/z 556. The reader rounds too, but its centroid differs slightly from pwiz's, so it sometimes lands on a neighbouring value. The factors above therefore differ by whole steps.
+
+Refused, because no pwiz output shows a rule: a run without a lock mass function, centroid data or a centroid lock mass function (the rule fits only 23 of 33 factors of PXD084819), data stored already calibrated, SONAR, MRM functions, a spectrum whose polarity differs from the lock mass function's, a reference m/z without a peak, and a weak lock mass peak (rule 4). pwiz itself returns uncorrected spectra without a warning in some of these (PXD026505, HDMSe_Short_noLM, Minimal_DDA).
 
 `peakPicking` vendor mode 8 (vendor centroiding after lockmass) is not supported: there `peakPicking vendor` runs the local maximum picker ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). `spectrum_centroided` on the refiner is no longer called by the peak picker.
 

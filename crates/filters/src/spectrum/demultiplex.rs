@@ -198,6 +198,8 @@ struct SpectrumCache {
     inner: SpectrumListPtr,
     /// Use clock and cached spectra with their last use.
     entries: Mutex<CacheEntries>,
+    /// Most spectra kept (pwiz `max_size()`).
+    capacity: usize,
 }
 
 /// MRU clock and `index -> (last use, spectrum)`.
@@ -207,9 +209,14 @@ impl SpectrumCache {
     const CAPACITY: usize = 1000;
 
     fn new(inner: SpectrumListPtr) -> Self {
+        Self::with_capacity(inner, Self::CAPACITY)
+    }
+
+    fn with_capacity(inner: SpectrumListPtr, capacity: usize) -> Self {
         SpectrumCache {
             inner,
             entries: Mutex::new((0, HashMap::new())),
+            capacity,
         }
     }
 }
@@ -231,6 +238,10 @@ impl SpectrumList for SpectrumCache {
         index: usize,
         get_binary_data: bool,
     ) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        // metadata-only access goes past the cache and does not count as a use, as in pwiz
+        if !get_binary_data {
+            return self.inner.spectrum(index, false);
+        }
         {
             let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             let (clock, map) = &mut *guard;
@@ -240,17 +251,15 @@ impl SpectrumList for SpectrumCache {
                 return Ok(entry.1.clone());
             }
         }
-        let s = self.inner.spectrum(index, get_binary_data)?;
-        if get_binary_data {
-            let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            let (clock, map) = &mut *guard;
-            if map.len() >= Self::CAPACITY
-                && let Some(&oldest) = map.iter().min_by_key(|(_, v)| v.0).map(|(k, _)| k)
-            {
-                map.remove(&oldest);
-            }
-            map.insert(index, (*clock, s.clone()));
+        let s = self.inner.spectrum(index, true)?;
+        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let (clock, map) = &mut *guard;
+        if map.len() >= self.capacity
+            && let Some(&oldest) = map.iter().min_by_key(|(_, v)| v.0).map(|(k, _)| k)
+        {
+            map.remove(&oldest);
         }
+        map.insert(index, (*clock, s.clone()));
         Ok(s)
     }
 }

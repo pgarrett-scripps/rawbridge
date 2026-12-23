@@ -18,12 +18,14 @@ use rawbridge_msdata::io::{Error, Result};
 use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
     IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
-    SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS,
-    SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan, dependent_charges, expand_zero_runs,
-    index_trailing, parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings, utf16_runs,
+    SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_ENHANCED_RESOLUTION,
+    SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
+    decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, parse_device_channels,
+    parse_device_data, parse_experiment_header, parse_index, parse_smrm_window_s, parse_windows,
+    precursor_slot, sample_strings, utf16_runs,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -82,6 +84,9 @@ pub(crate) struct Experiment {
     pub targets: Vec<Target>,
     /// Scheduled MRM (`sMRM` flag set): each transition is acquired only inside its window.
     pub scheduled: bool,
+    /// Scheduled MRM whose samples store no windows: each transition's window (start ms, end
+    /// ms) from the method; empty when the samples store them or nothing is scheduled.
+    pub method_windows: Vec<(f64, f64)>,
     /// A scanning experiment whose data are grid scans (no targets then): a data-dependent
     /// enhanced product ion (EPI) scan after an MRM survey, or a method's single Q1 or product
     /// ion scan; `None` for an MRM experiment.
@@ -100,7 +105,8 @@ pub(crate) struct ProductIon {
     pub collision_energy: Option<f64>,
     /// A product ion scan's fixed precursor (`ExperimentHeader` f64 at 0x2A; MTBLS15115: 150).
     pub fixed_precursor: Option<f64>,
-    /// An EPI scan triggered by the MRM survey, its precursor in `DDERealTimeData`.
+    /// An EPI scan triggered by the survey, its precursor in `DDERealTimeData`, or the enhanced
+    /// resolution scan that precedes it, which takes a slot there too.
     pub data_dependent: bool,
     /// Isolation window offset of the precursor, or of a precursor ion scan's product.
     pub isolation_offset: f64,
@@ -114,6 +120,8 @@ pub(crate) struct ProductIon {
 pub(crate) enum GridScan {
     /// Q1 (MS1), product ion or EPI scan (MSn).
     Other,
+    /// Enhanced MS or enhanced resolution scan (MS1).
+    Survey,
     /// Precursor ion scan: pwiz's "precursor ion spectrum", the fixed product ion as an
     /// isolation window target +-0.5 of a product, no precursor.
     PrecursorIon,
@@ -157,49 +165,41 @@ pub(crate) struct GridSpectrum {
     pub base_peak: Option<(f64, f64)>,
 }
 
-/// The pwiz points of a grid scan. A segment ends where the next one starts (EPI segments
-/// overlap: 99.96-280 then 275.04-1000, and the first holds (275.04 - 99.96) / 0.12 steps), the
-/// last one at its own end. A point's m/z is the grid value rounded to 0.01 (every point of
-/// PXD009850's EPI spectra and PXD001824's EMS and EPI spectra, within 1e-6), its intensity count
-/// x segment scale. A zero point goes on either side of every run of points, but not before the
-/// first or after the last (the decoder's rule).
+/// The pwiz points of a grid scan. A point's m/z is the grid value rounded to 0.01 (but see
+/// `shift`), its intensity count x segment scale. A zero point goes on either side of every run of
+/// points, but not before the first or after the last (the decoder's rule).
 pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, String> {
     let g = decode_grid_scan(bytes)?;
-    let segs = &g.segments;
-    let mut bounds = Vec::with_capacity(segs.len());
-    let mut base = 0u64;
-    for (i, sg) in segs.iter().enumerate() {
-        let end = segs.get(i + 1).map_or(sg.end, |next| next.first);
-        let n = ((end - sg.first) / sg.step).round();
-        if !(n.is_finite() && (0.0..=1e9).contains(&n)) {
-            return Err(format!("grid segment {i} has no usable length"));
-        }
-        bounds.push((base, n as u64));
-        base += n as u64;
-    }
-    let at = |k: u64| -> Option<(f64, f64)> {
-        for (i, (&(b, n), sg)) in bounds.iter().zip(segs).enumerate() {
-            let last = i + 1 == segs.len();
-            if k < b + n || (last && k == b + n) {
-                let m = sg.first + (k - b) as f64 * sg.step;
-                return Some(((m * 100.0).round() / 100.0, sg.scale));
-            }
-        }
-        None
+    // pwiz cuts the first segment's start to three decimals and counts every point from there: a
+    // start stored just below its value (607.4399999999999) puts the whole scan 0.001 low
+    // (PXD001824: 112881 of 1062432 points, all of them in such scans; every EPI scan of PXD022088).
+    let start = g.segments.first().map_or(0.0, |s| s.first * 1000.0);
+    let shift = (start.trunc() - start.round()) / 1000.0;
+    let at = |k: u64| -> Option<f64> {
+        let m = (g.at(k)?.0 * 100.0).round() / 100.0 + shift;
+        Some((m * 1000.0).round() / 1000.0)
     };
+    // pwiz takes the intensity scale of the next segment once a point lies above that segment's
+    // start, but moves on by one segment per point only: the first point after a segment without
+    // counts has the skipped segment's scale, and one exactly on a start the previous segment's
+    // (PXD001824, enhanced resolution: 145 points on 103 of 816 spectra).
+    let mut segment = 0;
     let mut mz = Vec::with_capacity(g.points.len() * 2);
     let mut intensity = Vec::with_capacity(g.points.len() * 2);
     let mut base_peak: Option<(f64, f64)> = None;
     let mut last: Option<u64> = None;
     for (i, &(k, count)) in g.points.iter().enumerate() {
         if last.is_some_and(|l| l + 1 < k)
-            && let Some((m, _)) = at(k - 1)
+            && let Some(m) = at(k - 1)
         {
             mz.push(m);
             intensity.push(0.0);
         }
-        let (m, scale) = at(k).ok_or_else(|| format!("point at step {k} lies past the grid"))?;
-        let v = f64::from(count) * scale;
+        let m = at(k).ok_or_else(|| format!("point at step {k} lies past the grid"))?;
+        if g.segments.get(segment + 1).is_some_and(|s| m > s.first) {
+            segment += 1;
+        }
+        let v = f64::from(count) * g.segments[segment].scale;
         if base_peak.is_none_or(|b| v > b.0) {
             base_peak = Some((v, m));
         }
@@ -207,7 +207,7 @@ pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, S
         intensity.push(f64::from(v as f32));
         last = Some(k);
         if g.points.get(i + 1).is_some_and(|p| p.0 > k + 1)
-            && let Some((m, _)) = at(k + 1)
+            && let Some(m) = at(k + 1)
         {
             mz.push(m);
             intensity.push(0.0);
@@ -272,7 +272,7 @@ impl Sample {
             .and_then(t)
             .map_or(f64::NEG_INFINITY, |prev| (prev + here) / 2.0);
         let to = t(i + n_exp).map_or(f64::INFINITY, |next| (here + next) / 2.0);
-        from <= f64::from(end) && to >= f64::from(start)
+        from <= end && to >= start
     }
 }
 
@@ -289,10 +289,15 @@ pub(crate) struct Sample {
     /// `DDERealTimeData` of a data-dependent sample (empty otherwise): one 32-byte precursor
     /// slot per cycle and product-ion experiment.
     dependent_precursors: Vec<u8>,
+    /// EPI precursor charge states (`DDERealTimeDataEx`) by (cycle, position among the
+    /// data-dependent experiments), both from 1; a precursor without one is not listed.
+    dependent_charges: HashMap<(u32, u32), u16>,
     /// Scheduled MRM: per experiment, each transition's acquisition window (start ms, end ms)
-    /// from `SampleDAM/sMRMPro_adw<experiment>/sMRMPro_adw_Times`; empty for an unscheduled
-    /// experiment.
-    scheduled_windows: Vec<Vec<(u32, u32)>>,
+    /// from `SampleDAM/sMRMPro_adw<experiment>/sMRMPro_adw_Times`, else the method's; empty for
+    /// an unscheduled experiment.
+    scheduled_windows: Vec<Vec<(f64, f64)>>,
+    /// Length of its data in the `.wiff.scan`.
+    data_len: u64,
     scan_base: u64,
     rows: OnceLock<std::result::Result<Vec<Vec<f32>>, String>>,
     /// Why the sample cannot be read as this method's run: it follows another acquisition
@@ -343,6 +348,8 @@ pub(crate) struct TofScan {
     pub mz: Vec<f64>,
     pub intensity: Vec<f64>,
     pub base_peak_mz: Option<f64>,
+    /// The m/z of TDC bin 0, given when the index record stores no base-peak position.
+    pub bin_0_mz: Option<f64>,
 }
 
 impl Swath {
@@ -403,6 +410,7 @@ impl Swath {
             mz,
             intensity,
             base_peak_mz: sp.base_peak_mz,
+            bin_0_mz: sp.extra.get("tdc_bin_0_mz").and_then(Value::as_f64),
         })
     }
 }
@@ -563,7 +571,7 @@ fn open_swath(
             let ce = param("CE")
                 .filter(|v| v.is_finite())
                 .ok_or_else(|| malformed(format!("experiment {}: no collision energy", i + 1)))?;
-            (None, (ce != 0.0).then(|| decimal(ce.abs() as f32)))
+            (None, (ce != 0.0).then(|| shortest(ce.abs() as f32)))
         } else {
             // The window's collision energy as an absolute value: fixed, or the per-window value
             // that rolling collision energy stores (PXD066161: 22.079 on window 1, as pwiz); the
@@ -679,6 +687,9 @@ pub(crate) struct WiffFile {
     pub layout: Layout,
     /// The MRM experiments, one record each per cycle; empty in a TOF file.
     pub experiments: Vec<Experiment>,
+    /// The method's periods; pwiz numbers the experiments through them and calls every one
+    /// period 1 (MTBLS143 SGP).
+    periods: Vec<Period>,
     /// The SWATH method, when the file is one.
     pub swath: Option<Swath>,
     pub samples: Vec<Sample>,
@@ -697,13 +708,30 @@ fn has_entry(cfb: &Cfb, path: &str) -> bool {
         .any(|e| e.path.eq_ignore_ascii_case(path))
 }
 
-/// The shortest decimal form of a method f32, as the vendor API reports Q1/Q3 (580.31, not
-/// 580.3099975585938; every transition of the earlier fixtures and of PXD009850). On PXD022088
-/// two transitions differ from pwiz in the 4th decimal (stored 751.30145263671875, pwiz
-/// 751.3015; 855.39953613, pwiz 855.3995), within the QTRAP m/z bound of
-/// docs/differences/reader-sciex.md.
-pub(crate) fn decimal(x: f32) -> f64 {
+/// The shortest decimal form of a method f32.
+fn shortest(x: f32) -> f64 {
     x.to_string().parse().unwrap_or(f64::from(x))
+}
+
+/// A method f32 as pwiz reports Q1, Q3 and the expected retention time: to the decimals single
+/// precision resolves at its size, floor(log10(2^24 / x)), so 5 below 167.77 and 4 from there to
+/// 1677.7. It is rounded half up one decimal at a time from two decimals further, which is not
+/// one rounding: 430.2408447 gives .240845, .24085, then 430.2409. This gives all 4100 Q1 and Q3
+/// and all 1872 scheduled windows of PXD005017, PXD022088, MTBLS14720, MTBLS6084, MTBLS14273
+/// and ZEN7845394.
+pub(crate) fn decimal(x: f32) -> f64 {
+    let wide = f64::from(x);
+    let decimals = (f64::from(1u32 << 24) / wide.abs()).log10().floor();
+    // Outside this range the product below would not be exact (or x is 0 or not finite).
+    if !(0.0..=10.0).contains(&decimals) {
+        return wide;
+    }
+    let scale = 10f64.powi(decimals as i32);
+    let mut v = (wide.abs() * scale * 100.0 + 0.5).floor();
+    for _ in 0..2 {
+        v = ((v + 5.0) / 10.0).floor();
+    }
+    (v / scale).copysign(wide)
 }
 
 /// The `.wiff.scan` beside `wiff` whose name matches case-insensitively (the pwiz corpus pairs
@@ -741,6 +769,8 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "QTRAP 6500+" => Some(InstrumentModel::API6500QTrap),
         // PXD069939 20221129_DDA_PBQC_HF75_9_uL.wiff: "TripleTOF 5600"
         "TripleTOF 5600+" => Some(InstrumentModel::API5600TripleTOF),
+        // PXD028735 LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff: "TripleTOF 5600"
+        "TripleTOF 5600" => Some(InstrumentModel::API5600TripleTOF),
         // MTBLS11360 Col-0-1_N.wiff: "TripleTOF 6600"
         "TripleTOF 6600" => Some(InstrumentModel::API6600TripleTOF),
         // T24_WT_1_cj.wiff (SCIEX OS 3.0): "ZenoTOF 7600"
@@ -751,6 +781,10 @@ fn instrument_model_from_component_id(id: &str) -> Option<InstrumentModel> {
         "Triple TOF 5600" => Some(InstrumentModel::API5600TripleTOF),
         // ZEN22807392, MTBLS15115, MTBLS143 SGN/SGP: "QTRAP 5500"
         "QTRAP 5500" => Some(InstrumentModel::API5500QTrap),
+        // PXD005017 Mix-moss_..._01.wiff: "QTRAP 4500"
+        "QTRAP 4500" => Some(InstrumentModel::API4500QTrap),
+        // MTBLS14273 001_Blank_1.wiff: "Triple Quad 7500"
+        "SCIEX Triple Quad 7500" => Some(InstrumentModel::TripleQuad7500),
         _ => None,
     }
 }
@@ -881,23 +915,52 @@ impl WiffFile {
             .map_or(Some(1), |m| m.get(run).copied())
             .ok_or_else(|| malformed(format!("no sample {} in SampleTable", run + 1)))?;
         let mdir = method_dir(method);
-        // Method: one period.
-        let periods = cfb
+        // Method: one period, or several of precursor ion and neutral loss scans.
+        let period_count = cfb
             .entries
             .iter()
             .filter(|e| !e.is_stream)
             .filter_map(|e| e.path.strip_prefix(&format!("{mdir}/Period")))
             .filter(|rest| !rest.contains('/'))
             .count();
-        if periods != 1 {
-            return Err(unsupported(format!(
-                "methods with {periods} periods are not supported (only single-period methods are verified)"
-            )));
+        let mut periods = Vec::with_capacity(period_count);
+        let mut exp_dirs: Vec<String> = Vec::new();
+        let mut planned_records = 0usize;
+        for p in 0..period_count {
+            let found: Vec<String> = (0..4096u32)
+                .map(|n| format!("{mdir}/Period{p}/Experiment{n}"))
+                .take_while(|d| has_entry(&cfb, d))
+                .collect();
+            if found.is_empty() {
+                return Err(malformed("the method has no experiments"));
+            }
+            periods.push(Period {
+                first_experiment: exp_dirs.len(),
+                experiments: found.len(),
+                first_record: planned_records,
+            });
+            if period_count > 1 {
+                let stream = read_stream(
+                    &cfb,
+                    &mut f,
+                    path,
+                    &format!("{mdir}/Period{p}/PeriodStream"),
+                );
+                let cycles = stream
+                    .as_deref()
+                    .and_then(parse_period)
+                    .filter(|&(cycles, n)| n == found.len() && cycles > 0)
+                    .and_then(|(cycles, n)| cycles.checked_mul(n)?.checked_add(planned_records));
+                planned_records = cycles.ok_or_else(|| {
+                    unsupported(format!(
+                        "period {}: PeriodStream is not in the verified layout, so its scans cannot be told from the other periods'",
+                        p + 1
+                    ))
+                })?;
+            }
+            exp_dirs.extend(found);
         }
-        let exp_dir = |n: u32| format!("{mdir}/Period0/Experiment{n}");
-        let experiments = (0..4096u32)
-            .take_while(|&n| has_entry(&cfb, &exp_dir(n)))
-            .count();
+        let experiments = exp_dirs.len();
         if experiments == 0 {
             return Err(malformed("the method has no experiments"));
         }
@@ -905,7 +968,7 @@ impl WiffFile {
             &cfb,
             &mut f,
             path,
-            &format!("{}/ExperimentHeader", exp_dir(0)),
+            &format!("{}/ExperimentHeader", exp_dirs[0]),
         )
         .and_then(|b| parse_experiment_header(&b))
         .is_some_and(|h| {
@@ -913,11 +976,24 @@ impl WiffFile {
                 SCAN_TYPE_MRM,
                 SCAN_TYPE_PRECURSOR_ION,
                 SCAN_TYPE_NEUTRAL_LOSS,
+                SCAN_TYPE_ENHANCED_MS,
             ]
             .contains(&h.scan_type)
         });
+        if period_count > 1 && !first_is_mrm {
+            return Err(unsupported(format!(
+                "a method of {period_count} periods is not verified for these scan types (precursor ion and neutral loss scans are)"
+            )));
+        }
         let (layout, mrm, swath, starts) = if experiments == 1 || first_is_mrm {
-            let (layout, mrm, starts) = open_mrm(&cfb, &mut f, path, method, experiments)?;
+            let (layout, mrm, starts) = open_mrm(
+                &cfb,
+                &mut f,
+                path,
+                method,
+                &exp_dirs,
+                periods[0].experiments,
+            )?;
             (layout, mrm, None, starts)
         } else {
             let (swath, starts) = open_swath(&cfb, &mut f, path, method, experiments)?;
@@ -927,6 +1003,11 @@ impl WiffFile {
         let any_product_ion = mrm
             .iter()
             .any(|e| e.product_ion.as_ref().is_some_and(|p| p.data_dependent));
+        let ion_trap_survey = mrm.iter().any(|e| {
+            e.product_ion
+                .as_ref()
+                .is_some_and(|p| p.scan == GridScan::Survey)
+        });
         let any_grid = mrm.iter().any(|e| e.product_ion.is_some());
 
         // Samples.
@@ -979,10 +1060,12 @@ impl WiffFile {
                 samples.push(Sample {
                     number: n,
                     name,
+                    data_len: data_end(&index),
                     index,
                     start_time_stamp: String::new(),
                     adc: Vec::new(),
                     dependent_precursors: Vec::new(),
+                    dependent_charges: HashMap::new(),
                     scheduled_windows: Vec::new(),
                     scan_base: 0,
                     rows: OnceLock::new(),
@@ -1007,7 +1090,9 @@ impl WiffFile {
                     && ["DDERealTimeData", "DDERealTimeDataEx"]
                         .iter()
                         .any(|c| c.eq_ignore_ascii_case(child));
-                let scheduled_child = scheduled_child || dependent_child;
+                // SCIEX OS names the sample's .wiff2 (MTBLS14273; also in its TOF files).
+                let wiff2_child = any_scheduled && child.eq_ignore_ascii_case("Wiff2SampleInfo");
+                let scheduled_child = scheduled_child || dependent_child || wiff2_child;
                 if !scheduled_child && !allowed.iter().any(|c| c.eq_ignore_ascii_case(child)) {
                     return Err(unsupported(format!(
                         "sample {n} holds {sdir}/{child}, which is not part of a verified acquisition (e.g. DAD data or scheduled-MRM windows)"
@@ -1021,6 +1106,8 @@ impl WiffFile {
                 )));
             }
             let mut index = parse_index(&idx);
+            // The next sample's block follows all of this one's data, a cut last cycle included.
+            let data_len = data_end(&index);
             if swath.is_some() {
                 // An acquisition stopped mid-cycle leaves a partial last cycle; pwiz lists
                 // neither its spectra nor its TIC/BPC points, IDA or SWATH (MTBLS11360
@@ -1038,21 +1125,30 @@ impl WiffFile {
                 // and keeps the records of experiments with nothing scheduled in a cycle,
                 // which have no data and repeat the previous record's time (MTBLS14720
                 // e11.wiff: 4195 records, 2078 empty, TIC 4194 points).
-                let n_exp = mrm.len();
-                index.truncate(index.len() / n_exp * n_exp);
-                if index.is_empty() {
+                // Of several periods all but the last must be whole, which no shorter run
+                // contradicts or confirms.
+                let last = periods[period_count - 1];
+                let n_exp = last.experiments;
+                let in_last = index.len().saturating_sub(last.first_record) / n_exp * n_exp;
+                if in_last == 0 {
                     return Err(malformed(format!(
-                        "sample {n}: no whole cycle of {n_exp} experiments in the scan index"
+                        "sample {n}: no whole cycle of the last period's {n_exp} experiments in the scan index"
                     )));
                 }
+                if period_count > 1 && last.first_record + in_last > planned_records {
+                    return Err(unsupported(format!(
+                        "sample {n}: more scans than the {planned_records} its method's periods plan"
+                    )));
+                }
+                index.truncate(last.first_record + in_last);
                 if let Some(i) = index.iter().enumerate().position(|(i, r)| {
-                    let e = &mrm[i % n_exp];
+                    let e = &mrm[i % mrm.len()];
                     r.byte_len == 0 && !e.scheduled && e.product_ion.is_none()
                 }) {
                     return Err(unsupported(format!(
                         "sample {n}: record {} of unscheduled experiment {} has no data, which is not verified",
                         i + 1,
-                        i % n_exp + 1
+                        i % mrm.len() + 1
                     )));
                 }
             } else if index.iter().any(|r| r.byte_len == 0) {
@@ -1084,6 +1180,7 @@ impl WiffFile {
             }
             let start_time_stamp = start_time_stamp(starts[n as usize - 1].as_deref(), n)?;
             let adc = read_adc(&cfb, &mut f, path, &sdir)?;
+            let mut charges = HashMap::new();
             let dependent_precursors = if swath.as_ref().is_some_and(|t| t.data_dependent) {
                 read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeData")).ok_or_else(
                     || {
@@ -1093,21 +1190,23 @@ impl WiffFile {
                     },
                 )?
             } else if any_product_ion {
-                // MRM-triggered EPI: precursors as for TOF IDA. Charge states (from
-                // DDERealTimeDataEx) are unverified: pwiz reports none on PXD009850, whose
-                // DDERealTimeDataEx yields none either.
+                // Precursors as for TOF IDA. Charge states (DDERealTimeDataEx) are verified after
+                // an EMS and ER survey (PXD001824); after an MRM survey pwiz reports none on
+                // PXD009850, whose DDERealTimeDataEx yields none either.
                 if let Some(ex) =
                     optional_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeDataEx"))?
-                    && !dependent_charges(&ex).is_empty()
                 {
+                    charges = dependent_charges(&ex).into_iter().collect();
+                }
+                if !charges.is_empty() && !ion_trap_survey {
                     return Err(unsupported(format!(
-                        "sample {n}: EPI precursor charge states (DDERealTimeDataEx) are not verified"
+                        "sample {n}: EPI precursor charge states (DDERealTimeDataEx) after an MRM survey are not verified"
                     )));
                 }
                 read_stream(&cfb, &mut f, path, &format!("{sdir}/DDERealTimeData")).ok_or_else(
                     || {
                         unsupported(format!(
-                            "sample {n} of an MRM-triggered EPI method has no DDERealTimeData (no precursors)"
+                            "sample {n} of a data-dependent EPI method has no DDERealTimeData (no precursors)"
                         ))
                     },
                 )?
@@ -1120,20 +1219,27 @@ impl WiffFile {
                     scheduled_windows.push(Vec::new());
                     continue;
                 }
-                let w = read_stream(
-                    &cfb,
-                    &mut f,
-                    path,
-                    &format!("{sdir}/SampleDAM/sMRMPro_adw{}/sMRMPro_adw_Times", e.number),
-                )
-                .map(|b| parse_windows(&b))
-                .unwrap_or_default();
-                // Without stored windows pwiz's SIC follows no rule found from the file (method
-                // windows, the record's or its neighbours' times: ZEN7845394 QC-1.wiff,
-                // MTBLS14273 001_Blank_1.wiff), so such files are refused.
+                let stored = format!("{sdir}/SampleDAM/sMRMPro_adw{}/sMRMPro_adw_Times", e.number);
+                if !e.method_windows.is_empty() {
+                    // No fixture has both, so which one pwiz would follow is unknown.
+                    if has_entry(&cfb, &stored) {
+                        return Err(unsupported(format!(
+                            "sample {n} experiment {}: stored scheduled windows in a method that does not announce them (sMRMEX) are not verified",
+                            e.number
+                        )));
+                    }
+                    scheduled_windows.push(e.method_windows.clone());
+                    continue;
+                }
+                let w: Vec<(f64, f64)> = read_stream(&cfb, &mut f, path, &stored)
+                    .map(|b| parse_windows(&b))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(a, b)| (f64::from(a), f64::from(b)))
+                    .collect();
                 if w.len() != e.targets.len() {
                     return Err(unsupported(format!(
-                        "sample {n} experiment {}: {} scheduled windows for {} transitions (windows derived from the method are not verified)",
+                        "sample {n} experiment {}: {} stored scheduled windows for {} transitions",
                         e.number,
                         w.len(),
                         e.targets.len()
@@ -1148,7 +1254,9 @@ impl WiffFile {
                 start_time_stamp,
                 adc,
                 dependent_precursors,
+                dependent_charges: charges,
                 scheduled_windows,
+                data_len,
                 scan_base: 0,
                 rows: OnceLock::new(),
                 unreadable: None,
@@ -1165,17 +1273,19 @@ impl WiffFile {
                     "instrument Component ID {component_id:?} has no verified instrument model mapping"
                 ))
             })?;
-        // EPI is verified on the QTRAP 5500 (PXD009850) and 6500+ (PXD022088, whose m/z pwiz
-        // writes 0.001 below the grid: within the documented 0.002 bound). The 4000 QTRAP reports
-        // other isolation offsets (PXD001824: 1.0) and is refused.
-        if any_product_ion
-            && !matches!(
+        // EPI after an MRM survey is verified on the QTRAP 5500 (PXD009850) and 6500+ (PXD022088),
+        // after an EMS and ER survey on the 4000 QTRAP (PXD001824).
+        let epi_verified = if ion_trap_survey {
+            instrument_model == InstrumentModel::API4000QTrap
+        } else {
+            matches!(
                 instrument_model,
                 InstrumentModel::API5500QTrap | InstrumentModel::API6500QTrap
             )
-        {
+        };
+        if any_product_ion && !epi_verified {
             return Err(unsupported(format!(
-                "EPI (enhanced product ion) scans on {component_id:?} are not verified (QTRAP 5500 and 6500/6500+ are)"
+                "EPI (enhanced product ion) scans on {component_id:?} after this survey are not verified (after MRM on the QTRAP 5500 and 6500/6500+, after EMS and ER on the 4000 QTRAP)"
             )));
         }
         // Q1 and product ion scans: verified on the QTRAP 5500 (MTBLS15115).
@@ -1186,22 +1296,30 @@ impl WiffFile {
         }
 
         // Negative MRM: verified on the QTRAP 5500 (ZEN22807392, MTBLS15115) and 6500
-        // (MTBLS14720); polarity switching between experiments on the QTRAP 6500 (MTBLS14720).
+        // (MTBLS14720); both, and polarity switching between experiments, on the QTRAP 6500
+        // (MTBLS14720) and the Triple Quad 7500 (MTBLS14273).
         let negative = mrm.iter().any(|e| e.polarity == Polarity::Negative);
         let switching = mrm.windows(2).any(|w| w[0].polarity != w[1].polarity);
         if negative
             && !matches!(
                 instrument_model,
-                InstrumentModel::API5500QTrap | InstrumentModel::API6500QTrap
+                InstrumentModel::API5500QTrap
+                    | InstrumentModel::API6500QTrap
+                    | InstrumentModel::TripleQuad7500
             )
         {
             return Err(unsupported(format!(
-                "negative-polarity MRM on {component_id:?} is not verified (QTRAP 5500 and 6500 are)"
+                "negative-polarity MRM on {component_id:?} is not verified (QTRAP 5500 and 6500 and Triple Quad 7500 are)"
             )));
         }
-        if switching && instrument_model != InstrumentModel::API6500QTrap {
+        if switching
+            && !matches!(
+                instrument_model,
+                InstrumentModel::API6500QTrap | InstrumentModel::TripleQuad7500
+            )
+        {
             return Err(unsupported(format!(
-                "polarity switching on {component_id:?} is not verified (QTRAP 6500 is)"
+                "polarity switching on {component_id:?} is not verified (QTRAP 6500 and Triple Quad 7500 are)"
             )));
         }
 
@@ -1210,9 +1328,9 @@ impl WiffFile {
         let pi_nl = mrm
             .iter()
             .filter(|e| {
-                e.product_ion
-                    .as_ref()
-                    .is_some_and(|p| p.scan != GridScan::Other)
+                e.product_ion.as_ref().is_some_and(|p| {
+                    matches!(p.scan, GridScan::PrecursorIon | GridScan::NeutralLoss)
+                })
             })
             .count();
         if pi_nl > 0 && pi_nl != mrm.len() {
@@ -1233,13 +1351,19 @@ impl WiffFile {
             .iter()
             .filter(|e| e.product_ion.as_ref().is_some_and(|p| p.data_dependent))
             .count();
-        if epi_count > 1 {
+        if epi_count > 1 && !ion_trap_survey {
             return Err(unsupported(format!(
-                "{epi_count} EPI experiments in one method are not verified (one is)"
+                "{epi_count} EPI experiments after an MRM survey are not verified (one is)"
             )));
         }
         let mrm_only: Vec<&Experiment> = mrm.iter().filter(|e| e.product_ion.is_none()).collect();
-        if mrm_only.len() > 1 && mrm_only.iter().any(|e| !e.scheduled) {
+        // Unscheduled experiments after scheduled ones: MTBLS14273 (experiments 1 and 2
+        // scheduled by the method's windows, 3 not).
+        let scheduled_first = mrm_only[..].is_sorted_by_key(|e| !e.scheduled)
+            && mrm_only
+                .first()
+                .is_some_and(|e| !e.method_windows.is_empty());
+        if mrm_only.len() > 1 && mrm_only.iter().any(|e| !e.scheduled) && !scheduled_first {
             return Err(unsupported(
                 "several MRM experiments, not all scheduled, are not verified",
             ));
@@ -1260,13 +1384,7 @@ impl WiffFile {
                 )));
             }
             s.scan_base = pos + SAMPLE_BLOCK_HEADER;
-            let data = s
-                .index
-                .iter()
-                .map(|r| u64::from(r.offset) + u64::from(r.byte_len))
-                .max()
-                .unwrap_or(0);
-            pos = s.scan_base + data;
+            pos = s.scan_base + s.data_len;
         }
         let scan_len = std::fs::metadata(&scan_path)?.len();
         if pos > scan_len {
@@ -1280,6 +1398,7 @@ impl WiffFile {
             scan_path,
             layout,
             experiments: mrm,
+            periods,
             swath,
             samples,
             instrument_model,
@@ -1300,9 +1419,8 @@ impl WiffFile {
     fn read_rows(&self, sample: &Sample) -> Result<Vec<Vec<f32>>> {
         let mut f = std::fs::File::open(&self.scan_path)?;
         let mut out = Vec::with_capacity(sample.index.len());
-        let n_exp = self.experiments.len().max(1);
         for (i, r) in sample.index.iter().enumerate() {
-            let exp = self.experiments.get(i % n_exp);
+            let exp = self.experiments.get(self.place(i).1);
             let n = exp.map_or(0, |e| e.targets.len());
             // An EPI record holds a grid scan, read by `grid`.
             if r.byte_len == 0 || exp.is_some_and(|e| e.product_ion.is_some()) {
@@ -1361,24 +1479,39 @@ impl WiffFile {
         })
     }
 
+    /// The cycle (from 0, in its period) and the experiment (position in `experiments`) of index
+    /// record `record`.
+    pub(crate) fn place(&self, record: usize) -> (usize, usize) {
+        let Some(p) = self.periods.iter().rfind(|p| p.first_record <= record) else {
+            return (0, 0);
+        };
+        let k = record - p.first_record;
+        (k / p.experiments, p.first_experiment + k % p.experiments)
+    }
+
+    /// The cycle of index record `record` (from 0), its position among the data-dependent
+    /// experiments (from 0; an ER scan is one) and their number; `None` if it is not one.
+    fn dependent_slot(&self, record: usize) -> Option<(usize, usize, usize)> {
+        let is_dependent =
+            |e: &Experiment| e.product_ion.as_ref().is_some_and(|p| p.data_dependent);
+        let (cycle, position) = self.place(record);
+        is_dependent(self.experiments.get(position)?).then(|| {
+            let before = self.experiments[..position]
+                .iter()
+                .filter(|e| is_dependent(e));
+            let all = self.experiments.iter().filter(|e| is_dependent(e));
+            (cycle, before.count(), all.count())
+        })
+    }
+
     /// The precursor m/z of the EPI scan in index record `record`: `DDERealTimeData` slot
-    /// (cycle - 1) x EPI experiments + its position among them (PXD009850: every EPI spectrum of
-    /// three samples).
+    /// (cycle - 1) x dependent experiments + its position among them (every EPI spectrum of
+    /// PXD009850, one EPI experiment, and PXD001824, ER and six EPI).
     pub(crate) fn product_ion_precursor(&self, sample: &Sample, record: usize) -> Result<f64> {
-        let n_exp = self.experiments.len();
-        let (cycle, position) = (record / n_exp, record % n_exp);
-        let dependent: Vec<usize> = self
-            .experiments
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.product_ion.as_ref().is_some_and(|p| p.data_dependent))
-            .map(|(i, _)| i)
-            .collect();
-        let pos = dependent
-            .iter()
-            .position(|&i| i == position)
+        let (cycle, pos, count) = self
+            .dependent_slot(record)
             .ok_or_else(|| malformed(format!("index record {record} is not an EPI scan")))?;
-        let slot = cycle * dependent.len() + pos;
+        let slot = cycle * count + pos;
         precursor_slot(&sample.dependent_precursors, slot)
             .map(|(mz, _)| mz)
             .ok_or_else(|| {
@@ -1389,10 +1522,45 @@ impl WiffFile {
             })
     }
 
+    /// The precursor charge state of the EPI scan in index record `record`, if one was stored.
+    pub(crate) fn product_ion_charge(&self, sample: &Sample, record: usize) -> Option<i32> {
+        let (cycle, pos, _) = self.dependent_slot(record)?;
+        sample
+            .dependent_charges
+            .get(&(cycle as u32 + 1, pos as u32 + 1))
+            .map(|&z| i32::from(z))
+    }
+
     /// pwiz `getSampleNames`.
     pub(crate) fn sample_names(&self) -> Vec<String> {
         self.samples.iter().map(|s| s.name.clone()).collect()
     }
+}
+
+/// Where the data of the scans in `index` end, from the start of the sample's data.
+fn data_end(index: &[IndexRecord]) -> u64 {
+    index
+        .iter()
+        .map(|r| u64::from(r.offset) + u64::from(r.byte_len))
+        .max()
+        .unwrap_or(0)
+}
+
+/// One period of a method: its cycles of `experiments` records follow the earlier periods' in the
+/// scan index.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Period {
+    /// Position of its first experiment in the method's list over all periods.
+    first_experiment: usize,
+    experiments: usize,
+    /// Position of its first index record.
+    first_record: usize,
+}
+
+/// `PeriodStream`: cycles (u32 at 0x34) and experiments (u32 at 0x4A) of a period (MTBLS143 SGP:
+/// 10 x 1, 10 x 2 and 20 x 27; cycle time and duration in ms are the f64 before them).
+fn parse_period(b: &[u8]) -> Option<(usize, usize)> {
+    Some((le_u32(b, 0x34)? as usize, le_u32(b, 0x4A)? as usize))
 }
 
 /// The MRM experiments of a method (one record each per cycle), or why it is refused. Each
@@ -1403,25 +1571,30 @@ fn open_mrm(
     f: &mut std::fs::File,
     path: &Path,
     method: u32,
-    count: usize,
+    exp_dirs: &[String],
+    in_first_period: usize,
 ) -> Result<(Layout, Vec<Experiment>, Vec<Option<String>>)> {
-    let mdir = method_dir(method);
-    let (ranges, starts) = decoder_view(path, method)?;
-    if ranges.len() != count {
+    let count = exp_dirs.len();
+    // The decoder describes the first period's experiments.
+    let (mut ranges, starts) = decoder_view(path, method)?;
+    if ranges.len() != in_first_period {
         return Err(malformed(format!(
-            "the decoder reports {} experiments, the method holds {count}",
+            "the decoder reports {} experiments, the method's first period holds {in_first_period}",
             ranges.len()
         )));
     }
+    ranges.resize(count, Vec::new());
     let mut layout = None;
     let mut out = Vec::with_capacity(count);
+    let mut scan_types = Vec::with_capacity(count);
     for (j, ranges) in ranges.into_iter().enumerate() {
         let number = j + 1;
-        let dir = format!("{mdir}/Period0/Experiment{j}");
+        let dir = &exp_dirs[j];
         let header_bytes =
             read_stream(cfb, f, path, &format!("{dir}/ExperimentHeader")).unwrap_or_default();
         let header = parse_experiment_header(&header_bytes)
             .ok_or_else(|| malformed(format!("experiment {number} has no ExperimentHeader")))?;
+        scan_types.push(header.scan_type);
         let polarity = match header.polarity {
             0 => Polarity::Positive,
             1 => Polarity::Negative,
@@ -1440,29 +1613,37 @@ fn open_mrm(
         let scan = match header.scan_type {
             SCAN_TYPE_PRECURSOR_ION => GridScan::PrecursorIon,
             SCAN_TYPE_NEUTRAL_LOSS => GridScan::NeutralLoss,
+            SCAN_TYPE_ENHANCED_MS | SCAN_TYPE_ENHANCED_RESOLUTION => GridScan::Survey,
             _ => GridScan::Other,
         };
-        let pi_nl = scan != GridScan::Other;
-        if epi || single_scan || pi_nl {
-            // Polarity as the fixtures verify it: EPI positive (PXD009850, PXD022088); Q1,
-            // product ion, precursor ion and neutral loss scans negative (MTBLS15115, MTBLS143
-            // SGN). The other polarity stays refused.
-            let verified = if epi {
+        let pi_nl = matches!(scan, GridScan::PrecursorIon | GridScan::NeutralLoss);
+        let survey = scan == GridScan::Survey;
+        if count > in_first_period && !pi_nl {
+            return Err(unsupported(format!(
+                "experiment {number}: scan type {} in a method of several periods is not verified (precursor ion and neutral loss scans are)",
+                header.scan_type
+            )));
+        }
+        if epi || single_scan || pi_nl || survey {
+            // Polarity as the fixtures verify it: EPI, EMS and ER positive (PXD009850, PXD022088,
+            // PXD001824); Q1 and product ion scans negative (MTBLS15115); precursor ion and neutral
+            // loss scans both (MTBLS143 SGN and SGP).
+            let verified = if epi || survey {
                 Polarity::Positive
             } else {
                 Polarity::Negative
             };
-            if polarity != verified {
+            if polarity != verified && !pi_nl {
                 return Err(unsupported(format!(
                     "experiment {number}: {} scans in {polarity:?} polarity are not verified",
-                    match (epi, pi_nl) {
-                        (true, _) => "EPI",
-                        (_, true) => "precursor ion and neutral loss",
-                        _ => "Q1 and product ion",
+                    if epi || survey {
+                        "EPI, EMS and ER"
+                    } else {
+                        "Q1 and product ion"
                     }
                 )));
             }
-            let ms_level = if header.scan_type == SCAN_TYPE_Q1 {
+            let ms_level = if header.scan_type == SCAN_TYPE_Q1 || survey {
                 1
             } else {
                 2
@@ -1481,7 +1662,8 @@ fn open_mrm(
                     "experiment {number}: a product ion scan without a collision energy"
                 )));
             }
-            if ms_level == 1 && ces.iter().any(Option::is_some) {
+            // A survey scan stores a CE (PXD001824), which pwiz does not report.
+            if ms_level == 1 && !survey && ces.iter().any(Option::is_some) {
                 return Err(unsupported(format!(
                     "experiment {number}: a Q1 scan with a collision energy is not verified"
                 )));
@@ -1512,12 +1694,13 @@ fn open_mrm(
                 polarity,
                 targets: Vec::new(),
                 scheduled: false,
+                method_windows: Vec::new(),
                 product_ion: Some(ProductIon {
                     ms_level,
                     scan_window: (f64::from(lo), f64::from(hi)),
                     collision_energy: ce.map(|c| f64::from(c.abs())),
                     fixed_precursor,
-                    data_dependent: epi,
+                    data_dependent: epi || header.scan_type == SCAN_TYPE_ENHANCED_RESOLUTION,
                     // A Q1 scan and a neutral loss scan report no isolation window.
                     isolation_offset: match (scan, ms_level) {
                         // The product passes Q3; only setting 1 is verified there (MTBLS143).
@@ -1543,7 +1726,7 @@ fn open_mrm(
         }
         if header.scan_type != SCAN_TYPE_MRM {
             return Err(unsupported(format!(
-                "experiment {number} scan type {} is not supported (verified: MRM experiments, EPI after an MRM survey, single Q1 and product ion scans, precursor ion and neutral loss scans; Q3, EMS, ER and SIM scans are not)",
+                "experiment {number} scan type {} is not supported (verified: MRM experiments, EPI after an MRM survey, single Q1 and product ion scans, precursor ion and neutral loss scans, EMS and ER surveys of EPI; Q3 and SIM scans are not)",
                 header.scan_type
             )));
         }
@@ -1619,13 +1802,36 @@ fn open_mrm(
             }
             _ => Vec::new(),
         };
+        // `sMRMEX` u32 at 0x24: 1 where the samples store their windows and pwiz reports each
+        // transition's own (MTBLS6084, MTBLS14720); 0 (ZEN7845394, MTBLS14273) or no stream
+        // (PXD005017) where neither holds. There pwiz reports the experiment's window even for
+        // a transition with its own, though the own window decides the chromatogram's extent.
+        let stored_windows = match optional_stream(cfb, f, path, &format!("{dir}/sMRMEX"))? {
+            Some(b) if window_s.is_some() => match le_u32(&b, 0x24) {
+                Some(1) => true,
+                Some(0) => false,
+                other => {
+                    return Err(unsupported(format!(
+                        "experiment {number}: scheduled MRM (sMRMEX) with flag {other:?} is not verified"
+                    )));
+                }
+            },
+            _ => false,
+        };
+        let mut method_windows = Vec::new();
         let targets = ranges
             .iter()
             .enumerate()
             .map(|(k, r)| match window_s {
                 Some(w) => {
+                    let w = f64::from(w);
                     let own = own_windows.get(k).copied().filter(|v| *v > 0.0);
-                    scheduled_target(r, own.unwrap_or(f64::from(w)))
+                    let own = own.unwrap_or(w);
+                    if !stored_windows {
+                        let rt = decimal(r.expected_rt_min) * 60_000.0;
+                        method_windows.push((rt - own * 500.0, rt + own * 500.0));
+                    }
+                    scheduled_target(r, if stored_windows { own } else { w })
                 }
                 None => target(this_layout, r),
             })
@@ -1640,8 +1846,26 @@ fn open_mrm(
             polarity,
             targets,
             scheduled: window_s.is_some(),
+            method_windows,
             product_ion: None,
         });
+    }
+    // Ion-trap surveys are verified in one method shape (PXD001824): EMS, ER, then EPI scans.
+    if [SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_RESOLUTION]
+        .iter()
+        .any(|t| scan_types.contains(t))
+    {
+        let shape = scan_types.first() == Some(&SCAN_TYPE_ENHANCED_MS)
+            && scan_types.get(1) == Some(&SCAN_TYPE_ENHANCED_RESOLUTION)
+            && scan_types.len() > 2
+            && scan_types[2..]
+                .iter()
+                .all(|&t| t == SCAN_TYPE_ENHANCED_PRODUCT_ION);
+        if !shape {
+            return Err(unsupported(format!(
+                "a method of scan types {scan_types:?} is not verified (with ion-trap survey scans only EMS, ER, then EPI is)"
+            )));
+        }
     }
     let layout = layout.ok_or_else(|| malformed("the method has no experiments"))?;
     Ok((layout, out, starts))
@@ -1715,7 +1939,7 @@ fn scheduled_target(r: &MassRange, window_s: f64) -> Result<Target> {
             r.first_mz, r.second_mz
         ))
     })?;
-    let rt = f64::from(r.expected_rt_min);
+    let rt = decimal(r.expected_rt_min);
     if !rt.is_finite() || rt <= 0.0 {
         return Err(unsupported(format!(
             "scheduled transition {}/{} has no expected retention time (unscheduled transitions in a scheduled method are not verified)",
@@ -1904,9 +2128,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decimal_is_shortest_f32_form() {
-        assert_eq!(decimal(580.31), 580.31);
-        assert_eq!(decimal(487.257), 487.257);
+    fn decimal_is_the_vendor_rounding() {
+        for (stored, reported) in [
+            (580.31, 580.31),
+            (487.257, 487.257),
+            (751.301_45, 751.3015),
+            (430.240_84, 430.2409),
+            (1_002.485_05, 1002.4851),
+            (130.1, 130.10001),
+            (159.076_42, 159.07642),
+            (20.241_344, 20.24135),
+            (12.794_949, 12.794949),
+            (0.0, 0.0),
+            (-430.240_84, -430.2409),
+        ] {
+            assert_eq!(decimal(stored), reported, "{stored}");
+        }
+        assert!(decimal(f32::NAN).is_nan());
+        assert_eq!(decimal(f32::INFINITY), f64::INFINITY);
+        assert_eq!(decimal(1e-30), f64::from(1e-30f32));
     }
 
     #[test]
@@ -1921,7 +2161,11 @@ mod tests {
             instrument_model_from_component_id(&id),
             Some(InstrumentModel::API4000QTrap)
         );
-        assert_eq!(instrument_model_from_component_id("TripleTOF 5600"), None);
+        assert_eq!(
+            instrument_model_from_component_id("TripleTOF 5600"),
+            Some(InstrumentModel::API5600TripleTOF)
+        );
+        assert_eq!(instrument_model_from_component_id("QTRAP 9999"), None);
     }
 
     #[test]

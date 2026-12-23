@@ -357,9 +357,7 @@ fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
         Some(A::CID) if in_filter("@hcd") => vec![Dissociation::Hcd],
         Some(A::CID) => vec![Dissociation::Cid],
         Some(A::ETD) => vec![Dissociation::Etd],
-        Some(A::EThcD) if in_filter("@cid") => {
-            vec![Dissociation::Etd, Dissociation::SupplementalCid]
-        }
+        Some(A::ETciD) => vec![Dissociation::Etd, Dissociation::SupplementalCid],
         Some(A::EThcD) => vec![Dissociation::Etd, Dissociation::SupplementalHcd],
         Some(A::Unknown(code)) => vec![Dissociation::Other(format!(
             "thermo activation code {code}"

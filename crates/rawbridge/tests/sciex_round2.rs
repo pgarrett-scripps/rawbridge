@@ -145,33 +145,13 @@ fn slice_case(accession: &str, wiff: &str, first: usize, last: usize, last_slice
     if last_slice {
         assert_eq!(a.size(), last + 1, "{what}: spectra past the oracle's last");
     }
-    // The one known difference: on some SWATH records that store no base-peak position pwiz
-    // writes the m/z of TDC bin 0 (below 1, e.g. 1.03101711142e-04) as the base peak m/z, by a
-    // rule not found (docs/differences/reader-sciex.md); that parameter is left out of the diff
-    // on those spectra only, on both sides.
-    let is_bin0 = |s: &Spectrum| {
-        s.params
-            .cv_params
-            .iter()
-            .any(|p| p.cvid == MS_base_peak_m_z && p.value.parse::<f64>().is_ok_and(|v| v < 1.0))
-    };
-    let (mut subset, mut oracle) = (SpectrumListSimple::default(), SpectrumListSimple::default());
-    let mut bin0 = 0;
+    let mut subset = SpectrumListSimple::default();
     for k in 0..b.size() {
         let mut s = (*a.spectrum(first + k, true).unwrap()).clone();
-        let mut t = (*b.spectrum(k, true).unwrap()).clone();
         s.identity.index = k;
-        if is_bin0(&t) {
-            bin0 += 1;
-            s.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
-            t.params.cv_params.retain(|p| p.cvid != MS_base_peak_m_z);
-        }
         subset.spectra.push(Arc::new(s));
-        oracle.spectra.push(Arc::new(t));
     }
-    eprintln!("{what}: {bin0} spectra with pwiz's bin-0 base peak m/z");
-    assert!(bin0 * 5 < b.size(), "{what}: {bin0} bin-0 base peaks");
-    assert_spectra(&subset, &oracle, &what);
+    assert_spectra(&subset, b.as_ref(), &what);
 }
 
 /// Every run of `wiff` against the whole default conversion in `oracle/default-<stem>/`, one
@@ -272,24 +252,6 @@ fn negative_swath_end() {
     slice_case("MTBLS851", "fresh_Mar1_neg.wiff", 59164, 59463, true);
 }
 
-/// `wiff` is refused with an `Unsupported` error whose text contains `why`.
-fn refused(accession: &str, wiff: &str, why: &str) {
-    let Some(wiff) = input(accession, wiff) else {
-        return;
-    };
-    match ReaderABI.read(wiff.to_str().unwrap(), &[], 0, &ReaderConfig::default()) {
-        Err(rawbridge_msdata::io::Error::Unsupported(m)) => {
-            assert!(
-                m.contains(why),
-                "{}: refused for another reason: {m}",
-                wiff.display()
-            )
-        }
-        Err(e) => panic!("{}: not an Unsupported error: {e}", wiff.display()),
-        Ok(_) => panic!("{}: read, but it should be refused", wiff.display()),
-    }
-}
-
 // Negative MRM, unscheduled: ZEN22807392 `Data_1_4-HNE_SWY_CRFD_20.wiff` (QTRAP 5500, 20
 // samples, 51 transitions, CE -50..; Zenodo, CC BY 4.0).
 #[test]
@@ -336,14 +298,51 @@ fn polarity_switching_srm_as_spectra_fails_closed() {
     );
 }
 
-// Scheduled MRM without stored windows: pwiz's SIC follows no rule derivable from the file.
-// ZEN7845394 `QC-1.wiff` (QTRAP 6500+, positive/negative switching) and MTBLS14273
-// `001_Blank_1.wiff` (SCIEX Triple Quad 7500, three experiments).
+// Scheduled MRM without stored windows (the chromatograms' extent follows the method's windows
+// and the data): ZEN7845394 `QC-1.wiff` (QTRAP 6500+, 226 positive and 208 negative
+// transitions), PXD005017 (QTRAP 4500, 740 transitions, no `MassRangeExEx`) and MTBLS14273
+// `001_Blank_1.wiff` (SCIEX Triple Quad 7500; two scheduled experiments with per-transition
+// windows, then an unscheduled one). Every chromatogram, strict.
 #[test]
-fn scheduled_mrm_without_windows_is_refused() {
-    refused("ZEN7845394", "QC-1.wiff", "scheduled windows");
-    // Refused before its windows are looked at: its samples also hold `Wiff2SampleInfo`.
-    refused("MTBLS14273", "001_Blank_1.wiff", "");
+fn scheduled_mrm_method_windows_qtrap_6500() {
+    whole_case("ZEN7845394", "QC-1.wiff", &ReaderConfig::default());
+}
+
+const PXD005017: &str = "Mix-moss_20160630_sMRM_6minWindow_30minGrad_60minTotal_3ulinj_01.wiff";
+
+#[test]
+fn scheduled_mrm_method_windows_qtrap_4500() {
+    whole_case("PXD005017", PXD005017, &ReaderConfig::default());
+}
+
+/// `--srmAsSpectra` on the same file: a spectrum of every transition for each cycle with counts.
+#[test]
+fn scheduled_mrm_method_windows_srm_as_spectra() {
+    let Some(wiff) = input("PXD005017", PXD005017) else {
+        return;
+    };
+    let dir = wiff.parent().unwrap().join("oracle/srmasspectra");
+    let Some(reference) = oracle_in(&dir) else {
+        require_fixtures::skip(format!("no oracle mzML in {}", dir.display()));
+        return;
+    };
+    let cfg = ReaderConfig {
+        srm_as_spectra: true,
+        ..Default::default()
+    };
+    let ours = ReaderABI
+        .read(wiff.to_str().unwrap(), &[], 0, &cfg)
+        .expect("read .wiff");
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
+    let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
+    let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!((a.size(), b.size()), (718, 718));
+    assert_spectra(a.as_ref(), b.as_ref(), "PXD005017 srmAsSpectra");
+}
+
+#[test]
+fn scheduled_mrm_method_windows_triple_quad_7500() {
+    whole_case("MTBLS14273", "001_Blank_1.wiff", &ReaderConfig::default());
 }
 
 // Several acquisition methods in one file, each sample naming its own in SampleTable, and
@@ -379,162 +378,40 @@ fn precursor_ion_and_neutral_loss_scans() {
     );
 }
 
-// MTBLS143 `51803_R014_SGP_PL_20121126.wiff` (QTRAP 5500, positive precursor ion and neutral
-// loss scans over several periods) stays refused.
+// MTBLS143 `51803_R014_SGP_PL_20121126.wiff` (QTRAP 5500): positive precursor ion and neutral loss
+// scans over three periods (10 cycles of 1 experiment, 10 of 2, 20 of 27, the last cut short), 65
+// samples, the last without a scan index.
 #[test]
-fn positive_precursor_ion_methods_are_refused() {
-    refused("MTBLS143", "51803_R014_SGP_PL_20121126.wiff", "");
-}
-
-/// m/z bound for QTRAP ion-trap scans (lead's call, 2026-12-21): pwiz's m/z arithmetic is not
-/// reproduced exactly (on one QTRAP 6500+ file every m/z is 0.001 below the grid), and these
-/// are unit-resolution scans. Everything else is compared strictly.
-const QTRAP_MZ_BOUND: f64 = 0.002;
-
-/// Every run of `wiff` against the default conversion, spectra compared with m/z (array and
-/// base peak m/z) within `bound` and everything else strictly. Returns (runs, max |m/z diff|).
-fn whole_case_mz(accession: &str, wiff: &str, bound: f64) -> (usize, f64) {
-    let Some(wiff) = input(accession, wiff) else {
-        return (0, 0.0);
-    };
-    let stem = wiff.file_stem().unwrap().to_string_lossy().into_owned();
-    let dir = wiff
-        .parent()
-        .unwrap()
-        .join(format!("oracle/default-{stem}"));
-    let path = wiff.to_str().unwrap();
-    let runs = ReaderABI.run_count(path, &[]).expect("run count");
-    let mut max_diff = 0.0f64;
-    for run in 0..runs {
-        let ours = ReaderABI
-            .read(path, &[], run, &ReaderConfig::default())
-            .unwrap_or_else(|e| panic!("{path} run {run}: {e}"));
-        let reference = dir.join(format!("{}.mzML", ours.run.id));
-        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference)
-            .unwrap_or_else(|e| panic!("{}: {e}", reference.display()));
-        let what = reference.display().to_string();
-        let mut ours = ours;
-        max_diff = max_diff.max(align_srm_mz(&mut ours, &theirs, bound));
-        assert_header_and_chromatograms(&ours, &theirs, &what);
-        let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
-        let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
-        assert_eq!(a.size(), b.size(), "{what}: spectrum count");
-        let mut fixed = SpectrumListSimple::default();
-        for k in 0..a.size() {
-            let mut s = (*a.spectrum(k, true).unwrap()).clone();
-            let t = b.spectrum(k, true).unwrap();
-            let (sm, tm) = (
-                &s.binary_data_array_ptrs[0].data,
-                &t.binary_data_array_ptrs[0].data,
-            );
-            if sm.len() == tm.len() {
-                let d = sm
-                    .iter()
-                    .zip(tm)
-                    .map(|(x, y)| (x - y).abs())
-                    .fold(0.0, f64::max);
-                max_diff = max_diff.max(d);
-                if d <= bound {
-                    let mut arr = (*s.binary_data_array_ptrs[0]).clone();
-                    arr.data = tm.clone();
-                    s.binary_data_array_ptrs[0] = Arc::new(arr);
-                }
-            }
-            let bp = |x: &Spectrum| {
-                x.params
-                    .cv_params
-                    .iter()
-                    .find(|p| p.cvid == MS_base_peak_m_z)
-                    .and_then(|p| p.value.parse::<f64>().ok())
-            };
-            if let (Some(x), Some(y)) = (bp(&s), bp(&t)) {
-                max_diff = max_diff.max((x - y).abs());
-                if (x - y).abs() <= bound {
-                    for p in s.params.cv_params.iter_mut() {
-                        if p.cvid == MS_base_peak_m_z {
-                            p.value = t
-                                .params
-                                .cv_params
-                                .iter()
-                                .find(|q| q.cvid == MS_base_peak_m_z)
-                                .unwrap()
-                                .value
-                                .clone();
-                        }
-                    }
-                }
-            }
-            fixed.spectra.push(Arc::new(s));
-        }
-        assert_spectra(&fixed, b.as_ref(), &what);
-    }
-    assert!(max_diff <= bound, "{wiff:?}: max |m/z diff| {max_diff}");
-    eprintln!("{}: {runs} runs, max |m/z diff| {max_diff}", wiff.display());
-    (runs, max_diff)
-}
-
-/// SRM chromatograms whose id differs from pwiz's only in Q1/Q3 within `bound` take pwiz's id
-/// and isolation targets; returns the largest Q1/Q3 difference seen.
-fn align_srm_mz(ours: &mut MSData, theirs: &MSData, bound: f64) -> f64 {
-    let a = ours.run.chromatogram_list_ptr.as_ref().unwrap().clone();
-    let b = theirs.run.chromatogram_list_ptr.as_ref().unwrap();
-    let mut out = ChromatogramListSimple::default();
-    let mut max_diff = 0.0f64;
-    let q = |id: &str, key: &str| -> Option<f64> {
-        id.split(' ')
-            .find_map(|w| w.strip_prefix(key))
-            .and_then(|v| v.parse().ok())
-    };
-    let strip = |id: &str| -> String {
-        id.split(' ')
-            .filter(|w| !w.starts_with("Q1=") && !w.starts_with("Q3="))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    for k in 0..a.size() {
-        let mut c = (*a.chromatogram(k, true).unwrap()).clone();
-        if k < b.size() {
-            let t = b.chromatogram(k, true).unwrap();
-            let (ci, ti) = (c.id().to_string(), t.id().to_string());
-            if ci != ti && strip(&ci) == strip(&ti) {
-                let d = ["Q1=", "Q3="]
-                    .iter()
-                    .filter_map(|key| Some((q(&ci, key)? - q(&ti, key)?).abs()))
-                    .fold(0.0, f64::max);
-                max_diff = max_diff.max(d);
-                if d <= bound {
-                    c.identity.id = ti;
-                    c.precursor.isolation_window = t.precursor.isolation_window.clone();
-                    c.product.isolation_window = t.product.isolation_window.clone();
-                }
-            }
-        }
-        out.chromatograms.push(Arc::new(c));
-    }
-    ours.run.chromatogram_list_ptr = Some(Arc::new(out));
-    max_diff
+fn positive_precursor_ion_scans_over_periods() {
+    let runs = whole_case_except(
+        "MTBLS143",
+        "51803_R014_SGP_PL_20121126.wiff",
+        &ReaderConfig::default(),
+        &[64],
+    );
+    assert!(runs == 64 || runs == 0, "{runs} runs");
 }
 
 // MRM-triggered EPI (QTRAP IDA): PXD009850 `B5801_rep2.wiff` (QTRAP 5500, Analyst 1.6.2, 3
 // samples, experiment 1 MRM, experiment 2 EPI; PRIDE, CC0) and PXD022088 `Rcor2KOESC1.wiff`
-// (QTRAP 6500+, Analyst 1.6.3; m/z 0.001 below pwiz's grid). Every chromatogram and spectrum.
+// (QTRAP 6500+, Analyst 1.6.3; every EPI m/z 0.001 below the grid). Every chromatogram and spectrum.
 #[test]
 fn mrm_triggered_epi_qtrap_5500() {
-    whole_case_mz("PXD009850", "B5801_rep2.wiff", QTRAP_MZ_BOUND);
+    whole_case("PXD009850", "B5801_rep2.wiff", &ReaderConfig::default());
 }
 
 #[test]
 fn mrm_triggered_epi_qtrap_6500_plus() {
-    whole_case_mz("PXD022088", "Rcor2KOESC1.wiff", QTRAP_MZ_BOUND);
+    whole_case("PXD022088", "Rcor2KOESC1.wiff", &ReaderConfig::default());
 }
 
-// ER (enhanced resolution) scans stay refused (segment layout unknown): PXD001824 (4000 QTRAP,
-// EMS, ER and EPI).
+// PXD001824 (4000 QTRAP): enhanced MS, enhanced resolution, then six EPI experiments with
+// precursor charge states; every chromatogram and 4287 spectra.
 #[test]
-fn enhanced_resolution_is_refused() {
-    refused(
+fn ion_trap_survey_with_epi_4000_qtrap() {
+    whole_case(
         "PXD001824",
         "02222013_Ecoli_MP_standardCond_chymo_wash2.wiff",
-        "",
+        &ReaderConfig::default(),
     );
 }

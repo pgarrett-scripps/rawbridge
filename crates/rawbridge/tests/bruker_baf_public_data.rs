@@ -162,12 +162,17 @@ fn impact_ii_dda_first_500_match_oracle() {
 /// equal ours of the same ids, and so do the file-level metadata and the chromatograms (whole
 /// run in both).
 fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
+    assert_eq!(assert_some_spectra_match(d, reference), expected);
+}
+
+/// The same for whichever spectra the reference holds; returns their number.
+fn assert_some_spectra_match(d: &Path, reference: &Path) -> usize {
     let d = d.to_path_buf();
     let ours = read(&d);
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let b = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     let a = ours.run.spectrum_list_ptr.as_ref().unwrap();
-    assert_eq!(b.size(), expected);
+    assert!(b.size() > 0);
     // The oracle's filtered list is re-indexed from 0: find each spectrum of ours by id.
     let mut first = SpectrumListSimple::default();
     for i in 0..b.size() {
@@ -182,8 +187,10 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
     diff_spectrum_list(&first, b.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
     assert!(
         ab.spectra.is_empty() && ba.spectra.is_empty(),
-        "{} of 500 spectra differ, first {:?}",
+        "{}: {} of {} spectra differ, first {:?}",
+        reference.display(),
         ab.spectra.len(),
+        b.size(),
         ab.spectra.first().map(|s| s.identity.id.clone())
     );
     // File-level metadata: everything but the spectrum list (filtered in the oracle) and the
@@ -195,7 +202,11 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
         ..diff_config()
     };
     let report = diff_msdata(&ours_meta, &theirs, &config).unwrap();
-    assert!(!report.is_different(), "metadata differs:\n{report}");
+    assert!(
+        !report.is_different(),
+        "{}: metadata differs:\n{report}",
+        reference.display()
+    );
     let (mut ab, mut ba) = (
         ChromatogramListSimple::default(),
         ChromatogramListSimple::default(),
@@ -208,7 +219,12 @@ fn assert_oracle_spectra_match(d: &Path, reference: &Path, expected: usize) {
         &diff_config(),
     )
     .unwrap();
-    assert!(ab.chromatograms.is_empty() && ba.chromatograms.is_empty());
+    assert!(
+        ab.chromatograms.is_empty() && ba.chromatograms.is_empty(),
+        "{}: chromatograms differ",
+        reference.display()
+    );
+    b.size()
 }
 
 /// maXis, otofControl 4.0 (writer AIDA5.2.0.3), negative ion mode: LC with targeted MS/MS of
@@ -428,4 +444,273 @@ fn disagreeing_scan_ranges_are_refused() {
     };
     let r = refusal(&d);
     assert!(r.contains("scan range"), "{r}");
+}
+
+/// Name of the pwiz output beside a recalibrated acquisition. pwiz converted a writable copy: on a
+/// read-only folder it ignores `calibration.sqlite`.
+const PWIZ: &str = "pwiz-3.0.26121.mzML";
+
+/// `d` copied to a temporary directory, with `calibration` as its calibration.sqlite.
+fn with_calibration(d: &Path, tag: &str, calibration: &Path) -> PathBuf {
+    let out = std::env::temp_dir()
+        .join(format!("baf-state-{tag}-{}", std::process::id()))
+        .join(d.file_name().unwrap());
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    for e in std::fs::read_dir(d).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_file() {
+            std::fs::copy(e.path(), out.join(e.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(calibration, out.join("calibration.sqlite")).unwrap();
+    out
+}
+
+/// The decoder's m/z and intensities of the reference's spectra equal pwiz's.
+fn assert_decoder_matches(d: &Path, reference: &Path) {
+    let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
+    let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
+    assert!(theirs.size() >= 2);
+    let mut ds = rawbridge_bruker::baf::BrukerBafReader.open(d).unwrap();
+    let mut points = 0;
+    for i in 0..theirs.size() {
+        let b = theirs.spectrum(i, true).unwrap();
+        // Ids are scan=1.., which the decoder counts from 0.
+        let scan: u64 = b.identity.id["scan=".len()..].parse().unwrap();
+        let a = ds.read_spectrum(0, scan - 1).unwrap();
+        let mz = &b.get_mz_array().unwrap().data;
+        let intensity = &b.get_intensity_array().unwrap().data;
+        assert_eq!((a.mz.len(), a.intensity.len()), (mz.len(), intensity.len()));
+        for (x, y) in a.mz.iter().zip(mz) {
+            assert!(
+                (x - y).abs() <= 1e-13 * y,
+                "{}: spectrum {i}: m/z {x}, pwiz {y}",
+                reference.display()
+            );
+        }
+        assert!(
+            a.intensity
+                .iter()
+                .zip(intensity)
+                .all(|(x, y)| f64::from(*x) == *y),
+            "spectrum {i}"
+        );
+        points += mz.len();
+    }
+    assert!(points > 0);
+}
+
+/// Runs recalibrated in DataAnalysis or MetaboScape (GNPS MassIVE): calibration.sqlite alone and
+/// beside a Calibrator.ami, timsTOF Pro without mobility, impact II and maXis plus, both polarities.
+#[test]
+fn recalibrated_runs_match_pwiz() {
+    for name in [
+        "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795",
+        "MSV000098901/Samp_B14_1687",
+        "MSV000093506/070323_Blank_Hydroxilamine_100mM_P7-C-8_1_4935",
+        "MSV000091278/20221215_Y2_DM_1-B,7_1_4010",
+        "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_decoder_matches(&d, &reference);
+        }
+    }
+}
+
+/// The same through the adapter, whole spectra and metadata.
+#[test]
+fn recalibrated_impact_matches_oracle() {
+    let name = "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_oracle_spectra_match(&d, &reference, 10);
+    }
+}
+
+/// `Calibrator.ami` alone (GNPS MassIVE): one calibration per spectrum (MSV000083777,
+/// MSV000087224), a lock-mass calibration that found none (MSV000084322), another kind than the
+/// spectra's (MSV000092553), and one temperature only (MSV000092141). The spectra chosen in
+/// MSV000081080 store a K for other temperatures than their own.
+#[test]
+fn calibrator_ami_matches_pwiz() {
+    for name in [
+        "MSV000081080/Wash_BA1_01_26594",
+        "MSV000083777/PD25_T24_GC9_01_20773",
+        "MSV000084322/Blank_RA1_01_26915",
+        "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
+        "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
+        "MSV000092553/Quinic acid ESI neg",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_decoder_matches(&d, &reference);
+        }
+    }
+}
+
+/// Without a recalibration K is used as stored, also in the few spectra whose K belongs to other
+/// temperatures than theirs (1.4e-8 from the K at their own).
+#[test]
+fn stored_calibration_matches_pwiz() {
+    let name = "MSV000081681/Wash_GA1_01_19453";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_decoder_matches(&d, &reference);
+    }
+}
+
+/// Packed profiles of a micrOTOF-Q (micrOTOFcontrol 2.3), where large steps are stored as values.
+#[test]
+fn golomb_profiles_match_pwiz() {
+    let name = "MSV000080312/05162013_nMix_C1_GC1_01_13089";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        assert_decoder_matches(&d, &reference);
+    }
+}
+
+/// One public run (GNPS MassIVE) or more for each writer and instrument the adapter admits beside
+/// the fixtures above: chosen spectra, all metadata and all chromatograms.
+#[test]
+fn more_writers_match_pwiz() {
+    for name in [
+        // otofControl 3.2, negative, one detector temperature
+        "MSV000096835/Qercetin  neg",
+        // The same, positive, centroids
+        "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
+        // otofControl 3.3, a lock-mass calibration
+        "MSV000078567/Plate3_41_60_GG11_01_16500",
+        // otofControl 3.4
+        "MSV000081080/Wash_BA1_01_26594",
+        // maXis
+        "MSV000080036/Myo-in-TD1112_7-50uguL_P1-E-1_01_111",
+        // Negative MS2
+        "MSV000080382/2015-09-07-NEG--bminus-ms2-691.4859",
+        // Negative, empty spectra
+        "MSV000089596/Shutdown_BA1_01_67285",
+        // otofControl 4.1, nano-ESI
+        "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
+        // otofControl 5.2, broad-band CID, traces
+        "MSV000093095/ZDG-39A_79_1_1609",
+        // Negative
+        "MSV000092681/MUT_oleicacid_HILIC_neg_1_P1-E-1_4779",
+        // otofControl 6, negative
+        "MSV000092408/070723DSM28897blankmedia_neg_P1-A-9_1_5082",
+        // compact, negative, UV traces
+        "MSV000101737/B2_RD1_1_3988",
+        // micrOTOFcontrol 2.3
+        "MSV000080312/05162013_nMix_C1_GC1_01_13089",
+        // micrOTOFcontrol 3.4, MS2
+        "MSV000086335/MeOH_13213",
+        // Negative
+        "MSV000092553/Quinic acid ESI neg",
+        // ftmsControl 2.3, MS2
+        "MSV000100692/H4_+42_saccum_30s_512k_iso_757p7_ECD_0p05_1p6_16_000001",
+        // MS1, a Calibrator.ami without a calibration
+        "MSV000092130/cTn-EM_YG53_Pooled-1X-P30_Native_200mM-AmAc_800-8000mz",
+        // Negative, with a recalibration
+        "MSV000088013/FTICR-MS Culture media M neg",
+        // solariX
+        "MSV000088109/Dunbar_83A_15Jan18_Alder_Infuse_1_01_26514",
+        // solariX, negative
+        "MSV000083374/Samples neg 300s_100034_G MeOH",
+        // solariX XR
+        "MSV000102979/AKT3_Native_MS1",
+        // otofControl 3.2, negative
+        "MSV000102267/Negative mode2",
+        // otofControl 3.4, impact HD
+        "MSV000095821/PAS-1 pos",
+        // otofControl 3.4, impact HD, negative
+        "MSV000095821/con neg",
+        // otofControl 4.0
+        "MSV000081477/P7_Wash_04_RA1_01_993",
+        // otofControl 4.0, no lock mass found
+        "MSV000082073/Wash_GA1_01_26285",
+        // otofControl 4.0, stored K of other temperatures
+        "MSV000085071/WASH_RA1_01_53302",
+        // otofControl 4.0, negative
+        "MSV000089980/Fall_3420_39_P1-B-1_01_17012",
+        // otofControl 4.1, negative
+        "MSV000089104/1958_29_BMIF_P1-B-5_01_7425",
+        // otofControl 4.1, maXis II, UV and pump traces
+        "MSV000102663/XTRN0751_B-06_A1p_P1-B-6_01_47128",
+        // otofControl 5.2, Source_Type 10
+        "MSV000100513/00000000instrumentblank_1_1_13067",
+        // otofControl 6, timsTOF Pro
+        "MSV000102015/20240913_TTP_SILS110_HILIC_P_SILS15218_BA6_1_45226",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_some_spectra_match(&d, &reference);
+        }
+    }
+}
+
+/// The traces of chromatography-data.sqlite follow TIC and BPC (GNPS MassIVE): timsTOF Pro,
+/// impact II, maXis plus (a trace without a unit) and compact.
+#[test]
+fn chromatography_traces_match_pwiz() {
+    for name in [
+        "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795",
+        "MSV000098901/Samp_B14_1687",
+        "MSV000093506/070323_Blank_Hydroxilamine_100mM_P7-C-8_1_4935",
+        "MSV000091278/20221215_Y2_DM_1-B,7_1_4010",
+    ] {
+        let d = public(&format!("{name}.d"));
+        let reference = public(&format!("{name}.traces.{PWIZ}"));
+        if present(&[&d, &reference]) {
+            assert_some_spectra_match(&d, &reference);
+        }
+    }
+}
+
+/// Which state applies, on edited copies (`bruker_tools/edit_baf_states.py`): the highest Id
+/// whatever its date, only if it covers every spectrum, with its own delay, before Calibrator.ami.
+#[test]
+fn calibration_state_rule_matches_pwiz() {
+    let first = "MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795.d";
+    let ami = "MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243.d";
+    for (d, edit) in [
+        (first, "state2"),
+        (first, "state2-older"),
+        (first, "state2-gap"),
+        (first, "both-gap"),
+        (first, "delay"),
+        (ami, "not-ami"),
+    ] {
+        let d = public(d);
+        let edited = d.parent().unwrap().join("edited").join(edit);
+        let (calibration, reference) = (edited.join("calibration.sqlite"), edited.join(PWIZ));
+        if present(&[&d, &calibration, &reference]) {
+            let copy = with_calibration(&d, edit, &calibration);
+            assert_decoder_matches(&copy, &reference);
+            std::fs::remove_dir_all(copy.parent().unwrap()).unwrap();
+        }
+    }
+}
+
+/// A calibration.sqlite that cannot be used is an error, never the acquisition's calibration:
+/// a damaged database, and a state for an FT-ICR run (unverified).
+#[test]
+fn unusable_calibration_state_is_refused() {
+    let q = public("MSV000092140/20210504_TTP_C18_P_SILS6492_r_GD1_1_10795.d");
+    let ft = public("MTBLS14041/1CB_000001.d");
+    let ami = public("MSV000100750/tu-1_neg_10fold_1224_GB3_01_14243.d");
+    if !present(&[&q, &ft, &ami]) {
+        return;
+    }
+    let copy = with_calibration(&ft, "ft", &q.join("calibration.sqlite"));
+    let r = refusal(&copy);
+    assert!(r.contains("calibration.sqlite"), "{r}");
+    let copy = with_calibration(&ami, "damaged", &ami.join("calib.bin"));
+    let r = refusal(&copy);
+    assert!(r.contains("calibration.sqlite"), "{r}");
 }

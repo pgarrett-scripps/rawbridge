@@ -9,7 +9,7 @@ vendor code). Deterministic: rerun to reproduce it byte for byte.
 - spectrum 2: MS/MS at 2.25 s of precursor 300.25 (charge 2, CID, 20 eV, isolation resolution 3)
   with 2 centroids
 - the summary table and the trailer index
-- Calibrator.ami: a few bytes, then a kind-3 payload with a slightly different K
+- Calibrator.ami: the calibration of positive spectra (kind 2) with a slightly different K
 
     python scripts/make_baf_fixtures.py
 
@@ -40,6 +40,25 @@ def calibration(k, temps=(30.5, 28.0)):
     p += struct.pack("<II", 0xBFAC, 0xFFFFFFFF) + bytes(16) + struct.pack("<5I", 0xCFA0, 36, 2, 20, 2)
     p += struct.pack("<2d", *temps)
     return p
+
+
+def at_reference(k):
+    """Kind 2: the same constants at the reference temperatures 30 and 28, gradients 4 and 2."""
+    p = struct.pack("<HH5d", 2, 1, 3000.0, 0.5, 2000.0, k, 0.01)
+    p += struct.pack("<II2d", 0, 0, 30.0, 4.0) + struct.pack("<4d", 2000.0, 0.01, 50.0, 1500.0)
+    p += struct.pack("<HHI", 1, 2, 0) + struct.pack("<2d", 1e-3, 1e-6)
+    p += struct.pack("<3I", 0xBFAC, 0xFFFFFFFF, 0xFFFFFFFF) + bytes(16)
+    p += struct.pack("<6I", 0xCFA1, 60, 1, 3, 28, 44) + struct.pack("<HH4d", 2, 2, 30.0, 28.0, 4.0, 2.0)
+    return p
+
+
+def calibrator(payload, polarity=0):
+    """Calibrator.ami with one calibration: the parts the reader uses."""
+    b = struct.pack("<IIB2I", BASE + 0x70CD, 0x20001, 1, 0xBFA36DF5, 0x30000)
+    b += struct.pack("<8I", BASE + 1, 1, 0xBFA1F2D3, 0x30000, polarity, 1, 0xBFA1F2D3, 1)
+    b += struct.pack("<II", BASE + 1, len(payload)) + payload
+    b += struct.pack("<4I", 0xBFA36CC1, 0x10000, BASE + 1, 0)
+    return struct.pack("<3I", 2, 0, len(b)) + b
 
 
 def calibration_rec(payload):
@@ -211,7 +230,7 @@ def build():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "analysis.baf").write_bytes(build())
-    (OUT / "Calibrator.ami").write_bytes(b"\xa6\xbf synthetic recalibration \0" + calibration(1.00002e8, (30.0, 28.0)) + bytes(16))
+    (OUT / "Calibrator.ami").write_bytes(calibrator(at_reference(1.00002e8)))
     print(f"wrote {OUT}")
 
 

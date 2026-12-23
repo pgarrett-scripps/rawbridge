@@ -25,6 +25,50 @@ pub(crate) struct LcTrace {
     pub intensities: Vec<f64>,
 }
 
+impl LcTrace {
+    /// The chromatogram type, refused when pwiz's mapping gives none or a scaled unit.
+    pub(crate) fn chromatogram_type(&self) -> rawbridge_msdata::io::Result<CVID> {
+        let cvid = trace_type_to_cvid(self.trace_type, self.unit, &self.description);
+        let (_, scaled) = trace_unit_to_cvid(self.unit);
+        if cvid == CVID_Unknown {
+            return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" has trace type {}, which has no chromatogram type",
+                self.description, self.trace_type
+            )));
+        }
+        if scaled && cvid != MS_TIC_chromatogram && cvid != MS_basepeak_chromatogram {
+            return Err(rawbridge_msdata::io::Error::Unsupported(format!(
+                "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" uses trace unit {}, whose value scaling in the vendor reader is unverified",
+                self.description, self.unit
+            )));
+        }
+        Ok(cvid)
+    }
+
+    /// The arrays, title and instrument of a trace other than a TIC or BPC.
+    pub(crate) fn fill(&self, result: &mut Chromatogram) -> rawbridge_msdata::io::Result<()> {
+        let (unit, _) = trace_unit_to_cvid(self.unit);
+        result
+            .set_time_intensity_arrays(&self.times, &self.intensities, UO_second, unit)
+            .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
+        if !self.description.is_empty() {
+            result.params.cv_params.push(CVParam::with_value(
+                MS_chromatogram_title,
+                self.description.as_str(),
+            ));
+        }
+        if !self.instrument.is_empty() {
+            result.params.user_params.push(UserParam::new(
+                "Instrument",
+                self.instrument.clone(),
+                "",
+                CVID_Unknown,
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// hystar TraceType -> CVID (pwiz `traceTypeToCVID`).
 fn trace_type_to_cvid(trace_type: i64, unit: i64, description: &str) -> CVID {
     match trace_type {
@@ -111,7 +155,9 @@ fn trace_unit_to_cvid(unit: i64) -> (CVID, bool) {
 /// - Unit 2 (uL/min), 3 (bar), 4 (%), 5 (degC), 6 (counts) and 7 (unknown: no unit written) match
 ///   the oracle as the TraceUnit of the same number (timsTOF urine TSF, Ultra 2, SCP files).
 /// - Unit 0 (none): the vendor reader takes the unit from the description's `[unit]` suffix
-///   (urine `Pressure - [psi]` gets UO pounds per square inch). Only `psi` is verified.
+///   (urine `Pressure - [psi]` gets UO pounds per square inch). Without a suffix, and for volts
+///   (`Analog In (user-defined unit) - [V]`, maXis II MSV000102663), it writes detector counts
+///   (`System Pressure`, maXis plus MSV000091278). Other suffixes are unverified.
 pub(crate) fn resolve_trace_unit(
     code: i64,
     description: &str,
@@ -127,7 +173,7 @@ pub(crate) fn resolve_trace_unit(
     };
     if code != 0 {
         return unverified(format!(
-            "trace unit {code} has no verified mapping (verified: 0 with a [psi] suffix, 2, 3, 4, 5, 6, 7)"
+            "trace unit {code} has no verified mapping (verified: 0 with a [psi] or [V] suffix or none, 2, 3, 4, 5, 6, 7)"
         ));
     }
     let suffix = description
@@ -137,13 +183,10 @@ pub(crate) fn resolve_trace_unit(
         .map(|(_, u)| u.trim());
     match suffix {
         Some("psi") => Ok(27),
+        Some("V") | None => Ok(6),
         Some(u) => unverified(format!(
-            "trace unit 0 with description unit [{u}] has no verified mapping (verified: psi)"
+            "trace unit 0 with description unit [{u}] has no verified mapping (verified: psi, V)"
         )),
-        None => unverified(
-            "trace unit 0 without a [unit] suffix in the description has no verified mapping"
-                .into(),
-        ),
     }
 }
 
@@ -264,20 +307,7 @@ impl ChromatogramListBruker {
         push("BPC".into(), MS_basepeak_chromatogram, None);
         let lc_traces = read_chromatography_data_sqlite(root)?;
         for (i, t) in lc_traces.iter().enumerate() {
-            let cvid = trace_type_to_cvid(t.trace_type, t.unit, &t.description);
-            let (_, scaled) = trace_unit_to_cvid(t.unit);
-            if cvid == CVID_Unknown {
-                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" has trace type {}, which has no chromatogram type",
-                    t.description, t.trace_type
-                )));
-            }
-            if scaled && cvid != MS_TIC_chromatogram && cvid != MS_basepeak_chromatogram {
-                return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                    "[ChromatogramList_Bruker] chromatography-data.sqlite trace \"{}\" uses trace unit {}, whose value scaling in the vendor reader is unverified",
-                    t.description, t.unit
-                )));
-            }
+            let cvid = t.chromatogram_type()?;
             push(t.description.clone(), cvid, Some(i));
         }
         Ok(ChromatogramListBruker {
@@ -450,24 +480,7 @@ impl ChromatogramListBruker {
             t if t == MS_basepeak_chromatogram => self.global(true)?,
             _ => {
                 let trace = &self.lc_traces[ci.trace.expect("LC trace entry")];
-                let (unit, _) = trace_unit_to_cvid(trace.unit);
-                result
-                    .set_time_intensity_arrays(&trace.times, &trace.intensities, UO_second, unit)
-                    .map_err(|e| rawbridge_msdata::io::Error::Malformed(e.to_string()))?;
-                if !trace.description.is_empty() {
-                    result.params.cv_params.push(CVParam::with_value(
-                        MS_chromatogram_title,
-                        trace.description.as_str(),
-                    ));
-                }
-                if !trace.instrument.is_empty() {
-                    result.params.user_params.push(UserParam::new(
-                        "Instrument",
-                        trace.instrument.clone(),
-                        "",
-                        CVID_Unknown,
-                    ));
-                }
+                trace.fill(&mut result)?;
                 return Ok(result);
             }
         };
@@ -565,6 +578,9 @@ mod tests {
         // urine TSF oracle: Pressure - [psi] (Unit 0) is written in psi.
         let psi = resolve_trace_unit(0, "Pressure - [psi]").unwrap();
         assert_eq!(trace_unit_to_cvid(psi).0, UO_pounds_per_square_inch);
+        let none = resolve_trace_unit(0, "System Pressure").unwrap();
+        assert_eq!(trace_unit_to_cvid(none).0, MS_number_of_detector_counts);
+        assert_eq!(resolve_trace_unit(0, "Analog In - [V]").unwrap(), none);
         for (code, cvid) in [
             (2, UO_microliters_per_minute),
             (3, UO_bar),
@@ -577,7 +593,6 @@ mod tests {
             assert_eq!(trace_unit_to_cvid(u).0, cvid, "{code}");
         }
         for (code, d) in [
-            (0, "Pressure"),
             (0, "Pressure - [bar]"),
             (1, "Wavelength"),
             (9, "UV - [mAU]"),

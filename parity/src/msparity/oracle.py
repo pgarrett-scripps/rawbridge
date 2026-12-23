@@ -7,9 +7,12 @@ Layout of one cache entry:
         stderr.txt    msconvert stderr
         out/          the files msconvert wrote (names chosen by msconvert, from run.id)
 
-Mounts are fixed so that sourceFile/@location is stable: the input's parent directory is mounted
-read-only at /in, the output directory at /out, the container working directory is `/` and msconvert is
-called with relative paths (`in/<name> -o out ...`). The candidate is run the same way (see candidate.py),
+Mounts are fixed so that sourceFile/@location is stable: the input's directory is mounted at /in, the output
+directory at /out, the container working directory is `/` and msconvert is called with relative paths
+(`in/<name> -o out ...`). A vendor run is mounted writable, as a throwaway copy: a vendor library may open or
+write files in the run folder, and on a read-only mount pwiz silently skips the post-acquisition calibration of
+a timsTOF run (calibration.sqlite). Open formats are mounted read-only; no vendor library reads them. The
+candidate is run the same way (see candidate.py),
 so the MS:1001885 command-line parameters value is identical on both sides.
 """
 
@@ -120,12 +123,15 @@ class OracleInfraError(RuntimeError):
     """Docker itself failed (image missing, daemon down); never cached."""
 
 
-def cell_key_hash(input_name: str, args, image: str | None = None) -> str:
+def cell_key_hash(input_name: str, args, image: str | None = None, writable: bool = False) -> str:
     """Cache key of one conversion. New entries include the oracle image; entries written before the image was
-    part of the key (image=None) are still found when their meta.json names the same image."""
+    part of the key (image=None) are still found when their meta.json names the same image. Runs on a writable
+    copy have their own key, so they never mix with older read-only ones."""
     payload = {"input": input_name, "args": list(args)}
     if image is not None:
         payload["image"] = image
+    if writable:
+        payload["mount"] = "rw"
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -147,16 +153,31 @@ class OracleResult:
         return self.meta["outputs"]
 
 
-def cache_dir_for(input_sha: str, input_name: str, args) -> Path:
-    return config.ORACLE_CACHE / input_sha / cell_key_hash(input_name, args, config.ORACLE_IMAGE)
+def cache_dir_for(input_sha: str, input_name: str, args, writable: bool = False) -> Path:
+    return config.ORACLE_CACHE / input_sha / cell_key_hash(input_name, args, config.ORACLE_IMAGE, writable)
 
 
 def _legacy_dir_for(input_sha: str, input_name: str, args) -> Path:
     return config.ORACLE_CACHE / input_sha / cell_key_hash(input_name, args)
 
 
-def lookup(input_sha: str, input_name: str, args) -> OracleResult | None:
-    for d in (cache_dir_for(input_sha, input_name, args), _legacy_dir_for(input_sha, input_name, args)):
+def needs_writable(path: Path) -> bool:
+    """Whether pwiz's output for this run depends on the folder being writable (measured, see config)."""
+    return path.is_dir() and any(p.name.lower() in config.WRITABLE_ONLY_FILES for p in path.iterdir())
+
+
+def cache_dirs(cell: Cell, input_sha: str) -> list[Path]:
+    """Where a usable result of this cell may be, best first. An older read-only result counts unless the run holds
+    one of config.WRITABLE_ONLY_FILES."""
+    name, fx = cell.fixture.local_path.name, cell.fixture
+    dirs = [] if fx.is_open_format else [cache_dir_for(input_sha, name, cell.args, writable=True)]
+    if fx.is_open_format or not needs_writable(fx.local_path):
+        dirs += [cache_dir_for(input_sha, name, cell.args), _legacy_dir_for(input_sha, name, cell.args)]
+    return dirs
+
+
+def lookup(cell: Cell, input_sha: str) -> OracleResult | None:
+    for d in cache_dirs(cell, input_sha):
         meta = d / "meta.json"
         if meta.exists():
             m = json.loads(meta.read_text())
@@ -168,7 +189,7 @@ def lookup(input_sha: str, input_name: str, args) -> OracleResult | None:
 def cached(cell: Cell) -> OracleResult | None:
     if not cell.fixture.sha256:
         return None
-    return lookup(cell.fixture.sha256, cell.fixture.local_path.name, cell.args)
+    return lookup(cell, cell.fixture.sha256)
 
 
 def verify_input(cell: Cell, path: Path) -> None:
@@ -183,6 +204,22 @@ def wine_argv(input_name: str, args) -> list[str]:
     return [f"in/{input_name}", "-o", "out", *args]
 
 
+def stage_writable(path: Path, dest: Path) -> Path:
+    """A writable copy of one vendor run in `dest`: the run folder, or the file with its companions
+    (x.wiff.scan next to x.wiff)."""
+    dest.mkdir(parents=True)
+    path = path.resolve()
+    if path.is_dir():
+        shutil.copytree(path, dest / path.name)
+    else:
+        for p in path.parent.iterdir():
+            if p.is_file() and p.name.lower().startswith(path.name.lower()):
+                shutil.copyfile(p, dest / p.name)
+    for p in [dest, *dest.rglob("*")]:
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    return dest
+
+
 def docker_argv(
     input_parent: Path,
     out_dir: Path,
@@ -190,10 +227,12 @@ def docker_argv(
     tool_args: list[str],
     cpus: float,
     extra_mounts: list[tuple[Path, str]] = (),
+    writable: bool = False,
 ) -> list[str]:
+    chown = f"{_CHOWN} {config.CONTAINER_IN}" if writable else _CHOWN
     argv = ["docker", "run", "--rm", "--cpus", str(cpus), "-e", "WINEDEBUG=-all", "-w", "/"]
     if input_parent is not None:
-        argv += ["-v", f"{input_parent}:{config.CONTAINER_IN}:ro"]
+        argv += ["-v", f"{input_parent}:{config.CONTAINER_IN}" + ("" if writable else ":ro")]
     for host, target in extra_mounts:
         argv += ["-v", f"{host}:{target}:ro"]
     argv += [
@@ -202,7 +241,7 @@ def docker_argv(
         config.ORACLE_IMAGE,
         "sh",
         "-c",
-        f'wine {tool} "$@"; rc=$?; {_COLLECT_SIDE if tool == "msconvert" else ""}{_CHOWN}; exit $rc',
+        f'wine {tool} "$@"; rc=$?; {_COLLECT_SIDE if tool == "msconvert" else ""}{chown}; exit $rc',
         "sh",
         *tool_args,
     ]
@@ -214,9 +253,10 @@ def run_oracle(cell: Cell, cpus: float = 1, force: bool = False, timeout: float 
     fx = cell.fixture
     path = ensure_local(fx)
     sha = fx.sha256 or input_sha256(path)
-    final = cache_dir_for(sha, path.name, cell.args)
+    writable = not fx.is_open_format
+    final = cache_dir_for(sha, path.name, cell.args, writable)
     if not force:
-        hit = lookup(sha, path.name, cell.args)
+        hit = lookup(cell, sha)
         if hit is not None:
             return hit
     verify_input(cell, path)
@@ -226,10 +266,11 @@ def run_oracle(cell: Cell, cpus: float = 1, force: bool = False, timeout: float 
     out = work / "out"
     out.mkdir()
     inner = wine_argv(path.name, cell.args)
-    argv = docker_argv(path.parent.resolve(), out, "msconvert", inner, cpus)
     install_signal_handlers()
-    t0 = time.time()
     try:
+        in_dir = stage_writable(path, work / "in") if writable else path.parent.resolve()
+        argv = docker_argv(in_dir, out, "msconvert", inner, cpus, writable=writable)
+        t0 = time.time()
         proc = run_container(argv, timeout)
     except FileNotFoundError as exc:
         rmtree_any(work)
@@ -264,11 +305,14 @@ def run_oracle(cell: Cell, cpus: float = 1, force: bool = False, timeout: float 
         "wine_argv": ["wine", "msconvert", *inner],
         "docker_argv": argv,
         "image": config.ORACLE_IMAGE,
+        "mount": "rw" if writable else "ro",
         "exit_code": proc.returncode,
         "duration_s": round(duration, 3),
         "outputs": outputs,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
+    if writable:
+        rmtree_any(work / "in")
     (work / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     if final.exists():
         shutil.rmtree(final)

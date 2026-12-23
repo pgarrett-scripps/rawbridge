@@ -38,7 +38,7 @@ fn shared_precursor_ethcd_is_ethcd() {
         assert_eq!(etd.precursor_mz.to_bits(), hcd.precursor_mz.to_bits());
         assert!((etd.precursor_mz - mz).abs() < 5e-5, "{name} scan {scan}");
         assert_eq!((etd.energy, hcd.energy), (150.0, 27.0));
-        assert!(event.preamble.is_electron_transfer());
+        assert!(event.preamble.has_supplemental_activation());
         assert!(event.has_supplemental_reaction());
         assert_eq!(
             event.qualified_activation(raw.version),

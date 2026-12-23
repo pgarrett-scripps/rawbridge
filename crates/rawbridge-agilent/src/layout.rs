@@ -360,7 +360,14 @@ pub struct ScanFileHeader {
     pub block_count: i32,
     /// Byte offset of the first scan record.
     pub first_record: i32,
+    /// How profile blocks are compressed, the i32 at byte 100: [`PROFILE_DEFLATE`], 512 LZF, 4096
+    /// run lengths (as seen; 0 when the header ends before it).
+    pub profile_compression: i32,
 }
+
+/// [`ScanFileHeader::profile_compression`] of files whose profile blocks are raw deflate streams
+/// (a G6520B acquisition of 2021, MSV000090781).
+pub const PROFILE_DEFLATE: i32 = 128;
 
 /// Parse the header of `MSScan.bin`.
 pub fn scan_file_header(b: &[u8]) -> Result<ScanFileHeader, String> {
@@ -386,6 +393,7 @@ pub fn scan_file_header(b: &[u8]) -> Result<ScanFileHeader, String> {
         layout_version,
         block_count,
         first_record,
+        profile_compression: le_i32(b, 100).unwrap_or(0),
     })
 }
 
@@ -795,6 +803,37 @@ pub fn decode_profile(
     })
 }
 
+/// As [`decode_profile`], for a file whose header names `compression`
+/// ([`ScanFileHeader::profile_compression`]).
+pub fn decode_file_profile(
+    data: &[u8],
+    n: usize,
+    uncompressed: Option<i64>,
+    compression: i32,
+) -> Result<ProfileData, String> {
+    if compression != PROFILE_DEFLATE || uncompressed == Some(data.len() as i64) {
+        return decode_profile(data, n, uncompressed);
+    }
+    let need = n
+        .checked_mul(4)
+        .and_then(|v| v.checked_add(16))
+        .ok_or("profile size overflows")?;
+    if uncompressed != i64::try_from(need).ok() {
+        return Err(format!(
+            "deflate profile declares {uncompressed:?} decompressed bytes; {n} bins need {need}"
+        ));
+    }
+    let body = miniz_oxide::inflate::decompress_to_vec_with_limit(data, need)
+        .map_err(|e| format!("deflate profile: {e}"))?;
+    if body.len() != need {
+        return Err(format!(
+            "deflate profile holds {} bytes; {n} bins need {need}",
+            body.len()
+        ));
+    }
+    decode_profile(&body, n, None)
+}
+
 /// A decoded ion-mobility profile block: the flight-time grid and its non-zero bins.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImsProfile {
@@ -1137,19 +1176,60 @@ impl Calibration {
     }
     /// m/z of flight time `t`.
     pub fn mz(&self, t: f64) -> f64 {
-        let r = self.a * (t - self.t0);
-        let mut m = r * r;
-        if let Some([lo, hi]) = self.range {
-            let tc = t.clamp(lo.min(hi), hi.max(lo));
-            // Sum the correction first, then subtract it once: this order reproduces the
-            // depositors' float64 exports bit for bit.
-            let mut corr = 0.0;
-            for &(p, c) in &self.terms {
-                corr += c * tc.powf(f64::from(p));
-            }
-            m -= corr;
+        match self.ordered_range() {
+            Some((lo, hi)) => self.traditional(t) - self.polynomial(t.clamp(lo, hi)),
+            None => self.traditional(t),
         }
-        m
+    }
+
+    /// m/z of the profile bin at flight time `t`. MHDAC and MIDAC evaluate the polynomial of a
+    /// profile at whole nanoseconds, and at the exact end of its range from the whole nanosecond
+    /// next to that end on. This gives their float64 values (up to 6e-10 relative away from
+    /// [`Calibration::mz`]) but for the last bit of some, where the power function differs.
+    pub fn profile_mz(&self, t: f64) -> f64 {
+        self.profile_mz_after(t, &mut None)
+    }
+
+    /// [`Calibration::profile_mz`], reusing the polynomial of the last call when it is needed at the
+    /// same time again: `last` holds that time and value (`None` before the first call). Neighbouring
+    /// bins of one spectrum share it, and it is most of the work.
+    pub fn profile_mz_after(&self, t: f64, last: &mut Option<(f64, f64)>) -> f64 {
+        let whole = |t: f64| (t + 0.5).floor();
+        let Some((lo, hi)) = self.ordered_range() else {
+            return self.traditional(t);
+        };
+        let at = if t <= whole(lo) {
+            lo
+        } else if t >= whole(hi) {
+            hi
+        } else {
+            whole(t)
+        };
+        let correction = match *last {
+            Some((time, value)) if time == at => value,
+            _ => self.polynomial(at),
+        };
+        *last = Some((at, correction));
+        self.traditional(t) - correction
+    }
+
+    fn ordered_range(&self) -> Option<(f64, f64)> {
+        self.range.map(|[lo, hi]| (lo.min(hi), hi.max(lo)))
+    }
+
+    fn traditional(&self, t: f64) -> f64 {
+        let r = self.a * (t - self.t0);
+        r * r
+    }
+
+    /// The polynomial at `t`. Summed first, then subtracted once: this order reproduces the
+    /// depositors' float64 exports bit for bit.
+    fn polynomial(&self, t: f64) -> f64 {
+        let mut sum = 0.0;
+        for &(p, c) in &self.terms {
+            sum += c * t.powf(f64::from(p));
+        }
+        sum
     }
 }
 
@@ -1236,6 +1316,66 @@ pub fn default_calibrations(xml: &str) -> Vec<DefaultCalibration> {
         }
     }
     out
+}
+
+/// The mass calibrations a user saved after the acquisition (MassHunter Qualitative Analysis,
+/// "save new calibration to whole datafile"): `MSUserCalIndex.bin` gives each scan the offset of
+/// its record in `MSUserCal.bin`, whose records are laid out as those of `MSMassCal.bin`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UserCalibrations {
+    offsets: std::collections::HashMap<i64, i64>,
+    records: Vec<u8>,
+}
+
+impl UserCalibrations {
+    /// Parse `MSUserCalIndex.bin` (tag 0x0111; at byte 72 an i32 count, then per scan an i32 scan
+    /// id, f64 scan time and i64 offset) next to the bytes of `MSUserCal.bin` (tag 0x0112).
+    pub fn parse(index: &[u8], records: Vec<u8>) -> Result<Self, String> {
+        const ENTRY: usize = 20;
+        let tag = |b: &[u8]| b.first_chunk::<2>().map(|t| u16::from_le_bytes(*t));
+        if tag(index) != Some(0x0111) || tag(&records) != Some(0x0112) {
+            return Err("unknown user calibration file type".into());
+        }
+        let entries = index.get(DATA_START + 8..).ok_or("index cut short")?;
+        let n = le_i32(index, DATA_START + 4).and_then(|n| usize::try_from(n).ok());
+        if n.and_then(|n| n.checked_mul(ENTRY)) != Some(entries.len()) {
+            return Err(format!(
+                "index declares {n:?} scans in {} bytes",
+                entries.len()
+            ));
+        }
+        let mut offsets = std::collections::HashMap::with_capacity(entries.len() / ENTRY);
+        for e in entries.as_chunks::<ENTRY>().0 {
+            let (Some(scan), Some(low), Some(high)) = (le_i32(e, 0), le_u32(e, 12), le_i32(e, 16))
+            else {
+                return Err("index cut short".into());
+            };
+            let offset = i64::from(high) << 32 | i64::from(low);
+            if offsets.insert(i64::from(scan), offset).is_some() {
+                return Err(format!("scan {scan} is listed twice"));
+            }
+            if offset != 0
+                && usize::try_from(offset)
+                    .ok()
+                    .filter(|&o| o >= DATA_START)
+                    .and_then(|o| mass_cal_values(&records, o))
+                    .is_none()
+            {
+                return Err(format!("scan {scan}: no calibration at offset {offset}"));
+            }
+        }
+        Ok(UserCalibrations { offsets, records })
+    }
+
+    /// Offset of a scan's record (0 = the default calibration), `None` if the scan is not listed.
+    pub fn offset(&self, scan_id: i64) -> Option<i64> {
+        self.offsets.get(&scan_id).copied()
+    }
+
+    /// The bytes of `MSUserCal.bin`, for [`mass_cal_values`].
+    pub fn records(&self) -> &[u8] {
+        &self.records
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1471,6 +1611,72 @@ mod tests {
         assert_eq!(lzf_decompress(&src, 64).unwrap(), b"abcabcabc");
         assert!(lzf_decompress(&[0x20, 5], 64).is_err());
         assert!(lzf_decompress(&src, 4).is_err());
+    }
+
+    /// The rule msconvert's m/z follow around the ends of the polynomial's range in MTBLS1334
+    /// STD_neg_MSMS_1min0069.d (range from 31600.6) and MSV000090781 (from 19857.49).
+    #[test]
+    fn profile_polynomial_is_evaluated_at_whole_nanoseconds() {
+        let c = Calibration {
+            a: 1e-3,
+            t0: 0.0,
+            range: Some([31600.6, 117_342.3]),
+            terms: vec![(1, 1e-6)],
+        };
+        let at = |t: f64| {
+            let corr = (t * t * 1e-6 - c.profile_mz(t)) / 1e-6;
+            (corr * 100.0).round() / 100.0
+        };
+        for (t, want) in [
+            (31599.0, 31600.6),
+            (31601.0, 31600.6),
+            (31601.5, 31602.0),
+            (50000.25, 50000.0),
+            (50000.5, 50001.0),
+            (117_341.5, 117_342.0),
+            (117_342.0, 117_342.3),
+            (117_344.0, 117_342.3),
+        ] {
+            assert_eq!(at(t), want, "{t}");
+        }
+        // lower limit below its whole nanosecond: the bins between the two use the latter
+        let c = Calibration {
+            range: Some([19857.49, 68635.5]),
+            ..c
+        };
+        let at = |t: f64| (((t * t * 1e-6 - c.profile_mz(t)) / 1e-6) * 100.0).round() / 100.0;
+        assert_eq!(
+            [at(19857.0), at(19857.25), at(19857.5)],
+            [19857.49, 19857.0, 19858.0]
+        );
+    }
+
+    #[test]
+    fn deflate_profiles_follow_the_file_header() {
+        let mut dense = Vec::new();
+        dense.extend(20000f64.to_le_bytes());
+        dense.extend(0.5f64.to_le_bytes());
+        for v in [0i32, 7, 0, 3] {
+            dense.extend(v.to_le_bytes());
+        }
+        let packed = miniz_oxide::deflate::compress_to_vec(&dense, 6);
+        let size = Some(dense.len() as i64);
+        let p = decode_file_profile(&packed, 4, size, PROFILE_DEFLATE).unwrap();
+        assert_eq!((p.first_x, p.step_x), (20000.0, 0.5));
+        assert_eq!(p.counts, [0, 7, 0, 3]);
+        assert_eq!(
+            decode_file_profile(&dense, 4, size, PROFILE_DEFLATE).unwrap(),
+            p
+        );
+        for (data, n, declared) in [
+            (&packed[..], 5, size),                 // other bin count
+            (&packed[..], 4, None),                 // no declared size
+            (&packed[..], 3, Some(28)),             // stream longer than declared
+            (&packed[..], 5, Some(36)),             // stream shorter than declared
+            (&packed[..packed.len() - 4], 4, size), // cut short
+        ] {
+            assert!(decode_file_profile(data, n, declared, PROFILE_DEFLATE).is_err());
+        }
     }
 
     #[test]

@@ -12,6 +12,9 @@
 //   per-point isolation arrays in combined mode.
 // - PXD036594 timsTOF Pro prm-PASEF (MsMsType 10), frames 3204-3224, cut from the first
 //   445 MB of the run's analysis.tdf_bin.
+// - MSV000098263 (MassIVE, CC0) timsTOF Pro 2 ddaPASEF, frames 163-172, with the run's
+//   calibration.sqlite: three calibration states written after the acquisition. The state that
+//   applies moves m/z by a median of 18 ppm (at most 734) and 1/K0 by 4%.
 //
 // The committed .tsv files are per-frame digests of the oracle's mzML
 // (tests/bruker_tools/oracle_digest.py); the slices were cut by tests/bruker_tools/slice_tdf.py. Sources,
@@ -37,6 +40,7 @@ const FIXTURES: &[&str] = &[
     "PXD039066_SCP_ddaPASEF_frames_12033-12049",
     "PXD037766_SyS_frames_601-611",
     "PXD036594_prm_frames_3204-3224",
+    "MSV000098263_recalibrated_frames_163-172",
 ];
 
 fn fixtures() -> PathBuf {
@@ -193,45 +197,14 @@ fn assert_matches_oracle(d: &Path, reference: &Path, cfg: &ReaderConfig) {
         reference.display(),
         cab.chromatograms.first().map(|c| c.id().to_string()),
     );
-    // Text of 1/K0 values may differ from the SDK in the last bits; nothing else may.
-    let ulp_only = ab.spectra.len() == ba.spectra.len()
-        && ab.spectra.len() == ba.spectra.len()
-        && ab
-            .spectra
-            .iter()
-            .zip(&ba.spectra)
-            .all(|(x, y)| last_bits_only(x, y));
     assert!(
-        ulp_only || (ab.spectra.is_empty() && ba.spectra.is_empty()),
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
         "{}: {} spectra differ, first ours={:?} reference={:?}",
         reference.display(),
         ab.spectra.len(),
         ab.spectra.first().map(|s| s.id().to_string()),
         ba.spectra.first().map(|s| s.id().to_string()),
     );
-}
-
-/// True if two diff residues are equal except for numbers that agree to 1e-14 relative: the
-/// text of 1/K0 values (ion mobility limits, diaPASEF WindowGroup) differs from the SDK in
-/// the last bits (docs/differences/reader-bruker.md). Binary arrays are not involved: a
-/// residue with an array differs by more than text.
-fn last_bits_only(x: &SpectrumPtr, y: &SpectrumPtr) -> bool {
-    if !x.binary_data_array_ptrs.is_empty() || !y.binary_data_array_ptrs.is_empty() {
-        return false;
-    }
-    let split = |s: &SpectrumPtr| -> Vec<String> {
-        format!("{s:?}")
-            .split([',', ' ', '"', '{', '}'])
-            .map(str::to_owned)
-            .collect()
-    };
-    let (a, b) = (split(x), split(y));
-    a.len() == b.len()
-        && a.iter().zip(&b).all(|(u, v)| {
-            u == v
-                || matches!((u.parse::<f64>(), v.parse::<f64>()),
-                    (Ok(p), Ok(q)) if (p - q).abs() <= 1e-14 * q.abs())
-        })
 }
 
 /// (input .d under ~/Data/public/rawbridge/tdf, oracle directory name). The synthetic files
@@ -391,6 +364,139 @@ fn public_slices_match_the_oracle() {
     }
 }
 
+/// 11-frame slices of seven more public runs with a calibration.sqlite (MassIVE), each frame with
+/// its own AccumulationTime: m/z ModelType 1 with all terms (MSV000095216) and ModelType 2 (the
+/// others), states by DataAnalysis and MetaboScape, and negative TIMS voltages (MSV000100748, a
+/// timsTOF HT in negative mode).
+#[test]
+fn recalibrated_runs_match_the_oracle() {
+    for name in [
+        "recal_MSV000094038_5019-5030",
+        "recal_MSV000095216_171-182",
+        "recal_MSV000096291_1597-1608",
+        "recal_MSV000096293_864-875",
+        "recal_MSV000100513_2507-2518",
+        "recal_MSV000100748_2264-2275",
+        "recal_MSV000101494_173-184",
+    ] {
+        assert_synthetic(name, false);
+        assert_synthetic(name, true);
+    }
+    // TSF (timsTOF fleX, ModelType 2): the first 12 frames.
+    assert_synthetic("recal_MSV000094039_1-12", false);
+}
+
+fn assert_synthetic(name: &str, combine: bool) {
+    let mode = if combine { "combined" } else { "perscan" };
+    let cfg = ReaderConfig {
+        combine_ion_mobility_spectra: combine,
+        ..ReaderConfig::default()
+    };
+    assert_matches_oracle(
+        &public().join(format!("synthetic/{name}.d")),
+        &public().join(format!("oracle/{name}/{mode}/{name}.mzML")),
+        &cfg,
+    );
+}
+
+/// Which calibration state applies: edited copies of the MSV000098263 slice, each converted by
+/// the oracle on a writable copy (the SDK ignores calibration.sqlite in a read-only folder).
+/// The state with the highest Id that has HasFrameCalibrators = 1 and covers every frame, for
+/// m/z and mobility, supplies both; without one the calibration of the acquisition applies.
+#[test]
+fn the_calibration_state_is_chosen_as_the_sdk_does() {
+    for case in [
+        "removed",         // no calibration.sqlite
+        "empty",           // of 0 bytes
+        "nostate",         // no rows
+        "flag0",           // HasFrameCalibrators = 0 on state 3, whose C1 is changed
+        "nomap2",          // state 3 lacks frame 3 for m/z; states 1 and 2 are changed
+        "nomap3",          // every state lacks frame 3
+        "incomplete_mz",   // state 3 lacks frame 4 for m/z; its mobility is changed
+        "incomplete_tims", // state 3 lacks frame 4 for mobility; its m/z is changed
+        "mz2",             // m/z rows only in states 1 and 2, state 2 changed
+        "tims2",           // mobility rows only in states 1 and 2, state 2 changed
+        "tims1",           // mobility rows only in state 1, changed
+        "tims0",           // no mobility rows
+        "digitizer",       // DigitizerDelay of state 3 changed
+        "c4",              // C4 of state 3 changed
+        "acctime",         // AccumulationTime of one frame changed
+        "terms11",         // MSV000096291 slice with the 11-term correction of MSV000099025
+    ] {
+        assert_synthetic(&format!("recal_edge_{case}"), true);
+    }
+}
+
+/// A MALDI TDF (ScanMode 20) of a timsTOF fleX, frames 5001-5006 of MassIVE's iprm
+/// 250321_JB182_Pen12.d, and a copy with InstrumentSourceType 18 instead of 1: the oracle writes
+/// electrospray ionization for both, since TimsDataImpl looks at the code only.
+#[test]
+fn maldi_tdf_matches_the_oracle() {
+    for name in [
+        "iprm_JB182_Pen12_5001-5006",
+        "iprm_JB182_Pen12_5001-5006_source18",
+    ] {
+        assert_synthetic(name, false);
+        assert_synthetic(name, true);
+    }
+}
+
+/// The linear scales ignore a recalibration, so the reader refuses them when one applies.
+#[test]
+fn linear_scales_are_refused_on_a_recalibrated_run() {
+    use rawbridge::bruker::tdf::{ErrorKind, TdfReader, TsfReader};
+    let open = |name: &str| TdfReader::open(fixtures().join(format!("{name}.d"))).unwrap();
+    let reader = open("MSV000098263_recalibrated_frames_163-172");
+    let state = reader.calibration_state().unwrap();
+    assert_eq!((state.id(), state.source()), (3, "nupf"));
+    let mz = reader.linear_mz_scale().unwrap_err();
+    let mobility = reader.linear_mobility_scale().unwrap_err();
+    assert_eq!(mz.kind(), ErrorKind::Unsupported);
+    assert_eq!(mobility.kind(), ErrorKind::Unsupported);
+    let (mz, mobility) = (mz.to_string(), mobility.to_string());
+    assert!(
+        mz.contains("calibration_state") && mz.contains("mz_model"),
+        "{mz}"
+    );
+    assert!(
+        mobility.contains("calibration_state") && mobility.contains("mobility_model"),
+        "{mobility}"
+    );
+
+    let reader = open("PXD036134_EV1106_frames_327-343");
+    assert!(reader.calibration_state().is_none());
+    assert!(reader.linear_mz_scale().is_ok() && reader.linear_mobility_scale().is_ok());
+
+    let d = public().join("synthetic/recal_MSV000094039_1-12.d");
+    if !d.exists() {
+        require_fixtures::skip(d.display());
+        return;
+    }
+    let reader = TsfReader::open(d).unwrap();
+    assert!(reader.linear_mz_scale().is_err());
+}
+
+/// A chosen state that cannot be applied is refused. The oracle writes m/z of 0 for both.
+#[test]
+fn unusable_calibration_states_fail_closed() {
+    for (case, message) in [
+        ("model9", "m/z ModelType 9"),
+        ("nodigitizer", "missing rows of the calibration state"),
+    ] {
+        let d = public().join(format!("synthetic/recal_edge_{case}.d"));
+        if !d.exists() {
+            require_fixtures::skip(d.display());
+            continue;
+        }
+        let err = ReaderBruker
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .err()
+            .unwrap_or_else(|| panic!("{case} was read"))
+            .to_string();
+        assert!(err.contains(message), "{case}: {err}");
+    }
+}
+
 /// The SDK refuses TDF schema major version 4 ("TDF schema version 4.5 not supported.", the
 /// oracle on a copy of the EV1106 slice with SchemaVersionMajor set to 4); so does the reader.
 #[test]
@@ -441,4 +547,95 @@ fn unverified_or_oversized_runs_fail_closed() {
             .to_string();
         assert!(err.contains(expected), "{name}: {err}");
     }
+}
+
+/// `recalibrated_mz` moves the recorded precursor m/z, which keep the calibration of the
+/// acquisition, onto the recalibrated MS1 peaks: median distance in ppm between
+/// `Precursors.LargestPeakMz` and the nearest peak of the parent frame within three scans of
+/// `ScanNumber`, as recorded and as mapped.
+#[test]
+fn recalibrated_precursors_hit_their_ms1_peaks() {
+    use rawbridge::bruker::tdf::{MzModel, TdfReader, TsfReader};
+    let distances = |d: &Path| -> (f64, f64) {
+        let reader = TdfReader::open(d).unwrap();
+        let mut pairs = Vec::new();
+        for p in reader.precursors().unwrap() {
+            let (parent, scan) = (p.parent.unwrap(), p.scan_number.unwrap() as usize);
+            let frame = reader.read_frame(parent).unwrap();
+            let model = reader.mz_model(parent).unwrap();
+            let last = frame.scan_offsets.len() - 1;
+            let first = frame.scan_offsets[scan.saturating_sub(3)];
+            let end = frame.scan_offsets[(scan + 4).min(last)];
+            let nearest = |mz: f64| {
+                frame.tof_indices[first..end]
+                    .iter()
+                    .map(|&t| ((model.mz(f64::from(t)).unwrap() - mz) / mz * 1e6).abs())
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let recorded = nearest(p.largest_peak_mz);
+            let mapped = nearest(reader.recalibrated_mz(parent, p.largest_peak_mz).unwrap());
+            // a precursor whose peak is not in the slice's (denoised) parent frame says nothing
+            if recorded.min(mapped) < 60.0 {
+                pairs.push((recorded, mapped));
+            }
+        }
+        assert!(
+            pairs.len() >= 6,
+            "{}: {} precursors",
+            d.display(),
+            pairs.len()
+        );
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        (
+            median(pairs.iter().map(|p| p.0).collect()),
+            median(pairs.iter().map(|p| p.1).collect()),
+        )
+    };
+    // measured: 15.6 to 2.4 ppm, and 5.7 to 1.7 ppm over 61 precursors
+    let mut runs = vec![fixtures().join("MSV000098263_recalibrated_frames_163-172.d")];
+    let local = public().join("synthetic/recal_MSV000096293_864-875.d");
+    if local.exists() {
+        runs.push(local);
+    } else {
+        require_fixtures::skip(local.display());
+    }
+    for d in runs {
+        let (recorded, mapped) = distances(&d);
+        assert!(
+            mapped < 3.0 && mapped < recorded / 2.0,
+            "{}: {recorded} ppm as recorded, {mapped} ppm mapped",
+            d.display()
+        );
+    }
+
+    // TSF, exactly: a peak's m/z in the calibration of the acquisition maps to its m/z now.
+    let d = public().join("synthetic/recal_MSV000094039_1-12.d");
+    if d.exists() {
+        let reader = TsfReader::open(&d).unwrap();
+        let rows = reader.mz_calibrations().unwrap();
+        for frame in reader.frames() {
+            let row = rows.iter().find(|r| Some(r.id) == frame.mz_calibration_id);
+            let (t1, t2) = (frame.t1.unwrap(), frame.t2.unwrap());
+            let acquisition = MzModel::new(row.unwrap(), t1, t2).unwrap();
+            let now = reader.mz_model(frame.id).unwrap();
+            for index in [50_000.0, 150_000.0, 300_000.0] {
+                let old = acquisition.mz(index).unwrap();
+                let (mz, mapped) = (
+                    now.mz(index).unwrap(),
+                    reader.recalibrated_mz(frame.id, old).unwrap(),
+                );
+                assert!((mapped - mz).abs() < 1e-9, "{mapped} {mz}");
+                assert!((old - mz).abs() > 1e-6, "the state moves {mz}");
+            }
+        }
+        assert!(reader.recalibrated_mz(9999, 500.0).is_err());
+    } else {
+        require_fixtures::skip(d.display());
+    }
+
+    let plain = TdfReader::open(fixtures().join("PXD036134_EV1106_frames_327-343.d")).unwrap();
+    assert_eq!(plain.recalibrated_mz(1, 622.0290).unwrap(), 622.0290);
 }

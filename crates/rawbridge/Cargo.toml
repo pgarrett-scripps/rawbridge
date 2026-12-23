@@ -32,12 +32,14 @@ waters = ["msc", "dep:rawbridge-waters"]
 sciex = ["msc", "dep:rawbridge-sciex", "dep:rawbridge-core", "dep:sha1", "dep:serde_json"]
 agilent = ["msc", "dep:rawbridge-agilent", "dep:rawbridge-core"]
 shimadzu = ["msc", "dep:rawbridge-shimadzu"]
+# Mobilion .mbi (HDF5, read with hdf5-pure).
+mobilion = ["msc", "dep:hdf5-pure", "dep:serde_json"]
 mzml = ["msc", "dep:rawbridge-formats", "rawbridge-formats/mzml"]
 mgf = ["msc", "dep:rawbridge-formats", "rawbridge-formats/mgf"]
 # mzMLb and mz5 reading (pure Rust: hdf5-pure, no C library).
 mzmlb = ["msc", "dep:rawbridge-formats", "rawbridge-formats/hdf5fmt"]
 # Every format.
-all-formats = ["thermo", "thermo-msconvert", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu", "mzml", "mgf", "mzmlb"]
+all-formats = ["thermo", "thermo-msconvert", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu", "mobilion", "mzml", "mgf", "mzmlb"]
 # Run::par_spectra.
 rayon = ["dep:rayon"]
 # Internal: the msconvert SpectrumList layer (rawbridge-msdata, rawbridge-cv, rawbridge-filters).
@@ -62,7 +64,10 @@ rawbridge-msdata = { version = "0.1.0", path = "../msdata", optional = true }
 # msconvert's --filter peakPicking (Settings.peak_picking); the Waters adapter's lock mass.
 rawbridge-filters = { version = "0.1.0", path = "../filters", optional = true }
 rawbridge-formats = { version = "0.1.0", path = "../formats", optional = true, default-features = false }
-# Adapters: bruker (sha1), bruker BAF (sha1, serde_json), sciex (sha1, serde_json).
+# Mobilion .mbi: the version rawbridge-formats pins.
+hdf5-pure = { version = "=0.48.0", default-features = false, features = ["std", "checksum", "deflate"], optional = true }
+# Adapters: bruker (sha1), bruker BAF (sha1, serde_json), sciex (sha1, serde_json), mobilion
+# (serde_json).
 sha1 = { version = "0.11", optional = true }
 serde_json = { workspace = true, optional = true }
 
@@ -88,6 +93,10 @@ required-features = ["rayon"]
 [[test]]
 name = "agilent_public_data"
 required-features = ["agilent"]
+
+[[test]]
+name = "ion_mobility"
+required-features = ["agilent", "waters"]
 
 [[test]]
 name = "agilent_ims"
@@ -148,6 +157,10 @@ required-features = ["shimadzu"]
 [[test]]
 name = "shimadzu_round2"
 required-features = ["shimadzu"]
+
+[[test]]
+name = "mobilion_public_data"
+required-features = ["mobilion"]
 
 [[test]]
 name = "thermo_public_data"

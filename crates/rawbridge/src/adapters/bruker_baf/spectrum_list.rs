@@ -126,7 +126,11 @@ impl SpectrumListBrukerBaf {
                 if p.charge > 0 {
                     selected_ion.set(MS_charge_state, p.charge, CVID_Unknown);
                 }
-                precursor.activation.set_cv(MS_CID);
+                precursor.activation.set_cv(if p.in_source {
+                    MS_in_source_collision_induced_dissociation
+                } else {
+                    MS_CID
+                });
                 precursor.selected_ions.push(selected_ion);
                 // isolationInfo.isolationMz is the same value as the selected ion here.
                 precursor

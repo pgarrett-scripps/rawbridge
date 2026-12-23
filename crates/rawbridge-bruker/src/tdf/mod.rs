@@ -51,6 +51,8 @@ mod minitdf_blob;
 mod mobility;
 #[allow(missing_docs)]
 mod reader;
+#[allow(missing_docs)]
+mod recalibration;
 mod schema;
 mod sql_ddl;
 mod sqlite;
@@ -68,6 +70,7 @@ pub use mass::{LinearMzScale, MzCalibration, MzModel};
 pub use minitdf::{MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum};
 pub use mobility::{LinearMobilityScale, MobilityModel};
 pub use reader::TdfReader;
+pub use recalibration::CalibrationState;
 pub use tables::{
     AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, FrameInfo,
     GlobalMetadata, LineSpectrum, PasefFrameMsMsInfo, Polarity, Precursor, ProfileSpectrum,

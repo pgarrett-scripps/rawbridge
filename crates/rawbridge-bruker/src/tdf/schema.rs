@@ -174,17 +174,7 @@ impl TdfMetadata {
                 "Id",
             )
         })?;
-        if row.model_type != 2 {
-            return Err(field(
-                Error::Unsupported(format!(
-                    "mobility ModelType {} (only 2 is known)",
-                    row.model_type
-                )),
-                "TimsCalibration",
-                "ModelType",
-            ));
-        }
-        MobilityModel::new(row.coefficients)
+        crate::tdf::recalibration::mobility_model(row)
     }
 
     pub(crate) fn mz_model(&self, frame: &FrameInfo) -> Result<MzModel> {
@@ -478,7 +468,7 @@ impl Columns<'_> {
             .transpose()
     }
 
-    fn i64(&self, name: &str) -> Result<i64> {
+    pub(crate) fn i64(&self, name: &str) -> Result<i64> {
         self.opt_i64(name)?
             .ok_or_else(|| self.error(name, "missing value"))
     }
@@ -497,7 +487,7 @@ impl Columns<'_> {
         self.opt_unsigned(name)
     }
 
-    fn u64(&self, name: &str) -> Result<u64> {
+    pub(crate) fn u64(&self, name: &str) -> Result<u64> {
         self.opt_u64(name)?
             .ok_or_else(|| self.error(name, "missing value"))
     }
@@ -512,7 +502,7 @@ impl Columns<'_> {
             .ok_or_else(|| self.error(name, "missing value"))
     }
 
-    fn opt_f64(&self, name: &str) -> Result<Option<f64>> {
+    pub(crate) fn opt_f64(&self, name: &str) -> Result<Option<f64>> {
         self.value(name)
             .map(|value| {
                 value
@@ -523,7 +513,7 @@ impl Columns<'_> {
             .transpose()
     }
 
-    fn f64(&self, name: &str) -> Result<f64> {
+    pub(crate) fn f64(&self, name: &str) -> Result<f64> {
         self.opt_f64(name)?
             .ok_or_else(|| self.error(name, "missing value"))
     }
@@ -541,7 +531,7 @@ impl Columns<'_> {
         }
     }
 
-    fn text(&self, name: &str) -> Result<Option<String>> {
+    pub(crate) fn text(&self, name: &str) -> Result<Option<String>> {
         self.value(name)
             .map(|value| {
                 value

@@ -1,11 +1,12 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/ChromatogramList_Bruker.cpp at ed8dc8a
 // (Apache-2.0). See NOTICE. BAF path: TIC and BPC from the vendor API's getTIC/getBPC
 // (reconstructed in crate::adapters::bruker_baf::baf: one point per spectrum, retention time against the spectrum's
-// TIC or base peak intensity; observed on CsI_Pos_0_G1_000003.d). chromatography-data.sqlite
-// traces are refused by crate::adapters::bruker_baf::baf.
+// TIC or base peak intensity; observed on CsI_Pos_0_G1_000003.d). The traces of
+// chromatography-data.sqlite follow, as for TDF and TSF (crate::adapters::bruker::chromatogram_list).
 
 //! `ChromatogramList_Bruker` for BAF.
 
+use crate::adapters::bruker::chromatogram_list::LcTrace;
 use crate::adapters::bruker_baf::baf::BafData;
 use rawbridge_msdata::model::*;
 use std::sync::Arc;
@@ -13,34 +14,44 @@ use std::sync::Arc;
 /// pwiz `ChromatogramList_Bruker` (BAF).
 pub struct ChromatogramListBrukerBaf {
     data: Arc<BafData>,
+    /// TIC, BPC, then the LC traces in order.
     index: Vec<(ChromatogramIdentity, CVID)>,
+    lc_traces: Vec<LcTrace>,
     dp: Option<DataProcessingPtr>,
 }
 
 impl ChromatogramListBrukerBaf {
-    pub(crate) fn new(data: Arc<BafData>) -> Self {
-        let index = [
-            ("TIC", MS_TIC_chromatogram),
-            ("BPC", MS_basepeak_chromatogram),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (id, t))| {
-            (
-                ChromatogramIdentity {
-                    index: i,
-                    id: id.into(),
-                    source_file_position: -1,
-                },
-                t,
-            )
-        })
-        .collect();
-        ChromatogramListBrukerBaf {
+    pub(crate) fn new(
+        data: Arc<BafData>,
+        lc_traces: Vec<LcTrace>,
+    ) -> rawbridge_msdata::io::Result<Self> {
+        let mut entries = vec![
+            ("TIC".to_string(), MS_TIC_chromatogram),
+            ("BPC".to_string(), MS_basepeak_chromatogram),
+        ];
+        for t in &lc_traces {
+            entries.push((t.description.clone(), t.chromatogram_type()?));
+        }
+        let index = entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, t))| {
+                (
+                    ChromatogramIdentity {
+                        index: i,
+                        id,
+                        source_file_position: -1,
+                    },
+                    t,
+                )
+            })
+            .collect();
+        Ok(ChromatogramListBrukerBaf {
             data,
             index,
+            lc_traces,
             dp: None,
-        }
+        })
     }
 
     pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
@@ -66,6 +77,11 @@ impl ChromatogramListBrukerBaf {
             return Ok(result);
         }
         let bpc = *chromatogram_type == MS_basepeak_chromatogram;
+        // A stored TIC or BPC trace gives the run's own TIC or BPC, as in pwiz.
+        if !bpc && *chromatogram_type != MS_TIC_chromatogram {
+            self.lc_traces[index - 2].fill(&mut result)?;
+            return Ok(result);
+        }
         let spectra = &self.data.spectra;
         let times: Vec<f64> = spectra.iter().map(|s| s.retention_time).collect();
         let values: Vec<f64> = spectra
@@ -102,8 +118,10 @@ impl ChromatogramList for ChromatogramListBrukerBaf {
     }
 
     fn find(&self, id: &str) -> usize {
+        // pwiz idToIndexMap_: a later duplicate id overwrites an earlier one.
         self.index
             .iter()
+            .rev()
             .find(|e| e.0.id == id)
             .map(|e| e.0.index)
             .unwrap_or(self.index.len())

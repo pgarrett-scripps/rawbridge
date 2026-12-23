@@ -2,6 +2,9 @@ use crate::binary_reader::BinaryReader;
 use crate::error::{Error, Result};
 use std::io::{Read, Seek};
 
+/// Slots of the controller table in formats below 64.
+const CONTROLLER_SLOTS: u32 = 64;
+
 /// The critical preamble containing addresses and acquisition date.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -22,6 +25,9 @@ pub struct RawFileInfoPreamble {
     pub run_header_addr: u64,
     /// All run header addresses (one per controller). Index 0 == run_header_addr.
     pub run_header_addrs: Vec<u64>,
+    /// The device type of each controller in `run_header_addrs`, as the controller table stores
+    /// it. Seen: 0 the mass spectrometer, 2 to 5 other devices.
+    pub controller_types: Vec<u32>,
     /// Second RunHeader address (for multi-controller files).
     pub run_header_addr_2: u64,
 }
@@ -204,18 +210,20 @@ impl RawFileInfoPreamble {
             // The total region (from data_addr through the skip) is 1048 bytes for
             // a 2-controller file. Each extra controller takes 16 bytes from the skip.
             let data_addr = r.read_u64()?;
-            let _unk7 = r.read_u32()?;
-            let _unk8 = r.read_u32()?;
+            // Each controller's type and index come right before its address.
+            let mut controller_type = r.read_u32()?;
+            let _index = r.read_u32()?;
 
             let mut run_header_addrs = Vec::new();
+            let mut controller_types = Vec::new();
             // Always read at least 2 entries for compatibility
             let n_read = controller_count.max(2) as usize;
 
             for _ in 0..n_read {
-                let addr = r.read_u64()?;
-                let _unk_a = r.read_u32()?;
-                let _unk_b = r.read_u32()?;
-                run_header_addrs.push(addr);
+                run_header_addrs.push(r.read_u64()?);
+                controller_types.push(controller_type);
+                controller_type = r.read_u32()?;
+                let _index = r.read_u32()?;
             }
 
             let (run_header_addr, run_header_addr_2) = primary_run_header_addrs(&run_header_addrs)?;
@@ -243,6 +251,7 @@ impl RawFileInfoPreamble {
                 data_addr,
                 run_header_addr,
                 run_header_addrs,
+                controller_types,
                 run_header_addr_2,
             })
         } else {
@@ -251,15 +260,23 @@ impl RawFileInfoPreamble {
             let data_addr = r.read_u32()? as u64;
             let controller_count = r.read_u32()?;
             let _controller_n2 = r.read_u32()?;
-            let _unk5 = r.read_u32()?;
-            let _unk6 = r.read_u32()?;
-            let run_header_addr = r.read_u32()? as u64;
-            let _unk7 = r.read_u32()?;
-            let _unk8 = r.read_u32()?;
-            let run_header_addr_2 = r.read_u32()? as u64;
-
-            // Skip unknown_area: 744 bytes
-            r.skip(744)?;
+            // The controller table: 64 slots of u32 type, u32 index, u32 run header address, filled
+            // from the first. Single-controller files hold type 0; PRIDE PXD000985 ORBI09033.RAW
+            // has the MS controller fourth (types 4, 4, 4, 0) and PXD005559
+            // Orbi_OOE_04485.RAW a seventh after six.
+            if controller_count > CONTROLLER_SLOTS {
+                return Err(Error::CorruptData("more controllers than the table holds"));
+            }
+            let n_read = controller_count.max(2);
+            let mut run_header_addrs = Vec::with_capacity(n_read as usize);
+            let mut controller_types = Vec::with_capacity(n_read as usize);
+            for _ in 0..n_read {
+                controller_types.push(r.read_u32()?);
+                let _index = r.read_u32()?;
+                run_header_addrs.push(u64::from(r.read_u32()?));
+            }
+            r.skip((CONTROLLER_SLOTS - n_read) as usize * 12)?;
+            let (run_header_addr, run_header_addr_2) = primary_run_header_addrs(&run_header_addrs)?;
 
             Ok(Self {
                 method_file_present,
@@ -274,7 +291,8 @@ impl RawFileInfoPreamble {
                 controller_count,
                 data_addr,
                 run_header_addr,
-                run_header_addrs: vec![run_header_addr, run_header_addr_2],
+                run_header_addrs,
+                controller_types,
                 run_header_addr_2,
             })
         }
@@ -320,8 +338,44 @@ mod tests {
             data_addr: 0,
             run_header_addr: 0,
             run_header_addrs: Vec::new(),
+            controller_types: Vec::new(),
             run_header_addr_2: 0,
         }
+    }
+
+    /// The preamble of a format-63 file up to the end of its controller table, with `controllers`
+    /// as (type, run header address).
+    fn preamble_v63(count: u32, controllers: &[(u32, u32)]) -> Vec<u8> {
+        let mut words = vec![0u32; 1 + 4];
+        words.extend([0, 0xc0d4, count, count]);
+        for (index, &(kind, addr)) in controllers.iter().enumerate() {
+            words.extend([kind, index as u32, addr]);
+        }
+        words.resize(9 + 64 * 3, 0);
+        words.push(0xABCD);
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn format_63_lists_every_controller() {
+        let read = |count, table: &[(u32, u32)]| {
+            let mut r = BinaryReader::new(Cursor::new(preamble_v63(count, table)));
+            let p = RawFileInfoPreamble::read(&mut r, 63)?;
+            // the table's 64 slots are consumed whatever the count
+            assert_eq!(r.read_u32()?, 0xABCD);
+            Ok::<_, Error>(p)
+        };
+        // PXD000985 ORBI09033.RAW
+        let p = read(
+            4,
+            &[(4, 0x170464), (4, 0x1c4bd6), (4, 0x217156), (0, 0x259564)],
+        )
+        .unwrap();
+        assert_eq!(p.controller_types, [4, 4, 4, 0]);
+        assert_eq!(p.run_header_addrs[3], 0x259564);
+        let p = read(1, &[(0, 0x27d46d)]).unwrap();
+        assert_eq!(p.run_header_addrs, [0x27d46d, 0]);
+        assert!(read(65, &[(0, 1)]).is_err());
     }
 
     #[test]

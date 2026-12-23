@@ -6,7 +6,7 @@
       "accession": "PXD078006",
       "licence": "CC0 (PRIDE)",
       "instrument": "maXis plus",
-      "mode": "direct-infusion MS/MS (CID) of one peptide, 58 profile MS2 spectra, TOF calibration kind 10, Calibrator.ami without a matching calibration",
+      "mode": "direct-infusion MS/MS (CID) of one peptide, 58 profile MS2 spectra, TOF calibration kind 10, Calibrator.ami with the calibration of the acquisition",
       "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/05/PXD078006/20240312_002b.d.rar",
       "archive_sha256": "21d71b4f00e1dc71cdc490700f1358ff90b37f8d3dc140298f00b41104febe35",
       "dir": "PXD078006/20240312_002b.d",

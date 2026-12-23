@@ -10,7 +10,7 @@
 //! TDF/TSF tables and from black-box study of msconvert output. BAF, YEP, FID and U2
 //! acquisitions are identified by pwiz's `Reader_Bruker::identify` but are not claimed here.
 
-mod chromatogram_list;
+pub(crate) mod chromatogram_list;
 mod spectrum;
 mod spectrum_list;
 mod tims;
@@ -392,10 +392,15 @@ fn translate_as_acquisition_software(name: &str) -> CVID {
     }
 }
 
+/// `Frames.ScanMode` of a MALDI acquisition.
+const SCAN_MODE_MALDI: u32 = 20;
+
 /// The source component of `createInstrumentConfigurations` from GlobalMetadata
 /// `InstrumentSourceType`. Codes follow the acquisition's own `Source_Type` property
-/// definition ("1:ESI;2:APCI;3:Nano ESI Offline;...") plus 18 (MALDI, timsTOF fleX), as
-/// observed in oracle output. Codes without a known pwiz mapping fail closed.
+/// definition ("1:ESI;2:APCI;3:Nano ESI Offline;...") plus 18, which the oracle writes as ESI for
+/// TDF runs of a timsTOF HT and a timsTOF fleX MALDI 2 (MassIVE MSV000100748, MSV000100513). A
+/// TSF whose first frame has ScanMode 20 is MALDI whatever the code (TsfDataImpl). Codes without
+/// a known pwiz mapping fail closed.
 fn source_components(data: &CompassData) -> Result<Vec<Component>> {
     let code = data.global_text("InstrumentSourceType");
     let c = |cvid: CVID, inlet: Option<CVID>| -> Result<Vec<Component>> {
@@ -405,12 +410,16 @@ fn source_components(data: &CompassData) -> Result<Vec<Component>> {
         }
         Ok(vec![comp])
     };
+    if let Backend::Tsf(t) = &data.backend
+        && t.frames.first().and_then(|f| f.scan_mode) == Some(SCAN_MODE_MALDI)
+    {
+        return c(MS_MALDI, None);
+    }
     match code.trim() {
-        "1" | "6" | "13" => c(MS_ESI, Some(MS_electrospray_inlet)),
+        "1" | "6" | "13" | "18" => c(MS_ESI, Some(MS_electrospray_inlet)),
         "3" | "4" | "9" | "11" => c(MS_nanoelectrospray, Some(MS_nanospray_inlet)),
         "2" | "12" | "14" => c(MS_atmospheric_pressure_chemical_ionization, None),
         "5" => c(MS_atmospheric_pressure_photoionization, None),
-        "18" => c(MS_MALDI, None),
         other => Err(Error::Unsupported(format!(
             "[Reader_Bruker::createInstrumentConfigurations] InstrumentSourceType {other:?} has no verified ion source mapping"
         ))),
@@ -446,8 +455,8 @@ fn dia_windows_table(data: &CompassData) -> Result<String> {
         }
     }
     for (group, w) in &t.dia_windows {
-        let begin = t.table_one_over_k0(0, f64::from(w.begin))?;
-        let end = t.table_one_over_k0(0, f64::from(w.end.saturating_sub(1)))?;
+        let begin = t.one_over_k0(0, f64::from(w.begin))?;
+        let end = t.one_over_k0(0, f64::from(w.end.saturating_sub(1)))?;
         out.push_str(&format!(
             "{group},{},{},{},{},{};",
             lexical::format_g(begin, 17),

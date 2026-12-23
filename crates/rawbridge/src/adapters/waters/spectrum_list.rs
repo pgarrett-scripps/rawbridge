@@ -756,16 +756,21 @@ impl SpectrumListIonMobility for SpectrumListWaters {
     fn has_combined_ion_mobility(&self) -> bool {
         self.has_ion_mobility() && self.config.combine_ion_mobility_spectra
     }
-    /// pwiz answers from the acquisition's CCS calibration; the drift time to CCS conversion is
-    /// not reconstructed, so conversions are reported unavailable.
+    /// From the acquisition's own CCS calibration (`mob_cal.csv`), on the verified instrument.
     fn can_convert_ion_mobility_and_ccs(&self) -> bool {
-        false
+        self.has_ion_mobility() && self.raw.ccs_calibration.is_some()
     }
-    fn ion_mobility_to_ccs(&self, _ion_mobility: f64, _mz: f64, _charge: i32) -> f64 {
-        f64::NAN
+    /// NaN without a verified calibration, and for charges other than 1 (unverified).
+    fn ion_mobility_to_ccs(&self, ion_mobility: f64, mz: f64, charge: i32) -> f64 {
+        self.raw
+            .ccs_calibration
+            .map_or(f64::NAN, |c| c.drift_time_to_ccs(ion_mobility, mz, charge))
     }
-    fn ccs_to_ion_mobility(&self, _ccs: f64, _mz: f64, _charge: i32) -> f64 {
-        f64::NAN
+    /// NaN as for [`ion_mobility_to_ccs`](SpectrumListIonMobility::ion_mobility_to_ccs).
+    fn ccs_to_ion_mobility(&self, ccs: f64, mz: f64, charge: i32) -> f64 {
+        self.raw
+            .ccs_calibration
+            .map_or(f64::NAN, |c| c.ccs_to_drift_time(ccs, mz, charge))
     }
 }
 

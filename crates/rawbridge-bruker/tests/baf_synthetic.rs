@@ -121,7 +121,7 @@ fn copy(tag: &str, baf: &[u8], ami: bool) -> PathBuf {
 #[test]
 fn acquisition_calibration_and_record_walk() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
-    // Without Calibrator.ami: the reference K and Q at the spectrum's temperatures.
+    // Without Calibrator.ami: the stored K (at the spectrum's temperatures) and Q.
     let d = copy("acq", &baf, false);
     let mut ds = BrukerBafReader.open(&d).unwrap();
     let info = ds.info().unwrap();
@@ -131,7 +131,7 @@ fn acquisition_calibration_and_record_walk() {
     );
     let f1 = drift(30.5, 28.0);
     let c = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
-    assert!(close(c.mz[0], mz(7.0, 1.0e8 * f1, 0.01 / f1)));
+    assert!(close(c.mz[0], mz(7.0, 1.0e8 * f1, 0.01)));
     // Without a pointer to the trailer index the records are walked.
     let mut no_trailer = baf.clone();
     no_trailer[28..36].copy_from_slice(&0u64.to_le_bytes());
@@ -194,8 +194,9 @@ fn read_code(d: &Path, k: u64) -> i32 {
         .map_or_else(|e| e.exit_code(), |_| 0)
 }
 
-/// The temperature compensation switch decides K: a file without it, or with a value other than
-/// 0 and 1, is refused rather than read as "off".
+/// The temperature compensation switch decides K of a recalibration: a file without it, or with a
+/// value other than 0 and 1, is refused rather than read as "off". The stored K of an acquisition
+/// without one does not need it.
 #[test]
 fn unknown_compensation_switch_is_refused() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
@@ -208,14 +209,13 @@ fn unknown_compensation_switch_is_refused() {
     assert_eq!(at.len(), 1);
     odd[at[0] + 2] = 7;
     for (tag, b) in [("switch-missing", &unnamed), ("switch-odd", &odd)] {
-        for ami in [true, false] {
-            assert_eq!(read_code(&copy(tag, b, ami), 0), 6, "{tag} {ami}");
-        }
+        assert_eq!(read_code(&copy(tag, b, true), 0), 6, "{tag}");
+        assert_eq!(read_code(&copy(tag, b, false), 0), 0, "{tag}");
     }
-    // Off is a known value: K and Q are the reference's.
+    // Off is a known value: K and Q are the recalibration's.
     let mut off = baf.clone();
     off[at[0] + 2] = 0;
-    assert_eq!(read_code(&copy("switch-off", &off, false), 0), 0);
+    assert_eq!(read_code(&copy("switch-off", &off, true), 0), 0);
 }
 
 /// The drift reference and the recalibration are chosen for the first spectrum: a spectrum with
@@ -232,38 +232,121 @@ fn spectrum_with_other_time_constants_is_refused() {
     }
 }
 
-/// Without a header reference of the spectra's t0 the recalibration cannot be brought to a
-/// spectrum's temperatures, unless its K is the first spectrum's (micrOTOF-Q II MTBLS2): the
-/// spectra's own K, which hold the drift, then apply.
-#[test]
-fn recalibration_without_temperatures_is_refused() {
-    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
-    let d = copy("ami-temps", &baf, true);
+/// `Calibrator.ami` of the fixture with its bytes edited, on the unchanged acquisition.
+fn edited_ami(tag: &str, edit: impl FnOnce(&mut Vec<u8>)) -> PathBuf {
+    let d = copy(
+        tag,
+        &std::fs::read(fixture().join("analysis.baf")).unwrap(),
+        true,
+    );
     let p = d.join("Calibrator.ami");
     let mut ami = std::fs::read(&p).unwrap();
-    let at = all(&ami, &[0xA0, 0xCF]);
-    ami[at[0]] = 0;
+    edit(&mut ami);
     std::fs::write(&p, &ami).unwrap();
-    assert_eq!(read_code(&d, 0), 6);
-    assert_eq!(read_code(&d, 1), 6);
-    // K of the two spectra (their calibrations are the second and third in the file).
+    d
+}
+
+/// Offset of the calibration payload in the fixture's `Calibrator.ami`.
+const PAYLOAD: usize = 0x45;
+
+/// A recalibration that cannot be applied is refused, never replaced by the acquisition's
+/// calibration: another polarity, delay or kind, a part of the layout that is not known, a cut.
+#[test]
+fn unusable_recalibration_is_refused() {
+    type Edit = fn(&mut Vec<u8>);
+    let edits: [(&str, Edit); 7] = [
+        ("polarity", |a| a[0x2D] = 1),
+        ("polarity-2", |a| a[0x2D] = 2),
+        ("delay", |a| {
+            a[PAYLOAD + 4..PAYLOAD + 12].copy_from_slice(&3100.0f64.to_le_bytes());
+        }),
+        ("kind", |a| a[PAYLOAD] = 3),
+        ("tag", |a| a[0x15] ^= 1),
+        ("size", |a| a[0x44] = 0x7F),
+        ("cut", |a| a.truncate(PAYLOAD + 100)),
+    ];
+    for (tag, edit) in edits {
+        assert_eq!(read_code(&edited_ami(tag, edit), 0), 6, "{tag}");
+    }
+}
+
+/// Without any calibration in `Calibrator.ami` the acquisition's applies.
+#[test]
+fn empty_calibrator_changes_nothing() {
+    let d = edited_ami("empty", |a| a[0x21] = 0);
+    let s = BrukerBafReader
+        .open(&d)
+        .unwrap()
+        .read_spectrum(0, 1)
+        .unwrap();
+    let f = drift(31.0, 28.5);
+    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
+}
+
+/// The older form of `Calibrator.ami`, with the calibration in force as text (MTBLS2), is not
+/// applied by the vendor library either.
+#[test]
+fn text_calibrator_changes_nothing() {
+    let d = edited_ami("text", |a| {
+        a[0x10..0x14].copy_from_slice(&1u32.to_le_bytes());
+        a[0x39..0x3D].copy_from_slice(&0x2_0000u32.to_le_bytes());
+        a[0x3D..0x41].copy_from_slice(&0xBFAB_271Du32.to_le_bytes());
+    });
+    let s = BrukerBafReader
+        .open(&d)
+        .unwrap()
+        .read_spectrum(0, 1)
+        .unwrap();
+    let f = drift(31.0, 28.5);
+    assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
+}
+
+/// One calibration per spectrum, as a lock-mass calibration writes them: each is used as it is.
+#[test]
+fn per_spectrum_calibrations_are_used_in_order() {
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    // The spectra's own payloads (the second and third in the file), K changed.
     let cals = all(&baf, &0xBFA0_0006u32.to_le_bytes());
-    let k = |n: usize| {
-        let at = cals[n] + 36;
-        f64::from_le_bytes(baf[at..at + 8].try_into().unwrap())
+    let payload = |n: usize, k: f64| {
+        let len = u32::from_le_bytes(baf[cals[n] - 4..cals[n]].try_into().unwrap()) as usize;
+        let mut p = baf[cals[n] + 8..cals[n] - 4 + len].to_vec();
+        p[28..36].copy_from_slice(&k.to_le_bytes());
+        p
     };
-    let (k1, k2) = (k(1), k(2));
-    assert!(k1 > 0.0 && k2 > 0.0 && !close(k1, k2));
-    // The marker cleared above follows 136 bytes of its payload; K is at byte 28.
-    let start = at[0] - 136;
-    assert_eq!(ami[start..start + 2], 3u16.to_le_bytes());
-    ami[start + 28..start + 36].copy_from_slice(&k1.to_le_bytes());
-    std::fs::write(&p, &ami).unwrap();
-    let mut ds = BrukerBafReader.open(&d).unwrap();
-    let c = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
-    assert!(close(c.mz[0], mz(7.0, k1, 0.01)));
-    let s = ds.read_spectrum(0, 1).unwrap();
-    assert!(close(s.mz[0], mz(11.25, k2, 0.01 * k1 / k2)));
+    let list = |entries: &[Option<Vec<u8>>]| {
+        let mut b = Vec::new();
+        let words = |b: &mut Vec<u8>, w: &[u32]| {
+            w.iter().for_each(|w| b.extend(w.to_le_bytes()));
+        };
+        words(&mut b, &[0xBFA0_0001, entries.len() as u32]);
+        for e in entries {
+            words(&mut b, &[0xBFA4_1C49, 0x3_0001, u32::from(e.is_some())]);
+            if let Some(p) = e {
+                words(&mut b, &[0xBFA0_0001, p.len() as u32]);
+                b.extend(p);
+            }
+        }
+        b
+    };
+    let (one, two) = (payload(1, 1.0001e8), payload(2, 1.0002e8));
+    let read = |entries: &[Option<Vec<u8>>], k: u64| {
+        let d = edited_ami("list", |a| a.extend(list(entries)));
+        BrukerBafReader
+            .open(&d)
+            .unwrap()
+            .read_spectrum_view(0, k, SpectrumView::Centroid)
+            .map(|s| s.mz[0])
+    };
+    let both = [Some(one.clone()), Some(two)];
+    assert!(close(read(&both, 0).unwrap(), mz(7.0, 1.0001e8, 0.01)));
+    assert!(close(read(&both, 1).unwrap(), mz(11.25, 1.0002e8, 0.01)));
+    // No lock mass in any spectrum: the polarity's calibration.
+    let f = drift(30.5, 28.0);
+    let none = read(&[None, None], 0).unwrap();
+    assert!(close(none, mz(7.0, 1.00002e8 * f, 0.01 / f)));
+    // Another number of spectra, or some without a lock mass: unverified.
+    assert!(read(&both[..1], 0).is_err());
+    assert!(read(&[Some(one), None], 0).is_err());
 }
 
 /// A Calibrator.ami that is there but not read is not the same as none.

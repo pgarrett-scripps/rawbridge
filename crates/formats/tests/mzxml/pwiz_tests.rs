@@ -213,3 +213,43 @@ fn spectrum_list_indexed() {
 fn spectrum_list_unindexed() {
     spectrum_list_test(false);
 }
+
+/// SpectrumListCacheTest.cpp testFileReads (pwiz at ed8dc8a, Apache-2.0), the reader half: a
+/// metadata-only read has no binary data, and reading the same spectrum with binary data
+/// afterwards gives what a fresh reader gives. The cache half (metadata-only mode) has no
+/// counterpart here.
+#[test]
+fn delayed_binary_read() {
+    let mut msd = MSData::new();
+    initialize_tiny(&mut msd);
+    let bytes = write(&msd, &SerializerConfig::default());
+    let open = || {
+        serializer_read(Arc::new(Source::from_bytes(bytes.clone())), true)
+            .unwrap()
+            .run
+            .spectrum_list_ptr
+            .unwrap()
+    };
+    let (fresh, cached) = (open(), open());
+    let index = 3;
+    let metadata = cached.spectrum(index, false).unwrap();
+    let text = |s: &Spectrum| format!("{s:?}");
+    assert_eq!(
+        text(&fresh.spectrum(index, false).unwrap()),
+        text(&metadata)
+    );
+    assert!(!metadata.has_binary_data());
+    let s = fresh.spectrum(index, true).unwrap();
+    let c = cached.spectrum(index, true).unwrap();
+    assert!(s.has_binary_data() && c.has_binary_data());
+    assert_eq!(text(&s), text(&c));
+    assert_eq!(s.binary_data_array_ptrs.len(), 2);
+    for (a, b) in s
+        .binary_data_array_ptrs
+        .iter()
+        .zip(&c.binary_data_array_ptrs)
+    {
+        assert!(!a.data.is_empty());
+        assert_eq!(a.data, b.data);
+    }
+}

@@ -26,11 +26,71 @@
 //! | MSV000100659 | 190317_796_107_tSIM-GM-Cells-15N-Neg_01.raw | 8012130 | f417a503c0e3e6dcdfec49bf17002f7cfa0c851a18342073ea621b7bd0e09cda |
 //! | PXD029089 | ACE_0298_JP01.raw | 108795908 | a8d2f977e411110d7a1f431f3f6a8da19eed7339a673fedaf4fe84fc5a49a592 |
 //! | PXD081612 | 25-1010_DI_uPAC50_M9_FAIMS-35-50_DDA120k_Embryo_1E__60min_R1_ORBIA2323.raw | 595416420 | 96856828611375042a2ed590d599829d67f7eb93733778f72fab299b73b428a8 |
+//! | PXD000874 | 050802_VanEykJ_ShewngS_MF01.RAW | 22820302 | b2f1b5e76ed97761f08f82d01f49906ab2e76628884182beaf984d622f801926 |
+//! | MSV000092002 | IL22-Fc SA8 DIA-PTCR.raw | 6492842 | 1b6909fa88c239226608f14147ec00e654058f0ebf261eeb0309154617f3077f |
+//! | MTBLS5657 | 20200612_01_Neg_DOPAEx2_ZH04.RAW | 5902616 | 83b38b0523361a6babcc21bcb2c112250aecd3a3a56fce5ab7f7b3f56a36bf42 |
+//! | MTBLS717 | 1 V433+22,5 neg_040419_Recal.raw | 936456 | b72879f6d192976f715433483c382217b262933b3f49370355941e7c18d9b309 |
+//! | MTBLS10098 | 174 ab0583_ftms neg 310317_Recal.raw | 620182 | 41c0a0744888349ed7fe9d628625747ebc955c68edb2c9e1f4d54484aaf5007a |
+//! | MTBLS1138 | Cer 16657-7-061715-3_1_Recal.raw | 19491853 | 4738a7b120b2a9524b4ac8d1bf9b11cefcae354632b3fc83bcca90bc821935e6 |
+//! | PXD057351 | WT_R1.raw | 7276198 | ba1ba8abf3cc3990f9f4ff14a611dac79481e3d5cdbf9ee506ed61ba1dd4a977 |
+//! | PXD054661 | tgd1_400ng_R3.raw | 7418496 | 97b414c4624ecb60da3949100fb34714e6b36b84ca157cfeb1037fd2df97c6f3 |
+//! | PXD052260 | L0190_T1LR-A.raw | 11883324 | 905522705c3cc8b4166c0ad0dd4256879d8b41a652f7f71d663f2ada1c56edfe |
+//! | PXD022314 | I_Silbern_271220017_aSyn15N_Dilutions_13-1.raw | 3279444 | 81de0149cf95a81f5a6f13c30cba962c647b7996f8ffd0874455443d7d2a4b75 |
+//! | MSV000102883 | Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw | 1520319 | 3d145483e39cdda782ea29cfa15eff444ac150fc543875d01743535def230f3a |
+//! | MSV000095009 | aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw | 121816801 | 79e01e4186805025847be9c9634108e8bf958a9f8e0f16a48cc098de0009ba80 |
+//! | MSV000092002 | IL22-Fc SA15 DIA-PTCR.raw | 9410883 | 59add45373b267e2fa8f0a2b3d3665f4b029227f4a04286bcb0930b212c4591b |
+//! | PXD025884 | 20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw | 61431594 | eb09aae2730f4bf24eb5686787e7d2a3971cee913971f99e50addd315ac7455a |
+//! | PXD043713 | LD_210827_Phosphopeptide_UVPD_pc_300.raw | 81519002 | 8d8d431781d283e2717ade2f727814e1d63c8f7404f3a61113aec25a8d34c4b4 |
+//! | PXD041914 | Day_0_rep_3.RAW | 9622524 | 3d599f607b28a1ca63e19efd61c858f86f9e09f8f4ad27e6cfefa5b7ff711739 |
+//! | PXD011263 | 170207_P3_TSQ_SK_MLL_GluC_BR1_t1-2.raw | 7012702 | 198a9f263f9e99e7c8ec4f652c6871448b3c8dc55021a60eb5aa1316f704f805 |
+//! | PXD014272 | 190307_PM2_TSQ_MA_ME_yodF_CTR_01.raw | 2871846 | 0e9bd7d8da3aa87e54ee106866eca281a46f4601c7a05bf10a942db20e70062c |
+//! | PXD008606 | 170103_01FMspik_SRM_03.raw | 30624813 | f91f704a01c5dc437ccca4e7c9b0bfdcd108f09fb5a5c2b6e1e2535ef24ff4f7 |
+//! | PXD036704 | Control7_PermNGlycans_MRM_05192021.raw | 6999528 | a276bf08ec9bf80360537bab5b2ba18c4af6c775e3305040b9efa0b62acaa5ed |
+//! | PXD036704 | Control10_PermNGlycans_MRM_05192021.raw | 6999610 | dc38fb64b88ff6a86a2ac7c547f37dd9d64dbf4f24fefce0d66bac62452db38e |
+//! | PXD006054 | 20160219_jws774_16-459_35315004_WT-1.raw | 11489187 | 1ccb914e66e6ed7289315dc76a3a0a482ee7a72eaa8739f39b75f797b1450800 |
+//! | PXD020246 | iota_sp_gr_1-1.RAW | 12243100 | 4c31378e180986002eefbec6d7e0b651d3db94b0b250038c987bd0e31bb0d741 |
+//! | PXD059393 | 122723_FactorXIII_Plasma_SIS_300fmol_Plasma63.raw | 11493430 | 18f58b91934d2aefb9cef50c2dd3e344477673b7a3f2616cba05370bce6b7ee2 |
+//! | PXD024448 | 20180614_Hypo_dep_04_R1.raw | 4796764 | 589808bb1572f3fac202a42d0c8f1c62f948d065bcbcf0b0760942f30e21201d |
+//! | PXD019525 | TQ1682_RAIZ_CS_PEN_BIO3_2.raw | 3868120 | 0c093340a600f3b9b4d5e5796c61d0f0011cf6b2dad2e0cfe0b4a91e01c677b1 |
+//! | PXD017262 | Kr_C1_9B.raw | 4226230 | f5bc9f0ee23c569e76ea38c5d30fe71598b829281da952681a719da72e62d2b5 |
+//! | GPST000122 | NGlycans_Serum_Fetuin_File1.raw (GlycoPOST) | 28102388 | ea19fe225a38e370f63dcdc7bba4d551706d61f06ec98dc2edc6b8334d7ab819 |
+//! | PXD000016 | CHOI_150c.RAW | 16690890 | 50045da38bedb66edd041565d6d575fdf4d827c3b167a1241f8eb77e1064fc76 |
+//! | PXD000023 | Jason_EHEC_Intracellular_ITRAQ_01_25.RAW | 17512456 | bf698167f713215d1a2f6705b8ec7e50ca76e649ca180c2710f15d195f91b4e4 |
+//! | PXD000117 | 1709wb9svo5_20exl.RAW | 27344805 | 0838e89be6e369849feb4d842c38f237045a576253d902f91b3052f299575142 |
+//! | PXD000129 | Dredd_2h_N_1_G091212_0933_c_ymv.RAW | 8649382 | 0446ba8d905159b3874424aabc14e0a50dbb29b5c4ad0b0ce551da872a99e06d |
+//! | PXD000238 | Batch2_BS88112Cancerr1-11.RAW | 48679243 | cf7b0543bebfd9fd542831a5b7ec9530f9dcf4e373eb12291a0bf72020d03bda |
+//! | PXD000268 | 110907_DML2_25.RAW | 34533886 | 702a2024861283185b288bb5a99964c2e71607f60ccf7894a81351b26540a720 |
+//! | PXD000297 | 2DE_2DE_10-2D.raw | 14696049 | 232008709ede756a21cc8f4d907f4577abea4fb2f4deffbcccf0aee656def17e |
+//! | PXD000341 | B0101213_012.RAW | 30110716 | 2eca8936ccef5d9dd2e1b27cd401a712f762fe0441bba38184d81349baa2d74e |
+//! | PXD000393 | SBEP_YSTB_011_09_20Apr10_Sphinx_10-01-08.raw | 27069533 | 1d99a76fe35733cddfdc631bd43c1d9a1c1dbcb748e81721347f03ef05545619 |
+//! | PXD000417 | Sato27_080404005149.RAW | 28163703 | 10d395de5256d73a97e03c5b35044f87216b26cc49daf84d19ed8bdde3a91766 |
+//! | PXD000593 | 23103.RAW | 26484886 | 608d84b7f2d176963b4b592fbf9cfa6bd7e2360f2fb049a9974d689a4bec564a |
+//! | PXD000689 | 6.RAW | 19583788 | e1de31ed84db627a85030d049186916fd20e13f995ea017f33ad6d66ad76c78c |
+//! | PXD000730 | 20071023_KcNuc_Subfr_4_41_43.RAW | 67342460 | b32c524c3f6135b437fd226c2f6bbbda423c547a0a0593118710d7773c46077d |
+//! | PXD000763 | 1-7.RAW | 22103636 | d543fb4efa88c22882304bd7bc00ed2a381a13f7e15f145cfbf160ccfbd24da5 |
+//! | PXD001020 | C4_02.RAW | 30594897 | 196db9f7a4a17952075f38f22daa89abce3b1ddd9709c2c6f22f5a18d4adfbbe |
+//! | PXD001101 | Harrys_20101126_H3255_3SILAC_Erlotinib_f04.RAW | 24792997 | 993394f82c9273532cb0e167307cd84f363ef1b9469dd91135f7a7fbeefedecf |
+//! | PXD001156 | Tackett_072010_12.RAW | 17830507 | b3fefc494d48c4c261321f37fef861a92caa724f95db1019fa7d9c33721f0e52 |
+//! | PXD001191 | Exp3_FLAG_MKRN1-MG132_IP590.RAW | 67280986 | b32d815ca72b4922ad2253e2d6e511e14b8cf4cb62b23bf0c1c6b676a3a3fe89 |
+//! | PXD001383 | 35656.RAW | 22160355 | cbeb53055f2799623ba0acc31f34e18074441e27c405c0b0997e52e467749674 |
+//! | PXD000212 | 24797.RAW | 22107134 | ef742d2ae87a9730979ef92220536345a519682f520aa935430a00cff05a86de |
+//! | PXD000594 | ingel_5.RAW | 11215638 | 7298a9cde89213e62674b27e0a77557ebba02bf43790c34d085c1759af225419 |
+//! | PXD000967 | EH_212216_TN1_MP_11.RAW | 19617153 | 265f54e5e7ce43e0e4283cc306e69d7496362f59456bd532d62d811d6cf58340 |
+//! | PXD001199 | PJ_C_DnaA_Ctr_8.RAW | 17568317 | e1f7cec0fb0a85c73559764a94fac566de14fec7911b06aa5e3340b0a394280f |
+//! | PXD001340 | 033010Rlr1mycIIrTopBandp48po4chymo.RAW | 43329952 | bdf12fc1628fb7bb98483f357dece6ea3b98f729f969fd90f0a3032ae8859d1a |
+//! | PXD001353 | Sample8_AspN.RAW | 19839584 | 342aada7c8fa0ce3f8be87c9f7ade7cb55f7066bfb2757e120d9226087f21c9b |
+//! | PXD000312 | Elution_rest_a9.RAW | 36332290 | c3941d9bb84974b35ddba36135f352e1ca369af9d7c10c4025a8d8f130cbb0b8 |
+//! | PXD000312 | Elution_rest_a3.RAW | 36695182 | affd2691fb30059042dd827b6a5e1e976080ad7f3919943bdc5c26242677384d |
+//! | PXD000192 | 10.23.11TrypDig2_ETD.RAW | 111478861 | 20d2600194529d360d5cd6f13d48fdace85a4bdda189fc7a6e2a78354837e81e |
+//! | PXD000474 | 110712_15_phospho_10ETDFT_110min.raw | 218223233 | 339761269a9ddf98b5f6b56beb4b1e5671ac1d5feed8811e308f31cf08f58483 |
+//! | PXD006767 | EFM7_lysargiNase_ETD_22032016.raw | 117596940 | b4faf4c75c7ff6d7f6941a2a026a92cab4202d7de60ab4b1b9460cb34f40e96c |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
 //! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
-//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`.
+//! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`. The MTBLS files are on MetaboLights:
+//! `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/<accession>/FILES/`, in
+//! `RAW_FILES/NEG/`, `DESI_VMET2_NEG/`, `RAW_FILES/NEGATIVE/` and the directory itself.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -756,4 +816,919 @@ fn pxd072595_srm_scan_without_q3_ranges_fails_closed() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Lock-mass profile scans: the chunks' m/z corrections differ, so a zero-intensity point next to
+/// a chunk can land below the signal before it. pwiz writes it 1e-5 above that signal.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn mtbls5657_lock_mass_profile_points_match_oracle() {
+    let path = public("MTBLS5657", "20200612_01_Neg_DOPAEx2_ZH04.RAW");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let list = msd.run.spectrum_list_ptr.clone().unwrap();
+    assert_eq!(list.size(), 138);
+    let s = list.spectrum(0, true).unwrap();
+    assert_eq!(filter(&s), "FTMS - p ESI Full lock ms [70.0000-1000.0000]");
+    let mz = &s.get_mz_array().unwrap().data;
+    assert_eq!(
+        mz[812..815],
+        [
+            77.013_535_762_229_32,
+            77.013_545_762_229_33,
+            77.013_600_099_701_21
+        ]
+    );
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    assert_eq!(
+        run.get(0).unwrap().mz[812..815],
+        [
+            77.013_535_762_229_32,
+            77.013_545_762_229_33,
+            77.013_600_099_701_21
+        ]
+    );
+    for i in 0..list.size() {
+        let s = list.spectrum(i, true).unwrap();
+        let mz = &s.get_mz_array().unwrap().data;
+        assert!(mz.is_sorted_by(|a, b| a < b), "spectrum {i}");
+    }
+}
+
+/// The padding points of 131 of this file's 6674 profile spectra were up to 13 ppm off: the same
+/// rule as in the lock-mass file above.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn gpst000122_padding_points_match_oracle() {
+    let path = public("GPST000122", "NGlycans_Serum_Fetuin_File1.raw");
+    let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let s = run.get(3001).unwrap();
+    assert_eq!(s.mz.len(), 308);
+    assert_eq!(s.mz[208..210], [192.60331122042254, 192.60332122042254]);
+    assert_eq!(s.intensity[209], 0.0);
+}
+
+/// The library's settings that keep profile spectra.
+fn library_profiles() -> rawbridge::Settings {
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.centroid = false;
+    settings
+}
+
+/// RAW files rewritten by Thermo's RecalOffline (they hold "File recalibrated by RecalOffline"):
+/// the new calibration is in the scan events, so profiles and stored centroids are pwiz's.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn recalibrated_offline_files_match_oracle() {
+    // (accession, file, spectra, base peak index and m/z in the profile, in the centroids)
+    for (accession, name, spectra, profile, centroid) in [
+        (
+            "MTBLS717",
+            "1 V433+22,5 neg_040419_Recal.raw",
+            34,
+            (2584, 255.232908985841),
+            (188, 255.23295),
+        ),
+        (
+            "MTBLS10098",
+            "174 ab0583_ftms neg 310317_Recal.raw",
+            34,
+            (530, 89.02474884653323),
+            (39, 89.02488265778963),
+        ),
+        (
+            "MTBLS1138",
+            "Cer 16657-7-061715-3_1_Recal.raw",
+            143,
+            (6910, 481.264986110393),
+            (494, 481.26540308606786),
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(list.size(), spectra, "{name}");
+        let s = list.spectrum(0, true).unwrap();
+        assert_eq!(
+            s.get_mz_array().unwrap().data[profile.0],
+            profile.1,
+            "{name}"
+        );
+        let run = rawbridge::open_with(&path, &library_profiles()).unwrap();
+        assert_eq!(run.get(0).unwrap().mz[profile.0], profile.1, "{name}");
+        let run = rawbridge::open(&path).unwrap();
+        assert_eq!(run.get(0).unwrap().mz[centroid.0], centroid.1, "{name}");
+    }
+}
+
+/// A profile chunk that starts before the scan's first bin (stored as -35 and -43): its points
+/// came out at m/z 0.00000005, with intensity. They belong at the scan's first stored centroid.
+/// pwiz moves the chunk up to bin 1 (m/z 2010.2 and 2027.1 here), so the centroid is the reference.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
+    let path = public("MSV000092002", "IL22-Fc SA8 DIA-PTCR.raw");
+    let profiles = rawbridge::open_with(&path, &library_profiles()).unwrap();
+    let centroids = rawbridge::open(&path).unwrap();
+    for index in 0..profiles.len() {
+        let s = profiles.get(index).unwrap();
+        assert!(s.mz.is_sorted_by(|a, b| a < b), "spectrum {index}");
+        let first = centroids.get(index).unwrap().mz[0];
+        let near = |m: &f64| (m - first).abs() < 0.2;
+        let signal = s.mz.iter().zip(&s.intensity);
+        assert!(
+            signal.filter(|(m, _)| near(m)).any(|(_, &i)| i > 0.0),
+            "spectrum {index}: no signal at the first centroid, m/z {first}"
+        );
+        assert!(s.mz[0] > 1900.0, "spectrum {index}: m/z {}", s.mz[0]);
+    }
+}
+
+/// "SRM SIC" chromatograms of TSQ models added in round 4: count, and the id, points, first time
+/// and first intensity of one of them, from the oracle. The PXD054661 file was compared
+/// only after the decoder was written.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn tsq_altis_plus_and_quantiva_srm_match_oracle() {
+    for (accession, name, count, index, id, points, time, value) in [
+        (
+            "PXD057351",
+            "WT_R1.raw",
+            353,
+            1,
+            "SRM SIC 387.864,181.095",
+            280,
+            9.9588940064,
+            4128.630859375,
+        ),
+        (
+            "PXD054661",
+            "tgd1_400ng_R3.raw",
+            353,
+            1,
+            "SRM SIC 387.864,181.095",
+            284,
+            11.9162486304,
+            95.3258285522461,
+        ),
+        (
+            "PXD052260",
+            "L0190_T1LR-A.raw",
+            485,
+            1,
+            "SRM SIC 345.7,272.165",
+            215,
+            8.745057110666666,
+            71722.0546875,
+        ),
+        (
+            "PXD022314",
+            "I_Silbern_271220017_aSyn15N_Dilutions_13-1.raw",
+            103,
+            1,
+            "SRM SIC 442.222,351.131",
+            80,
+            12.305244443466668,
+            129.79298400878906,
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), count, "{accession}");
+        let c = cl.chromatogram(index, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{accession}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{accession}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{accession}");
+        if accession == "PXD052260" {
+            // two filters share Q1 485.308: the one with a single Q3 range comes first
+            let ids: Vec<String> = (152..155)
+                .map(|i| cl.chromatogram(i, false).unwrap().identity.id.clone())
+                .collect();
+            assert_eq!(
+                ids,
+                [
+                    "SRM SIC 485.308,615.382",
+                    "SRM SIC 485.308,516.314",
+                    "SRM SIC 485.308,743.441"
+                ]
+            );
+        }
+    }
+}
+
+/// Reaction word 23 is "uvpd" (photodissociation) and 17 is "ptr", for which the oracle writes no
+/// activation term. One SPS mass keeps the trailer's charge state.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn uvpd_and_proton_transfer_match_oracle() {
+    let read = |accession, name| {
+        ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap()
+    };
+    let msd = read("MSV000102883", "Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw");
+    let s = spectrum_by_scan(&msd, 1);
+    assert_eq!(
+        filter(&s),
+        "FTMS - p NSI Full ms2 1689.0000@uvpd2.00 [250.0000-2500.0000]"
+    );
+    assert!(
+        s.precursors[0]
+            .activation
+            .has_cv_param(MS_photodissociation)
+    );
+    assert!(!s.precursors[0].activation.has_cv_param(MS_collision_energy));
+
+    // not used while the decoder was written
+    for (accession, name, scan, text) in [
+        (
+            "PXD025884",
+            "20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw",
+            1,
+            "FTMS + p NSI sid=15.00 Full ms2 1012.8000@uvpd30.00 [110.0000-2000.0000]",
+        ),
+        (
+            "PXD043713",
+            "LD_210827_Phosphopeptide_UVPD_pc_300.raw",
+            71,
+            "FTMS + c NSI Full ms2 359.0284@uvpd371.04 [68.0000-729.0000]",
+        ),
+    ] {
+        let s = spectrum_by_scan(&read(accession, name), scan);
+        assert_eq!(filter(&s), text);
+        assert!(
+            s.precursors[0]
+                .activation
+                .has_cv_param(MS_photodissociation)
+        );
+    }
+
+    let msd = read("MSV000092002", "IL22-Fc SA15 DIA-PTCR.raw");
+    let s = spectrum_by_scan(&msd, 3);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p NSI sid=150.00 Full ms2 5530.0000@ptr22.50 [2000.0000-16000.0000]"
+    );
+    assert!(s.precursors[0].activation.cv_params.is_empty());
+
+    let msd = read(
+        "MSV000095009",
+        "aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw",
+    );
+    let s = spectrum_by_scan(&msd, 2);
+    assert_eq!(
+        filter(&s),
+        "FTMS + p ESI sid=25.00 Full ms3 1007.2000@cid30.00 1075.0000@ptr25.00 [500.0000-8000.0000]"
+    );
+    let ions: Vec<_> = s.precursors.iter().map(|p| &p.selected_ions[0]).collect();
+    assert_eq!(
+        ions[0].cv_param(MS_charge_state).value_as::<i64>().unwrap(),
+        14
+    );
+    assert!(!ions[1].has_cv_param(MS_charge_state));
+}
+
+/// RAW format 57 marks its 4-byte m/z lists with the flag later formats use for 8-byte ones. The
+/// list's stored size decides; every scan with peaks was garbage (m/z 1e25) without an error.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd000874_format_57_peaks_match_oracle() {
+    let path = public("PXD000874", "050802_VanEykJ_ShewngS_MF01.RAW");
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!(run.len(), 15429);
+    for (scan, points, first, last) in [
+        (1, 2, 50.20684051513672, 50.960975646972656),
+        (9584, 1438, 375.3504333496094, 1699.711669921875),
+        (13537, 1, 1194.4415283203125, 1194.4415283203125),
+    ] {
+        let mz = run.get(scan - 1).unwrap().mz;
+        assert_eq!(mz.len(), points, "scan {scan}");
+        assert_eq!((mz[0], mz[points - 1]), (first, last), "scan {scan}");
+    }
+}
+
+/// RAW formats 57 to 63 read through the library: the MS controller comes from the controller table
+/// (PXD000985 lists three pump channels first) and the error log starts with its entry count
+/// (PXD000212, PXD001199 and PXD001340 have entries). Counts from pwiz's conversion.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn formats_below_64_open_with_the_oracles_spectrum_count() {
+    for (accession, name, spectra) in [
+        ("PXD000985", "ORBI09033.RAW", 115),
+        ("PXD000212", "24797.RAW", 5152),
+        ("PXD000594", "ingel_5.RAW", 3451),
+        ("PXD001340", "033010Rlr1mycIIrTopBandp48po4chymo.RAW", 8427),
+        ("PXD001353", "Sample8_AspN.RAW", 2267),
+        ("PXD000967", "EH_212216_TN1_MP_11.RAW", 7677),
+        ("PXD001199", "PJ_C_DnaA_Ctr_8.RAW", 8272),
+    ] {
+        let run = rawbridge::open(public(accession, name)).unwrap();
+        assert_eq!(run.len(), spectra, "{accession}");
+        for i in 0..run.len() {
+            run.get(i).unwrap();
+        }
+    }
+}
+
+/// SRM of TSQ Altis and Quantiva files opened only after the code was committed: spectra,
+/// chromatograms, and the first SRM chromatogram, from the oracle.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn unseen_altis_and_quantiva_srm_match_oracle() {
+    for (accession, name, spectra, chromatograms, id, points, time, value) in [
+        (
+            "PXD059393",
+            "122723_FactorXIII_Plasma_SIS_300fmol_Plasma63.raw",
+            2588,
+            69,
+            "SRM SIC 439.571,343.234",
+            144,
+            4.516496092533333,
+            0.0,
+        ),
+        (
+            "PXD024448",
+            "20180614_Hypo_dep_04_R1.raw",
+            8624,
+            294,
+            "SRM SIC 383.524,468.245",
+            119,
+            14.7375032448,
+            206.45233154296875,
+        ),
+        (
+            "PXD019525",
+            "TQ1682_RAIZ_CS_PEN_BIO3_2.raw",
+            5396,
+            176,
+            "SRM SIC 465.274,375.235",
+            120,
+            14.986104008000002,
+            9432.1923828125,
+        ),
+        (
+            "PXD017262",
+            "Kr_C1_9B.raw",
+            9600,
+            65,
+            "SRM SIC 427.475,169.083",
+            600,
+            1.0001510141333332,
+            0.0,
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), chromatograms, "{name}");
+        let c = cl.chromatogram(1, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{name}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{name}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{name}");
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{name}");
+        sl.spectrum(spectra - 1, true).unwrap();
+    }
+}
+
+/// SRM of TSQ Vantage, Quantum Ultra and Quantum files that were not used while the packet reader
+/// was written: spectra, chromatograms, and the first SRM chromatogram, from the oracle.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn tsq_vantage_and_quantum_srm_match_oracle() {
+    for (accession, name, spectra, chromatograms, id, points, time, value) in [
+        (
+            "PXD041914",
+            "Day_0_rep_3.RAW",
+            20632,
+            133,
+            "SRM SIC 315.182,471.304",
+            356,
+            6.001049995422363,
+            0.8971098065376282,
+        ),
+        (
+            "PXD011263",
+            "170207_P3_TSQ_SK_MLL_GluC_BR1_t1-2.raw",
+            13026,
+            46,
+            "SRM SIC 453.258,276.145",
+            1002,
+            0.00039999998989515007,
+            4.448087215423584,
+        ),
+        (
+            "PXD014272",
+            "190307_PM2_TSQ_MA_ME_yodF_CTR_01.raw",
+            3424,
+            25,
+            "SRM SIC 416.548,318.154",
+            856,
+            0.0003000000142492354,
+            2.8032217025756836,
+        ),
+        (
+            "PXD008606",
+            "170103_01FMspik_SRM_03.raw",
+            54894,
+            895,
+            "SRM SIC 411.709,288.203",
+            276,
+            23.58606719970703,
+            0.9281944036483765,
+        ),
+        (
+            "PXD036704",
+            "Control7_PermNGlycans_MRM_05192021.raw",
+            10643,
+            148,
+            "SRM SIC 787.42,111",
+            172,
+            20.001182556152344,
+            1.7289190292358398,
+        ),
+        (
+            "PXD036704",
+            "Control10_PermNGlycans_MRM_05192021.raw",
+            10643,
+            148,
+            "SRM SIC 787.42,111",
+            172,
+            20.000900268554688,
+            2.1414170265197754,
+        ),
+        (
+            "PXD006054",
+            "20160219_jws774_16-459_35315004_WT-1.raw",
+            27564,
+            411,
+            "SRM SIC 300.216,175.119",
+            157,
+            24.02341651916504,
+            265.50897216796875,
+        ),
+        (
+            "PXD020246",
+            "iota_sp_gr_1-1.RAW",
+            35098,
+            363,
+            "SRM SIC 330.681,276.155",
+            763,
+            0.0754166692495346,
+            3.5516865253448486,
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), chromatograms, "{name}");
+        let c = cl.chromatogram(1, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{name}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{name}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{name}");
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{name}");
+        sl.spectrum(spectra - 1, true).unwrap();
+    }
+}
+
+/// RAW formats 57 to 63 through `convert`: spectra, and for the last MS2 scan (with a charge state,
+/// where the file has any) the filter string, isolation offset, selected ion m/z and charge from the
+/// oracle. The files of PXD000016 to PXD001383 in the first block were not used while the reader
+/// was written.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn formats_below_64_ms2_match_oracle() {
+    for (accession, name, spectra, scan, text, offset, mz, charge) in [
+        (
+            "PXD000016",
+            "CHOI_150c.RAW",
+            2636,
+            2627,
+            "ITMS + c ESI d Full ms2 536.16@cid35.00 [135.00-550.00]",
+            Some(1.0),
+            536.163452148438,
+            Some(1),
+        ),
+        (
+            "PXD000023",
+            "Jason_EHEC_Intracellular_ITRAQ_01_25.RAW",
+            3504,
+            3502,
+            "FTMS + p NSI d Full ms2 373.10@hcd40.00 [100.00-385.00]",
+            Some(1.5),
+            371.101135253906,
+            Some(1),
+        ),
+        (
+            "PXD000117",
+            "1709wb9svo5_20exl.RAW",
+            2433,
+            3849,
+            "ITMS + c NSI d Full ms2 430.39@cid35.00 [105.00-875.00]",
+            Some(1.0),
+            430.391296386719,
+            Some(2),
+        ),
+        (
+            "PXD000129",
+            "Dredd_2h_N_1_G091212_0933_c_ymv.RAW",
+            1899,
+            1871,
+            "ITMS + c NSI d Full ms2 578.33@cid35.00 [145.00-1170.00]",
+            Some(2.0),
+            578.32568359375,
+            Some(2),
+        ),
+        (
+            "PXD000238",
+            "Batch2_BS88112Cancerr1-11.RAW",
+            16677,
+            16621,
+            "ITMS + c NSI d Full ms2 621.71@cid35.00 [160.00-2000.00]",
+            Some(1.25),
+            621.782836914063,
+            Some(13),
+        ),
+        (
+            "PXD000268",
+            "110907_DML2_25.RAW",
+            1556,
+            1528,
+            "ITMS + c NSI d Full ms2 418.82@cid35.00 [105.00-850.00]",
+            Some(1.0),
+            418.817962646484,
+            Some(2),
+        ),
+        (
+            "PXD000297",
+            "2DE_2DE_10-2D.raw",
+            1967,
+            1543,
+            "ITMS + c NSI d Full ms2 596.62@cid35.00 [150.00-1205.00]",
+            Some(1.0),
+            596.2392578125,
+            Some(2),
+        ),
+        (
+            "PXD000341",
+            "B0101213_012.RAW",
+            4392,
+            3798,
+            "ITMS + c NSI d w Full ms2 1582.47@cid35.00 [425.00-2000.00]",
+            Some(1.0),
+            1582.467407226563,
+            Some(3),
+        ),
+        (
+            "PXD000393",
+            "SBEP_YSTB_011_09_20Apr10_Sphinx_10-01-08.raw",
+            16225,
+            16225,
+            "ITMS + c NSI d Full ms2 562.05@cid35.00 [140.00-2000.00]",
+            None,
+            562.049377441406,
+            None,
+        ),
+        (
+            "PXD000417",
+            "Sato27_080404005149.RAW",
+            4447,
+            4416,
+            "ITMS + c NSI d Full ms2 462.15@cid35.00 [115.00-475.00]",
+            Some(1.0),
+            462.145935058594,
+            Some(1),
+        ),
+        (
+            "PXD000593",
+            "23103.RAW",
+            5344,
+            5344,
+            "ITMS + c NSI d Full ms2 439.30@cid35.00 [110.00-890.00]",
+            Some(1.0),
+            439.299163818359,
+            None,
+        ),
+        (
+            "PXD000689",
+            "6.RAW",
+            2996,
+            2994,
+            "ITMS + c NSI d Full ms2 448.12@cid35.00 [110.00-460.00]",
+            Some(1.0),
+            448.119110107422,
+            Some(1),
+        ),
+        (
+            "PXD000730",
+            "20071023_KcNuc_Subfr_4_41_43.RAW",
+            8031,
+            6825,
+            "ITMS + c NSI d Full ms2 460.25@cid35.00 [115.00-935.00]",
+            Some(1.5),
+            460.254364013672,
+            None,
+        ),
+        (
+            "PXD000763",
+            "1-7.RAW",
+            3471,
+            3471,
+            "ITMS + c ESI d Full ms2 391.04@cid35.00 [95.00-1185.00]",
+            Some(1.0),
+            391.039245605469,
+            None,
+        ),
+        (
+            "PXD001020",
+            "C4_02.RAW",
+            2163,
+            2163,
+            "ITMS + c NSI d Full ms2 1019.86@cid30.00 [270.00-2000.00]",
+            Some(1.5),
+            1019.364013671875,
+            Some(6),
+        ),
+        (
+            "PXD001101",
+            "Harrys_20101126_H3255_3SILAC_Erlotinib_f04.RAW",
+            2245,
+            1645,
+            "ITMS + c NSI d Full ms2 881.79@cid35.00 [230.00-2000.00]",
+            Some(1.25),
+            881.454284667969,
+            Some(3),
+        ),
+        (
+            "PXD001156",
+            "Tackett_072010_12.RAW",
+            6974,
+            6974,
+            "ITMS + c ESI d Full ms2 419.05@cid35.00 [105.00-1270.00]",
+            Some(1.25),
+            419.050628662109,
+            None,
+        ),
+        (
+            "PXD001191",
+            "Exp3_FLAG_MKRN1-MG132_IP590.RAW",
+            16171,
+            16171,
+            "ITMS + c NSI d w Full ms2 920.78@cid32.00 [240.00-2000.00]",
+            Some(1.5),
+            920.780883789063,
+            None,
+        ),
+        (
+            "PXD001383",
+            "35656.RAW",
+            8058,
+            8058,
+            "ITMS + c NSI d Full ms2 464.14@cid35.00 [115.00-940.00]",
+            Some(1.0),
+            464.144805908203,
+            None,
+        ),
+        (
+            "PXD000212",
+            "24797.RAW",
+            5152,
+            5152,
+            "ITMS + c NSI d Full ms2 495.07@cid35.00 [125.00-1005.00]",
+            Some(1.0),
+            495.070739746094,
+            None,
+        ),
+        (
+            "PXD000594",
+            "ingel_5.RAW",
+            3451,
+            3449,
+            "ITMS + c NSI d Full ms2 428.96@cid35.00 [105.00-440.00]",
+            None,
+            428.964935302734,
+            Some(1),
+        ),
+        (
+            "PXD000874",
+            "050802_VanEykJ_ShewngS_MF01.RAW",
+            15429,
+            15079,
+            "ITMS + c NSI d Full ms2 477.28@cid35.00 [120.00-965.00]",
+            Some(1.0),
+            477.284545898438,
+            None,
+        ),
+        (
+            "PXD000967",
+            "EH_212216_TN1_MP_11.RAW",
+            7677,
+            7677,
+            "ITMS + c NSI d Full ms2 546.46@cid30.00 [140.00-1650.00]",
+            Some(1.5),
+            546.461791992188,
+            None,
+        ),
+        (
+            "PXD001199",
+            "PJ_C_DnaA_Ctr_8.RAW",
+            8272,
+            8200,
+            "ITMS + c NSI d Full ms2 467.77@cid35.00 [115.00-950.00]",
+            Some(1.0),
+            467.772430419922,
+            None,
+        ),
+        (
+            "PXD001340",
+            "033010Rlr1mycIIrTopBandp48po4chymo.RAW",
+            8427,
+            8427,
+            "ITMS + c NSI d Full ms2 711.96@cid35.00 [185.00-2000.00]",
+            Some(1.450000047684),
+            711.957580566406,
+            Some(3),
+        ),
+        (
+            "PXD001353",
+            "Sample8_AspN.RAW",
+            2267,
+            1901,
+            "ITMS + c NSI d Full ms2 605.35@cid35.00 [155.00-1225.00]",
+            Some(2.5),
+            605.35107421875,
+            Some(2),
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{accession}");
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text, "{accession}");
+        let p = &s.precursors[0];
+        let value = |c: &ParamContainer, id| -> Option<f64> {
+            c.has_cv_param(id)
+                .then(|| c.cv_param(id).value_as::<f64>().unwrap())
+        };
+        let found = value(&p.isolation_window, MS_isolation_window_lower_offset);
+        assert_eq!(found, offset, "{accession}");
+        let ion = &p.selected_ions[0];
+        let found = value(ion, MS_selected_ion_m_z).unwrap();
+        assert!((found - mz).abs() < 1e-9, "{accession}: {found} {mz}");
+        let found = value(ion, MS_charge_state);
+        assert_eq!(found, charge.map(f64::from), "{accession}");
+    }
+}
+
+/// Preamble byte 120 marks supplemental activation: ETD scans with one reaction and the flag are
+/// "sa" with a supplemental CID step of energy 0. Enhanced MS1 scans are "E". PXD000192, PXD000474,
+/// PXD006767 and the second PXD000312 file were not used while this was written.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn supplemental_activation_and_enhanced_scans_match_oracle() {
+    for (accession, name, scan, text) in [
+        (
+            "PXD000312",
+            "Elution_rest_a9.RAW",
+            3,
+            "ITMS + c NSI d sa Full ms2 403.23@etd100.00 [50.00-1220.00]",
+        ),
+        (
+            "PXD000312",
+            "Elution_rest_a3.RAW",
+            3,
+            "ITMS + c NSI d sa Full ms2 403.18@etd100.00 [50.00-1220.00]",
+        ),
+        (
+            "PXD000192",
+            "10.23.11TrypDig2_ETD.RAW",
+            323,
+            "ITMS + c NSI d sa Full ms2 567.03@etd100.00 [50.00-2000.00]",
+        ),
+        (
+            "PXD000474",
+            "110712_15_phospho_10ETDFT_110min.raw",
+            23,
+            "FTMS + c NSI d sa Full ms2 381.41@etd100.00 [100.00-775.00]",
+        ),
+        (
+            "PXD006767",
+            "EFM7_lysargiNase_ETD_22032016.raw",
+            2,
+            "ITMS + c NSI d sa Full ms2 402.73@etd130.00 [50.00-820.00]",
+        ),
+    ] {
+        let msd = ReaderThermo
+            .read(&public(accession, name), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, scan);
+        assert_eq!(filter(&s), text);
+        let a = &s.precursors[0].activation;
+        assert!(a.has_cv_param(MS_electron_transfer_dissociation));
+        assert!(a.has_cv_param(MS_supplemental_collision_induced_dissociation));
+        let energy = a.cv_param(MS_supplemental_collision_energy);
+        assert_eq!(energy.value_as::<f64>().unwrap(), 0.0);
+        if accession == "PXD000312" {
+            let s = spectrum_by_scan(&msd, 1);
+            assert!(filter(&s).starts_with("ITMS + c NSI E Full ms ["));
+            assert!(s.has_cv_param(MS_enhanced_resolution_scan));
+        }
+    }
+}
+
+/// The library's activation and the methods in its filter string, against the oracle's activation
+/// terms: plain ETD, EThcD, ETciD, and supplemental activation stored as one ETD reaction in
+/// formats 63, 64 and 66.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn library_separates_etd_ethcd_and_etcid() {
+    use rawbridge::Dissociation as D;
+    let lumos = "02309a_GB9-TUM_mod_pY_21_01_01-ETD-1h-R1.raw";
+    let lys = "EFM7_lysargiNase_ETD_22032016.raw";
+    let phospho = "110712_15_phospho_10ETDFT_110min.raw";
+    let etcid = vec![D::Etd, D::SupplementalCid];
+    for (accession, name, scan, activation, methods) in [
+        ("PXD070496", lumos, 415, vec![D::Etd], "@etd"),
+        (
+            "PXD070496",
+            lumos,
+            416,
+            vec![D::Etd, D::SupplementalHcd],
+            "@etd@hcd",
+        ),
+        ("PXD070496", lumos, 417, etcid.clone(), "@etd@cid"),
+        ("PXD006767", lys, 2, etcid.clone(), " sa @etd"),
+        ("PXD000474", phospho, 23, etcid.clone(), " sa @etd"),
+        (
+            "PXD000192",
+            "10.23.11TrypDig2_ETD.RAW",
+            323,
+            etcid.clone(),
+            " sa @etd",
+        ),
+        (
+            "PXD000312",
+            "Elution_rest_a9.RAW",
+            3,
+            etcid.clone(),
+            " sa @etd",
+        ),
+    ] {
+        let run = rawbridge::open(public(accession, name)).unwrap();
+        let s = run.get(scan - 1).unwrap();
+        assert!(s.native_id.ends_with(&format!(" scan={scan}")));
+        assert_eq!(s.precursors[0].activation, activation, "{accession} {scan}");
+        let filter = s.filter_string.unwrap();
+        for method in methods.split_whitespace() {
+            assert!(filter.contains(method), "{accession} {scan}: {filter}");
+        }
+        assert_eq!(filter.contains(" sa "), methods.contains("sa"), "{filter}");
+        assert_eq!(
+            filter.contains("@hcd"),
+            methods.contains("@hcd"),
+            "{filter}"
+        );
+        assert_eq!(
+            filter.contains("@cid"),
+            methods.contains("@cid"),
+            "{filter}"
+        );
+    }
 }

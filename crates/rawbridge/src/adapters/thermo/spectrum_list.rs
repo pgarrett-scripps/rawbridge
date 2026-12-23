@@ -532,7 +532,7 @@ impl SpectrumListThermo {
             scan_event = i32::lexical_cast(&scan_event_str)?;
         }
 
-        if scan_type == ScanType::Zoom {
+        if scan_type == ScanType::Zoom || scan_info.enhanced() {
             result.set_cv(MS_enhanced_resolution_scan);
         }
 
@@ -836,12 +836,22 @@ impl SpectrumListThermo {
                         .raw
                         .isolation_width_from_method(scan_segment, scan_event)
                         / 2.0;
+                    if isolation_width == 0.0 {
+                        isolation_width =
+                            self.raw.default_isolation_width(scan_segment, ms_level) / 2.0;
+                    }
                     // neither: no isolation offsets, as the oracle writes them (PXD021708,
                     // Fusion Lumos MS2-MS3 crosslink: no "MS3 Isolation Width:" value, no
-                    // method width). Verified for MS3 only; an MS2 without either is refused.
+                    // method width). An MS2 has none either when the method lists the segment's scan
+                    // events but no width for this one (PXD000594: "Scan Events 2 and 3 repeated for
+                    // top 3 peaks"); without such a list it is refused.
                     // SRM scans (TSQ Altis, PXD072595): no width anywhere, no offsets in the
                     // oracle either
-                    if isolation_width == 0.0 && ms_level < 3 && ie.scan_type != ScanType::Srm {
+                    if isolation_width == 0.0
+                        && ms_level < 3
+                        && ie.scan_type != ScanType::Srm
+                        && !self.raw.method_lists_scan_events(scan_segment)
+                    {
                         return Err(runtime(format!(
                             "[SpectrumList_Thermo] no \"{tag}\" trailer value and no isolation width in the instrument method; the isolation window cannot be verified"
                         )));
@@ -1359,6 +1369,30 @@ mod tests {
         assert!(is_semicolon_fill_times("IT=15;15;15;15 "));
         assert!(!is_semicolon_fill_times("IT=15 "));
         assert!(!is_semicolon_fill_times("IT=1;x"));
+    }
+
+    /// Ported from ProteoWizard pwiz/data/msdata/SpectrumListCacheTest.cpp (testMemoryMRUCache) at
+    /// ed8dc8a (Apache-2.0), on this cache's fixed capacity of 10: eight older entries stand
+    /// behind the test's two. Finding an entry makes it the most recent too, as in `mru_list`.
+    #[test]
+    fn mru_cache_order() {
+        let mut c = PrecursorCache::default();
+        assert!(c.entries.is_empty());
+        let put = |c: &mut PrecursorCache, i: usize| c.insert(i, Arc::new((vec![], vec![])));
+        let order =
+            |c: &PrecursorCache| -> Vec<usize> { c.entries.iter().map(|(i, _)| *i).collect() };
+        put(&mut c, 0);
+        put(&mut c, 1);
+        assert_eq!(order(&c), [1, 0]);
+        put(&mut c, 0);
+        assert_eq!(order(&c), [0, 1]);
+        for i in 2..10 {
+            put(&mut c, i);
+        }
+        assert_eq!(c.entries.len(), PrecursorCache::CAPACITY);
+        assert!(c.find(1).is_some());
+        put(&mut c, 10);
+        assert_eq!(order(&c), [10, 1, 9, 8, 7, 6, 5, 4, 3, 2]);
     }
 
     #[test]
