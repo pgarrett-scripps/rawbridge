@@ -993,6 +993,42 @@ fn agilent_targeted_msms_d() {
     );
 }
 
+/// Agilent calibrations saved after the acquisition (MSUserCal.bin and its index), in a copy of
+/// PXD007772 made by scripts/agilent_user_calibration.py.
+#[test]
+fn agilent_user_calibration_d() {
+    mutate_public_agilent(
+        "user-calibration/160915KatESPsample11.d",
+        &["AcqData/MSUserCalIndex.bin", "AcqData/MSUserCal.bin"],
+        48,
+    );
+}
+
+/// A 6560 run recalibrated by IM-MS Reprocessor (MSV000090864).
+#[test]
+fn agilent_ims_recalibrated_d() {
+    mutate_public_agilent(
+        "MSV000090864/60- Compound 14_1.d",
+        &["AcqData/IMSFrame.bin", "AcqData/MSMassCal.bin"],
+        32,
+    );
+}
+
+/// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]
+fn agilent_profile_only_d() {
+    mutate_public_agilent(
+        "MSV000090781/210923_BlankMeOH_1_10uL_75-100.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MSUserCalIndex.bin",
+            "AcqData/MSUserCal.bin",
+        ],
+        24,
+    );
+}
+
 /// Agilent Q-TOF All Ions with DAD and pumps (G6546A, MTBLS8088). The run is 293 MB: one case
 /// reads it in about 11 s in release and past 30 s in a debug build, so it runs in release.
 #[test]

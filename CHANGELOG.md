@@ -6,6 +6,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Agilent Q-TOF profiles are read faster**, with the same output: the mass calibration runs only on
+  the flight-time bins that are written, not on the empty ones between peaks.
+
 ### Fixed
 
 - **Bruker timsTOF: recalibrated runs are read with their recalibration.** A run recalibrated in
@@ -29,6 +34,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   file's scans; `rawbridge convert` was right. A tiny first scan made a whole library read use the
   TSQ peak layout. An undecodable scan event stream, a missing trailer schema, an unknown MS level
   and profile data without calibration are now refused. See `crates/rawbridge-thermo/CHANGELOG.md`.
+- **Agilent: a calibration saved after the acquisition is applied.** `MSUserCal.bin` (MassHunter
+  Qualitative Analysis, "save new calibration to whole datafile") was ignored without a message, so
+  m/z came from the original calibration (30 ppm away in a public run). Now as in pwiz. See
+  docs/differences/reader-agilent.md, "User calibrations".
+- **Agilent 6560: runs recalibrated with IM-MS Reprocessor** are read with the calibration pwiz uses,
+  the mean over the frames, or refused; each frame's own calibration gave m/z up to 11 ppm away.
+  The rule rests on one public run (MSV000090864, 29 frames), so only its instrument, acquisition
+  software and kind of recalibration are accepted.
 - **Waters: no silent defaults.** A file is refused when a value that decides m/z, intensity, drift
   time or precursor is missing or unexpected, instead of being read with a default (for example, a
   calibration line that could not be parsed left the m/z uncalibrated). No file on hand is affected.
@@ -50,6 +63,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
+  profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
+  the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
+  2e-10, relative).
 - **Drift time to CCS conversion for Agilent and Waters.** The readers'
   `SpectrumListIonMobility` interface converts with the file's own calibration (`OverrideImsCal.xml`,
   `mob_cal.csv`) and gives the values of pwiz's SpectrumList_IonMobility_Test: six for Agilent, only one

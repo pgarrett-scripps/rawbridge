@@ -4,7 +4,7 @@
 
 //! `SpectrumList_Agilent`.
 
-use crate::adapters::agilent::data::{BlockKind, CcsCalibration, MassHunterData};
+use crate::adapters::agilent::data::{BlockKind, CcsCalibration, MassHunterData, XAxis};
 use crate::adapters::agilent::detail::*;
 use rawbridge_agilent::layout::FORMAT_PEAK;
 use rawbridge_filters::IntegerSet;
@@ -287,30 +287,27 @@ impl SpectrumListAgilent {
         let (x_array, y_array, has_profile) = match row.block {
             BlockKind::QuadProfile => {
                 let (x, y) = data.quad_profile(ie.row_number).map_err(read_err)?;
-                (x, y, true)
+                (XAxis::Values(x), y, true)
             }
             // getPeakSpectrumByRow, and getProfileSpectrumByRow without an MSProfile.bin
             BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
                 let (x, y) = data.peaks(ie.row_number).map_err(read_err)?;
-                (x, y, false)
+                (XAxis::Values(x), y, false)
             }
             // getPeakSpectrumByRow when centroiding, else getProfileSpectrumByRow
             BlockKind::TofProfile if do_centroid => {
                 let (x, y) = data.tof_centroids(ie.row_number).map_err(read_err)?;
-                (x, y, false)
+                (XAxis::Values(x), y, false)
             }
-            BlockKind::TofProfile => {
+            BlockKind::TofProfile | BlockKind::TofProfileOnly => {
                 let (x, y) = data.tof_profile(ie.row_number).map_err(read_err)?;
                 (x, y, true)
             }
         };
         // getMeasuredMassRange(): the first and last x of the spectrum MHDAC returns; an empty
         // Q-TOF peak spectrum has the range 0-0 (3T3-L1_LD.d)
-        let empty_peaks = row.block == BlockKind::TofProfile && !has_profile && x_array.is_empty();
-        let (Some(&min_mz), Some(&max_mz)) = (
-            x_array.first().or(empty_peaks.then_some(&0.0)),
-            x_array.last().or(empty_peaks.then_some(&0.0)),
-        ) else {
+        let empty_peaks = row.block == BlockKind::TofProfile && !has_profile && x_array.len() == 0;
+        let Some((min_mz, max_mz)) = x_array.ends().or(empty_peaks.then_some((0.0, 0.0))) else {
             return Err(runtime(format!(
                 "[SpectrumList_Agilent::spectrum] scan {}: empty spectrum is not verified",
                 rec.scan_id
@@ -379,11 +376,11 @@ impl SpectrumListAgilent {
             }
             let (mz_array, intensity_array) = if do_centroid || x_array.len() < 3 {
                 (
-                    x_array.clone(),
+                    x_array.to_vec(),
                     y_array.iter().map(|&v| f64::from(v)).collect::<Vec<_>>(),
                 )
             } else {
-                trim_zero_runs(&x_array, &y_array)
+                trim_zero_runs(|k| x_array.at(k), &y_array)
             };
             if !mz_array.is_empty() {
                 if let Some(i) =
@@ -413,12 +410,12 @@ impl SpectrumListAgilent {
             result.default_array_length = mz_array.len();
         } else if do_centroid || x_array.len() < 3 {
             result.default_array_length = y_array.len();
-            if let (Some(&lo), Some(&hi)) = (x_array.first(), x_array.last()) {
+            if let Some((lo, hi)) = x_array.ends() {
                 result.set(MS_lowest_observed_m_z, lo, MS_m_z);
                 result.set(MS_highest_observed_m_z, hi, MS_m_z);
             }
         } else {
-            set_profile_metadata(&mut result, &x_array, &y_array);
+            set_profile_metadata(&mut result, |k| x_array.at(k), &y_array);
         }
         finish(result, scan)
     }
@@ -523,7 +520,7 @@ impl SpectrumListAgilent {
         let full_data = detail_level == DetailLevel::FullData;
         if let (false, Some((x, y))) = (full_data, &arrays) {
             if x.len() >= 3 {
-                set_profile_metadata(result, x, y);
+                set_profile_metadata(result, |k| x[k], y);
             } else {
                 result.default_array_length = y.len();
                 if let (Some(&lo), Some(&hi)) = (x.first(), x.last()) {
@@ -537,7 +534,7 @@ impl SpectrumListAgilent {
             // Agilent profile mode data returns all zero-intensity samples, so we filter out
             // samples that aren't adjacent to a non-zero-intensity sample value
             Some((x, y)) if x.len() >= 3 => {
-                let (mz, it) = trim_zero_runs(&x, &y);
+                let (mz, it) = trim_zero_runs(|k| x[k], &y);
                 (mz, it, None)
             }
             Some((x, y)) => (x, y.iter().map(|&v| f64::from(v)).collect::<Vec<_>>(), None),
@@ -650,25 +647,26 @@ impl SpectrumListAgilent {
 
 /// The array length and observed m/z range `SpectrumList_Agilent::spectrum` gives a profile of at
 /// least 3 points below DetailLevel_FullData: Agilent profile data holds all zero-intensity
-/// samples, and only those next to a non-zero one are counted.
-fn set_profile_metadata(result: &mut Spectrum, x: &[f64], y: &[f32]) {
+/// samples, and only those next to a non-zero one are counted. `x` gives the m/z of a sample.
+fn set_profile_metadata(result: &mut Spectrum, x: impl Fn(usize) -> f64, y: &[f32]) {
     let (mut lowest, mut highest) = (f64::MAX, 0.0_f64);
     let mut n = 0usize;
     if y[0] > 0.0 || y[1] > 0.0 {
         n += 1;
-        lowest = x[0];
+        lowest = x(0);
     }
     let last = y.len() - 1;
     for i in 1..last {
         if y[i - 1] > 0.0 || y[i] > 0.0 || y[i + 1] > 0.0 {
             n += 1;
-            lowest = lowest.min(x[i]);
-            highest = highest.max(x[i]);
+            let mz = x(i);
+            lowest = lowest.min(mz);
+            highest = highest.max(mz);
         }
     }
     if y[last - 1] > 0.0 || y[last] > 0.0 {
         n += 1;
-        highest = x[last];
+        highest = x(last);
     }
     result.default_array_length = n;
     result.set(MS_lowest_observed_m_z, lowest, MS_m_z);
@@ -681,10 +679,10 @@ fn finish(mut result: Spectrum, scan: Scan) -> Result<SpectrumPtr> {
 }
 
 /// The FullData zero-run filter of `SpectrumList_Agilent::spectrum`: keep non-zero samples and the
-/// zero samples next to them.
-fn trim_zero_runs(x: &[f64], y: &[f32]) -> (Vec<f64>, Vec<f64>) {
-    let mut mz = Vec::with_capacity(x.len());
-    let mut it = Vec::with_capacity(x.len());
+/// zero samples next to them. `x` gives the m/z of a sample and is called for the kept ones only.
+fn trim_zero_runs(x: impl Fn(usize) -> f64, y: &[f32]) -> (Vec<f64>, Vec<f64>) {
+    let mut mz = Vec::with_capacity(y.len());
+    let mut it = Vec::with_capacity(y.len());
     let last_index = y.len();
     let mut index = 0;
     // look for first nonzero value
@@ -693,20 +691,20 @@ fn trim_zero_runs(x: &[f64], y: &[f32]) -> (Vec<f64>, Vec<f64>) {
     }
     if index < last_index {
         if index > 0 {
-            mz.push(x[index - 1]);
+            mz.push(x(index - 1));
             it.push(0.0);
         }
-        mz.push(x[index]);
+        mz.push(x(index));
         it.push(f64::from(y[index]));
         index += 1;
         while index < last_index {
             if y[index] != 0.0 {
-                mz.push(x[index]);
+                mz.push(x(index));
                 it.push(f64::from(y[index]));
                 index += 1;
             } else {
                 // skip over a run of zeros if possible, preserving those adjacent to nonzeros
-                mz.push(x[index]);
+                mz.push(x(index));
                 it.push(0.0);
                 let mut z = index + 1;
                 while z < last_index && y[z] == 0.0 {
@@ -714,10 +712,10 @@ fn trim_zero_runs(x: &[f64], y: &[f32]) -> (Vec<f64>, Vec<f64>) {
                 }
                 if z < last_index {
                     if z != index + 1 {
-                        mz.push(x[z - 1]);
+                        mz.push(x(z - 1));
                         it.push(0.0);
                     }
-                    mz.push(x[z]);
+                    mz.push(x(z));
                     it.push(f64::from(y[z]));
                 }
                 index = z + 1;
@@ -742,7 +740,7 @@ impl SpectrumListAgilent {
             // ion mobility: pwiz has no vendor centroids for it either
             _ if ie.ims.is_some() => Some(false),
             // MHDAC cannot centroid triple-quadrupole profiles, and the file has no centroids
-            BlockKind::QuadProfile => Some(false),
+            BlockKind::QuadProfile | BlockKind::TofProfileOnly => Some(false),
             BlockKind::TofProfile => Some(rec.blocks.iter().any(|b| b.format_id == FORMAT_PEAK)),
             BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
                 None
@@ -874,10 +872,10 @@ mod tests {
     fn zero_runs_keep_adjacent_zeros() {
         let x: Vec<f64> = (0..10).map(f64::from).collect();
         let y = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 3.0, 0.0, 0.0];
-        let (mz, it) = trim_zero_runs(&x, &y);
+        let (mz, it) = trim_zero_runs(|k| x[k], &y);
         assert_eq!(mz, vec![1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0]);
         assert_eq!(it, vec![0.0, 1.0, 0.0, 0.0, 2.0, 3.0, 0.0]);
-        let (mz, _) = trim_zero_runs(&x[..3], &[0.0, 0.0, 0.0]);
+        let (mz, _) = trim_zero_runs(|k| x[k], &[0.0, 0.0, 0.0]);
         assert!(mz.is_empty());
     }
 

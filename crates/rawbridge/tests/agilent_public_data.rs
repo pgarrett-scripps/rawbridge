@@ -192,6 +192,64 @@ fn mtbls8088_6546_all_ions() {
     assert_matches_oracle("MTBLS8088", "P_UV2_2_allions.d");
 }
 
+/// G6520B Q-TOF DDA, profiles only (no MSPeak.bin), recalibrated in MassHunter: MSUserCal.bin moves
+/// the m/z by 30 ppm. The oracle ran on a writable copy (pwiz opens MSUserCalIndex.bin for writing).
+#[test]
+fn msv000090781_profile_only_recalibrated() {
+    let name = "210923_BlankMeOH_1_10uL_75-100";
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME");
+        return;
+    };
+    let d = root.join("MSV000090781").join(format!("{name}.d"));
+    let oracle = root
+        .join("oracle/MSV000090781")
+        .join(format!("{name}.mzML"));
+    if !d.is_dir() || !oracle.is_file() {
+        require_fixtures::skip(format!("{} or its oracle is missing", d.display()));
+        return;
+    }
+    let ours = ReaderAgilent
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let ours = ours.run.spectrum_list_ptr.unwrap();
+    assert_eq!(ours.size(), 2714);
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = theirs.run.spectrum_list_ptr.unwrap();
+    assert_eq!(theirs.size(), 150);
+    // the oracle's slice (index 0-49, 1332-1381, 2664-2713) has indexes of its own
+    let mut slice = SpectrumListSimple::default();
+    for i in 0..theirs.size() {
+        let id = &theirs.spectrum_identity(i).unwrap().id;
+        let mut s = (*ours.spectrum(ours.find(id), true).unwrap()).clone();
+        s.identity.index = i;
+        slice.spectra.push(std::sync::Arc::new(s));
+    }
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(&slice, theirs.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{} spectra differ, first ours={:?} oracle={:?}",
+        ab.spectra.len(),
+        ab.spectra.first(),
+        ba.spectra.first(),
+    );
+}
+
+/// Calibrations saved after the acquisition (MSUserCal.bin), written into copies of two of the
+/// runs above by scripts/agilent_user_calibration.py: a different one for each scan, and offset 0
+/// (the default calibration) for every third. Profiles, no MSMassCal.bin.
+#[test]
+fn user_calibration_profiles() {
+    assert_matches_oracle("user-calibration", "STD_neg_MSMS_1min0069.d");
+}
+
+/// Centroids, with an MSMassCal.bin that the user calibration replaces.
+#[test]
+fn user_calibration_centroids_over_scan_calibrations() {
+    assert_matches_oracle("user-calibration", "160915KatESPsample11.d");
+}
+
 /// G6560A ion-mobility Q-TOF, drift scans and combined frames (MTBLS427).
 #[test]
 fn mtbls427_6560_drift_scans() {
@@ -203,6 +261,26 @@ fn mtbls427_6560_combined() {
     assert_matches_oracle_with(
         "MTBLS427",
         "20150813_1_pos_GC.d",
+        "combine",
+        &ReaderConfig {
+            combine_ion_mobility_spectra: true,
+            ..ReaderConfig::default()
+        },
+    );
+}
+
+/// G6560A recalibrated by IM-MS Reprocessor (frames point into a new MSMassCal.bin, originals kept as
+/// `IMSFrame[1].bin` and `MSScan[1].bin`), multiplexed and not demultiplexed (MSV000090864).
+#[test]
+fn msv000090864_6560_recalibrated_drift_scans() {
+    assert_matches_oracle("MSV000090864", "60- Compound 14_1.d");
+}
+
+#[test]
+fn msv000090864_6560_recalibrated_combined() {
+    assert_matches_oracle_with(
+        "MSV000090864",
+        "60- Compound 14_1.d",
         "combine",
         &ReaderConfig {
             combine_ion_mobility_spectra: true,

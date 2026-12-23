@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 use crate::layout::{
     Calibration, DATA_START, DadRecord, DefaultCalibration, FORMAT_PEAK, FORMAT_PROFILE,
     FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile, ScanFileHeader, ScanLayout, ScanRecord,
-    SignalDef, SignalDirectory, dad_values, decode_ims_profile, decode_peaks, decode_profile,
-    decode_quad_profile, default_calibrations, frame_layout_from_xsd, frame_methods,
-    mass_cal_values, parse_dad_index, read_frames, read_record, scan_file_header,
-    scan_layout_from_xsd, signal_block, signal_directory,
+    SignalDef, SignalDirectory, UserCalibrations, dad_values, decode_file_profile,
+    decode_ims_profile, decode_peaks, decode_quad_profile, default_calibrations,
+    frame_layout_from_xsd, frame_methods, mass_cal_values, parse_dad_index, read_frames,
+    read_record, scan_file_header, scan_layout_from_xsd, signal_block, signal_directory,
 };
 use crate::{AgilentMsReader, FORMAT_ID};
 
@@ -267,6 +267,11 @@ pub struct AgilentDataset {
     peak_path: Option<PathBuf>,
     profile_path: Option<PathBuf>,
     mass_cal: Option<Vec<u8>>,
+    user_cal: Option<UserCalibrations>,
+    /// The calibration of recalibrated ion-mobility data, see [`frame_calibration`].
+    frame_cal: Option<Vec<f64>>,
+    /// Whether any ion-mobility frame names an `MSMassCal.bin` record.
+    recalibrated_frames: bool,
     defaults: Vec<DefaultCalibration>,
     contents: Option<String>,
     devices_xml: Option<String>,
@@ -297,6 +302,31 @@ fn walk(fs: &Fs, dir: &Path, depth: u32, out: &mut Vec<(PathBuf, u64)>) {
             out.push((p, m.len()));
         }
     }
+}
+
+/// The one calibration MIDAC uses for all of a recalibrated ion-mobility acquisition: the mean of
+/// its frames' `MSMassCal.bin` records, coefficient by coefficient (MSV000090864 `60- Compound
+/// 14_1.d`, 29 frames, recalibrated by IM-MS Reprocessor: msconvert's m/z to the last bit).
+/// `None`, so that the spectra are refused, unless it is that case: one frame method, a record for
+/// every frame, and records that differ in scale and time offset only.
+fn frame_calibration(frames: &[FrameRecord], mass_cal: &[u8]) -> Option<Vec<f64>> {
+    let records = frames
+        .iter()
+        .map(|f| {
+            let offset = usize::try_from(f.mass_cal_offset?).ok()?;
+            mass_cal_values(mass_cal, offset).filter(|v| offset >= DATA_START && v.len() >= 2)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut mean = records.first()?.clone();
+    if frames.iter().any(|f| f.method_id != frames[0].method_id)
+        || records.iter().any(|r| r[2..] != mean[2..])
+    {
+        return None;
+    }
+    for k in 0..2 {
+        mean[k] = records.iter().map(|r| r[k]).sum::<f64>() / records.len() as f64;
+    }
+    Some(mean)
 }
 
 impl AgilentDataset {
@@ -367,6 +397,38 @@ impl AgilentDataset {
             None
         };
         let mass_cal = find_file(fs, &acq, "MSMassCal.bin").and_then(|p| read_all(fs, &p).ok());
+        let recalibrated_frames = ims
+            .as_ref()
+            .is_some_and(|ims| ims.frames.iter().any(|f| f.mass_cal_offset.is_some()));
+        let frame_cal = ims
+            .as_ref()
+            .and_then(|ims| frame_calibration(&ims.frames, mass_cal.as_deref()?));
+        // A calibration saved after the acquisition replaces the acquired one. MHDAC ignores either
+        // file without the other.
+        let user_cal = match (
+            find_file(fs, &acq, "MSUserCalIndex.bin"),
+            find_file(fs, &acq, "MSUserCal.bin"),
+        ) {
+            (Some(index), Some(cal)) => {
+                let refuse = |detail: String| {
+                    Error::unsupported(
+                        FORMAT_ID,
+                        format!("this user calibration (MSUserCal.bin): {detail}"),
+                        "Restore the original calibration in MassHunter Qualitative Analysis to read the file.",
+                    )
+                };
+                if ims.is_some() {
+                    return Err(refuse("ion-mobility data".into()));
+                }
+                let u = UserCalibrations::parse(&read_all(fs, &index)?, read_all(fs, &cal)?)
+                    .map_err(refuse)?;
+                if let Some(r) = records.iter().find(|r| u.offset(r.scan_id).is_none()) {
+                    return Err(refuse(format!("scan {} is not in its index", r.scan_id)));
+                }
+                Some(u)
+            }
+            _ => None,
+        };
         let defaults = read_text(fs, &acq, "DefaultMassCal.xml")
             .map(|x| default_calibrations(&x))
             .unwrap_or_default();
@@ -498,6 +560,9 @@ impl AgilentDataset {
             profile_path: find_file(fs, &acq, "MSProfile.bin")
                 .filter(|p| fs.metadata(p).is_ok_and(|m| m.len() > 0)),
             mass_cal,
+            user_cal,
+            frame_cal,
+            recalibrated_frames,
             defaults,
             contents,
             devices_xml,
@@ -752,7 +817,7 @@ impl AgilentDataset {
         }
         sp.mz = bins
             .iter()
-            .map(|&(bin, _)| cal.mz(p.step_x.mul_add(f64::from(bin), p.first_x)))
+            .map(|&(bin, _)| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x)))
             .collect();
         sp.intensity = bins.iter().map(|&(_, v)| v as f32).collect();
         Ok(sp)
@@ -774,6 +839,11 @@ impl AgilentDataset {
     /// The record layout in use and where it came from.
     pub fn layout(&self) -> (&ScanLayout, &'static str) {
         (&self.layout, self.layout_source)
+    }
+
+    /// The header of `MSScan.bin`.
+    pub fn header(&self) -> &ScanFileHeader {
+        &self.header
     }
 
     fn ms_device(&self) -> Option<&Device> {
@@ -799,7 +869,8 @@ impl AgilentDataset {
     ///
     /// A scan with a `MassCalOffset` other than 0 has its own record in `MSMassCal.bin`; when that
     /// record cannot be read there is no calibration (`None`), not the default one. An offset of 0
-    /// means the default calibration. A default calibration with steps other than the known ones
+    /// means the default calibration. A calibration the user saved after the acquisition
+    /// (`MSUserCal.bin`) takes the place of both. A default calibration with steps other than the known ones
     /// gives `None` too.
     pub fn calibration(&self, r: &ScanRecord) -> Option<Calibration> {
         let default = r
@@ -808,11 +879,19 @@ impl AgilentDataset {
         if default.is_some_and(|d| !d.is_known()) {
             return None;
         }
-        match r.mass_cal_offset {
+        if self.recalibrated_frames {
+            let v = self.frame_cal.as_ref()?;
+            return Calibration::from_values(v, default.map_or(0, |d| d.flags));
+        }
+        let (offset, records) = match &self.user_cal {
+            Some(u) => (Some(u.offset(r.scan_id)?), Some(u.records())),
+            None => (r.mass_cal_offset, self.mass_cal.as_deref()),
+        };
+        match offset {
             None | Some(0) => default.and_then(|d| Calibration::from_values(&d.values, d.flags)),
             Some(off) => {
                 let off = usize::try_from(off).ok().filter(|&o| o >= DATA_START)?;
-                let v = mass_cal_values(self.mass_cal.as_ref()?, off)?;
+                let v = mass_cal_values(records?, off)?;
                 // without the default's use flags, a record with coefficients is refused
                 Calibration::from_values(&v, default.map_or(0, |d| d.flags))
             }
@@ -1138,8 +1217,13 @@ impl AgilentDataset {
             ));
         }
         let bytes = Self::read_block_bytes(&self.fs, path, blk.offset, blk.byte_count)?;
-        let prof = decode_profile(&bytes, n, blk.uncompressed_byte_count)
-            .map_err(|e| Error::corrupt_at(FORMAT_ID, blk.offset as u64, e))?;
+        let prof = decode_file_profile(
+            &bytes,
+            n,
+            blk.uncompressed_byte_count,
+            self.header.profile_compression,
+        )
+        .map_err(|e| Error::corrupt_at(FORMAT_ID, blk.offset as u64, e))?;
         let cal = self.calibration(r).ok_or_else(|| {
             Error::unsupported(
                 FORMAT_ID,
@@ -1156,7 +1240,7 @@ impl AgilentDataset {
         let mut mz = Vec::new();
         let mut abundance = Vec::new();
         for i in (0..counts.len()).filter(|&i| keep(i)) {
-            mz.push(cal.mz(prof.first_x + prof.step_x * i as f64));
+            mz.push(cal.profile_mz(prof.first_x + prof.step_x * i as f64));
             abundance.push(counts[i] as f32);
         }
         Ok((mz, abundance))
