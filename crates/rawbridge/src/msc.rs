@@ -419,7 +419,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         Polarity::Unknown
     };
     let mz = s.get_mz_array().map(|a| a.data.clone()).unwrap_or_default();
-    let intensity = s
+    let intensity: Vec<f32> = s
         .get_array_by_cvid(MS_intensity_array, false)
         .map(|a| a.data.iter().map(|&v| v as f32).collect())
         .unwrap_or_default();
