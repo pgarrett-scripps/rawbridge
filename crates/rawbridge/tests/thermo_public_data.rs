@@ -41,6 +41,14 @@
 //! | MSV000092002 | IL22-Fc SA15 DIA-PTCR.raw | 9410883 | 59add45373b267e2fa8f0a2b3d3665f4b029227f4a04286bcb0930b212c4591b |
 //! | PXD025884 | 20200511_L_MaD_C4_P1_TCEP_IAA_UVPD30_1012_01.raw | 61431594 | eb09aae2730f4bf24eb5686787e7d2a3971cee913971f99e50addd315ac7455a |
 //! | PXD043713 | LD_210827_Phosphopeptide_UVPD_pc_300.raw | 81519002 | 8d8d431781d283e2717ade2f727814e1d63c8f7404f3a61113aec25a8d34c4b4 |
+//! | PXD041914 | Day_0_rep_3.RAW | 9622524 | 3d599f607b28a1ca63e19efd61c858f86f9e09f8f4ad27e6cfefa5b7ff711739 |
+//! | PXD011263 | 170207_P3_TSQ_SK_MLL_GluC_BR1_t1-2.raw | 7012702 | 198a9f263f9e99e7c8ec4f652c6871448b3c8dc55021a60eb5aa1316f704f805 |
+//! | PXD014272 | 190307_PM2_TSQ_MA_ME_yodF_CTR_01.raw | 2871846 | 0e9bd7d8da3aa87e54ee106866eca281a46f4601c7a05bf10a942db20e70062c |
+//! | PXD008606 | 170103_01FMspik_SRM_03.raw | 30624813 | f91f704a01c5dc437ccca4e7c9b0bfdcd108f09fb5a5c2b6e1e2535ef24ff4f7 |
+//! | PXD036704 | Control7_PermNGlycans_MRM_05192021.raw | 6999528 | a276bf08ec9bf80360537bab5b2ba18c4af6c775e3305040b9efa0b62acaa5ed |
+//! | PXD036704 | Control10_PermNGlycans_MRM_05192021.raw | 6999610 | dc38fb64b88ff6a86a2ac7c547f37dd9d64dbf4f24fefce0d66bac62452db38e |
+//! | PXD006054 | 20160219_jws774_16-459_35315004_WT-1.raw | 11489187 | 1ccb914e66e6ed7289315dc76a3a0a482ee7a72eaa8739f39b75f797b1450800 |
+//! | PXD020246 | iota_sp_gr_1-1.RAW | 12243100 | 4c31378e180986002eefbec6d7e0b651d3db94b0b250038c987bd0e31bb0d741 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
@@ -1081,5 +1089,118 @@ fn formats_below_64_open_with_the_oracles_spectrum_count() {
         for i in 0..run.len() {
             run.get(i).unwrap();
         }
+    }
+}
+
+/// SRM of TSQ Vantage, Quantum Ultra and Quantum files that were not used while the packet reader
+/// was written: spectra, chromatograms, and the first SRM chromatogram, from the oracle.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn tsq_vantage_and_quantum_srm_match_oracle() {
+    for (accession, name, spectra, chromatograms, id, points, time, value) in [
+        (
+            "PXD041914",
+            "Day_0_rep_3.RAW",
+            20632,
+            133,
+            "SRM SIC 315.182,471.304",
+            356,
+            6.001049995422363,
+            0.8971098065376282,
+        ),
+        (
+            "PXD011263",
+            "170207_P3_TSQ_SK_MLL_GluC_BR1_t1-2.raw",
+            13026,
+            46,
+            "SRM SIC 453.258,276.145",
+            1002,
+            0.00039999998989515007,
+            4.448087215423584,
+        ),
+        (
+            "PXD014272",
+            "190307_PM2_TSQ_MA_ME_yodF_CTR_01.raw",
+            3424,
+            25,
+            "SRM SIC 416.548,318.154",
+            856,
+            0.0003000000142492354,
+            2.8032217025756836,
+        ),
+        (
+            "PXD008606",
+            "170103_01FMspik_SRM_03.raw",
+            54894,
+            895,
+            "SRM SIC 411.709,288.203",
+            276,
+            23.58606719970703,
+            0.9281944036483765,
+        ),
+        (
+            "PXD036704",
+            "Control7_PermNGlycans_MRM_05192021.raw",
+            10643,
+            148,
+            "SRM SIC 787.42,111",
+            172,
+            20.001182556152344,
+            1.7289190292358398,
+        ),
+        (
+            "PXD036704",
+            "Control10_PermNGlycans_MRM_05192021.raw",
+            10643,
+            148,
+            "SRM SIC 787.42,111",
+            172,
+            20.000900268554688,
+            2.1414170265197754,
+        ),
+        (
+            "PXD006054",
+            "20160219_jws774_16-459_35315004_WT-1.raw",
+            27564,
+            411,
+            "SRM SIC 300.216,175.119",
+            157,
+            24.02341651916504,
+            265.50897216796875,
+        ),
+        (
+            "PXD020246",
+            "iota_sp_gr_1-1.RAW",
+            35098,
+            363,
+            "SRM SIC 330.681,276.155",
+            763,
+            0.0754166692495346,
+            3.5516865253448486,
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let cl = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(cl.size(), chromatograms, "{name}");
+        let c = cl.chromatogram(1, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id, points),
+            "{name}"
+        );
+        assert_eq!(c.get_time_array().unwrap().data[0], time, "{name}");
+        let v = c.get_intensity_array().unwrap().data[0];
+        assert_eq!(f64::from(v as f32), value, "{name}");
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(sl.size(), spectra, "{name}");
+        sl.spectrum(spectra - 1, true).unwrap();
     }
 }

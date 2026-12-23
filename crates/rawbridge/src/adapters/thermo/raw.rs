@@ -847,12 +847,15 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, scan: u32) -> Res
 /// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
 /// Format 66 is the same on every model and writer version tried: TSQ Altis with Xcalibur
 /// 3.4.3268.22 (PXD072595, PXD064022) and 3.0.2039 (yeast osmotic stress SRM), TSQ Altis Plus
-/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). Format 64: TSQ Vantage (PXD042394)
+/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). PXD036704 is a TSQ Vantage. Format 64: TSQ Vantage (PXD042394)
 /// and TSQ Quantum Ultra. Format 63: TSQ Quantum (PXD020246) and TSQ Vantage (PXD041914). All
 /// positive polarity.
 fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     match version {
-        66 => matches!(model, "TSQ Altis" | "TSQ Altis Plus" | "TSQ Quantiva"),
+        66 => matches!(
+            model,
+            "TSQ Altis" | "TSQ Altis Plus" | "TSQ Quantiva" | "TSQ Vantage Standard"
+        ),
         64 => matches!(model, "TSQ Vantage Standard" | "TSQ Quantum Ultra"),
         63 => model == "TSQ Vantage Standard" || (model == "TSQ Quantum" && software == "1.4"),
         _ => false,
@@ -865,7 +868,7 @@ fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
     let id = &raw.instrument_data;
     if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63 and 64), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) are",
+            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63, 64 and 66), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) are",
             id.model, raw.raw.version, id.software_version
         )));
     }
@@ -1502,6 +1505,7 @@ mod tests {
             ("TSQ Quantiva", 66, "2.0.1292.15"),
             ("TSQ Quantum", 63, "1.4"),
             ("TSQ Vantage Standard", 64, "2.3.0.1214 SP3"),
+            ("TSQ Vantage Standard", 66, "3.0"),
             ("TSQ Vantage Standard", 63, "2.3.0.1206 SP1"),
             ("TSQ Quantum Ultra", 64, "2.2.0.1089"),
         ] {

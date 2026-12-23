@@ -730,7 +730,7 @@ impl RawFileReader {
             .count();
         let scan_format = if srm_packets == 0 {
             crate::scan_format::ScanDataFormat::detect(version, flat_peaks)
-        } else if srm_packets == scan_index.len() && version < 66 {
+        } else if srm_packets == scan_index.len() {
             crate::scan_format::ScanDataFormat::FlatV63
         } else {
             return Err(Error::UnsupportedLayout(

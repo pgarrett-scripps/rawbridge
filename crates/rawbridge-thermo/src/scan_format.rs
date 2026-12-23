@@ -10,7 +10,7 @@
 //! | Format           | Versions     | Instruments              | Record shape                |
 //! |------------------|--------------|--------------------------|-----------------------------|
 //! | `PacketHeader`   | 57, 63, 64, 66 | Orbitrap / ion trap / Q-Orbitrap | Variable, self-describing |
-//! | `FlatV63`        | 63, 64        | TSQ Quantum / Vantage (SRM) | Variable; descriptors after the peaks |
+//! | `FlatV63`        | 63, 64, 66    | TSQ Quantum / Vantage (SRM) | Variable; descriptors after the peaks |
 //! | `FlatV66`        | 64, 66        | TSQ Quantiva / Altis (SRM) | Fixed size; offset = start, header+windows+peaks |
 
 /// The scan-data encoding used by a RAW file.
@@ -22,7 +22,7 @@ pub enum ScanDataFormat {
     PacketHeader,
 
     /// Flat peaks, variable record size, found through the descriptors that follow them
-    /// ([`crate::scan_data::read_srm_packet`]). TSQ Quantum and Vantage (file versions 63 and 64).
+    /// ([`crate::scan_data::read_srm_packet`]). TSQ Quantum and Vantage (file versions 63, 64 and 66).
     ///
     /// Each record is `peak_count` peaks of `(f32 mz, f32 intensity)`
     /// followed by `peak_count` flag bytes.

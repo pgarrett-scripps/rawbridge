@@ -684,10 +684,10 @@ pub fn freq_to_mz(freq: f64, coefficients: &[f64]) -> f64 {
 /// Scan packet type of the SRM packets [`read_srm_packet`] reads.
 pub(crate) const SRM_PACKET_TYPE: u16 = 24;
 
-/// Read an SRM packet of a TSQ Quantum or Vantage (scan packet type 24, formats 63 and 64).
+/// Read an SRM packet of a TSQ Quantum or Vantage (scan packet type 24, formats 63, 64 and 66).
 ///
 /// The scan's `offset` (from the data address) points at `entries` descriptors of 20 bytes
-/// (format 63: `u32` address, two `f32` Q3 limits, a `u32` and an `f32`) or 28 (format 64: an
+/// (format 63: `u32` address, two `f32` Q3 limits, a `u32` and an `f32`) or 28 (from format 64: an
 /// unused `u32`, the same fields, then a `u64` address). The first descriptor's address is where
 /// the scan's peaks start, from the data address; the last one, all zero otherwise, holds their
 /// size in bytes. The peaks are `(f32 m/z, f32 intensity)` pairs, then one flag byte each, and
@@ -695,7 +695,8 @@ pub(crate) const SRM_PACKET_TYPE: u16 = 24;
 ///
 /// Evidence: all 97,089 scans of PXD041914 (TSQ Vantage, 63), PXD042394 (TSQ Vantage, 64), a TSQ
 /// Quantum Ultra file (64) and PXD020246 (TSQ Quantum, 63) have exactly this shape, and the
-/// peaks of the first three equal ProteoWizard's (`--srmAsSpectra`).
+/// peaks of the first three equal ProteoWizard's (`--srmAsSpectra`). So do all 10,643 of PXD036704
+/// (TSQ Vantage, 66) and 154,638 spectra of six files not used while this was written.
 pub fn read_srm_packet<R: Read + Seek>(
     source: &mut R,
     data_addr: u64,
@@ -1353,7 +1354,7 @@ mod tests {
     #[test]
     fn srm_packets_are_read_through_their_descriptors() {
         let expected = [(471.304f32, 0.905f32), (528.325, 1.0178), (0.0, 0.0)];
-        for version in [63, 64] {
+        for version in [63, 64, 66] {
             // a scan may store fewer peaks than it has channels
             for channels in [3, 4] {
                 let (bytes, offset) = srm_packet(version, &expected, channels);
@@ -1374,7 +1375,7 @@ mod tests {
     #[test]
     fn srm_packets_with_other_descriptors_are_refused() {
         let peaks = [(471.304f32, 0.905f32), (528.325, 1.0178)];
-        for version in [63, 64] {
+        for version in [63, 64, 66] {
             let (bytes, offset) = srm_packet(version, &peaks, 2);
             let read = |bytes: &[u8], offset, entries| {
                 read_srm_packet(
