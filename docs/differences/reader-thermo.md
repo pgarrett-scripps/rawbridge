@@ -78,6 +78,10 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   overlaps in 1e-5 apart; rawbridge keeps the chunk's own m/z. The stored centroids show which is
   right: MassIVE MSV000092002 `IL22-Fc SA8 DIA-PTCR.raw` scan 29 has a stored centroid at 2018.511,
   rawbridge's profile apex is at 2018.512 and pwiz's at 2027.105. Stored centroids are the same in both.
+- **One closing zero more (2026-12-22).** In one scan (PRIDE PXD000129, scan 314 of 2284, LTQ FT) the
+  last signal bin lies 7 bins before the end of the scan range, and rawbridge writes the zero-intensity
+  point at the last bin, which pwiz leaves out. No other scan with a gap of 1 to 12 bins was found, so
+  pwiz's rule is not known.
 - **Fails closed** (precise error, no output) on:
   - TSQ/SRM flat-peak scan data of any scan type other than SRM, CRM, Q1 and Q3
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 SRM files
