@@ -79,7 +79,9 @@ To add cells for your unit, add a `[cellset.*]` or extend a fixture's `cellsets`
 `~/.cache/msconvert-rs/oracle/<input-sha256>/<hash of input name + args + oracle image>/` holds `out/` (exactly
 what msconvert wrote), `stdout.txt`, `stderr.txt` and `meta.json` (docker argv, wine argv, exit code, duration,
 output SHA-1/SHA-256, image). Entries written before the image joined the key are still found when their
-meta.json names the same image. The input's parent directory is mounted read-only at `/in`, the output at
+meta.json names the same image. A vendor run is mounted at `/in` as a writable copy made for that
+call and thrown away after it; an open-format input's parent directory is mounted read-only (why:
+[docs/differences/oracle-read-only.md](../docs/differences/oracle-read-only.md)). The output is mounted at
 `/out`, the container runs in `/` and msconvert gets `in/<name> -o out <args>`, so `sourceFile/@location` is
 `file:///Z:\in` (`file://Z:\in\<name>.d` for vendor directories). Bind-mounting a `.d` directory directly
 fails in Wine ("Specified path is not a directory"), hence the parent mount. Inputs outside the harness caches

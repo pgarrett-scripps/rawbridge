@@ -31,6 +31,10 @@ VENDOR_PRECISION = {"thermo": 1e-2, "waters": 1e-5}
 DEFAULT_PRECISION = 1e-6
 
 # Mount points inside the oracle container. Never change these: sourceFile/@location embeds them.
+# Files that vendor software adds to a run after acquisition, and that a vendor library opens or removes in the run
+# folder: Bruker's recalibration and the Waters lock mass correction. pwiz treats such a run differently on a
+# read-only mount, so an older read-only oracle result of it is not used (docs/differences/oracle-read-only.md).
+WRITABLE_ONLY_FILES = frozenset({"calibration.sqlite", "lmgt.inf"})
 CONTAINER_IN = "/in"
 CONTAINER_OUT = "/out"
 

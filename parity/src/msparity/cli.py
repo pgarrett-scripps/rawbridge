@@ -201,8 +201,7 @@ def cmd_cache(args) -> int:
         wanted = set()
         for c in m.cells():
             if c.fixture.sha256:
-                wanted.add(oracle.cache_dir_for(c.fixture.sha256, c.fixture.local_path.name, c.args))
-                wanted.add(oracle._legacy_dir_for(c.fixture.sha256, c.fixture.local_path.name, c.args))
+                wanted.update(oracle.cache_dirs(c, c.fixture.sha256))
         for top in sorted(config.ORACLE_CACHE.glob("*/*")):
             if "." in top.name:  # <hash>.<random>: a conversion in progress (or killed); never pruned here
                 print(f"in progress or interrupted: {top}")
