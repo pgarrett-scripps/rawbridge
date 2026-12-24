@@ -33,7 +33,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   apart (PXD031402, PXD028577). The limit up to which pwiz averages neighbouring precursors is now known
   exactly.
 - **Agilent: more DDA runs are read:** 6520 runs with a capillary and a nano pump, scans without points in
-  centroid-only runs, and profile-only runs of any Q-TOF model (6538). Which signals of an LC
+  centroid-only runs, runs without a `ChromScaleFactor` (6530), and profile-only runs of any Q-TOF model (6538). Which signals of an LC
   module are written follows msconvert for 57 module types.
 - **SCIEX: runs are no longer refused for what the spectra do not need.** Any instrument is read (TripleTOF
   4600, 5600+, 6600+, X500, QTRAP and Triple Quad of any number), with the model msconvert writes; negative MRM, EPI and
