@@ -473,10 +473,11 @@ impl SpectrumListWaters {
         }
 
         // block >= 0 is ion mobility or SONAR
-        if ie.block.is_some() && !self.has_sonar_functions() {
-            if let Some(t) = raw.drift_time(ie.function, ie.scan).map_err(io_err)? {
-                scan.set(MS_ion_mobility_drift_time, t, UO_millisecond);
-            }
+        if ie.block.is_some()
+            && !self.has_sonar_functions()
+            && let Some(t) = raw.drift_time(ie.function, ie.scan).map_err(io_err)?
+        {
+            scan.set(MS_ion_mobility_drift_time, t, UO_millisecond);
         }
 
         if ms_level > 1 && is_ms {
