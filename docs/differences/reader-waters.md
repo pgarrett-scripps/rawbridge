@@ -178,9 +178,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and none of the tested precisions reproduces them (f32/f64 square root, coefficients, accumulation,
   Horner or power sum, square; a single-precision linear index-to-mass line). Arrays stay within the 1e-5
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
-  drift-bin and combined ion-mobility spectra picks some peaks differently from pwiz (with the stored
-  values, 150 of 400 HDMSe spectra pick differently). Since 2026-12-20 it runs anyway (one open picker for
-  every vendor) and this difference is accepted. Non-IMS profile m/z (calibration in f64, then single precision) are
+  drift-bin and combined ion-mobility spectra can differ from pwiz; on HDMSe only the zero-intensity
+  points around the picked peaks do. It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ).
 - **Drift time** (`GetDriftTime`): bin x 1000 / `Pusher Frequency` in single precision
   (HDMSe: 0.069252081215 ms per bin at 14440 Hz). `ADC Pushes Per IMS Increment` plays no part: msconvert gives
@@ -240,17 +239,20 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - The spectrum filter `lockmassRefiner` with a reference m/z on runs without a profile lock mass function, on
   centroid or already calibrated data, SONAR and MRM functions ([filters-lockmass](filters-lockmass.md)). Profile
   runs are corrected. The chromatogram filter of the same name changes no chromatogram data, as in pwiz.
-- `peakPicking vendor`: the MassLynx centroider is not reconstructed. **No stored centroids exist (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
-  `peakPicking` (any form) on profile drift-bin (ion-mobility) and SONAR-block spectra no longer fails
-  closed (2026-12-20, one open picker for every vendor): the local maximum picker runs on every spectrum,
-  and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
-  (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
-  `open_peak_picking_runs_on_drift_bins`.
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
 - Drift bins that do not sum to the DAT spectrum; multiple runs (as pwiz).
 
 ## Other differences
 
+- **Peak picking is never refused.** The local maximum picker runs for `peakPicking true`, `false` and `vendor`,
+  because no stored centroids exist and the MassLynx centroider is not reconstructed; `vendor` gives one warning
+  ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). On ion mobility and SONAR drift bins, combined or not,
+  pwiz uses its own local maximum picker for all three as well ("vendor centroiding requested but not available
+  for this file"). There the m/z differ from MassLynx by up to 2e-7 relative, so a
+  peak can be picked differently, and each of the three filters gives one warning saying so. On HDMSe_Short_noLM all
+  115,975 peaks equal msconvert's for all three; only zero-intensity points around peaks differ, in 179 of 400
+  spectra. Tests: `open_peak_picking_runs_on_drift_bins`,
+  `picked_drift_bins_against_msconvert`.
 - Drift time to CCS (`SpectrumListIonMobility`; no conversion path uses it, pwiz has it for Skyline) comes from
   `mob_cal.csv`: Coefficient * (t + t0)^Exponent * sqrt(1/m + 1/28.0134), the curve that file states, without
   the published EDC delay term. It gives the one value pwiz's SpectrumList_IonMobility_Test checks

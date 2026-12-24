@@ -366,35 +366,111 @@ fn vendor_centroiding_fails_closed_on_profile_data() {
     }
 }
 
-/// Open peak picking (`peakPicking` in any form) runs the open local-maximum picker on every
-/// Waters file, drift-bin (ion-mobility) and SONAR-block profile spectra included, like every
-/// other vendor (decision 2026-12-20: one open picker). Their m/z differ from MassLynx by up to
-/// 2e-7 relative, so picked peaks may differ from pwiz; docs/differences/reader-waters.md says so.
+/// `raw` with a filter, and the warnings of adding it.
+fn with_filter(raw: &str, filter: &str, cfg: &ReaderConfig) -> (SpectrumListPtr, Vec<String>) {
+    let d = data().join(raw);
+    let mut msd = ReaderWaters
+        .read(d.to_str().unwrap(), &[], 0, cfg)
+        .unwrap_or_else(|e| panic!("{raw}: {e}"));
+    let (result, warnings) =
+        rawbridge_msdata::warning::collect(|| rawbridge_filters::wrap(&mut msd, filter));
+    result.unwrap_or_else(|e| panic!("{raw} {filter}: refused: {e}"));
+    (msd.run.spectrum_list_ptr.unwrap(), warnings)
+}
+
+/// Every form of `peakPicking` runs the open local-maximum picker on every Waters file, drift-bin
+/// (ion-mobility) and SONAR-block profile spectra included, like every other vendor (decision
+/// 2026-12-20: one open picker). Drift bins give one warning: their m/z differ from MassLynx by up
+/// to 2e-7 relative, so picked peaks may differ from pwiz (docs/differences/reader-waters.md).
 #[test]
 fn open_peak_picking_runs_on_drift_bins() {
-    for raw in [
-        "HDMSe_Short_noLM.raw",
-        "HDDDA_Short_noLM.raw",
-        "SONAR_Short.raw",
-        "MSe_Short.raw",
+    for (raw, drift) in [
+        ("HDMSe_Short_noLM.raw", 1),
+        ("HDDDA_Short_noLM.raw", 1),
+        ("SONAR_Short.raw", 1),
+        ("MSe_Short.raw", 0),
     ] {
-        let d = data().join(raw);
-        if !present(&[&d]) {
+        if !present(&[&data().join(raw)]) {
             continue;
         }
-        for filter in ["peakPicking true 1-", "peakPicking vendor msLevel=1-"] {
-            let mut msd = ReaderWaters
-                .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-                .unwrap_or_else(|e| panic!("{raw}: {e}"));
-            rawbridge_filters::wrap(&mut msd, filter)
-                .unwrap_or_else(|e| panic!("{raw} {filter}: refused: {e}"));
-            let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
-            assert!(sl.size() > 0, "{raw}");
-            let s = sl
-                .spectrum(0, true)
-                .unwrap_or_else(|e| panic!("{raw} {filter}: {e}"));
-            assert!(s.has_cv_param(MS_centroid_spectrum), "{raw} {filter}");
+        for combine in [false, true] {
+            let cfg = ReaderConfig {
+                combine_ion_mobility_spectra: combine,
+                ..Default::default()
+            };
+            for filter in [
+                "peakPicking true 1-",
+                "peakPicking false 1-",
+                "peakPicking vendor msLevel=1-",
+            ] {
+                let (sl, warnings) = with_filter(raw, filter, &cfg);
+                let of_drift = warnings.iter().filter(|w| w.contains("drift-bin")).count();
+                assert_eq!(of_drift, drift, "{raw} {filter}: {warnings:?}");
+                assert!(sl.size() > 0, "{raw}");
+                let s = sl
+                    .spectrum(0, true)
+                    .unwrap_or_else(|e| panic!("{raw} {filter}: {e}"));
+                assert!(s.has_cv_param(MS_centroid_spectrum), "{raw} {filter}");
+            }
         }
+    }
+}
+
+/// Picked HDMSe spectra against msconvert 3.0.26121 with the same filter (references under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/peakPicking/`). pwiz picks drift bins
+/// with its local maximum picker under every spelling. Every peak is the same; the zero-intensity
+/// points around the peaks are not, in some spectra.
+#[test]
+fn picked_drift_bins_against_msconvert() {
+    let refs = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/peakPicking");
+    let raw = "HDMSe_Short_noLM.raw";
+    for (combine, name, filter) in [
+        (false, "true", "peakPicking true 1-"),
+        (false, "false", "peakPicking false 1-"),
+        (false, "vendor", "peakPicking vendor msLevel=1-"),
+        (true, "true-combineIMS", "peakPicking true 1-"),
+        (true, "false-combineIMS", "peakPicking false 1-"),
+        (true, "vendor-combineIMS", "peakPicking vendor msLevel=1-"),
+    ] {
+        let r = refs.join(format!("HDMSe_Short_noLM-{name}.mzML"));
+        if !present(&[&data().join(raw), &r]) {
+            return;
+        }
+        let cfg = ReaderConfig {
+            combine_ion_mobility_spectra: combine,
+            ..Default::default()
+        };
+        let (ours, _) = with_filter(raw, filter, &cfg);
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&r).unwrap();
+        let theirs = theirs.run.spectrum_list_ptr.unwrap();
+        assert_eq!(ours.size(), theirs.size(), "{name}");
+        let same = |a: &[(f64, f64)], b: &[(f64, f64)]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(x, y)| {
+                    (x.0 - y.0).abs() <= 1e-6 * y.0 && (x.1 - y.1).abs() <= 1e-3 * y.1
+                })
+        };
+        let (mut peaks, mut other_zeros) = (0, 0);
+        for i in 0..ours.size() {
+            let mut a = points(&ours.spectrum(i, true).unwrap());
+            let mut b = points(&theirs.spectrum(i, true).unwrap());
+            other_zeros += usize::from(!same(&a, &b));
+            a.retain(|p| p.1 > 0.0);
+            b.retain(|p| p.1 > 0.0);
+            assert!(
+                same(&a, &b),
+                "{name} spectrum {i}: {} and {} peaks",
+                a.len(),
+                b.len()
+            );
+            peaks += b.len();
+        }
+        println!(
+            "{name}: {peaks} peaks the same; other zero-intensity points in {other_zeros} of {} spectra",
+            ours.size()
+        );
+        assert_eq!(peaks, 115_975, "{name}");
     }
 }
 

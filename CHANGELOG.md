@@ -8,6 +8,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: `peakPicking` on ion mobility spectra gives a warning.** Their m/z differ from msconvert's by up to 2e-7
+  relative, so a few peaks can be picked differently. The peaks are the same as before. The library had this note
+  for every Waters run; now only runs with ion mobility get it.
 - **Waters: no second point at the same m/z.** Where a scan stores two neighbouring points of equal m/z, msconvert
   returns the first only (except at the start of a scan); both were returned. Seen in quadrupole centroid scans: 36
   of 279 scans of one fixture.
