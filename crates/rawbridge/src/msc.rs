@@ -206,7 +206,9 @@ pub(crate) fn peak_picker(
     format: Format,
     settings: &crate::PeakPickingSettings,
 ) -> Result<Option<PeakPicker>> {
-    use rawbridge_filters::spectrum::peak_picking::{CwtPeakDetector, LocalMaximumPeakDetector};
+    use rawbridge_filters::spectrum::peak_picking::{
+        CwtPeakDetector, GaussianFitPeakDetector, LocalMaximumPeakDetector,
+    };
     if peak_picking_filter(path, format, settings)?.is_none() {
         return Ok(None);
     }
@@ -221,6 +223,7 @@ pub(crate) fn peak_picker(
         detector: match settings.algorithm {
             crate::PeakPickingAlgorithm::LocalMaximum => Box::new(LocalMaximumPeakDetector::new(3)),
             crate::PeakPickingAlgorithm::Cwt => Box::new(CwtPeakDetector::new(1.0, 0, 0.1, false)),
+            crate::PeakPickingAlgorithm::Gaussian => Box::new(GaussianFitPeakDetector::default()),
         },
         levels,
     }))

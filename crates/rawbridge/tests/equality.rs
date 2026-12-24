@@ -942,12 +942,13 @@ fn thermo_master_scan_outside_the_run_is_reported() {
 
 /// Thermo scans stored as a profile only (LTQ Velos: 15 full MS1, 14 zoom and 14 MS2): without
 /// `peak_picking` they come back empty, counted and with one warning; with it they equal
-/// msconvert's `peakPicking false 1-` and `peakPicking cwt msLevel=1-`. Every scan with stored
+/// msconvert's `peakPicking false 1-` and `peakPicking cwt msLevel=1-`, and `rawbridge convert`'s
+/// `peakPicking gaussian msLevel=1-`. Every scan with stored
 /// centroids is the same with and without it.
 #[cfg(feature = "thermo-msconvert")]
 #[test]
 fn thermo_scans_without_centroids_are_counted_or_picked() {
-    use rawbridge::PeakPickingAlgorithm::{Cwt, LocalMaximum};
+    use rawbridge::PeakPickingAlgorithm::{Cwt, Gaussian, LocalMaximum};
     let Some(path) = fixture("Thermo", "090701-LTQVelos-unittest-01.raw") else {
         return;
     };
@@ -976,7 +977,7 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
         sim_as_spectra: true,
         ..Default::default()
     };
-    for algorithm in [LocalMaximum, Cwt] {
+    for algorithm in [LocalMaximum, Cwt, Gaussian] {
         let settings = peak_picking(algorithm);
         let run = rawbridge::open_with(&path, &settings).unwrap();
         let text = path.to_str().unwrap();

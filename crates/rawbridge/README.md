@@ -156,7 +156,7 @@ detected vendor's section matters (`Format::vendor()`).
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
-| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
+| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
 
 Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
@@ -175,17 +175,18 @@ conversion with:
 |---|---|
 | `local_maximum` | `--filter "peakPicking false <ms_levels>"` |
 | `cwt` | `--filter "peakPicking cwt msLevel=<ms_levels>"` |
+| `gaussian` | `--filter "peakPicking gaussian msLevel=<ms_levels>"`, in `rawbridge convert` only |
 
 `PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
-it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. This is
-pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
+it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
+for `gaussian`, this is pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
 are what `rawbridge convert --filter "peakPicking vendor"` writes (see docs/DIFFERENCES.md, also for
 the PSM comparison).
 
 Thermo files usually store centroids beside each profile, and `thermo.centroid = true` returns those,
 with `peak_picking` on or off. Some ion-trap scans are stored as a profile only: zoom scans, and full
 scans when the method asks for profile data. With `peak_picking` on they are picked, equal to
-msconvert's filter above. With it off they come back without peaks: `ReadReport::empty_profile_only`
+the filter above. With it off they come back without peaks: `ReadReport::empty_profile_only`
 counts them, and the run gives one warning with the number of zoom, full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and picks
 nothing. A build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other
 format's feature, or `thermo-msconvert`, brings it in.
