@@ -29,9 +29,9 @@ pub struct Settings {
     pub shimadzu: ShimadzuSettings,
     /// Mobilion `.mbi`.
     pub mobilion: MobilionSettings,
-    /// Centroiding of profile spectra with msconvert's `peakPicking` filter, for every format
-    /// read through the msconvert-rs adapters (all but Thermo, which has
-    /// [`ThermoSettings::centroid`]). Off by default.
+    /// Centroiding of profile spectra with msconvert's `peakPicking` filter. For Thermo it covers
+    /// the scans the file stores no centroids for; the others have
+    /// [`ThermoSettings::centroid`]. Off by default.
     pub peak_picking: PeakPickingSettings,
 }
 
@@ -44,7 +44,12 @@ pub struct Settings {
 /// stores; `rawbridge convert --filter "peakPicking vendor"` does.
 ///
 /// Applies to Waters, Agilent, SCIEX, Shimadzu, Mobilion, the Bruker spectra view, mzML, mzMLb/mz5 and MGF.
-/// Thermo `.raw` is read directly and centroided by [`ThermoSettings::centroid`] instead.
+///
+/// Thermo `.raw`: with [`ThermoSettings::centroid`] (the default) a scan with stored centroids
+/// returns those, picking on or off, and a scan stored as a profile only (ion-trap zoom scans and
+/// some full scans) is picked. With `centroid = false` profiles are returned and nothing is picked.
+/// A build with the `thermo` feature alone has no picker and refuses `enabled`; any other format's
+/// feature, or `thermo-msconvert`, brings it in.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PeakPickingSettings {
@@ -104,7 +109,9 @@ pub struct ThermoSettings {
     /// Return the instrument's centroid peak list for profile scans (the centroids the
     /// instrument stores beside the profile). Default `true`: sage-plus reads with
     /// `include_profile = false`; this is also what pwiz msconvert's `peakPicking vendor` gives
-    /// for FT scans, and rawbridge's. `false` returns profile scans as msconvert writes them without
+    /// for FT scans, and rawbridge's. A scan stored without centroids comes back without peaks,
+    /// with a warning and counted in [`crate::ReadReport::empty_profile_only`], unless
+    /// [`PeakPickingSettings::enabled`] picks it. `false` returns profile scans as msconvert writes them without
     /// peak picking:
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,

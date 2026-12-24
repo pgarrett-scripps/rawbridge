@@ -5,7 +5,7 @@
 //! `Send + Sync` without a lock around the decoding.
 
 use crate::spectrum::{Dissociation, MassAnalyzer, Polarity, Precursor, Spectrum};
-use crate::{Backend, Error, ErrorKind, Result, ThermoSettings};
+use crate::{Backend, Error, ErrorKind, LeftOut, Result, Settings, ThermoSettings};
 use rawbridge_thermo::{
     OpenOptions, PrecursorInfo, RawFileReader, ScanMetadata, ScanMode, scan_metadata,
     try_extract_spectrum_into,
@@ -19,6 +19,9 @@ pub(crate) struct ThermoBackend {
     path: PathBuf,
     raw: RawFileReader,
     settings: ThermoSettings,
+    /// `Settings::peak_picking`, for scans the file stores no centroids for.
+    #[cfg(feature = "msc")]
+    picker: Option<crate::msc::PeakPicker>,
     handles: Mutex<Vec<BufReader<File>>>,
     /// Scan index (0-based, in the file) of each spectrum of the run.
     scans: Vec<u32>,
@@ -56,7 +59,19 @@ fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -
 }
 
 impl ThermoBackend {
-    pub(crate) fn open(path: &Path, settings: &ThermoSettings) -> Result<Self> {
+    pub(crate) fn open(path: &Path, settings: &Settings) -> Result<Self> {
+        #[cfg(feature = "msc")]
+        let picker = crate::msc::peak_picker(path, crate::Format::Thermo, &settings.peak_picking)?;
+        // the picker is part of the msconvert layer, which every other format brings in
+        #[cfg(not(feature = "msc"))]
+        if settings.peak_picking.enabled {
+            return Err(Error::FeatureDisabled {
+                path: path.to_path_buf(),
+                format: crate::Format::Thermo,
+                feature: "thermo-msconvert",
+            });
+        }
+        let settings = &settings.thermo;
         let io = |source| Error::Io {
             path: path.to_path_buf(),
             source,
@@ -102,6 +117,8 @@ impl ThermoBackend {
             path: path.to_path_buf(),
             raw,
             settings: settings.clone(),
+            #[cfg(feature = "msc")]
+            picker,
             handles: Mutex::new(vec![source]),
             scans,
             surveys,
@@ -233,10 +250,10 @@ impl Backend for ThermoBackend {
             .push(format!("Thermo scans by type: {}", kinds.join(", ")));
     }
 
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
-        let (mut s, dropped) = self.with_precursors(index, peaks)?;
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
+        let (mut s, left_out) = self.with_precursors(index, peaks)?;
         self.remove_placeholders(index, &mut s);
-        Ok((s, dropped))
+        Ok((s, left_out))
     }
 }
 
@@ -263,9 +280,9 @@ impl ThermoBackend {
         }
     }
 
-    fn with_precursors(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
+    fn with_precursors(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
         #[allow(unused_mut)]
-        let (mut s, dropped) = self.read(index, peaks)?;
+        let (mut s, left_out) = self.read(index, peaks)?;
         s.index = index;
         s.mass_analyzer = self.mass_analyzer(index);
         #[cfg(feature = "thermo-msconvert")]
@@ -274,7 +291,7 @@ impl ThermoBackend {
             // msconvert does not list keeps the reader's precursors.
             let at = list.find(&s.native_id);
             if at >= list.size() {
-                return Ok((s, dropped));
+                return Ok((s, left_out));
             }
             let m = list
                 .spectrum_with_detail(at, rawbridge_msdata::model::DetailLevel::FullMetadata)
@@ -285,16 +302,54 @@ impl ThermoBackend {
                 })?;
             s.precursors = crate::msc::convert(&m).precursors;
         }
-        Ok((s, dropped))
+        Ok((s, left_out))
     }
 
-    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
+    /// Centroid a scan the file stores no centroids for from its profile, or say that its profile
+    /// was left out: picking is off, or off for this MS level. `s` is unchanged when the scan has
+    /// no signal.
+    fn profile_only(&self, index: usize, meta: &ScanMetadata, s: &mut Spectrum) -> Result<bool> {
+        if self.raw.scan_format.is_flat() {
+            return Ok(false);
+        }
+        let mut handle = self.take_handle()?;
+        let padded = self.padded_profile(&mut handle, meta, index);
+        self.give_handle(handle);
+        let Some(profile) = padded else {
+            return Ok(false);
+        };
+        let (mz, intensity) = profile?;
+        if !intensity.iter().any(|&v| v > 0.0) {
+            return Ok(false);
+        }
+        #[cfg(feature = "msc")]
+        if let Some(picked) = self
+            .picker
+            .as_ref()
+            .and_then(|p| p.pick(s.ms_level, &mz, &intensity))
+        {
+            let (mz, intensity) = picked.map_err(|message| Error::Spectrum {
+                path: self.path.clone(),
+                index,
+                message,
+            })?;
+            s.mz = mz;
+            s.intensity = intensity.into_iter().map(|v| v as f32).collect();
+            s.centroided = true;
+            return Ok(false);
+        }
+        #[cfg(not(feature = "msc"))]
+        let _ = (mz, s);
+        Ok(true)
+    }
+
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
         let meta = self.metadata(index)?;
         let decode = peaks && (self.settings.decode_ms1 || meta.ms_level != 1);
         if !decode {
             let mut s = from_metadata(&meta, meta.scan_mode);
             s.metadata_only = true;
-            return Ok((s, 0));
+            return Ok((s, LeftOut::default()));
         }
         let mut handle = self.take_handle()?;
         if !self.settings.centroid && meta.scan_mode == Some(ScanMode::Profile) {
@@ -305,7 +360,7 @@ impl ThermoBackend {
                 let mut s = from_metadata(&meta, meta.scan_mode);
                 s.mz = mz;
                 s.intensity = intensity.into_iter().map(|v| v as f32).collect();
-                return Ok((s, 0));
+                return Ok((s, LeftOut::default()));
             }
             handle = self.take_handle()?;
         }
@@ -326,7 +381,14 @@ impl ThermoBackend {
         let mut s = from_metadata(&header.metadata, header.scan_mode);
         s.mz = mz;
         s.intensity = intensity;
-        Ok((s, header.dropped_peaks))
+        let mut left_out = LeftOut {
+            peaks: header.dropped_peaks,
+            profile: false,
+        };
+        if self.settings.centroid && s.mz.is_empty() {
+            left_out.profile = self.profile_only(index, &meta, &mut s)?;
+        }
+        Ok((s, left_out))
     }
 }
 

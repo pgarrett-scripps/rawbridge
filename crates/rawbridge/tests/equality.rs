@@ -910,7 +910,7 @@ fn tdf_frames() {
 
 /// `peak_picking` on: msconvert's local maximum (`peakPicking false 1-`) or CWT
 /// (`peakPicking cwt msLevel=1-`) picker on top of the reader.
-#[cfg(feature = "agilent")]
+#[cfg(any(feature = "agilent", feature = "thermo-msconvert"))]
 fn peak_picking(algorithm: rawbridge::PeakPickingAlgorithm) -> Settings {
     Settings {
         peak_picking: rawbridge::PeakPickingSettings {
@@ -920,6 +920,89 @@ fn peak_picking(algorithm: rawbridge::PeakPickingAlgorithm) -> Settings {
         },
         ..Settings::default()
     }
+}
+
+/// Thermo scans stored as a profile only (LTQ Velos: 15 full MS1, 14 zoom and 14 MS2): without
+/// `peak_picking` they come back empty, counted and with one warning; with it they equal
+/// msconvert's `peakPicking false 1-` and `peakPicking cwt msLevel=1-`. Every scan with stored
+/// centroids is the same with and without it.
+#[cfg(feature = "thermo-msconvert")]
+#[test]
+fn thermo_scans_without_centroids_are_counted_or_picked() {
+    use rawbridge::PeakPickingAlgorithm::{Cwt, LocalMaximum};
+    let Some(path) = fixture("Thermo", "090701-LTQVelos-unittest-01.raw") else {
+        return;
+    };
+    let warnings = |run: &rawbridge::Run| {
+        let notes = run.read_report().notes;
+        notes
+            .iter()
+            .filter(|n| n.starts_with("warning: ") && n.contains("without peaks"))
+            .count()
+    };
+    let default = rawbridge::open(&path).unwrap();
+    let stored: Vec<Spectrum> = default.spectra().map(Result::unwrap).collect();
+    let empty: Vec<usize> = (0..stored.len())
+        .filter(|&i| stored[i].is_empty())
+        .collect();
+    assert_eq!((stored.len(), empty.len()), (99, 43));
+    assert_eq!(default.read_report().empty_profile_only, 43);
+    assert_eq!(warnings(&default), 1);
+
+    let config = rawbridge_msdata::io::ReaderConfig {
+        sim_as_spectra: true,
+        ..Default::default()
+    };
+    for algorithm in [LocalMaximum, Cwt] {
+        let settings = peak_picking(algorithm);
+        let run = rawbridge::open_with(&path, &settings).unwrap();
+        let text = path.to_str().unwrap();
+        let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
+        let reader = &rawbridge::adapters::thermo::ReaderThermo;
+        let mut msd = rawbridge_msdata::io::Reader::read(reader, text, &head, 0, &config).unwrap();
+        let filter = settings.peak_picking.msconvert_filter().unwrap();
+        rawbridge_filters::wrap(&mut msd, &filter).unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        assert_eq!(run.len(), list.size());
+        for (i, before) in stored.iter().enumerate() {
+            let got = run.get(i).unwrap();
+            assert!(got.centroided, "{}", got.native_id);
+            if !before.is_empty() {
+                assert_eq!(&got, before);
+                continue;
+            }
+            let want = rawbridge::spectrum_from_msconvert(&list.spectrum(i, true).unwrap());
+            assert_eq!(got.native_id, want.native_id);
+            assert!(!got.is_empty(), "{}", got.native_id);
+            assert_eq!(got.mz, want.mz, "{algorithm:?} {}", got.native_id);
+            assert_eq!(got.intensity, want.intensity, "{}", got.native_id);
+        }
+        assert_eq!(run.read_report().empty_profile_only, 0);
+        assert_eq!(warnings(&run), 0);
+    }
+
+    // MS1 is outside ms_levels: its 29 scans stay empty and counted
+    let mut settings = peak_picking(LocalMaximum);
+    settings.peak_picking.ms_levels = "2-".into();
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    for (i, before) in stored.iter().enumerate() {
+        let empty = before.is_empty() && before.ms_level == 1;
+        assert_eq!(run.get(i).unwrap().is_empty(), empty, "spectrum {i}");
+    }
+    assert_eq!(run.read_report().empty_profile_only, 29);
+
+    // centroid = false returns the profiles, picking on or off
+    let mut settings = peak_picking(LocalMaximum);
+    settings.thermo.centroid = false;
+    let picking = rawbridge::open_with(&path, &settings).unwrap();
+    settings.peak_picking.enabled = false;
+    let profile = rawbridge::open_with(&path, &settings).unwrap();
+    for i in empty {
+        let s = picking.get(i).unwrap();
+        assert!(!s.centroided && !s.is_empty(), "{}", s.native_id);
+        assert_eq!(s, profile.get(i).unwrap());
+    }
+    assert_eq!(picking.read_report().empty_profile_only, 0);
 }
 
 /// Agilent profile MS2 (a triple-quadrupole precursor ion scan) comes back centroided with

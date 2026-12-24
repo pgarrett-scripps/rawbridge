@@ -92,11 +92,20 @@ pub fn spectrum_from_msconvert(s: &rawbridge_msdata::model::Spectrum) -> Spectru
     msc::convert(s)
 }
 
+/// What a backend left out of a spectrum it returned, for the read report.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LeftOut {
+    /// Peaks with an invalid m/z or intensity.
+    pub(crate) peaks: usize,
+    /// The file stores a profile signal and no centroids; the spectrum has no peaks.
+    pub(crate) profile: bool,
+}
+
 /// How a run reads its spectra.
 pub(crate) trait Backend: Send + Sync {
     fn len(&self) -> usize;
-    /// The spectrum at `index` and the number of peaks the reader dropped.
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)>;
+    /// The spectrum at `index` and what the reader left out of it.
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)>;
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
 }
@@ -146,7 +155,12 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
             settings.thermo.decode_ms1,
             settings.thermo.include_sim,
             settings.thermo.precursors
-        ),
+        ) + &match settings.peak_picking.msconvert_filter() {
+            Some(filter) if settings.thermo.centroid => {
+                format!("; scans without stored centroids: --filter \"{filter}\" (peak_picking)")
+            }
+            _ => String::new(),
+        },
         _ => match settings.peak_picking.msconvert_filter() {
             Some(filter) => format!(
                 "read through the msconvert-rs adapter (msconvert's conversion) with --filter \"{filter}\" (peak_picking)"
@@ -166,6 +180,12 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     })
 }
 
+/// The warning for [`ReadReport::empty_profile_only`], once per run.
+const EMPTY_PROFILE_ONLY: &str = "one or more spectra are returned without peaks although the file \
+    has a profile signal for them: it stores no centroids there. Set peak_picking.enabled to \
+    centroid them, or thermo.centroid = false to read profiles \
+    (ReadReport.empty_profile_only counts them)";
+
 /// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
 fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[cfg(feature = "msc")]
@@ -179,10 +199,7 @@ fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
 fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn Backend>> {
     #[cfg(feature = "thermo")]
     if format == Format::Thermo {
-        return Ok(Box::new(thermo::ThermoBackend::open(
-            path,
-            &settings.thermo,
-        )?));
+        return Ok(Box::new(thermo::ThermoBackend::open(path, settings)?));
     }
     #[cfg(feature = "msc")]
     if msc::supports(format) {
@@ -237,9 +254,11 @@ impl Run {
         let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
         self.recorder.warnings(warnings);
         match spectrum {
-            Ok((mut s, dropped)) => {
+            Ok((mut s, left_out)) => {
                 s.sort_by_mz();
-                self.recorder.ok(&s, dropped);
+                if self.recorder.ok(&s, left_out) {
+                    self.warn(EMPTY_PROFILE_ONLY);
+                }
                 Ok(s)
             }
             Err(e) => {
@@ -247,6 +266,15 @@ impl Run {
                 Err(e)
             }
         }
+    }
+
+    /// Print a warning of the library itself and add it to the read report.
+    fn warn(&self, message: &str) {
+        #[cfg(feature = "msc")]
+        rawbridge_msdata::warning::warn(message);
+        #[cfg(not(feature = "msc"))]
+        eprintln!("{message}");
+        self.recorder.warnings(vec![message.to_string()]);
     }
 
     /// The spectrum at `index`, with peaks.
@@ -320,13 +348,13 @@ mod tests {
             fn len(&self) -> usize {
                 4
             }
-            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, usize)> {
+            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, LeftOut)> {
                 rawbridge_msdata::warning::warn("same for all");
                 if index == 3 {
                     rawbridge_msdata::warning::warn("before the error");
                     return Err(Error::IndexOutOfRange { index, len: 0 });
                 }
-                Ok((Spectrum::default(), 0))
+                Ok((Spectrum::default(), LeftOut::default()))
             }
         }
         let mut report = ReadReport::default();

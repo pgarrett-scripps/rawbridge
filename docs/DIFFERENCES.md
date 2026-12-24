@@ -33,6 +33,8 @@ Matrix of 2026-12-23 (candidate `614633d8a95f`: `msconvert` built from cc794958 
 the decision of 2026-12-19 (one open picker, no vendor picking) for the spelling `vendor` only.
 `peakPicking true`, `false`, a bare `peakPicking` and the library setting `peak_picking.enabled` run
 the open local maximum picker on every file, as before (pwiz uses the vendor DLL for `true` and bare).
+One exception in the library: a Thermo scan with stored centroids returns those, and only scans without them are
+picked (`thermo.centroid = true`, the default).
 
 pwiz's `peakPicking vendor` calls the vendor DLLs. rawbridge has none, so it can only return
 centroids that the instrument software wrote to the file. An algorithm inside a vendor SDK is not
