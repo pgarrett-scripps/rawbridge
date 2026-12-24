@@ -339,7 +339,7 @@ fn measure_lock_peak(
         let w = f64::from(intensity[j]);
         (n + mz[j] * w, d + w)
     });
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 /// One scan's drift bins as spectra: per bin, m/z and intensity arrays.
