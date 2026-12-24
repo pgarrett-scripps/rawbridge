@@ -25,6 +25,7 @@ use rawbridge_msdata::model::{
     CVID, MS_absorption_chromatogram, MS_flow_rate_chromatogram, MS_pressure_chromatogram,
     UO_absorbance_unit, UO_microliters_per_minute, UO_pascal,
 };
+use rawbridge_msdata::warning::{optional, warn};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -41,51 +42,58 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
     rawbridge_msdata::model::Error::runtime(msg.into())
 }
 
-/// Mass spectrometer model (Devices.xml `ModelNumber`) and writer (Contents.xml
-/// `AcqSoftwareVersion`) of each oracle fixture that verifies a mode; any other instrument or
-/// writer fails closed for that mode.
-type Verified = &'static [(&'static str, &'static str)];
-/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures and MSV000090864, positive polarity.
-const IMS_VERIFIED: Verified = &[
-    ("G6560A", "6560 IM-QTOF B.06.00 (B6032)"),
+/// Mass spectrometer model (Devices.xml `ModelNumber`), writer (Contents.xml `AcqSoftwareVersion`)
+/// and polarity of the runs of a mode whose conversion was compared with msconvert's. Another one is
+/// read too, with a warning: msconvert's output does not depend on the three beyond the polarity
+/// term, on copies of these runs with another model, writer or polarity.
+type Compared = &'static [(&'static str, &'static str, IonPolarity)];
+/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures and MSV000090864
+/// `60- Compound 14_1.d` (multiplexed, not demultiplexed, recalibrated by IM-MS Reprocessor).
+const IMS_COMPARED: Compared = &[
+    (
+        "G6560A",
+        "6560 IM-QTOF B.06.00 (B6032)",
+        IonPolarity::Positive,
+    ),
     (
         "G6560sim",
         "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
+        IonPolarity::Positive,
     ),
-    IMS_MULTIPLEXED,
+    (
+        "G6560A",
+        "6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)",
+        IonPolarity::Positive,
+    ),
 ];
-/// Also the verified case of a recalibration by IM-MS Reprocessor (frames with a `MassCalOffset`).
-/// 6560 multiplexed acquisition that was not demultiplexed (`ImsGateMode` 2, `ImsMuxProcessing` 1),
-/// with pump signals, which pwiz does not write next to ion-mobility data: MSV000090864
-/// `60- Compound 14_1.d`.
-const IMS_MULTIPLEXED: (&str, &str) = (
-    "G6560A",
-    "6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)",
-);
-/// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`, positive.
-const ALL_IONS_VERIFIED: Verified = &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
-/// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334, negative.
-const TARGETED_MSMS_VERIFIED: Verified = &[(
+/// Q-TOF All Ions (MS1 scans at a collision energy): MTBLS8088 `P_UV2_2_allions.d`.
+const ALL_IONS_COMPARED: Compared = &[(
+    "G6546A",
+    "6200 series TOF/6500 series Q-TOF (11.0.221.1)",
+    IonPolarity::Positive,
+)];
+/// Targeted MS/MS (product-ion scans naming themselves): MTBLS1334.
+const TARGETED_MSMS_COMPARED: Compared = &[(
     "G6545B",
     "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+    IonPolarity::Negative,
 )];
-fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
-    list.iter().any(|&(m, w)| m == model && w == writer)
-}
+/// Q-TOF profiles only: MSV000090781 and PXD000479.
+const PROFILE_ONLY_COMPARED: Compared = &[
+    ("G6520B", "", IonPolarity::Positive),
+    ("G6538A", "", IonPolarity::Positive),
+];
 
-/// The round-2 modes this acquisition's instrument and writer are verified for.
-#[derive(Clone, Copy, Default)]
-struct ModeGates {
-    all_ions: bool,
-    targeted_msms: bool,
-}
-
-impl ModeGates {
-    fn of(model: &str, writer: &str) -> Self {
-        Self {
-            all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
-            targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
-        }
+/// Warn, once per run and mode, when no such run was compared with msconvert.
+fn warn_uncompared(mode: &str, list: Compared, model: &str, writer: &str, polarity: IonPolarity) {
+    if !list.contains(&(model, writer, polarity)) {
+        warn(&format!(
+            "[Reader_Agilent] {mode} data of {model:?} written by {writer:?} in {} mode was not compared with msconvert's output",
+            match polarity {
+                IonPolarity::Positive => "positive",
+                IonPolarity::Negative => "negative",
+            }
+        ));
     }
 }
 
@@ -231,10 +239,10 @@ pub(crate) struct ImsFrame {
 }
 
 /// 6560 single-field CCS calibration: pwiz's SpectrumList_IonMobility_Test on ImsSynth_Chrom.d.
-const CCS_VERIFIED: Verified = &[(
+const CCS_VERIFIED: (&str, &str) = (
     "G6560sim",
     "6200 series TOF/6500 series Q-TOF B.06.00 (B6000)",
-)];
+);
 
 /// The single-field CCS calibration of a 6560 acquisition (AcqData/OverrideImsCal.xml):
 /// drift time = TFix + Beta * CCS * sqrt(m / (m + drift gas mass)) for a singly charged ion of
@@ -359,7 +367,7 @@ impl MassHunterData {
             let code = d.device_type.unwrap_or(-1);
             if let Some(t) = DeviceType::from_code(code) {
                 ms_devices.push((t, d));
-            } else if matches!(code, -1 | 1..=3) {
+            } else if matches!(code, 1..=3) {
                 // 2 = single quadrupole, 3 = ion trap; the other modules (LC, detectors) are
                 // sorted out by `signals`
                 return Err(unsupported(format!(
@@ -381,14 +389,13 @@ impl MassHunterData {
         let writer = read_text(&acq, "Contents.xml")
             .and_then(|c| tag_text(&c, "AcqSoftwareVersion"))
             .unwrap_or_default();
-        let gates = ModeGates::of(ms_model.trim(), writer.trim());
         let expected_layout = match device_type {
             DeviceType::TimeOfFlight => 4,
             DeviceType::TandemQuadrupole => 5,
             DeviceType::QuadrupoleTimeOfFlight => 6,
         };
         if is_ims {
-            return Self::open_ims(dir, &acq, ds, device_type, &devs, ms_model.trim());
+            return Self::open_ims(&acq, ds, device_type, ms_model.trim());
         }
         if header.layout_version != expected_layout || header.block_count < 1 {
             return Err(unsupported(format!(
@@ -410,15 +417,14 @@ impl MassHunterData {
         // MSScan.bin rows
         let mut rows = Vec::with_capacity(ds.records().len());
         let mut ion_modes = Vec::new();
+        let mut unknown_ion_mode = None;
         for r in ds.records() {
-            let mut row = classify(
-                r,
-                device_type,
-                profile_path.is_some(),
-                peak_path.is_some(),
-                &mut ion_modes,
-                gates,
-            )?;
+            let mut row = classify(r, device_type, profile_path.is_some(), peak_path.is_some())?;
+            match r.ion_mode.and_then(IonizationMode::from_code) {
+                Some(mode) if !ion_modes.contains(&mode) => ion_modes.push(mode),
+                Some(_) => {}
+                None => unknown_ion_mode = unknown_ion_mode.or(Some((r.scan_id, r.ion_mode))),
+            }
             if let Some(v) = scale_field.and_then(|k| r.values.get(k).copied()) {
                 if !(v.is_finite() && v > 0.0) {
                     return Err(unsupported(format!(
@@ -430,11 +436,24 @@ impl MassHunterData {
             }
             rows.push(row);
         }
-        if ion_modes.len() > 1 {
-            return Err(unsupported(format!(
-                "several ionization modes in one acquisition ({ion_modes:?}) are not verified"
-            )));
+        if let Some((id, code)) = unknown_ion_mode {
+            warn(&format!(
+                "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 32 APCI, 64 ESI, 512 nanoESI)"
+            ));
         }
+        let warn_mode = |mode: &str, list: Compared, is_mode: &dyn Fn(&Row) -> bool| {
+            if let Some(row) = rows.iter().find(|row| is_mode(row)) {
+                warn_uncompared(mode, list, ms_model.trim(), writer.trim(), row.polarity);
+            }
+        };
+        warn_mode("All Ions", ALL_IONS_COMPARED, &|row| is_all_ions(&row.rec));
+        warn_mode("Targeted MS/MS", TARGETED_MSMS_COMPARED, &|row| {
+            row.scan_type == MSScanType::ProductIon
+                && row.rec.parent_scan_id == Some(row.rec.scan_id)
+        });
+        warn_mode("profile-only Q-TOF", PROFILE_ONLY_COMPARED, &|row| {
+            row.block == BlockKind::TofProfileOnly
+        });
         if device_type == DeviceType::QuadrupoleTimeOfFlight {
             group_precursors(&mut rows);
         }
@@ -464,31 +483,9 @@ impl MassHunterData {
         }
 
         // Contents.xml AcquiredTime, written as-is with "Z" (pwiz getAcquisitionTime(false))
-        let contents = read_text(&acq, "Contents.xml")
-            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
-        let acquired = tag_text(&contents, "AcquiredTime").unwrap_or_default();
-        let acquisition_time = start_time_stamp(&acquired)?;
-
-        // sample_info.xml "Sample Name": pwiz writes a Sample (id = the name, empty name attribute,
-        // `sample name` cvParam), observed on 3T3-L1_LD.d whose "Sample ID" is blank; a sample
-        // with a Sample ID too is unverified
-        let mut sample_name = None;
-        if let Some(info) = read_text(&acq, "sample_info.xml") {
-            let fields = rawbridge_agilent::dataset::sample_fields(&info);
-            let field = |name: &str| {
-                fields
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .map(|(_, v)| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-            };
-            sample_name = field("Sample Name");
-            if sample_name.is_some() && field("Sample ID").is_some() {
-                return Err(unsupported(
-                    "sample_info.xml names a sample and a sample ID: the sampleList pwiz writes for it is unverified",
-                ));
-            }
-        }
+        let contents = read_text(&acq, "Contents.xml").unwrap_or_default();
+        let acquisition_time = acquisition_time(&contents);
+        let sample_name = sample_name(&acq);
 
         let mut data = MassHunterData {
             profile_compression: ds.header().profile_compression,
@@ -510,8 +507,8 @@ impl MassHunterData {
             software_version: "8.0".into(),
         };
         data.transitions = data.mrm_transitions()?;
-        data.signals = signals(&acq, &devs)?;
-        data.dad = dad_spectra(&acq)?;
+        data.signals = signals(&acq, &devs);
+        data.dad = optional("[Reader_Agilent] DAD spectra", dad_spectra(&acq)).flatten();
         Ok(data)
     }
 
@@ -520,11 +517,9 @@ impl MassHunterData {
     /// ImsSynthCCS.d, ImsSynthAllIons.d and ImsSynth_Chrom.d (single-gate, unmultiplexed,
     /// uncompressed frames; oracle msconvert 3.0.26121, default and --combineIonMobilitySpectra).
     fn open_ims(
-        dir: &Path,
         acq: &Path,
         ds: AgilentDataset,
         device_type: DeviceType,
-        devs: &[Device],
         ms_model: &str,
     ) -> Result<Self> {
         if device_type != DeviceType::QuadrupoleTimeOfFlight {
@@ -533,15 +528,8 @@ impl MassHunterData {
             )));
         }
         // MIDAC reports the instrument and software of Contents.xml, and no serial number
-        let contents = read_text(acq, "Contents.xml")
-            .ok_or_else(|| unsupported("AcqData/Contents.xml is missing"))?;
+        let contents = read_text(acq, "Contents.xml").unwrap_or_default();
         let software_version = tag_text(&contents, "AcqSoftwareVersion").unwrap_or_default();
-        if !is_verified(IMS_VERIFIED, ms_model, software_version.trim()) {
-            return Err(unsupported(format!(
-                "ion-mobility data from {ms_model:?} written by {software_version:?} is not verified (verified: {IMS_VERIFIED:?})"
-            )));
-        }
-        let multiplexed = (ms_model, software_version.trim()) == IMS_MULTIPLEXED;
         let (frames, methods) = ds
             .ims_frames()
             .ok_or_else(|| unsupported("ion-mobility index without frames"))?;
@@ -615,10 +603,9 @@ impl MassHunterData {
             checked_drift_bins_per_frame(m.max_ms_per_frame)
                 .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
             let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
-            let gate = if multiplexed { 2 } else { 1 };
-            if modes != (Some(1), Some(gate), Some(1), Some(1)) {
+            if !matches!(modes, (Some(1), Some(1 | 2), Some(1), Some(1))) {
                 return Err(unsupported(format!(
-                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, no demultiplexing, single trap, and single gate or, for {IMS_MULTIPLEXED:?}, multiplexed)",
+                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, no demultiplexing, single trap, and single gate or multiplexed)",
                     m.id
                 )));
             }
@@ -628,14 +615,12 @@ impl MassHunterData {
                     m.id
                 )));
             }
-            // every IMS fixture is positive
             let polarity = m
                 .ion_polarity
                 .and_then(IonPolarity::from_code)
-                .filter(|&p| p == IonPolarity::Positive)
                 .ok_or_else(|| {
                     unsupported(format!(
-                        "frame method {}: IonPolarity {:?} is not verified (verified: positive)",
+                        "frame method {}: IonPolarity {:?} is not verified (verified: 0 positive, 1 negative)",
                         m.id, m.ion_polarity
                     ))
                 })?;
@@ -686,12 +671,6 @@ impl MassHunterData {
                     m.id
                 )));
             };
-            if f.mass_cal_offset.is_some_and(|o| o != 0) && !multiplexed {
-                return Err(unsupported(format!(
-                    "frame {}: recalibrated ion-mobility data is verified only for {IMS_MULTIPLEXED:?}",
-                    f.frame_id
-                )));
-            }
             let mut probe = template.clone();
             probe.calibration_id = m.mass_cal_id;
             probe.mass_cal_offset = f.mass_cal_offset;
@@ -727,36 +706,23 @@ impl MassHunterData {
             )));
         }
 
-        let acquired = tag_text(&contents, "AcquiredTime").unwrap_or_default();
-        let acquisition_time = start_time_stamp(&acquired)?;
+        let polarity = out
+            .iter()
+            .map(|f| f.polarity)
+            .find(|&p| p == IonPolarity::Negative)
+            .unwrap_or(IonPolarity::Positive);
+        warn_uncompared(
+            "ion-mobility",
+            IMS_COMPARED,
+            ms_model,
+            software_version.trim(),
+            polarity,
+        );
+        let acquisition_time = acquisition_time(&contents);
         let device_name = tag_text(&contents, "InstrumentName").unwrap_or_default();
-        let mut sample_name = None;
-        if let Some(info) = read_text(acq, "sample_info.xml") {
-            let fields = rawbridge_agilent::dataset::sample_fields(&info);
-            let field = |name: &str| {
-                fields
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .map(|(_, v)| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-            };
-            sample_name = field("Sample Name");
-            if sample_name.is_some() && field("Sample ID").is_some() {
-                return Err(unsupported(
-                    "sample_info.xml names a sample and a sample ID: the sampleList pwiz writes for it is unverified",
-                ));
-            }
-        }
-        let mut signals = signals(acq, devs)?;
-        if multiplexed {
-            signals.retain(|s| s.kind == MS_absorption_chromatogram);
-        }
-        if !signals.is_empty() || dad_spectra(acq)?.is_some() {
-            return Err(unsupported(
-                "device signals or DAD spectra next to ion-mobility data are not verified",
-            ));
-        }
-        let _ = dir;
+        let sample_name = sample_name(acq);
+        // pwiz writes no device signals and no DAD spectra next to ion-mobility data (MSV000090864
+        // pumps; MTBLS427 with the DAD files of MTBLS8088)
         let profile_path = find_ci(acq, "MSProfile.bin");
         Ok(MassHunterData {
             profile_compression: ds.header().profile_compression,
@@ -777,7 +743,7 @@ impl MassHunterData {
             dad: None,
             ims: Some(ImsData {
                 frames: out,
-                ccs: is_verified(CCS_VERIFIED, ms_model, software_version.trim())
+                ccs: ((ms_model, software_version.trim()) == CCS_VERIFIED)
                     .then(|| read_text(acq, "OverrideImsCal.xml"))
                     .flatten()
                     .and_then(|xml| CcsCalibration::parse(&xml)),
@@ -1212,14 +1178,18 @@ fn check_fields(layout: &ScanLayout, layout_version: i32) -> Result<()> {
     }
 }
 
+/// Q-TOF All Ions: an MS1 scan at a collision energy, stored positive in both polarities (MTBLS8088);
+/// pwiz reads it as MS/MS also when the energy is negative.
+pub(crate) fn is_all_ions(r: &ScanRecord) -> bool {
+    r.ms_level == 1 && r.collision_energy.is_some_and(|e| e != 0.0)
+}
+
 /// Resolve one MSScan.bin record, failing closed on anything outside the verified conditions.
 fn classify(
     r: &ScanRecord,
     device_type: DeviceType,
     has_profile_file: bool,
     has_peak_file: bool,
-    ion_modes: &mut Vec<IonizationMode>,
-    gates: ModeGates,
 ) -> Result<Row> {
     let id = r.scan_id;
     let scan_type = MSScanType::from_code(r.scan_type).ok_or_else(|| {
@@ -1237,18 +1207,6 @@ fn classify(
                 r.ion_polarity
             ))
         })?;
-    let mode = r
-        .ion_mode
-        .and_then(IonizationMode::from_code)
-        .ok_or_else(|| {
-            unsupported(format!(
-                "scan {id}: IonMode {:?} is not verified (verified: 1 multimode, 32 APCI, 64 ESI, 512 nanoESI)",
-                r.ion_mode
-            ))
-        })?;
-    if !ion_modes.contains(&mode) {
-        ion_modes.push(mode);
-    }
     let expected_level = match scan_type {
         MSScanType::Scan | MSScanType::SelectedIon => 1,
         _ => 2,
@@ -1266,16 +1224,12 @@ fn classify(
         )));
     }
     let ce = r.collision_energy.unwrap_or(0.0);
-    // Q-TOF All Ions: MS1 scans at a positive collision energy (MTBLS8088 P_UV2_2_allions.d:
-    // G6546A, positive; see ALL_IONS_VERIFIED)
-    let all_ions = device_type == DeviceType::QuadrupoleTimeOfFlight
-        && scan_type == MSScanType::Scan
-        && ce > 0.0
-        && gates.all_ions
-        && polarity == IonPolarity::Positive;
-    if expected_level == 1 && ce != 0.0 && !all_ions {
+    if expected_level == 1
+        && ce != 0.0
+        && !(device_type == DeviceType::QuadrupoleTimeOfFlight && is_all_ions(r))
+    {
         return Err(unsupported(format!(
-            "scan {id}: MS1 scan with collision energy {ce} (all-ions MS2) is not verified"
+            "scan {id}: MS1 scan with collision energy {ce} outside Q-TOF All Ions is not verified"
         )));
     }
     if ce < 0.0 && polarity == IonPolarity::Positive {
@@ -1299,13 +1253,10 @@ fn classify(
     // data-dependent Q-TOF MS/MS scans name their survey scan and the precursor charge (pwiz writes
     // the precursor spectrumRef and charge state; 3T3-L1_LD.d); elsewhere these fields are unverified
     // survey scans name themselves (3T3-L1_LD.d); so do Targeted MS/MS scans, which pwiz writes
-    // without a precursor spectrumRef (MTBLS1334, G6545B); elsewhere an MS/MS scan naming itself
-    // is unverified
+    // without a precursor spectrumRef (MTBLS1334)
     if scan_type == MSScanType::ProductIon
         && r.parent_scan_id == Some(id)
-        && !(device_type == DeviceType::QuadrupoleTimeOfFlight
-            && gates.targeted_msms
-            && polarity == IonPolarity::Negative)
+        && device_type != DeviceType::QuadrupoleTimeOfFlight
     {
         return Err(unsupported(format!(
             "scan {id}: its survey scan (DDScanID) is the scan itself"
@@ -1392,7 +1343,6 @@ fn classify(
                 // Q-TOF MS1 and MS/MS acquired as profiles only
                 (Some(p), None)
                     if device_type == DeviceType::QuadrupoleTimeOfFlight
-                        && polarity == IonPolarity::Positive
                         && r.blocks.len() == 1
                         && p.point_count > 0
                         && has_profile_file
@@ -1456,6 +1406,23 @@ fn group_precursors(rows: &mut [Row]) {
 /// Whether MHDAC puts two neighbouring precursor m/z, `lower` first, into one group.
 fn same_precursor_group(lower: f64, upper: f64) -> bool {
     (upper - lower) / lower * 1e6 < PRECURSOR_GROUP_PPM
+}
+
+/// The run's start time stamp; empty, with a warning, when Contents.xml has none in a known form.
+fn acquisition_time(contents: &str) -> String {
+    let acquired = tag_text(contents, "AcquiredTime").unwrap_or_default();
+    optional("[Reader_Agilent] start time", start_time_stamp(&acquired)).unwrap_or_default()
+}
+
+/// sample_info.xml "Sample Name": pwiz writes a Sample (id = the name, empty name attribute,
+/// `sample name` cvParam) and ignores the "Sample ID".
+fn sample_name(acq: &Path) -> Option<String> {
+    let info = read_text(acq, "sample_info.xml")?;
+    rawbridge_agilent::dataset::sample_fields(&info)
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("Sample Name"))
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// `encode_xml_datetime(getAcquisitionTime(false))`: Contents.xml `AcquiredTime` written with "Z".
@@ -1594,6 +1561,7 @@ fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
         .nth(n.checked_sub(1)?)
         .map(|(i, _)| i)
 }
+
 /// What pwiz writes of a module's signal file, by the Devices.xml type code: every code below, given
 /// in turn to the capillary pump of PXD001507 and to a DAD signal copied into that run, by msconvert
 /// 3.0.26121 (scripts/agilent_lc_modules.py).
@@ -1621,16 +1589,20 @@ impl SignalModule {
 
 /// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
 /// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
-/// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
-fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
-    let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cd")))
-        .collect();
-    cds.sort();
+/// before BinPump; PXD073416: VWD, then BinPump 1 and 2). A signal or file that cannot be read is
+/// left out with a warning.
+fn signals(acq: &Path, devs: &[Device]) -> Vec<Signal> {
+    let entries = std::fs::read_dir(acq).map(|entries| {
+        let mut cds: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cd")))
+            .collect();
+        cds.sort();
+        cds
+    });
     let mut out: Vec<(usize, Signal)> = Vec::new();
-    for cd in cds {
+    for cd in optional("[Reader_Agilent] LC signals", entries).unwrap_or_default() {
         let stem = cd
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -1639,64 +1611,60 @@ fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
         let Some(position) = device_position(devs, &stem) else {
             continue;
         };
-        let code = devs[position].device_type.unwrap_or(-1);
-        let module = SignalModule::of(code).ok_or_else(|| {
-            unsupported(format!(
-                "Devices.xml device \"{}\" with signals has type code {code}, which is not verified",
-                devs[position].name
-            ))
-        })?;
-        let cg = find_ci(acq, &format!("{stem}.cg"))
-            .ok_or_else(|| unsupported(format!("{stem}.cd has no {stem}.cg")))?;
-        let dir = signal_directory(&std::fs::read(&cd)?)
-            .map_err(|e| unsupported(format!("{stem}.cd: {e}")))?;
-        if module == SignalModule::Other {
-            if let Some(def) = dir.signals.iter().find(|def| !matches!(def.kind, 1 | 2)) {
-                return Err(unsupported(format!(
-                    "{stem}.cd signal {}: kind {} is not verified (verified: 1 detector signal, 2 instrument curve)",
-                    def.id, def.kind
-                )));
-            }
-            continue;
-        }
-        let cg_bytes = std::fs::read(&cg)?;
-        for def in &dir.signals {
-            let signal = match module {
-                SignalModule::Pump => pump_signal(&stem, def, &cg_bytes)?,
-                // lamp, reference and temperature curves (PXD073416 VWD: 9 of 11, MTBLS8088 DAD);
-                // any other kind but 1 is unverified and reaches dad_signal's Unsupported
-                _ if def.kind == 2 => None,
-                _ => Some(dad_signal(&stem, def, &cg_bytes)?),
-            };
-            out.extend(signal.map(|s| (position, s)));
-        }
+        let read = module_signals(acq, &cd, &stem, devs[position].device_type);
+        let signals = optional(&format!("[Reader_Agilent] signals of {stem}"), read);
+        out.extend(signals.into_iter().flatten().map(|s| (position, s)));
     }
     // stable: file order within a device
     out.sort_by_key(|(p, _)| *p);
-    Ok(out.into_iter().map(|(_, s)| s).collect())
+    out.into_iter().map(|(_, s)| s).collect()
 }
 
-fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
+/// The signals pwiz writes of one module's `.cd` and `.cg` files.
+fn module_signals(
+    acq: &Path,
+    cd: &Path,
+    stem: &str,
+    code: Option<i32>,
+) -> std::result::Result<Vec<Signal>, String> {
+    let module = code
+        .and_then(SignalModule::of)
+        .ok_or_else(|| format!("device type code {code:?} is not known"))?;
+    if module == SignalModule::Other {
+        return Ok(Vec::new());
+    }
+    let dir = signal_directory(&std::fs::read(cd).map_err(|e| e.to_string())?)?;
+    let cg = find_ci(acq, &format!("{stem}.cg")).ok_or_else(|| format!("no {stem}.cg"))?;
+    let cg = std::fs::read(cg).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for def in &dir.signals {
+        let signal = match module {
+            SignalModule::Pump => pump_signal(stem, def, &cg),
+            // lamp, reference and temperature curves (PXD073416 VWD: 9 of 11, MTBLS8088 DAD)
+            _ if def.kind == 2 => Ok(None),
+            _ => dad_signal(stem, def, &cg).map(Some),
+        };
+        let what = format!("[Reader_Agilent] signal {stem} {}", def.id);
+        out.extend(optional(&what, signal).flatten());
+    }
+    Ok(out)
+}
+
+fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> std::result::Result<Signal, String> {
     if def.kind != 1 {
-        return Err(unsupported(format!(
-            "{stem} signal {}: kind {} is not verified (verified: 1, detector signal; 2, instrument curve, not written)",
-            def.id, def.kind
-        )));
+        return Err(format!("signal kind {} is not known", def.kind));
     }
     if def.id.is_empty() {
-        return Err(unsupported(format!(
-            "{stem} signal without a name is not verified"
-        )));
+        return Err("it has no name".into());
     }
     // the values are written as stored, in these units (TOF fixture and MTBLS8088 DAD, PXD073416 VWD)
     if !matches!(def.unit.as_str(), "abs" | "mAU") || def.scale != 1.0 {
-        return Err(unsupported(format!(
-            "{stem} signal {} in unit {:?} with scale {} is not verified (verified: abs and mAU, scale 1)",
-            def.id, def.unit, def.scale
-        )));
+        return Err(format!(
+            "unit {:?} with scale {} is not known (known: abs and mAU, scale 1)",
+            def.unit, def.scale
+        ));
     }
-    let (t0, dt, v) = signal_block(cg, def)
-        .ok_or_else(|| unsupported(format!("{stem}.cg: signal {} is cut off", def.id)))?;
+    let (t0, dt, v) = signal_block(cg, def).ok_or_else(|| format!("{stem}.cg is cut off"))?;
     let mut id = format!("{stem} {}", def.id);
     let desc = def.description.trim();
     if !desc.is_empty() {
@@ -1713,9 +1681,13 @@ fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Signal> {
 }
 
 /// A LowflowPump signal: pressure and flow are written (ids, types and units observed on
-/// 3T3-L1_LD.d), the solvent ratios, piston directions and tuning curves are not (CVID_Unknown); anything else
-/// fails closed.
-fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>> {
+/// 3T3-L1_LD.d), the solvent ratios, piston directions and tuning curves are not (CVID_Unknown); a
+/// Pressure or Flow curve in another unit is an error.
+fn pump_signal(
+    stem: &str,
+    def: &SignalDef,
+    cg: &[u8],
+) -> std::result::Result<Option<Signal>, String> {
     let desc = def.description.trim();
     // MHDAC scales the stored values: bar to pascal (189.04 -> 18904000.0), and the stored flow
     // by 1e-6 whatever its unit, which pwiz still labels µL/min: LowflowPump µL/min 200 -> 0.0002
@@ -1735,13 +1707,12 @@ fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>>
         _ => return Ok(None),
     };
     if def.id.is_empty() || !unit_ok || def.scale != 1.0 || def.kind != 2 {
-        return Err(unsupported(format!(
-            "{stem} signal {} ({desc}) of kind {} in unit {:?} with scale {} is not verified (verified: instrument curves, kind 2, in bar and l/min, scale 1)",
-            def.id, def.kind, def.unit, def.scale
-        )));
+        return Err(format!(
+            "{desc} of kind {} in unit {:?} with scale {} is not known (known: kind 2, bar and l/min, scale 1)",
+            def.kind, def.unit, def.scale
+        ));
     }
-    let (t0, dt, v) = signal_block(cg, def)
-        .ok_or_else(|| unsupported(format!("{stem}.cg: signal {} is cut off", def.id)))?;
+    let (t0, dt, v) = signal_block(cg, def).ok_or_else(|| format!("{stem}.cg is cut off"))?;
     Ok(Some(Signal {
         id: format!("{stem} {}: {}", def.id, def.description),
         kind,
@@ -1774,6 +1745,17 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
                 .ok_or_else(|| unsupported(format!("{stem}.sd has no {stem}.sp")))?;
             let records = parse_dad_index(&std::fs::read(sd)?)
                 .map_err(|e| unsupported(format!("{stem}.sd: {e}")))?;
+            // checked here: a spectrum missing later would end the conversion
+            let len = std::fs::metadata(&sp)?.len();
+            if let Some(r) = records.iter().find(|r| {
+                u64::from(r.offset) + u64::from(r.byte_len) > len
+                    || u64::from(r.byte_len) != 16 + 8 * u64::from(r.points)
+            }) {
+                return Err(unsupported(format!(
+                    "{stem}.sp: spectrum {} is cut off",
+                    r.number
+                )));
+            }
             Ok((!records.is_empty()).then_some(DadSpectra { sp, records }))
         }
         _ => Err(unsupported(
@@ -1785,6 +1767,7 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 #[cfg(test)]
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
+    use rawbridge_msdata::warning::collect;
 
     #[test]
     fn ccs_calibration_needs_the_verified_layout() {
@@ -1815,19 +1798,10 @@ mod tests {
     }
 
     /// A Q-TOF product-ion scan naming itself as its survey scan (Targeted MS/MS, MTBLS1334) is
-    /// read, whatever the charge; pwiz writes its precursor without a spectrumRef. Only the
-    /// verified instrument, writer and polarity (G6545B, B.08.00, negative) are read.
+    /// read, whatever the charge and polarity; pwiz writes its precursor without a spectrumRef.
     #[test]
     fn self_referencing_qtof_precursor_is_read() {
-        let verified = super::ModeGates::of(
-            "G6545B",
-            "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
-        );
-        for (gates, polarity, ok) in [
-            (verified, 1, true),
-            (verified, 0, false),
-            (super::ModeGates::default(), 1, false),
-        ] {
+        for polarity in [0, 1] {
             for charge in [0, 2] {
                 let r = ScanRecord {
                     scan_id: 7,
@@ -1857,13 +1831,8 @@ mod tests {
                     crate::adapters::agilent::detail::DeviceType::QuadrupoleTimeOfFlight,
                     true,
                     true,
-                    &mut Vec::new(),
-                    gates,
                 );
-                assert_eq!(row.is_ok(), ok, "polarity {polarity} charge {charge}");
-                if let Ok(row) = row {
-                    assert_eq!(row.rec.parent_scan_id, Some(7));
-                }
+                assert_eq!(row.unwrap().rec.parent_scan_id, Some(7));
             }
         }
     }
@@ -1929,19 +1898,31 @@ mod tests {
         std::fs::write(dir.join("CapPump1.cg"), [0u8; 64]).unwrap();
         // no Pressure or Flow: nothing to write for any code, and no refusal
         for code in 7..=60 {
-            let got = super::signals(&dir, &module("CapPump", code)).unwrap();
-            assert!(got.is_empty(), "code {code}");
+            let (got, warnings) = collect(|| super::signals(&dir, &module("CapPump", code)));
+            assert!(got.is_empty() && warnings.is_empty(), "code {code}");
         }
         std::fs::write(dir.join("CapPump1.cd"), cd_file(&[("Pressure", 2)])).unwrap();
         for code in 7..=60 {
             // the test file states no unit, which a written signal must have
-            let written = super::signals(&dir, &module("CapPump", code)).is_err();
+            let (got, warnings) = collect(|| super::signals(&dir, &module("CapPump", code)));
+            assert!(got.is_empty(), "code {code}");
+            let written = !warnings.is_empty();
             let pump = matches!(code, 20..=23 | 30..=35 | 42);
             assert_eq!(written, pump, "code {code}");
         }
-        assert!(super::signals(&dir, &module("CapPump", 61)).is_err());
-        let other = super::signals(&dir, &module("NanoPump", 34)).unwrap();
-        assert!(other.is_empty(), "a file no device names");
+        let (got, warnings) = collect(|| super::signals(&dir, &module("CapPump", 61)));
+        assert!(got.is_empty());
+        assert_eq!(
+            warnings,
+            [
+                "[Reader_Agilent] signals of CapPump1 left out: device type code Some(61) is not known"
+            ]
+        );
+        let (other, warnings) = collect(|| super::signals(&dir, &module("NanoPump", 34)));
+        assert!(
+            other.is_empty() && warnings.is_empty(),
+            "a file no device names"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1949,23 +1930,16 @@ mod tests {
     /// PXD073416) is not written, as pwiz does; any other kind but 1 is unverified and fails
     /// closed instead of being dropped.
     #[test]
-    fn unknown_detector_signal_kind_is_unsupported() {
+    fn unknown_detector_signal_kind_is_left_out() {
         let dir = std::env::temp_dir().join(format!("agilent-cd-kind-{}", std::process::id()));
         for (kind, ok) in [(2, true), (0, false), (3, false)] {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
             std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &module("VWD", 15));
-            if ok {
-                assert!(got.unwrap().is_empty(), "kind {kind}");
-            } else {
-                assert!(
-                    matches!(got, Err(super::Error::Unsupported(_))),
-                    "kind {kind}: {:?}",
-                    got.map(|s| s.len())
-                );
-            }
+            let (got, warnings) = collect(|| super::signals(&dir, &module("VWD", 15)));
+            assert!(got.is_empty());
+            assert_eq!(warnings.is_empty(), ok, "kind {kind}: {warnings:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -240,28 +240,29 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-/// Ion mobility from a writer no oracle fixture verifies, or with a MaxMsPerFrame past i32,
-/// fails closed.
+/// Ion mobility with a MaxMsPerFrame past i32, or with an energy ramp that does not end at its
+/// largest energy, fails closed.
 #[test]
-fn ims_unverified_writer_and_frame_size_fail_closed() {
-    let Some(d) = corpus().map(|c| c.join("ImsSynthCCS.d")) else {
+fn ims_frame_size_and_energy_ramp_fail_closed() {
+    let Some(root) = corpus() else {
         return;
     };
-    if !d.is_dir() {
+    if !root.join("ImsSynthCCS.d").is_dir() {
         return;
     }
-    let edits: [(&str, &str, &str); 2] = [
-        ("Contents.xml", "B.06.00 (B6000)", "B.07.00 (B7000)"),
+    let edits = [
         (
-            "IMSFrameMeth.xml",
+            "ImsSynthCCS.d",
             "MaxMsPerFrame>355<",
             "MaxMsPerFrame>4000000000<",
         ),
+        ("ImsSynthAllIons.d", "e=\"30\"", "e=\"10\""),
     ];
-    for (k, (file, from, to)) in edits.into_iter().enumerate() {
+    let file = "IMSFrameMeth.xml";
+    for (k, (run, from, to)) in edits.into_iter().enumerate() {
         let tmp = std::env::temp_dir().join(format!("agilent-ims-gate-{}-{k}", std::process::id()));
-        let copy = tmp.join("ImsSynthCCS.d");
-        copy_dir(&d, &copy);
+        let copy = tmp.join(run);
+        copy_dir(&root.join(run), &copy);
         let path = copy.join("AcqData").join(file);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(from), "{file} holds no {from}");

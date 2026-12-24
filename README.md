@@ -211,7 +211,7 @@ exceptions are the timsTOF slices in `crates/rawbridge/tests/bruker_fixtures`. W
 | Agilent | Q-TOF DDA, profile and centroid (G6549A, 6550) | reads and matches pwiz | `crates/rawbridge/tests/agilent_qtof.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
 | Agilent | Q-TOF All Ions and DDA with DAD and pump signals (6546), Targeted MS/MS (6545) | reads and matches pwiz | `crates/rawbridge/tests/agilent_public_data.rs` (`mtbls8088_*`, `mtbls1334_qtof_targeted_msms`) |
 | Agilent | ion mobility (6560): drift scans and combined frames, all-ions frames | reads and matches pwiz | `crates/rawbridge/tests/agilent_ims.rs`, `crates/rawbridge/tests/agilent_public_data.rs` (`mtbls427_6560_*`) |
-| Agilent | SIM; `--srmAsSpectra` on one-point MRM spectra of zero intensity; Chip-cube without MSPeak.bin | fails closed | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
+| Agilent | SIM; directories without MSPeak.bin and MSProfile.bin data | fails closed | `crates/rawbridge/tests/agilent_reference.rs`, `crates/rawbridge/tests/agilent_public_data.rs` |
 | Agilent | ion mobility outside the verified 6560 instruments, writers and frame modes (single gate, no demultiplexing, single trap, positive) | fails closed | `crates/rawbridge/tests/agilent_ims.rs` (`ims_unverified_options_fail_closed`, `ims_unverified_writer_and_frame_size_fail_closed`) |
 | Agilent | DAD curves other than detector signals, and DAD next to pump signals, on instruments and writers other than G6546A / 11.0.221.1 | fails closed | `crates/rawbridge/src/adapters/agilent/data.rs` (`unknown_detector_signal_kind_is_unsupported`) |
 | Shimadzu | LCMS-9030 Q-TOF MS1 | reads and matches pwiz | `crates/rawbridge/tests/shimadzu_reference.rs` |

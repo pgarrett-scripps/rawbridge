@@ -34,7 +34,7 @@ converted by the ed8dc8a oracle with a scratch manifest (cells default, `--32 --
 | --- | --- | --- | --- | --- | --- | --- |
 | TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile.d | G6220A TOF (layout 4), centroids only, DAD spectra + signal | A | A | A | A | A (1) |
 | GFb_4Scan_TimeSegs_1530_100ng.d | 6410 QQQ (layout 5), scan + product ion + MRM | A | A | A | A | A (1) |
-| MRM Neg C5.d | 6410 QQQ, MRM negative | A | A | A | fails closed (3) | A (1) |
+| MRM Neg C5.d | 6410 QQQ, MRM negative | A | A | A | reads, one value not written (3) | A (1) |
 | RS080806_APCI_PIscan_CE35.d | 6410 QQQ, product ion, APCI | A | A | A | A | A (1) |
 | RS080806_NL_448.2_001.d | 6410 QQQ, neutral loss | A | A | A | A | A (1) |
 | RS080906_MMI_PIscan_CE35_250ms.d | 6410 QQQ, product ion, multimode source | A | A | A | A | A (1) |
@@ -57,7 +57,10 @@ one-point centroid block (12 bytes, the length of a one-bin quadrupole profile) 
 runs with a warning, as in the oracle, and is recorded as such. The QQQ cells of this column were
 measured with an earlier wiring of the same picker. The MRM Neg C5 cell is tier A because the picker
 reads no zero-intensity one-point spectra there (MRM scans stay chromatograms without `--srmAsSpectra`).
-(2) and (3): see "Modes that fail closed".
+(2): see "Modes that fail closed".
+(3) A spectrum of fewer than 10 points without a positive intensity: pwiz's lowest observed m/z loop reads indexes
+0 to 9 whatever the array size, so what it writes is undefined (MRM Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra,
+nothing for 13, 2.2e-308 for 2). We write no lowest observed m/z. The same holds for DAD spectra.
 (6) ImsSynthCCS.d, ImsSynthAllIons.d and ImsSynth_Chrom.d against oracle output made for round 2
 (`~/Data/public/rawbridge/agilent/oracle/ims/{default,combine}`, default and
 `--combineIonMobilitySpectra`), spectra and chromatograms in full: `crates/rawbridge/tests/agilent_ims.rs`.
@@ -126,12 +129,14 @@ ImsSynth*.d (pwiz fixtures) and MTBLS427 `20150813_1_pos_GC.d` (G6560A, 12480 dr
 | TIC chromatogram | frame `FrameScanTime`, `FrameTic` | one point per frame; `FrameTic` as stored (NaN when unset, as pwiz writes it); ms level 1 for every frame; MS1-only keeps the low-energy frames (pwiz reference ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML) |
 | metadata | Contents.xml | instrument model `InstrumentName`, MassHunter version `AcqSoftwareVersion`, no serial number, no ionization mode (no componentList) |
 
-Fail closed: frame methods other than sample frames with a single gate, no demultiplexing and a single trap
-(`FrameType`, `ImsGateMode`, `ImsMuxProcessing`, `ImsTrapMode` all 1); compressed drift-bin blocks; a drift
-scan whose first stored bin is a zero; frames out of order; drift-bin widths that change between methods; a fixed or
-low-energy collision energy; drift records with an m/z of interest; device signals or DAD spectra next to
-ion-mobility data; `--acceptZeroLengthSpectra` and `ignoreZeroIntensityPoints` (MIDAC's empty bins and
-zero-free frames are unverified).
+Refused, because the drift time, m/z, intensities or MS level are not known: frame methods other than sample frames
+with a single trap and no demultiplexing (`FrameType`, `ImsMuxProcessing`, `ImsTrapMode` 1; `ImsGateMode` 1 or 2);
+compressed drift-bin blocks; a drift scan whose first stored bin is a zero; frames out of order; drift-bin widths that
+change between methods; high-energy frames whose energy is fixed (msconvert writes them as MS1) or whose ramp does not end
+at its largest energy; low-energy frames with a collision energy; drift records with an m/z of interest;
+`--acceptZeroLengthSpectra` and `ignoreZeroIntensityPoints` (MIDAC's empty bins and zero-free frames).
+Device signals and DAD spectra are not written next to ion-mobility data, as in msconvert (MSV000090864; MTBLS427 with
+the DAD files of MTBLS8088).
 
 - **Drift time to CCS** (`SpectrumListIonMobility`; no conversion path uses it, pwiz has it for Skyline). From
   the single-field calibration in `AcqData/OverrideImsCal.xml`: t = TFix + Beta * CCS * sqrt(m / (m + drift gas
@@ -155,46 +160,57 @@ ignored. pwiz takes Pressure as bar and Flow as it stands, without reading the u
 
 ## Modes that fail closed
 
-Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writer (Contents.xml
-`AcqSoftwareVersion`) and polarity of the oracle fixture that verifies them; anything else fails closed:
+A run is refused only where its m/z, intensities, precursors, retention or drift times, or MS levels would have to
+be guessed.
 
-| Mode | Verified model | Verified writer | Polarity | Fixture |
+**Read with a warning** ("not compared with msconvert's output") when no run of that model, writer and polarity was
+compared: All Ions, Targeted MS/MS, profile-only Q-TOF data and 6560 ion mobility. Compared:
+
+| Mode | Model | Writer | Polarity | Run |
 |---|---|---|---|---|
 | 6560 ion mobility | G6560A, G6560sim | `6560 IM-QTOF B.06.00 (B6032)`, `6200 series TOF/6500 series Q-TOF B.06.00 (B6000)` | positive | MTBLS427, ImsSynth*.d |
-| 6560 multiplexed, not demultiplexed; recalibrated by IM-MS Reprocessor; pump signals (not written) | G6560A | `6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)` | positive | MSV000090864 |
+| 6560 multiplexed, not demultiplexed; recalibrated by IM-MS Reprocessor | G6560A | `6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)` | positive | MSV000090864 |
 | Q-TOF All Ions | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | positive | MTBLS8088 |
 | Targeted MS/MS (self-referencing product-ion scans) | G6545B | `6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)` | negative | MTBLS1334 |
+| Profiles only (no centroid block, no MSPeak.bin) | G6520B, G6538A | none named | positive | MSV000090781, PXD000479 |
+
+msconvert's output does not depend on these names: copies of MTBLS8088, MTBLS1334 and MTBLS427 with another model and
+writer give the same spectra, and copies of these and PXD000479 with the other polarity differ in the polarity term
+only. Ours equals msconvert's on all of them.
+
+**Left out with a warning, spectra read:** an LC module's signals (missing or cut-off `.cg`, type code, signal kind, unit
+or scale not known: see "Device signals"); DAD spectra (more than one `.sd` file, a file of another detector, a missing or
+cut-off `.sp`); a start time in a form other than the three above; an ion source of unknown `IonMode`. The
+"Sample ID" of sample_info.xml is not written, as in pwiz.
+
+**Refused:**
 
 - (2) SIM scans (`ScanType` 2): MHDAC's SIM transition Q1 is 609.25 where the record stores 609.3 and the
   point 609.296875 (reserpine-MS2sim-010.d); the rule is not reproducible from one example, and no public
   LC/MS SIM acquisition was found (PRIDE, MetaboLights, MassIVE, Zenodo, figshare; round 2, 2026-12-20). The whole file
   fails because the chromatogram list always holds the SIM transitions.
-- (3) Spectra of fewer than 10 points without a positive intensity, written with binary data: pwiz's lowest
-  observed m/z loop reads indexes 0..9 regardless of the array size, so the value it writes is undefined (MRM
-  Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra, nothing for 13, 2.2e-308 for 2). Same for DAD spectra.
 - Ion-mobility data outside the verified frame modes (see "Ion mobility (6560)").
 - Values the reader would have to guess: a scan whose `MassCalOffset` is not 0 but names no readable
   MSMassCal.bin record (0 means the default calibration); a calibration with other steps than Traditional and
   Polynomial, an unreadable number, or use flags that do not fit its coefficients; time-of-flight centroids
   without a calibration; 8-byte point lists that match MaxY neither as i32 nor as f32; no MSScan.xsd, or one
   without a field the scans are written from; an MSScan.bin that ends inside a record; targeted IM-MS/MS
-  (IMSFrame `IsolationMz` set); DAD or VWD signals in a unit other than abs or mAU, or with a scale.
+  (IMSFrame `IsolationMz` set).
 - A user calibration (see "User calibrations") in ion-mobility data, or whose index leaves out a scan, lists
   one twice, or points outside MSUserCal.bin.
-- Devices.xml type codes 1 to 3 (2 single quadrupole, 3 ion trap); several MS devices; MSScan layouts other than 4 (TOF), 5 (QQQ) and 6 (Q-TOF).
+- Devices.xml type codes 1 to 3 (2 single quadrupole, 3 ion trap); several MS devices; MSScan layouts other than
+  4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
   MSProfile.bin. TOF profiles are verified on one G6230B acquisition (PXD073416) only.
 - Q-TOF (device type 6): records with a profile block but no MSProfile.bin; centroid-only records with more
-  than one block, or without points but with a TIC; profile-only records (no centroid block, no MSPeak.bin) in
-  negative mode; scan types other than 1 and 512;
+  than one block, or without points but with a TIC; scan types other than 1 and 512;
   `ChromScaleFactor` not positive. Q-TOF All Ions (MS1 scans at a positive collision energy, reported as MS2
   with a window over the scan window; MTBLS8088) and Targeted MS/MS (product-ion scans naming themselves as
   survey scan: no precursor spectrumRef; MTBLS1334) are read. Profiles, TOF and Q-TOF alike, end with one zero
   bin past the last stored one only when that bin is non-zero (PXD073416, 3T3-L1_LD.d, MTBLS1334, MTBLS8088;
   the earlier "always" rule for Q-TOF came from 3T3-L1_LD.d alone and fails on 6545/6546 data).
 - `ScanType` codes other than 1, 256, 512, 2048 (precursor ion, neutral gain, total ion, ...); MS levels that
-  do not match the scan type; `IonMode` codes other than 1, 32, 64, 512, or more than one per file; polarity codes
-  other than 0 and 1.
+  do not match the scan type; polarity codes other than 0 and 1.
 - MS1 scans with a non-zero collision energy outside Q-TOF All Ions, negative collision energies in
   positive scans, MS/MS scans without an m/z of interest, records with parent scan or precursor charge fields
   (except Q-TOF product-ion scans).
@@ -204,13 +220,8 @@ Round-2 modes are read only for the instrument (Devices.xml `ModelNumber`), writ
   (format 2, 8 + 4n bytes) and point lists (format 3, or format 1 of 8n bytes), empty spectra.
 - MRM: two groups giving the same (Q1, Q3); transitions of both polarities; a group whose rows hold
   different product counts (order and merging unverified).
-- Device signals: a module type code outside 0, 7 to 60, 64, 99 and 100 (see "Device signals"); a signal kind
-  other than 1 and 2; Pressure in another unit than bar, Flow in another than µL/min or mL/min, detector signals
-  in another than abs or mAU, any with a scale; more than one `.sd` file.
 - Directories without spectra: no MSPeak.bin, and MSProfile.bin missing or empty (PXD031927 SNT_Rat_1_2.d was
   deposited so: 0 bytes). pwiz fails on it too ("Could not find file ...MSPeak.bin").
-- Contents.xml `AcquiredTime` in a form other than the three above; `sample_info.xml` with both a Sample Name
-  and a Sample ID.
 - A file path (`.d/AcqData/MSPeak.bin`) instead of the `.d` directory (pwiz's `fillInMetadata` fails on it too).
 
 ## Public data
@@ -230,9 +241,18 @@ smallest `.d` is 7 MB unzipped.
 | PXD020434 | FliMn-100-MS2.d.zip (9ec0be7e...049455) | 6550 Q-TOF, peptide DDA, as PXD020215 | matches (4595 spectra, 1296 MS/MS) |
 | PXD032664 | 210217_SEC4_AspN.zip (b0f90ffd...762cc3) | 6550 Q-TOF, peptide DDA (AspN), nanoESI, BinPump + LowflowPump | matches (16200 spectra, 105 MS/MS) |
 | PXD073416 | 240725BP42568-1.zip (a985d729...bb1051) | G6230B TOF, profile + centroids, MSMassCal.bin, VWD + 2 BinPumps (intact protein) | matches (297 profile spectra) |
-| PXD001507 | NaiveSFUnselB02.zip, HemocyteCellIngelS4_6.d (a7fa6e39...4ce2dbd) | G6520A Q-TOF chip DDA, centroids only, CapPump + NanoPump | matches (9287 spectra, 3929 MS/MS; 1531 MS1 scans without points) |
+| PXD001507 | NaiveSFUnselB02.zip, HemocyteCellIngelS4_6.d (a7fa6e39...74ce2dbd) | G6520A Q-TOF chip DDA, centroids only, CapPump + NanoPump | matches (9287 spectra, 3929 MS/MS; 1531 MS1 scans without points) |
 | PXD031402 | ecoli_4.zip (65589500...bb7db474) | 6550 Q-TOF, lysate DDA, IsoPump + BinPump | matches (11951 spectra, 7165 MS/MS), also with vendor peak picking; not kept as a test |
 | PXD028577 | 2HepRG_1KO_02.zip (99bb8a52...168ea7) | 6550 Q-TOF, lysate DDA | matches (63077 spectra, 56756 MS/MS), also with vendor peak picking; not kept as a test |
+| PXD000813 | GiRBC_GlcNAc_ingel_soluble_Br02.zip (77e83686...59a4c4f7) | G6520A Q-TOF chip DDA, centroids only | matches (9250 spectra, 3678 MS/MS), both modes; not kept |
+| PXD000479 | ZF48hrEmb_MSMS3_r1.d.zip (646af086...945a3abd) | G6538A Q-TOF DDA, profiles only | matches (2510 spectra, 1846 MS/MS); with `peakPicking vendor` the open picker, as no centroids are stored; not kept |
+| PXD051519 | 2-1_001.d.zip (2c8239b8...28a151d1) | G6530A Q-TOF DDA | matches (3852 spectra, 1419 MS/MS), both modes; not kept |
+| PXD057471 | Band7.d.zip (9640947b...3ba3a190) | G6540A Q-TOF DDA | matches (9211 spectra, 4169 MS/MS), both modes; not kept |
+| PXD024744 | UW_24_h.zip, MP11B.d (6b06a383...fbc419b3) | G6545B Q-TOF DDA, DAD spectra | matches (20823 spectra, 9685 MS/MS), both modes; not kept |
+| PXD014285 | wt_Glc_10hr_R3 (fd7ecd2f...b1425cae) | G6550A Q-TOF DDA | matches (34006 spectra, 22460 MS/MS), both modes; not kept |
+| PXD029605 | R__48h_3.d.zip (bef91703...9e80727b) | G6550A Q-TOF DDA | matches (36463 spectra, 22951 MS/MS), both modes; not kept |
+| PXD041903 | 20190423_Alex11.d.zip (0e4cb43b...133f2850) | G6550A Q-TOF DDA | matches (17152 spectra, 1633 MS/MS), both modes; not kept |
+| PXD059765 | SALT2_3.d.zip (a1665c8c...378b88a3) | G6550A Q-TOF DDA | matches (38395 spectra, 26302 MS/MS), both modes; not kept |
 | PXD031927 | SNT_Rat_1_2.d.zip (9b4d6f94...6a0661) | 6550A Q-TOF Chip-cube, deposited without spectra (MSProfile.bin of 0 bytes, no MSPeak.bin) | fails closed; pwiz fails too |
 | MTBLS1334 | STD_neg_MSMS_1min0069.d.zip (3b654ca1...522348) | G6545B Q-TOF, Targeted MS/MS by infusion, profiles + centroids, negative | matches (575 spectra) |
 | MTBLS8088 | Me_27_UV_auto_POs_2.d.zip (1d33bef7...e1f63bf09) | G6546A Q-TOF, Auto MS/MS (DDA), DAD, HiP-ALS, IsoPump, BinPump, TCC | matches (4030 spectra incl. DAD, 6 chromatograms) |
