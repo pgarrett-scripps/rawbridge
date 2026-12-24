@@ -70,6 +70,9 @@ pub enum PeakPickingAlgorithm {
     /// pwiz's CantWaiT wavelet picker with its defaults (snr 1.0, peak spacing 0.1):
     /// `--filter "peakPicking cwt msLevel=<ms_levels>"`.
     Cwt,
+    /// rawbridge's own Gaussian fit picker with its defaults (fitted m/z, no noise
+    /// floor): `--filter "peakPicking gaussian msLevel=<ms_levels>"`. Not in pwiz.
+    Gaussian,
 }
 
 impl Default for PeakPickingSettings {
@@ -84,7 +87,8 @@ impl Default for PeakPickingSettings {
 
 impl PeakPickingSettings {
     /// The msconvert `--filter` these settings apply, or `None` when off. A rawbridge run with
-    /// peak picking on equals msconvert's conversion with this filter.
+    /// peak picking on equals msconvert's conversion with this filter (`gaussian`: `rawbridge
+    /// convert`'s, pwiz has no such picker).
     pub fn msconvert_filter(&self) -> Option<String> {
         if !self.enabled {
             return None;
@@ -93,6 +97,7 @@ impl PeakPickingSettings {
         Some(match self.algorithm {
             PeakPickingAlgorithm::LocalMaximum => format!("peakPicking false {levels}"),
             PeakPickingAlgorithm::Cwt => format!("peakPicking cwt msLevel={levels}"),
+            PeakPickingAlgorithm::Gaussian => format!("peakPicking gaussian msLevel={levels}"),
         })
     }
 }
@@ -306,6 +311,13 @@ mod tests {
         assert_eq!(
             s.peak_picking.msconvert_filter().as_deref(),
             Some("peakPicking cwt msLevel=1-")
+        );
+        let s: Settings =
+            serde_json::from_str(r#"{"peak_picking": {"enabled": true, "algorithm": "gaussian"}}"#)
+                .unwrap();
+        assert_eq!(
+            s.peak_picking.msconvert_filter().as_deref(),
+            Some("peakPicking gaussian msLevel=1-")
         );
     }
 }

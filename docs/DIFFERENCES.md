@@ -86,6 +86,8 @@ side on a busy machine: the times are indicative.
 
 One file; a wider comparison may revisit the choice.
 
+An opt-in picker that pwiz does not have, `peakPicking gaussian` (fitted m/z), is described in [peakPicking](differences/filters-peakpicking.md#gaussian-fit-picker-extension).
+
 ## Extras (not in pwiz)
 
 `--mzPeak` (experimental, mzPeak specification 0.9 Draft 6) has no pwiz counterpart and no parity
