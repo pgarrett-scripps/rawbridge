@@ -584,6 +584,9 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
     } else {
         Arc::new(LocalMaximumPeakDetector::new(3))
     };
+    if let Some(note) = inner.peak_picking_note() {
+        warn(&note);
+    }
     if !vendor_requested {
         return Ok(Arc::new(SpectrumListPeakPicker::new(
             inner,

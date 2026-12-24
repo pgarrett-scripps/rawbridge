@@ -17,6 +17,17 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   8060 are read with a warning. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as
   msconvert does.
+- **Waters: `peakPicking` on ion mobility spectra gives a warning.** Their m/z differ from msconvert's by up to 2e-7
+  relative, so a few peaks can be picked differently. The peaks are the same as before. The library had this note
+  for every Waters run; now only runs with ion mobility get it.
+- **Waters: no second point at the same m/z.** Where a scan stores two neighbouring points of equal m/z, msconvert
+  returns the first only (except at the start of a scan); both were returned. Seen in quadrupole centroid scans: 36
+  of 279 scans of one fixture.
+- **Waters: runs whose spectra can be read are read.** Refused before: positive-ion SIR and quadrupole MS2 functions,
+  SIR functions with several masses, unknown storage layouts and function types, missing or cut trace files,
+  incomplete ion mobility side files, other values of `ADC Pushes Per IMS Increment`, paths with non-ASCII
+  characters. They are read as msconvert reads them; what is left out gives a warning. Runs whose m/z calibration or
+  precursors are missing are still refused. See docs/differences/reader-waters.md.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
   centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
   they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's

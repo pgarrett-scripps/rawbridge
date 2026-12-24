@@ -153,6 +153,9 @@ impl SpectrumList for StatsSpectrumList {
     ) -> Result<DetailLevel> {
         self.inner.min_level_accepted(predicate)
     }
+    fn peak_picking_note(&self) -> Option<String> {
+        self.inner.peak_picking_note()
+    }
     fn calibration_spectra_are_omitted(&self) -> bool {
         self.inner.calibration_spectra_are_omitted()
     }

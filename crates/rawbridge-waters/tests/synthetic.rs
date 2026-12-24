@@ -282,9 +282,9 @@ fn raw_points_of_a_scan() {
 
 /// A quadrupole "MS2" function (type 11, public MTBLS209 QC10.raw function 10: pwiz writes MS2
 /// spectra with the function record's set mass) is MS2, not MS1, and a function type without a
-/// known MS level is refused rather than read as MS1.
+/// known MS level is left out rather than read as MS1.
 #[test]
-fn function_types_without_a_known_ms_level_are_refused() {
+fn function_types_without_mass_spectra_are_left_out() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("run.raw");
     write_raw(&dir);
@@ -304,7 +304,24 @@ fn function_types_without_a_known_ms_level_are_refused() {
         .unwrap();
     assert_eq!(sp.ms_level, 2);
     assert_eq!(sp.precursor_mz, Some(321.5));
-    with_type(0x13);
-    let e = WatersRawReader.open(&dir).err().expect("unknown type");
-    assert!(e.to_string().contains("function type 19"), "{e}");
+    // the MS level of every spectrum
+    let levels = |code: u16| -> Vec<u32> {
+        with_type(code);
+        let mut run = WatersRawReader.open(&dir).unwrap();
+        (0..100)
+            .map_while(|i| run.read_spectrum(0, i).ok())
+            .map(|s| s.ms_level)
+            .collect()
+    };
+    let ms2 = levels(0x0B);
+    let of_function_2 = ms2.iter().filter(|&&l| l == 2).count();
+    assert!(of_function_2 > 0);
+    // TOF parent scan: MS1
+    let ms1 = levels(0x13);
+    assert_eq!(ms1.len(), ms2.len());
+    assert!(!ms1.contains(&2));
+    // neutral loss, delay: no spectra of the function
+    for code in [0x07, 0x02] {
+        assert_eq!(levels(code).len(), ms2.len() - of_function_2, "{code}");
+    }
 }

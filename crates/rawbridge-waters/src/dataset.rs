@@ -22,11 +22,11 @@ use serde_json::{Value, json};
 use crate::drift::{DriftIndex, decode_drift_scan, parse_drift_index};
 use crate::layout::{
     CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_BLOCK, FUNCTION_DAUGHTER,
-    FUNCTION_MRM, FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS,
-    FUNCTION_TOF_MSMS, FunctionBlock, ScanIndex, StatsLayout, decode_packed16, decode_packed32,
-    decode_value6, decode_value8, decode_value12, header_datetime, idx_record_len_for,
-    parse_chroms, parse_extern, parse_functions, parse_header_txt, parse_idx, parse_stats_layout,
-    value8_has_unknown_bits, value12_has_unknown_bits,
+    FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS, FUNCTION_TOF_MSMS,
+    FunctionBlock, ScanIndex, StatsLayout, decode_packed16, decode_packed32, decode_value6,
+    decode_value8, decode_value12, header_datetime, idx_record_len_for, parse_chroms, parse_extern,
+    parse_functions, parse_header_txt, parse_idx, parse_stats_layout, value8_has_unknown_bits,
+    value12_has_unknown_bits,
 };
 use crate::{WATERS_ID, WatersRawReader};
 
@@ -122,7 +122,13 @@ impl WatersFunction {
     }
     /// A scanning function whose values are (mass, intensity) pairs.
     fn is_spectral(&self) -> bool {
-        matches!(self.bytes_per_value, Some(12 | 8 | 6)) && !self.is_pda()
+        matches!(self.bytes_per_value, Some(12 | 8 | 6))
+            && !self.is_pda()
+            && (self.is_reference()
+                || self
+                    .block
+                    .as_ref()
+                    .is_none_or(|b| scan_ms_level(b.function_type()).is_some()))
     }
     /// A photodiode-array (UV/Vis) function: block type 0x0C, or a PDA/UV type text.
     fn is_pda(&self) -> bool {
@@ -144,9 +150,8 @@ impl WatersFunction {
             && !self.is_reference()
         {
             return match b.function_type() {
-                FUNCTION_TOF_MSMS | FUNCTION_DAUGHTER | FUNCTION_MS2 => 2,
                 FUNCTION_TOF_MS if self.high_energy => 2,
-                _ => 1,
+                t => scan_ms_level(t).unwrap_or(1),
             };
         }
         match self.kind.as_deref().map(str::to_ascii_uppercase) {
@@ -233,6 +238,8 @@ pub struct WatersRawDataset {
     extern_info: ExternInfo,
     inlet_inf: Option<String>,
     functions: Vec<WatersFunction>,
+    /// What was left out at open, and why.
+    warnings: Vec<String>,
     analog: Vec<AnalogChannel>,
     functions_inf_len: Option<u64>,
     /// Spectral scans merged by retention time: (function position, scan position).
@@ -387,40 +394,56 @@ fn unverified(feature: String) -> Error {
     )
 }
 
+/// MS level of a scanning function type, `None` for types without mass spectra (MRM, neutral loss
+/// and gain, diode array) or that msconvert does not know. From msconvert 3.0.26121 on copies of
+/// 091204_NFDM_008.raw with the type code of one function changed.
+fn scan_ms_level(function_type: u16) -> Option<u32> {
+    match function_type {
+        // Scan, SIR, Parents, Q1F, TOF, TOF Survey, MALDI TOF, TOF MS, TOF Parent
+        FUNCTION_SCAN | FUNCTION_SIR | 5 | 10 | 13 | 15 | 17 | FUNCTION_TOF_MS | 19 => Some(1),
+        // Daughters, MS2, TOF Daughter, Auto Daughters
+        FUNCTION_DAUGHTER | FUNCTION_MS2 | FUNCTION_TOF_MSMS | 24 => Some(2),
+        _ => None,
+    }
+}
+
 /// Refuses a function whose files would otherwise be read with a default in place of a value
 /// that decides its m/z, intensities or precursors. No file of the corpus is refused
 /// (`docs/differences/reader-waters.md`, "Missing or unexpected values").
-fn check_function(
-    f: &WatersFunction,
-    cal_line: Option<&str>,
-    stats_file: Option<&str>,
-) -> Result<()> {
+fn check_function(f: &WatersFunction, stats_file: Option<&str>) -> Result<()> {
     check_scan_steps(f)?;
-    if let Some(name) = stats_file {
+    let block_type = f.block.as_ref().map(FunctionBlock::function_type);
+    // The statistics give the precursors and, for function 2, the MS level.
+    let level = block_type.map_or_else(|| Some(f.ms_level()), scan_ms_level);
+    if let Some(name) = stats_file
+        && f.is_spectral()
+        && !f.is_reference()
+        && (level == Some(2) || f.number == 2)
+    {
         check_stats(f, name)?;
     }
+    // The precursor of a TOF MS/MS scan is its Set Mass statistic.
+    if block_type == Some(FUNCTION_TOF_MSMS)
+        && f.is_spectral()
+        && f.stats_layout
+            .as_ref()
+            .is_none_or(|l| l.set_mass_field().is_none())
+    {
+        return Err(unverified(format!(
+            "_FUNC{:03}.STS: no Set Mass, so the precursors of function {} are unknown",
+            f.number, f.number
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses a function whose m/z calibration is unknown.
+fn check_calibration(f: &WatersFunction, cal_line: Option<&str>) -> Result<()> {
     if !f.is_spectral() {
         return Ok(());
     }
     let n = f.number;
     let block_type = f.block.as_ref().map(FunctionBlock::function_type);
-    if let Some(t) = block_type
-        && !f.is_reference()
-        && !matches!(
-            t,
-            FUNCTION_SCAN
-                | FUNCTION_SIR
-                | FUNCTION_DAUGHTER
-                | FUNCTION_MRM
-                | FUNCTION_MS2
-                | FUNCTION_TOF_MS
-                | FUNCTION_TOF_MSMS
-        )
-    {
-        return Err(unverified(format!(
-            "function {n}: function type {t} has no known MS level"
-        )));
-    }
     // The storage layout and the calibration are taken from the first scan's flags.
     if f.scans.iter().any(|s| s.flags != f.scans[0].flags) {
         return Err(unverified(format!(
@@ -429,7 +452,7 @@ fn check_function(
     }
     // Quadrupole functions without a line are on the calibrated scale already
     // (160109_Mix1_calcurve_070.raw functions 13-24 match pwiz); no such TOF file is known.
-    let needs_line = matches!(block_type, None | Some(FUNCTION_TOF_MS | FUNCTION_TOF_MSMS));
+    let needs_line = matches!(block_type, None | Some(13..=19));
     let unknown = match cal_line {
         Some(_) => f.calibration.as_ref().is_none_or(|c| !c.is_usable()),
         None => needs_line,
@@ -438,16 +461,6 @@ fn check_function(
         return Err(unverified(format!(
             "_HEADER.TXT: Cal Function {n} is {}, so the m/z calibration is unknown",
             cal_line.map_or_else(|| "missing".into(), |v| format!("\"{v}\""))
-        )));
-    }
-    // The precursor of a TOF MS/MS scan is its Set Mass statistic.
-    if block_type == Some(FUNCTION_TOF_MSMS)
-        && f.stats_layout
-            .as_ref()
-            .is_none_or(|l| l.set_mass_field().is_none())
-    {
-        return Err(unverified(format!(
-            "_FUNC{n:03}.STS: no Set Mass, so the precursors of function {n} are unknown"
         )));
     }
     Ok(())
@@ -474,8 +487,8 @@ fn check_scan_steps(f: &WatersFunction) -> Result<()> {
     Ok(())
 }
 
-/// Every scan must have a readable Set Mass, Collision Energy and Pusher Frequency when the
-/// statistics file `name` describes them.
+/// Every scan must have a readable Set Mass and Collision Energy when the statistics file `name`
+/// describes them.
 fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
     let fail = |what: String| Err(unverified(format!("{name}: {what}")));
     let Some(l) = &f.stats_layout else {
@@ -484,13 +497,9 @@ fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
     if l.record_count(f.stats.len()) < f.scans.len() {
         return fail("fewer records than scans".into());
     }
-    for field in [
-        l.set_mass_field(),
-        l.field("Collision Energy"),
-        l.field("Pusher Frequency"),
-    ]
-    .into_iter()
-    .flatten()
+    for field in [l.set_mass_field(), l.field("Collision Energy")]
+        .into_iter()
+        .flatten()
     {
         let readable = |i| l.value(&f.stats, i, field).is_some_and(f64::is_finite);
         if !(0..f.scans.len()).all(readable) {
@@ -588,9 +597,12 @@ impl WatersRawDataset {
             .transpose()?
             .map(|t| parse_header_txt(&t))
             .unwrap_or_default();
-        let extern_inf = find(&files, "_extern.inf")
-            .map(|n| read_text(fs, &path.join(n)))
-            .transpose()?;
+        let mut warnings = Vec::new();
+        let extern_inf = find(&files, "_extern.inf").and_then(|n| {
+            read_text(fs, &path.join(&n))
+                .map_err(|e| warnings.push(format!("{n} is not used: {e}")))
+                .ok()
+        });
         let extern_info = extern_inf.as_deref().map(parse_extern).unwrap_or_default();
         let inlet_inf = find(&files, "_INLET.INF").and_then(|n| read_text(fs, &path.join(n)).ok());
         let functions_inf = find(&files, "_FUNCTNS.INF");
@@ -681,8 +693,18 @@ impl WatersRawDataset {
                 stats_layout,
                 stats,
             };
-            check_function(&function, cal_line, stats_file.as_deref())?;
-            functions.push(function);
+            check_function(&function, stats_file.as_deref())?;
+            match check_calibration(&function, cal_line) {
+                // no spectrum of another function needs the lock-spray reference
+                Err(e) if function.is_reference() => warnings.push(format!(
+                    "function {n} (lock mass reference, {} scans) is left out: {e}",
+                    function.scans.len()
+                )),
+                r => {
+                    r?;
+                    functions.push(function);
+                }
+            }
         }
         functions.sort_by_key(|f| f.number);
         let chroms = find(&files, "_CHROMS.INF")
@@ -697,9 +719,8 @@ impl WatersRawDataset {
             if *len > MAX_INDEX || n == 0 {
                 continue;
             }
-            let b = fs
-                .read(&path.join(name))
-                .map_err(|e| Error::io(path.join(name), e))?;
+            // an unreadable trace stays a channel without samples
+            let b = fs.read(&path.join(name)).unwrap_or_default();
             let body = b.get(CHRO_HEADER..).unwrap_or(&[]);
             let points = body
                 .as_chunks::<8>()
@@ -763,10 +784,17 @@ impl WatersRawDataset {
             extern_info,
             inlet_inf,
             functions,
+            warnings,
             analog,
             functions_inf_len,
             order,
         })
+    }
+
+    /// What was left out when the run was opened, and why: a lock-spray reference function without
+    /// a known calibration, an unreadable `_extern.inf`.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The functions, in number order.

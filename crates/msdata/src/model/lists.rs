@@ -250,6 +250,12 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
         false
     }
 
+    /// What a user should know before peaks are picked from these spectra by a filter, `None` for
+    /// most lists. The `peakPicking` filter gives it as a warning, once.
+    fn peak_picking_note(&self) -> Option<String> {
+        self.wrapper()?.inner.peak_picking_note()
+    }
+
     /// pwiz `SpectrumListWrapper::benefitsFromWorkerThreads()` (defined here for all lists;
     /// non-wrappers default to false).
     fn benefits_from_worker_threads(&self) -> bool {

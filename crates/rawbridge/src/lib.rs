@@ -154,11 +154,6 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
             None => "read through the msconvert-rs adapter (msconvert's conversion)".to_string(),
         },
     });
-    if format == Format::Waters && settings.peak_picking.enabled {
-        report.notes.push(
-            "peak_picking on Waters ion-mobility (drift-bin) spectra: their m/z are within 2e-7 of pwiz's but not bit-identical, so a few peaks can be picked differently from pwiz; other Waters spectra pick as pwiz does".to_string(),
-        );
-    }
     report::add_warnings(&mut report, warnings);
     Ok(Run {
         path,
