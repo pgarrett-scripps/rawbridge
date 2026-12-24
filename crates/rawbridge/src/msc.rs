@@ -10,9 +10,9 @@ use crate::spectrum::{
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
-    CVID, CVParam, MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_base_peak_intensity,
-    MS_base_peak_m_z, MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum,
-    MS_charge_state, MS_collision_energy, MS_collision_induced_dissociation,
+    CVID, CVParam, DetailLevel, MS_EMR_spectrum, MS_FAIMS_compensation_voltage,
+    MS_base_peak_intensity, MS_base_peak_m_z, MS_beam_type_collision_induced_dissociation,
+    MS_centroid_spectrum, MS_charge_state, MS_collision_energy, MS_collision_induced_dissociation,
     MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
     MS_electron_transfer_dissociation, MS_filter_string, MS_intensity_array,
@@ -33,6 +33,9 @@ use std::path::{Path, PathBuf};
 pub(crate) struct MscBackend {
     path: PathBuf,
     list: SpectrumListPtr,
+    /// The reader's own list, without the peak picking filter: it gives the MS level of a spectrum
+    /// without reading the rest.
+    unfiltered: SpectrumListPtr,
     /// What the file holds that is not a spectrum of this run, and why (for the read report).
     excluded: Vec<(String, usize)>,
     notes: Vec<String>,
@@ -131,14 +134,16 @@ impl MscBackend {
         let mut msd = reader
             .read(text, &head, run, config)
             .map_err(reader_error)?;
-        if let Some(filter) = filter {
-            apply_filter(path, format, &mut msd, filter)?;
-        }
-        let list = msd.run.spectrum_list_ptr.clone().ok_or(Error::Reader {
+        let no_list = || Error::Reader {
             path: path.to_path_buf(),
             format,
             message: "the reader produced no spectrum list".into(),
-        })?;
+        };
+        let unfiltered = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
+        if let Some(filter) = filter {
+            apply_filter(path, format, &mut msd, filter)?;
+        }
+        let list = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
         let mut excluded = Vec::new();
         let mut notes = Vec::new();
         if format == Format::SciexWiff {
@@ -160,6 +165,7 @@ impl MscBackend {
         Ok(MscBackend {
             path: path.to_path_buf(),
             list,
+            unfiltered,
             excluded,
             notes,
         })
@@ -315,6 +321,17 @@ impl Backend for MscBackend {
         Ok((out, 0))
     }
 
+    fn ms_level(&self, index: usize) -> Option<u8> {
+        if let Some(level) = self.unfiltered.known_ms_level(index) {
+            return u8::try_from(level).ok();
+        }
+        let s = self
+            .unfiltered
+            .spectrum_with_detail(index, DetailLevel::InstantMetadata)
+            .ok()?;
+        written_ms_level(&s)
+    }
+
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let identity = self.list.spectrum_identity(index).ok()?;
         Some(identity.id.as_str().into())
@@ -327,6 +344,11 @@ fn value<T: rawbridge_msdata::model::LexicalCast>(p: Option<&CVParam>) -> Option
 
 fn f64_of(c: &ParamContainer, cvid: CVID) -> Option<f64> {
     value(c.cv_param_ref(cvid))
+}
+
+/// The MS level msconvert writes, when it writes one.
+fn written_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
+    value::<i32>(s.params.cv_param_ref(MS_ms_level)).and_then(|level| u8::try_from(level).ok())
 }
 
 fn mobility(c: &ParamContainer) -> Option<IonMobility> {
@@ -484,9 +506,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
-        ms_level: value::<i32>(p.cv_param_ref(MS_ms_level))
-            .and_then(|l| u8::try_from(l).ok())
-            .unwrap_or(1),
+        ms_level: written_ms_level(s).unwrap_or(1),
         rt,
         polarity,
         centroided: p.has_cv_param(MS_centroid_spectrum),

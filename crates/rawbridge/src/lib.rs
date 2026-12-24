@@ -100,6 +100,10 @@ pub(crate) trait Backend: Send + Sync {
     /// The native id of the spectrum at `index`, without reading the spectrum. `None` when the
     /// file's index does not give it.
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>>;
+    /// The MS level of the spectrum at `index` when it can be had for less than its metadata.
+    fn ms_level(&self, _index: usize) -> Option<u8> {
+        None
+    }
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
 }
@@ -284,6 +288,9 @@ impl Run {
 
     /// The metadata of every spectrum in order, without peaks: [`Run::get_metadata`] of each, and
     /// counted as such in the read report.
+    ///
+    /// Cheap for most formats. For timsTOF and Shimadzu the metadata include values computed from
+    /// the peaks, so this takes about as long as [`Run::spectra`]; [`Run::ms_level`] avoids that.
     pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_ {
         (0..self.len()).map(move |i| self.get_metadata(i))
     }
@@ -292,14 +299,33 @@ impl Run {
     /// level. The peaks of other levels are not asked for.
     ///
     /// The read report counts each spectrum yielded once, and the spectra of other levels not at
-    /// all. A spectrum whose metadata cannot be read may be of any level: it is yielded as an
+    /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
     pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_ {
-        (0..self.len()).filter_map(move |i| match self.read(i, false) {
-            Ok((s, _)) if s.ms_level != ms_level => None,
-            Ok(_) => Some(self.get(i)),
-            Err(e) => Some(self.count(Err(e))),
-        })
+        (0..self.len()).filter_map(move |i| self.get_at_level(i, ms_level).transpose())
+    }
+
+    /// The spectrum at `index`, with peaks, if it is of this MS level, else `None`. This is what
+    /// [`Run::ms_level`] does for each index, for a caller that spreads the indices over threads.
+    pub fn get_at_level(&self, index: usize, ms_level: u8) -> Result<Option<Spectrum>> {
+        let len = self.len();
+        if index >= len {
+            return Err(Error::IndexOutOfRange { index, len });
+        }
+        // The metadata cost as much as the spectrum in some formats, so ask for the level first.
+        let (known, warnings) = with_warnings(|| self.backend.ms_level(index));
+        self.recorder.warnings(warnings);
+        let level = match known {
+            Some(level) => level,
+            None => match self.read(index, false) {
+                Ok((s, _)) => s.ms_level,
+                Err(e) => return self.count(Err(e)).map(Some),
+            },
+        };
+        if level != ms_level {
+            return Ok(None);
+        }
+        self.get(index).map(Some)
     }
 
     /// The index of the spectrum with this native id ([`Spectrum::native_id`]), the first one if
@@ -412,7 +438,11 @@ mod tests {
     /// MS levels 1, 2, 2, 1, 3, 2 with ids `b a c a d e`. The metadata of index 4 cannot be read,
     /// nor the peaks of index 5. Holds the indices whose peaks were asked for.
     #[derive(Default)]
-    struct Levels(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+    struct Levels {
+        decoded: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+        /// Whether the levels are known without the metadata.
+        known: bool,
+    }
 
     impl super::Backend for Levels {
         fn len(&self) -> usize {
@@ -420,7 +450,7 @@ mod tests {
         }
         fn get(&self, index: usize, peaks: bool) -> super::Result<(super::Spectrum, usize)> {
             if peaks {
-                self.0.lock().unwrap().push(index);
+                self.decoded.lock().unwrap().push(index);
             }
             if index == 4 || (peaks && index == 5) {
                 return Err(super::Error::Spectrum {
@@ -442,6 +472,9 @@ mod tests {
         fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
             Some(["b", "a", "c", "a", "d", "e"][index].into())
         }
+        fn ms_level(&self, index: usize) -> Option<u8> {
+            self.known.then(|| [1, 2, 2, 1, 3, 2][index])
+        }
     }
 
     fn run_of(backend: impl super::Backend + 'static) -> super::Run {
@@ -460,7 +493,7 @@ mod tests {
     #[test]
     fn one_ms_level_is_decoded_and_counted_once() {
         let levels = Levels::default();
-        let decoded = levels.0.clone();
+        let decoded = levels.decoded.clone();
         let run = run_of(levels);
         let ms2: Vec<_> = run.ms_level(2).collect();
         let indices: Vec<_> = ms2
@@ -479,9 +512,25 @@ mod tests {
     }
 
     #[test]
+    fn a_known_ms_level_needs_no_metadata() {
+        let run = run_of(Levels {
+            known: true,
+            ..Levels::default()
+        });
+        // the spectrum with unreadable metadata is known to be MS3
+        let read = |level| run.ms_level(level).map(|s| s.is_ok()).collect::<Vec<_>>();
+        assert_eq!(read(2), [true, true, false]);
+        assert_eq!(read(3), [false]);
+        assert_eq!(run.read_report().failed, 2);
+        assert!(run.get_at_level(0, 2).unwrap().is_none());
+        assert_eq!(run.get_at_level(0, 1).unwrap().unwrap().index, 0);
+        assert!(run.get_at_level(6, 1).is_err());
+    }
+
+    #[test]
     fn headers_read_no_peaks() {
         let levels = Levels::default();
-        let decoded = levels.0.clone();
+        let decoded = levels.decoded.clone();
         let run = run_of(levels);
         let headers: Vec<_> = run.headers().filter_map(super::Result::ok).collect();
         assert_eq!(headers.len(), 5);

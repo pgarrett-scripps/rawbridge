@@ -221,6 +221,13 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
         }
     }
 
+    /// The MS level of the spectrum at `index` when the list knows it without reading the spectrum,
+    /// for a list whose `DetailLevel::InstantMetadata` does read it. `None` says nothing about the
+    /// level. Not in pwiz.
+    fn known_ms_level(&self, _index: usize) -> Option<i32> {
+        None
+    }
+
     /// Data processing applied by this list (may be `None`). pwiz: `dataProcessingPtr()`.
     fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
         self.wrapper().map(|w| w.dp.clone())

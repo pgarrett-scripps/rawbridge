@@ -273,6 +273,11 @@ impl SpectrumList for SpectrumListShimadzu {
         )
     }
 
+    fn known_ms_level(&self, index: usize) -> Option<i32> {
+        let entry = self.index.get(index)?;
+        Some(self.rawfile.ms_level(entry.scan_number))
+    }
+
     fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {
         self.spectrum_centroided(index, detail_level, &|_| false)
     }

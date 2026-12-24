@@ -8,16 +8,20 @@ use crate::model::{
     CVID, CVID_Unknown, Chromatogram, ChromatogramIdentity, MS_number_of_detector_counts,
     UO_minute, UserParam,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Display;
 
 thread_local! {
     static COLLECTED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static CAPTURED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Print `msg` to stderr and hand it to the enclosing [`collect`], if there is one.
+/// Print `msg` to stderr, unless inside a [`capture`], and hand it to the enclosing [`collect`], if
+/// there is one.
 pub fn warn(msg: &str) {
-    eprintln!("{msg}");
+    if !CAPTURED.get() {
+        eprintln!("{msg}");
+    }
     COLLECTED.with_borrow_mut(|c| {
         if let Some(messages) = c {
             messages.push(msg.to_string());
@@ -84,9 +88,39 @@ pub fn collect<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     (result, messages)
 }
 
+/// [`collect`] without printing: for a caller that shows the warnings in its own way, such as
+/// Python's `warnings`.
+pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts the enclosing state back, also when `f` panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CAPTURED.set(self.0);
+        }
+    }
+    let _outer = Restore(CAPTURED.replace(true));
+    collect(f)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capture_gets_what_inner_collections_got_and_ends() {
+        let (inner, messages) = capture(|| {
+            assert!(CAPTURED.get());
+            capture(|| warn("a"));
+            assert!(CAPTURED.get());
+            collect(|| warn("b")).1
+        });
+        assert_eq!(inner, ["b"]);
+        assert_eq!(messages, ["a", "b"]);
+        assert!(!CAPTURED.get());
+        let caught = std::panic::catch_unwind(|| capture(|| panic!("expected by this test")));
+        assert!(caught.is_err());
+        assert!(!CAPTURED.get());
+    }
 
     #[test]
     fn collects_what_is_warned_inside_only() {
