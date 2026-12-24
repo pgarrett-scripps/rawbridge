@@ -248,6 +248,21 @@ impl Backend for ThermoBackend {
         report
             .notes
             .push(format!("Thermo scans by type: {}", kinds.join(", ")));
+        let masters = rawbridge_thermo::check_master_scans(&self.raw);
+        if let Some((scan, master)) = masters.first {
+            let message = format!(
+                "{} MSn scans name a master scan that cannot have triggered them ({} not in this run, {} \
+                 not earlier, {} of a higher MS level; first: scan {scan} names {master}). Where the \
+                 number is not an earlier scan of the run, the master scan is derived from the scan \
+                 events instead. The scan trailers may not line up with the scans",
+                masters.total(),
+                masters.missing,
+                masters.not_earlier,
+                masters.higher_level
+            );
+            crate::print_warning(&message);
+            crate::report::add_warnings(report, vec![message]);
+        }
     }
 
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {

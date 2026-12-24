@@ -186,6 +186,14 @@ const EMPTY_PROFILE_ONLY: &str = "one or more spectra are returned without peaks
     centroid them, or thermo.centroid = false to read profiles \
     (ReadReport.empty_profile_only counts them)";
 
+/// Print a warning of the library itself, as the readers print theirs.
+pub(crate) fn print_warning(message: &str) {
+    #[cfg(feature = "msc")]
+    rawbridge_msdata::warning::warn(message);
+    #[cfg(not(feature = "msc"))]
+    eprintln!("{message}");
+}
+
 /// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
 fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[cfg(feature = "msc")]
@@ -270,10 +278,7 @@ impl Run {
 
     /// Print a warning of the library itself and add it to the read report.
     fn warn(&self, message: &str) {
-        #[cfg(feature = "msc")]
-        rawbridge_msdata::warning::warn(message);
-        #[cfg(not(feature = "msc"))]
-        eprintln!("{message}");
+        print_warning(message);
         self.recorder.warnings(vec![message.to_string()]);
     }
 

@@ -922,6 +922,24 @@ fn peak_picking(algorithm: rawbridge::PeakPickingAlgorithm) -> Settings {
     }
 }
 
+/// The master scan check: a scan cut out of a longer run (its trailer names scan 1416) gives one
+/// warning when it is opened, an ordinary run none.
+#[cfg(feature = "thermo")]
+#[test]
+fn thermo_master_scan_outside_the_run_is_reported() {
+    for (name, expected) in [
+        ("IsolationMzOffset-ReportedMassOffset.raw", 1),
+        ("090701-LTQVelos-unittest-01.raw", 0),
+    ] {
+        let Some(path) = fixture("Thermo", name) else {
+            continue;
+        };
+        let notes = rawbridge::open(&path).unwrap().read_report().notes;
+        let warnings = notes.iter().filter(|n| n.contains("name a master scan"));
+        assert_eq!(warnings.count(), expected, "{name}: {notes:?}");
+    }
+}
+
 /// Thermo scans stored as a profile only (LTQ Velos: 15 full MS1, 14 zoom and 14 MS2): without
 /// `peak_picking` they come back empty, counted and with one warning; with it they equal
 /// msconvert's `peakPicking false 1-` and `peakPicking cwt msLevel=1-`. Every scan with stored
