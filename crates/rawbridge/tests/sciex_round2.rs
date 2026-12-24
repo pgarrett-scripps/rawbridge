@@ -602,8 +602,7 @@ fn unknown_instrument_is_an_error_only_when_asked() {
     };
     let e = ReaderABI
         .read(path.to_str().unwrap(), &[], 0, &cfg)
-        .err()
-        .expect("an error")
+        .expect_err("an error")
         .to_string();
     assert!(e.contains("unable to determine instrument model"), "{e}");
     assert!(
