@@ -242,6 +242,146 @@ fn pxd001507_6520_empty_scans_and_nano_pumps() {
     assert_matches_oracle("PXD001507", "HemocyteCellIngelS4_6.d");
 }
 
+/// A writable copy of a public run in the temporary directory, removed when dropped.
+struct TempRun(PathBuf);
+
+impl TempRun {
+    fn copy(rel: &str, tag: &str) -> Option<Self> {
+        let source = root()?.join(rel);
+        if !source.is_dir() {
+            require_fixtures::skip(format!("{} is missing", source.display()));
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("agilent-{tag}-{}.d", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("AcqData")).unwrap();
+        for e in std::fs::read_dir(source.join("AcqData")).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_file() {
+                // not fs::copy: it keeps the read-only mode of the source
+                let bytes = std::fs::read(e.path()).unwrap();
+                std::fs::write(dir.join("AcqData").join(e.file_name()), bytes).unwrap();
+            }
+        }
+        Some(TempRun(dir))
+    }
+
+    /// Replace `old`, which must occur, in a text file of AcqData.
+    fn edit(&self, file: &str, old: &str, new: &str) {
+        let path = self.0.join("AcqData").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(old), "{file}: {old}");
+        std::fs::write(&path, text.replacen(old, new, 1)).unwrap();
+    }
+
+    fn read(&self) -> (MSData, Vec<String>) {
+        rawbridge_msdata::warning::collect(|| {
+            ReaderAgilent
+                .read(self.0.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+                .unwrap()
+        })
+    }
+}
+
+impl Drop for TempRun {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Assert that the spectra equal those of the oracle's `oracle/<name>.mzML`.
+fn assert_spectra_match(ours: &MSData, oracle: &str) {
+    let theirs =
+        rawbridge_formats::mzml::read::read_mzml(&root().unwrap().join("oracle").join(oracle))
+            .expect("read oracle");
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(
+        ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+        theirs.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
+        &mut ab,
+        &mut ba,
+        &diff_config(),
+    )
+    .unwrap();
+    assert!(ab.spectra.is_empty() && ba.spectra.is_empty(), "{oracle}");
+}
+
+/// What the spectra do not need never refuses a run: one warning each, all spectra equal to pwiz's.
+#[test]
+fn unreadable_extras_are_left_out() {
+    let Some(run) = TempRun::copy("PXD001507/HemocyteCellIngelS4_6.d", "extras") else {
+        return;
+    };
+    std::fs::remove_file(run.0.join("AcqData/CapPump1.cg")).unwrap();
+    std::fs::write(run.0.join("AcqData/NanoPump1.cg"), [0u8; 90]).unwrap();
+    std::fs::write(run.0.join("AcqData/DAD1.sd"), [1u8; 40]).unwrap();
+    std::fs::write(run.0.join("AcqData/DAD2.sd"), [1u8; 40]).unwrap();
+    run.edit("Contents.xml", "2014-02-16T14:25:03Z", "yesterday");
+    let (msd, warnings) = run.read();
+    assert_spectra_match(&msd, "PXD001507/HemocyteCellIngelS4_6.mzML");
+    assert_eq!(
+        msd.run.chromatogram_list_ptr.as_ref().unwrap().size(),
+        1,
+        "the TIC only"
+    );
+    assert_eq!(msd.run.start_time_stamp, "");
+    let left_out: Vec<&str> = warnings
+        .iter()
+        .filter_map(|w| {
+            w.strip_prefix("[Reader_Agilent] ")?
+                .split(" left out: ")
+                .next()
+        })
+        .collect();
+    assert_eq!(
+        left_out,
+        [
+            "start time",
+            "signals of CapPump1",
+            "signal NanoPump1 A",
+            "signal NanoPump1 B",
+            "DAD spectra"
+        ],
+        "{warnings:?}"
+    );
+}
+
+/// Model and writer do not change what msconvert writes (made with these names, equal output):
+/// another one is read with a warning. Targeted MS/MS and ion mobility.
+#[test]
+fn another_model_and_writer_is_read_with_a_warning() {
+    for (rel, model, writer, oracle, mode) in [
+        (
+            "MTBLS1334/STD_neg_MSMS_1min0069.d",
+            "G6545B",
+            "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
+            "MTBLS1334/STD_neg_MSMS_1min0069.mzML",
+            "Targeted MS/MS",
+        ),
+        (
+            "MTBLS427/20150813_1_pos_GC.d",
+            "G6560A",
+            "6560 IM-QTOF B.06.00 (B6032)",
+            "MTBLS427/20150813_1_pos_GC.mzML",
+            "ion-mobility",
+        ),
+    ] {
+        let Some(run) = TempRun::copy(rel, &mode.replace([' ', '/'], "")) else {
+            continue;
+        };
+        assert!(run.read().1.is_empty(), "{rel}: compared as it is");
+        run.edit("Devices.xml", model, "G6550A");
+        run.edit("Contents.xml", writer, "B.99");
+        let (msd, warnings) = run.read();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains(mode) && warnings[0].contains("not compared with msconvert"),
+            "{warnings:?}"
+        );
+        assert_spectra_match(&msd, oracle);
+    }
+}
+
 /// MS/MS precursors at chosen distances around MHDAC's 10 ppm grouping limit, written into a copy of
 /// PXD007772 by scripts/agilent_precursor_groups.py.
 #[test]

@@ -4,7 +4,9 @@
 
 //! `SpectrumList_Agilent`.
 
-use crate::adapters::agilent::data::{BlockKind, CcsCalibration, MassHunterData, XAxis};
+use crate::adapters::agilent::data::{
+    BlockKind, CcsCalibration, MassHunterData, XAxis, is_all_ions,
+};
 use crate::adapters::agilent::detail::*;
 use rawbridge_agilent::layout::FORMAT_PEAK;
 use rawbridge_filters::IntegerSet;
@@ -251,7 +253,7 @@ impl SpectrumListAgilent {
         // watching out for MS1 with nonzero collision energy - return as an MS2 with a huge window
         // (Q-TOF All Ions; MassHunterData::open refuses it elsewhere)
         let collision_energy = rec.collision_energy.unwrap_or(0.0);
-        let all_ions = ms_level == 1 && collision_energy > 0.0;
+        let all_ions = is_all_ions(rec);
         if all_ions {
             ms_level = 2;
             spectrum_type = MS_MSn_spectrum;
@@ -261,7 +263,7 @@ impl SpectrumListAgilent {
                 .set_cv(translate_as_activation_type(device_type));
             precursor
                 .activation
-                .set(MS_collision_energy, collision_energy, UO_electronvolt);
+                .set(MS_collision_energy, collision_energy.abs(), UO_electronvolt);
             result.precursors.push(precursor);
         }
         result.set_value(MS_ms_level, ms_level);
@@ -395,16 +397,10 @@ impl SpectrumListAgilent {
                     (0..10.min(intensity_array.len())).find(|&i| intensity_array[i] > 0.0)
                 {
                     result.set(MS_lowest_observed_m_z, mz_array[i], MS_m_z);
-                } else if intensity_array.len() < 10 {
-                    // pwiz scans indexes 0..10 whatever the array size, so it reads past the end of
-                    // a short array without a positive intensity (MRM Neg C5.d --srmAsSpectra writes
-                    // 0.0, nothing, or 2.2e-308 for such spectra)
-                    return Err(runtime(format!(
-                        "[SpectrumList_Agilent::spectrum] scan {}: {} points without a positive intensity: the lowest observed m/z pwiz writes is undefined (it reads past the array)",
-                        rec.scan_id,
-                        intensity_array.len()
-                    )));
                 }
+                // else pwiz scans indexes 0..10 whatever the array size, so it reads past the end of a
+                // short array without a positive intensity (MRM Neg C5.d --srmAsSpectra writes 0.0,
+                // nothing, or 2.2e-308 for such spectra); nothing is written here
                 for i in (1..intensity_array.len()).rev() {
                     if intensity_array[i] > 0.0 {
                         result.set(MS_highest_observed_m_z, mz_array[i], MS_m_z);
@@ -634,13 +630,8 @@ impl SpectrumListAgilent {
         if !wl.is_empty() {
             if let Some(i) = (0..10.min(it.len())).find(|&i| it[i] != 0.0) {
                 result.set(MS_lowest_observed_wavelength, wl[i], UO_nanometer);
-            } else if it.len() < 10 {
-                // pwiz reads past the end of the array here (undefined)
-                return Err(runtime(format!(
-                    "[SpectrumList_Agilent::spectrum] DAD spectrum {row}: {} points without a non-zero value: the lowest observed wavelength pwiz writes is undefined",
-                    it.len()
-                )));
             }
+            // else pwiz reads past the end of an array of fewer than 10 points; nothing is written here
             for i in (1..it.len()).rev() {
                 if it[i] != 0.0 {
                     result.set(MS_highest_observed_wavelength, wl[i], UO_nanometer);
@@ -742,8 +733,7 @@ impl SpectrumListAgilent {
         }
         let row = self.data.rows.get(ie.row_number)?;
         let rec = &row.rec;
-        let all_ions = rec.ms_level == 1 && rec.collision_energy.unwrap_or(0.0) > 0.0;
-        let ms_level = if all_ions { 2 } else { rec.ms_level };
+        let ms_level = if is_all_ions(rec) { 2 } else { rec.ms_level };
         let stored = match row.block {
             // ion mobility: pwiz has no vendor centroids for it either
             _ if ie.ims.is_some() => Some(false),

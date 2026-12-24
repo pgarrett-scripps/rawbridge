@@ -12,15 +12,16 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   apart (PXD031402, PXD028577). The limit up to which pwiz averages neighbouring precursors is now known
   exactly.
 - **Agilent: more DDA runs are read:** 6520 runs with a capillary and a nano pump, scans without points in
-  centroid-only runs, and profile-only runs of any Q-TOF model (6538) in positive mode. Which signals of an LC
+  centroid-only runs, and profile-only runs of any Q-TOF model (6538). Which signals of an LC
   module are written follows msconvert for 57 module types.
 - **A run is not refused for something its spectra do not need.** An unknown pump, detector, trace unit, ion source,
   serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a
-  part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Shimadzu, UIMF and Mobilion;
+  part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Agilent, Shimadzu, UIMF and Mobilion;
   each reader's page in `docs/differences` lists its cases.
 - **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models, SRM in negative
   polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles other than the LCMS-2020, 8050 and
-  8060 are read with a warning. Mobilion runs in negative polarity are read.
+  8060 are read with a warning. So are Agilent All Ions, Targeted MS/MS and 6560 ion mobility runs of any Q-TOF model and
+  writer, and all three and profile-only runs in either polarity. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as
   msconvert does.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2

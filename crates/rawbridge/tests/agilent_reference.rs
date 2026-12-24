@@ -289,9 +289,9 @@ fn sim_fails_closed() {
 }
 
 /// pwiz reads past the end of a one-point MRM spectrum whose intensity is 0 (the lowest observed
-/// m/z it writes is undefined), so such spectra fail closed; positive ones convert.
+/// m/z it writes is undefined); such spectra are read without that value.
 #[test]
-fn zero_intensity_mrm_spectrum_fails_closed() {
+fn zero_intensity_mrm_spectrum_has_no_lowest_observed_mz() {
     let d = tarball_data().join("MRM Neg C5.d");
     if !present(&[&d]) {
         return;
@@ -303,8 +303,8 @@ fn zero_intensity_mrm_spectrum_fails_closed() {
     let msd = read(&d, &cfg);
     let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
     // scanId=1 has intensity 0, scanId=4 has 4
-    assert!(sl.spectrum(0, true).is_err());
-    assert!(sl.spectrum(3, true).is_ok());
-    // metadata-only reads do not touch the arrays' lowest observed m/z loop
-    assert!(sl.spectrum(0, false).is_ok());
+    for (index, has) in [(0, false), (3, true)] {
+        let s = sl.spectrum(index, true).unwrap();
+        assert_eq!(s.has_cv_param(MS_lowest_observed_m_z), has, "{index}");
+    }
 }
