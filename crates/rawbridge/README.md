@@ -200,11 +200,12 @@ the PSM comparison).
 
 Thermo files usually store centroids beside each profile, and `thermo.centroid = true` returns those,
 with `peak_picking` on or off. Some ion-trap scans are stored as a profile only: zoom scans, and full
-scans when the method asks for profile data. With `peak_picking` on they are picked, equal to
-the filter above. With it off they come back without peaks: `ReadReport::empty_profile_only`
-counts them, and the run gives one warning with the number of zoom, full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and picks
-nothing. A build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other
-format's feature, or `thermo-msconvert`, brings it in.
+scans when the method asks for profile data. With `peak_picking` on they are picked, equal to the
+filter above. With it off, or at an MS level outside `ms_levels`, they come back without peaks:
+`ReadReport::empty_profile_only` counts them, and the run gives one warning with the number of zoom,
+full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and picks nothing. A
+build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other format's
+feature, or `thermo-msconvert`, brings it in.
 
 Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Waters MSe_Short,
 Minimal_DDA, HDDDA_Short_noLM, DDA_IsolationWindow and Agilent RS080806_APCI_PIscan_CE35 (170

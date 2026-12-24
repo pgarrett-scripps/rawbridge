@@ -296,10 +296,19 @@ impl Backend for ThermoBackend {
             .filter(|(n, _)| *n > 0)
             .map(|(n, kind)| format!("{n} {kind}"))
             .collect();
+        let remedy = "Set peak_picking.enabled to centroid them".to_string();
+        #[cfg(feature = "msc")]
+        let remedy = match &self.picker {
+            Some(picker) => format!(
+                "peak_picking is on, but peak_picking.ms_levels = {:?} leaves out their MS level: \
+                 include it to centroid them",
+                picker.ms_levels
+            ),
+            None => remedy,
+        };
         format!(
             "{} of {} scans are stored as a profile only, without centroids ({}), and are returned \
-             without peaks. Set peak_picking.enabled to centroid them, or thermo.centroid = false to \
-             read profiles",
+             without peaks. {remedy}, or set thermo.centroid = false to read profiles",
             kinds.iter().map(|(n, _)| n).sum::<usize>(),
             self.scans.len(),
             named.join(", ")

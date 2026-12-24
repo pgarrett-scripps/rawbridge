@@ -225,6 +225,7 @@ pub(crate) fn peak_picker(
             crate::PeakPickingAlgorithm::Cwt => Box::new(CwtPeakDetector::new(1.0, 0, 0.1, false)),
             crate::PeakPickingAlgorithm::Gaussian => Box::new(GaussianFitPeakDetector::default()),
         },
+        ms_levels: settings.ms_levels.trim().to_string(),
         levels,
     }))
 }
@@ -234,6 +235,8 @@ pub(crate) fn peak_picker(
 pub(crate) struct PeakPicker {
     detector: Box<dyn rawbridge_filters::spectrum::peak_picking::PeakDetector>,
     levels: rawbridge_filters::IntegerSet,
+    /// The setting `levels` was parsed from.
+    pub(crate) ms_levels: String,
 }
 
 #[cfg(feature = "thermo")]

@@ -450,7 +450,11 @@ mod tests {
         fn len(&self) -> usize {
             6
         }
-        fn get(&self, index: usize, peaks: bool) -> super::Result<(super::Spectrum, usize)> {
+        fn get(
+            &self,
+            index: usize,
+            peaks: bool,
+        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
             if peaks {
                 self.0.lock().unwrap().push(index);
             }
@@ -469,7 +473,11 @@ mod tests {
                 intensity: if peaks { vec![2.0, 1.0] } else { vec![] },
                 ..super::Spectrum::default()
             };
-            Ok((s, usize::from(peaks)))
+            let left_out = super::LeftOut {
+                peaks: usize::from(peaks),
+                profile: false,
+            };
+            Ok((s, left_out))
         }
         fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
             Some(["b", "a", "c", "a", "d", "e"][index].into())
@@ -508,6 +516,52 @@ mod tests {
         assert_eq!(report.by_ms_level, [(2, 2)].into());
         assert_eq!((report.failed, report.dropped_peaks), (2, 2));
         assert_eq!(report.failures["damaged #"], 2);
+    }
+
+    /// MS levels 1, 2, 2, 3; the file stores only a profile for all but the last.
+    struct ProfileOnly;
+
+    impl super::Backend for ProfileOnly {
+        fn len(&self) -> usize {
+            4
+        }
+        fn get(
+            &self,
+            index: usize,
+            peaks: bool,
+        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
+            let s = super::Spectrum {
+                index,
+                ms_level: [1, 2, 2, 3][index],
+                metadata_only: !peaks,
+                ..super::Spectrum::default()
+            };
+            let left_out = super::LeftOut {
+                peaks: 0,
+                profile: peaks && index < 3,
+            };
+            Ok((s, left_out))
+        }
+        fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
+            None
+        }
+    }
+
+    #[test]
+    fn empty_profile_only_spectra_of_one_ms_level_are_counted_and_warned_about_once() {
+        let run = run_of(ProfileOnly);
+        let state = |run: &super::Run| {
+            let report = run.read_report();
+            (report.empty_profile_only, report.notes.len())
+        };
+        assert_eq!(run.ms_level(3).count(), 1);
+        assert_eq!(run.headers().count(), 4);
+        assert_eq!(state(&run), (0, 0));
+        assert_eq!(run.ms_level(2).count(), 2);
+        assert_eq!(state(&run), (2, 1));
+        assert_eq!(run.ms_level(1).count(), 1);
+        assert_eq!(state(&run), (3, 1));
+        assert!(run.read_report().notes[0].contains("returned without peaks"));
     }
 
     #[test]

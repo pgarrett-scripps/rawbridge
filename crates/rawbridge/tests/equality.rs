@@ -970,8 +970,21 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
     one(
         warnings(&default),
         "warning: 43 of 99 scans are stored as a profile only, without centroids (14 zoom, 15 full \
-         MS1, 14 MSn), and are returned without peaks.",
+         MS1, 14 MSn), and are returned without peaks. Set peak_picking.enabled to centroid them, or",
     );
+
+    // Run::ms_level counts the scans of its level only, and warns once over several passes
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!(run.ms_level(3).filter(Result::is_ok).count(), 13);
+    assert_eq!(run.read_report().empty_profile_only, 0);
+    assert!(warnings(&run).is_empty());
+    for (level, counted) in [(2, 14), (1, 14 + 29)] {
+        let read: Vec<Spectrum> = run.ms_level(level).map(Result::unwrap).collect();
+        let expected: Vec<_> = stored.iter().filter(|s| s.ms_level == level).collect();
+        assert_eq!(read.iter().collect::<Vec<_>>(), expected);
+        assert_eq!(run.read_report().empty_profile_only, counted);
+        one(warnings(&run), "warning: 43 of 99 scans");
+    }
 
     let config = rawbridge_msdata::io::ReaderConfig {
         sim_as_spectra: true,
@@ -1016,8 +1029,16 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
     assert_eq!(run.read_report().empty_profile_only, 29);
     one(
         warnings(&run),
-        "warning: 29 of 99 scans are stored as a profile only, without centroids (14 zoom, 15 full MS1)",
+        "warning: 29 of 99 scans are stored as a profile only, without centroids (14 zoom, 15 full \
+         MS1), and are returned without peaks. peak_picking is on, but peak_picking.ms_levels = \
+         \"2-\" leaves out their MS level: include it to centroid them, or set",
     );
+    let picked = |run: rawbridge::Run| {
+        run.ms_level(2)
+            .filter(|s| !s.as_ref().unwrap().is_empty())
+            .count()
+    };
+    assert_eq!(picked(run), 28);
 
     // a search that skips MS1 is told about its MS2 scans only
     let mut settings = Settings::default();
