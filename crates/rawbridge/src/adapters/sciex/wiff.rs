@@ -1486,8 +1486,10 @@ fn open_sample(
 fn block_start(table: &[u8], number: u32) -> Option<u64> {
     table
         .get(STREAM_PREAMBLE..)?
-        .chunks_exact(16)
-        .find(|r| le_u32(r, 0) == Some(number))
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .find(|r| le_u32(&r[..], 0) == Some(number))
         .and_then(|r| Some(u64::from_le_bytes(r[4..12].try_into().ok()?)))
 }
 
