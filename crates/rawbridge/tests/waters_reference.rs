@@ -343,14 +343,15 @@ fn ignore_calibration_scans_drops_the_lock_mass_function() {
     }
 }
 
-/// peakPicking vendor: profile spectra (including drift bins) fail closed, centroid spectra pass
-/// through.
+/// The reader's own entry point for vendor centroiding, which no filter uses: profile spectra fail
+/// closed; centroid spectra and drift bins are returned as stored, as in pwiz (`doCentroid = false`),
+/// for the local maximum picker to take.
 #[test]
 fn vendor_centroiding_fails_closed_on_profile_data() {
-    for (raw, profile) in [
+    for (raw, fails) in [
         ("ATEHLSTLSEK_profile.raw", true),
         ("ATEHLSTLSEK_LM_684.3469.raw", false),
-        ("HDMSe_Short_noLM.raw", true),
+        ("HDMSe_Short_noLM.raw", false),
     ] {
         let d = data().join(raw);
         if !present(&[&d]) {
@@ -362,7 +363,13 @@ fn vendor_centroiding_fails_closed_on_profile_data() {
         let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
         let w = sl.as_any().downcast_ref::<SpectrumListWaters>().unwrap();
         let r = w.spectrum_centroided(0, DetailLevel::FullData, &|_| true);
-        assert_eq!(r.is_err(), profile, "{raw}");
+        assert_eq!(r.is_err(), fails, "{raw}");
+        if let Ok(s) = r {
+            let stored = sl.spectrum(0, true).unwrap();
+            assert_eq!(points(&s), points(&stored), "{raw}");
+            let profile = |s: &Spectrum| s.has_cv_param(MS_profile_spectrum);
+            assert_eq!(profile(&s), profile(&stored), "{raw}");
+        }
     }
 }
 
