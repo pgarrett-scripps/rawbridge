@@ -108,6 +108,10 @@ pub(crate) trait Backend: Send + Sync {
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)>;
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
+    /// The warning for spectra returned with [`LeftOut::profile`], asked for at the first one.
+    fn empty_profile_only(&self) -> String {
+        "spectra stored as a profile only are returned without peaks".into()
+    }
 }
 
 /// An open acquisition.
@@ -179,12 +183,6 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         tdf: std::sync::OnceLock::new(),
     })
 }
-
-/// The warning for [`ReadReport::empty_profile_only`], once per run.
-const EMPTY_PROFILE_ONLY: &str = "one or more spectra are returned without peaks although the file \
-    has a profile signal for them: it stores no centroids there. Set peak_picking.enabled to \
-    centroid them, or thermo.centroid = false to read profiles \
-    (ReadReport.empty_profile_only counts them)";
 
 /// Print a warning of the library itself, as the readers print theirs.
 pub(crate) fn print_warning(message: &str) {
@@ -265,7 +263,7 @@ impl Run {
             Ok((mut s, left_out)) => {
                 s.sort_by_mz();
                 if self.recorder.ok(&s, left_out) {
-                    self.warn(EMPTY_PROFILE_ONLY);
+                    self.warn(&self.backend.empty_profile_only());
                 }
                 Ok(s)
             }

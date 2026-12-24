@@ -951,12 +951,13 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
     let Some(path) = fixture("Thermo", "090701-LTQVelos-unittest-01.raw") else {
         return;
     };
-    let warnings = |run: &rawbridge::Run| {
-        let notes = run.read_report().notes;
-        notes
-            .iter()
-            .filter(|n| n.starts_with("warning: ") && n.contains("without peaks"))
-            .count()
+    let warnings = |run: &rawbridge::Run| -> Vec<String> {
+        let notes = run.read_report().notes.into_iter();
+        notes.filter(|n| n.contains("without peaks")).collect()
+    };
+    let one = |found: Vec<String>, start: &str| {
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(start), "{found:?}");
     };
     let default = rawbridge::open(&path).unwrap();
     let stored: Vec<Spectrum> = default.spectra().map(Result::unwrap).collect();
@@ -965,7 +966,11 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
         .collect();
     assert_eq!((stored.len(), empty.len()), (99, 43));
     assert_eq!(default.read_report().empty_profile_only, 43);
-    assert_eq!(warnings(&default), 1);
+    one(
+        warnings(&default),
+        "warning: 43 of 99 scans are stored as a profile only, without centroids (14 zoom, 15 full \
+         MS1, 14 MSn), and are returned without peaks.",
+    );
 
     let config = rawbridge_msdata::io::ReaderConfig {
         sim_as_spectra: true,
@@ -996,7 +1001,7 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
             assert_eq!(got.intensity, want.intensity, "{}", got.native_id);
         }
         assert_eq!(run.read_report().empty_profile_only, 0);
-        assert_eq!(warnings(&run), 0);
+        assert!(warnings(&run).is_empty());
     }
 
     // MS1 is outside ms_levels: its 29 scans stay empty and counted
@@ -1008,6 +1013,21 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
         assert_eq!(run.get(i).unwrap().is_empty(), empty, "spectrum {i}");
     }
     assert_eq!(run.read_report().empty_profile_only, 29);
+    one(
+        warnings(&run),
+        "warning: 29 of 99 scans are stored as a profile only, without centroids (14 zoom, 15 full MS1)",
+    );
+
+    // a search that skips MS1 is told about its MS2 scans only
+    let mut settings = Settings::default();
+    settings.thermo.decode_ms1 = false;
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    assert_eq!(run.spectra().filter(Result::is_err).count(), 0);
+    assert_eq!(run.read_report().empty_profile_only, 14);
+    one(
+        warnings(&run),
+        "warning: 14 of 99 scans are stored as a profile only, without centroids (14 MSn)",
+    );
 
     // centroid = false returns the profiles, picking on or off
     let mut settings = peak_picking(LocalMaximum);

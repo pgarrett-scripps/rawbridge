@@ -265,6 +265,47 @@ impl Backend for ThermoBackend {
         }
     }
 
+    /// Counts the scans by kind. That reads the whole run once more, but only a run that has such
+    /// scans pays for it, once.
+    fn empty_profile_only(&self) -> String {
+        let [mut zoom, mut full, mut sim, mut other, mut msn] = [0usize; 5];
+        for (index, &scan) in self.scans.iter().enumerate() {
+            // a scan that cannot be read is reported when the caller asks for it
+            let Ok((s, LeftOut { profile: true, .. })) = self.read(index, true) else {
+                continue;
+            };
+            let kind = self.raw.scan_event_at(scan as usize);
+            let count = match kind.and_then(|e| e.preamble.scan_type()) {
+                _ if s.ms_level > 1 => &mut msn,
+                Some(rawbridge_thermo::ScanType::Zoom) => &mut zoom,
+                Some(rawbridge_thermo::ScanType::Full) => &mut full,
+                Some(rawbridge_thermo::ScanType::Sim) => &mut sim,
+                _ => &mut other,
+            };
+            *count += 1;
+        }
+        let kinds = [
+            (zoom, "zoom"),
+            (full, "full MS1"),
+            (sim, "SIM"),
+            (other, "other MS1"),
+            (msn, "MSn"),
+        ];
+        let named: Vec<String> = kinds
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, kind)| format!("{n} {kind}"))
+            .collect();
+        format!(
+            "{} of {} scans are stored as a profile only, without centroids ({}), and are returned \
+             without peaks. Set peak_picking.enabled to centroid them, or thermo.centroid = false to \
+             read profiles",
+            kinds.iter().map(|(n, _)| n).sum::<usize>(),
+            self.scans.len(),
+            named.join(", ")
+        )
+    }
+
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
         let (mut s, left_out) = self.with_precursors(index, peaks)?;
         self.remove_placeholders(index, &mut s);

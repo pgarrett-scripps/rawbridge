@@ -186,7 +186,7 @@ Thermo files usually store centroids beside each profile, and `thermo.centroid =
 with `peak_picking` on or off. Some ion-trap scans are stored as a profile only: zoom scans, and full
 scans when the method asks for profile data. With `peak_picking` on they are picked, equal to
 msconvert's filter above. With it off they come back without peaks: `ReadReport::empty_profile_only`
-counts them and the run gives one warning. `thermo.centroid = false` returns every profile and picks
+counts them, and the run gives one warning with the number of zoom, full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and picks
 nothing. A build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other
 format's feature, or `thermo-msconvert`, brings it in.
 
