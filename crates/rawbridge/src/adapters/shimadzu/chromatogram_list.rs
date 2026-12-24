@@ -120,7 +120,10 @@ impl ChromatogramListShimadzu {
         }
         // support file-level TIC for all file types
         let tic = qtof.tic(self.global_chromatograms_are_ms1_only);
-        if warning::optional("[ChromatogramList_Shimadzu] TIC chromatogram", tic).is_none() {
+        if self.global_chromatograms_are_ms1_only {
+            // an option that was asked for is not ignored
+            tic.map_err(crate::adapters::shimadzu::lcd::io_err)?;
+        } else if warning::optional("[ChromatogramList_Shimadzu] TIC chromatogram", tic).is_none() {
             return Ok(());
         }
         let index = self.index.len();

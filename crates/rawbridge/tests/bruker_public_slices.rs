@@ -686,6 +686,78 @@ fn what_the_spectra_do_not_need_is_left_out() {
     }
 }
 
+/// A copy of a fixture run whose table on 4096-byte page `page` (one leaf) was edited: `edit` gets
+/// the page and the position of its last cell.
+fn edited_page(tag: &str, name: &str, page: usize, edit: impl FnOnce(&mut [u8], usize)) -> PathBuf {
+    let d = edited(tag, name, "", "");
+    let p = d.join("analysis.tdf");
+    let mut b = std::fs::read(&p).unwrap();
+    let page = &mut b[(page - 1) * 4096..page * 4096];
+    let cells = usize::from(u16::from_be_bytes([page[3], page[4]]));
+    let at = 8 + 2 * (cells - 1);
+    let last = usize::from(u16::from_be_bytes([page[at], page[at + 1]]));
+    edit(page, last);
+    std::fs::write(&p, b).unwrap();
+    d
+}
+
+/// The window table of a diaPASEF run is written with one mobility calibration. A file with two is
+/// read without it.
+#[test]
+fn a_second_mobility_calibration_leaves_the_window_table_out() {
+    let d = edited_page(
+        "tims",
+        "PXD037766_SyS_frames_601-611.d",
+        15,
+        |page, last| {
+            // the only TimsCalibration row again, as row 2
+            assert_eq!((page[0], page[4], page[last + 1]), (13, 1, 1));
+            let copy = last - (4096 - last);
+            page.copy_within(last..4096, copy);
+            page[copy + 1] = 2;
+            page[4] = 2;
+            page[5..7].copy_from_slice(&(copy as u16).to_be_bytes());
+            page[10..12].copy_from_slice(&(copy as u16).to_be_bytes());
+        },
+    );
+    let (msd, warnings) = read_with_warnings(&d);
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    let has = |w: &str| warnings.iter().filter(|x| x.contains(w)).count();
+    assert_eq!(
+        has("window table left out: the file has 2 TimsCalibration rows"),
+        1,
+        "{warnings:?}"
+    );
+    let params = &msd.instrument_configuration_ptrs[0].user_params;
+    assert!(params.iter().all(|p| p.name != "DiaFrameMsMsWindowsTable"));
+    assert!(msd.run.spectrum_list_ptr.unwrap().size() > 0);
+}
+
+/// An isolation of a frame that is not in the file (an excerpt) belongs to no spectrum.
+#[test]
+fn an_isolation_of_a_missing_frame_is_skipped() {
+    let name = "PXD036134_EV1106_frames_327-343.d";
+    let (whole, _) = read_with_warnings(&fixtures().join(name));
+    let d = edited_page("missing", name, 26, |page, last| {
+        // a cell is its length, the record header and the values, the frame first
+        assert_eq!((page[0], page[4]), (10, 13));
+        let frame = last + 1 + usize::from(page[last + 1]);
+        assert!((1..=17).contains(&page[frame]));
+        page[frame] = 99;
+    });
+    let (msd, warnings) = read_with_warnings(&d);
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("1 rows of PasefFrameMsMsInfo skipped") && warnings[0].contains("99"),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        msd.run.spectrum_list_ptr.unwrap().size(),
+        whole.run.spectrum_list_ptr.unwrap().size()
+    );
+}
+
 /// `recalibrated_mz` moves the recorded precursor m/z, which keep the calibration of the
 /// acquisition, onto the recalibrated MS1 peaks: median distance in ppm between
 /// `Precursors.LargestPeakMz` and the nearest peak of the parent frame within three scans of

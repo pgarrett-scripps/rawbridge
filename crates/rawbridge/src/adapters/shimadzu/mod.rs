@@ -206,6 +206,7 @@ pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     let data_reader = Arc::new(RawFile::open(Path::new(filename)).map_err(lcd::io_err)?);
 
     for note in data_reader.notes() {
+        let note = note.replace("[Reader_Shimadzu] ", "");
         warn(&format!("[Reader_Shimadzu] {note}"));
     }
 

@@ -356,7 +356,7 @@ fn refusal(d: &Path) -> String {
 #[test]
 fn lost_index_entries_are_refused() {
     for (tag, record, nth) in [
-        ("lost profile", 0xBFA0_3001, 3),
+        ("lost profile", 0xBFA0_1001, 3),
         ("lost last spectrum", 0xBFA0_2002, 57),
     ] {
         let Some(d) = edited_maxis_plus(&tag.replace(' ', "-"), |b| {
@@ -375,7 +375,7 @@ fn lost_index_entries_are_refused() {
 #[test]
 fn index_that_disagrees_with_the_spectra_is_refused() {
     for (tag, record, nth, want) in [
-        ("profile", 0xBFA0_3001, 3, "block flags"),
+        ("profile", 0xBFA0_1001, 3, "block flags"),
         ("last-spectrum", 0xBFA0_2002, 57, "summary table"),
     ] {
         let Some(d) = edited_maxis_plus(tag, |b| {

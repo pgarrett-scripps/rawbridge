@@ -189,6 +189,7 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
   timsTOF, the only family that writes TDF and TSF.
 - The diaPASEF window table (a userParam of the instrument) when the file has several TimsCalibration rows; each
   spectrum uses its own frame's calibration.
+- Isolations (`PasefFrameMsMsInfo`, `DiaFrameMsMsInfo`, `PrmFrameMsMsInfo`) of frames that `Frames` does not list.
 - prm-PASEF and whole diaPASEF frames on an instrument, writer version, polarity or scan mode other than the run
   compared with msconvert are read by the same rules, which are pwiz's (TimsData.cpp).
 

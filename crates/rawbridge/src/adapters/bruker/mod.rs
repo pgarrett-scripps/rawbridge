@@ -310,8 +310,8 @@ fn read_data(
     if let Backend::Tdf(t) = &data.backend
         && t.kind == tims::PasefKind::Dia
         && !t.dia_windows.is_empty()
+        && let Some(table) = dia_windows_table(&data)?
     {
-        let table = dia_windows_table(&data)?;
         let mut lines = table.split(';');
         ic.user_params.push(UserParam::new(
             "DiaFrameMsMsWindowsTable",
@@ -439,20 +439,21 @@ fn start_time_stamp(value: &str) -> String {
 
 /// `getDiaFrameMsMsWindowsTable()`: header plus one line per DiaFrameMsMsWindows row with
 /// 1/K0 of the first and last scan, ';'-separated, numbers as `%.17g`.
-fn dia_windows_table(data: &CompassData) -> Result<String> {
+fn dia_windows_table(data: &CompassData) -> Result<Option<String>> {
     let Backend::Tdf(t) = &data.backend else {
-        return Ok(String::new());
+        return Ok(None);
     };
     let mut out =
         String::from("WindowGroup,invK0Begin,invK0End,IsolationMz,IsolationWidth,CollisionEnergy;");
     // The table is written with the first frame's mobility calibration; with several
-    // TimsCalibration rows which one the SDK uses is unverified.
+    // TimsCalibration rows no single one describes the run, and the table is left out.
     if !t.dia_windows.is_empty() {
         let n = t.reader.tims_calibrations().map_err(tims::tdf_err)?.len();
         if n != 1 {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Bruker] diaPASEF window table with {n} TimsCalibration rows; only one is verified"
-            )));
+            warn(&format!(
+                "[Reader_Bruker] diaPASEF window table left out: the file has {n} TimsCalibration rows"
+            ));
+            return Ok(None);
         }
     }
     for (group, w) in &t.dia_windows {
@@ -467,7 +468,7 @@ fn dia_windows_table(data: &CompassData) -> Result<String> {
             lexical::format_g(w.isolation.collision_energy, 17),
         ));
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]

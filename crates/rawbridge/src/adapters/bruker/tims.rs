@@ -611,14 +611,14 @@ impl Tdf {
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
+        // (table, frame) of the isolations of frames that `Frames` does not list
+        let mut missing: Vec<(&str, u64)> = Vec::new();
         let pasef = reader.pasef_frame_msms_info().map_err(tdf_err)?;
         let is_dda_pasef = !pasef.is_empty();
         for row in pasef {
             let Some(&pos) = frame_pos.get(&row.frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] PasefFrameMsMsInfo refers to missing frame {}",
-                    row.frame
-                )));
+                missing.push(("PasefFrameMsMsInfo", row.frame));
+                continue;
             };
             // `JOIN Precursors p ON p.id=f.precursor`: a row without a precursor (the column
             // may be NULL) is not an isolation, and its scans carry no precursor.
@@ -675,10 +675,8 @@ impl Tdf {
         let has_dia_info = !dia_info.is_empty();
         for info in dia_info {
             let Some(&pos) = frame_pos.get(&info.frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] DiaFrameMsMsInfo refers to missing frame {}",
-                    info.frame
-                )));
+                missing.push(("DiaFrameMsMsInfo", info.frame));
+                continue;
             };
             let windows = groups.get(&info.window_group).ok_or_else(|| {
                 Error::Malformed(format!(
@@ -706,11 +704,16 @@ impl Tdf {
         }
         for (frame, window) in prm {
             let Some(&pos) = frame_pos.get(&frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] PrmFrameMsMsInfo refers to missing frame {frame}"
-                )));
+                missing.push(("PrmFrameMsMsInfo", frame));
+                continue;
             };
             frames[pos as usize].windows.push(window);
+        }
+        if let Some((table, frame)) = missing.first() {
+            warn(&format!(
+                "[Reader_Bruker] {} rows of {table} skipped: their frames are not in the file, first frame {frame}",
+                missing.len()
+            ));
         }
         let kind = if is_dda_pasef {
             PasefKind::Dda
