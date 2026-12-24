@@ -1181,18 +1181,19 @@ mod readable_runs {
         }
     }
 
-    /// `src` with `change` applied reads like the reference `name`; returns the warnings.
+    /// `src` with `change` applied reads like the reference `name`; returns the warnings, or `None`
+    /// when a file is missing and the case was skipped.
     fn check(
         src: &Path,
         name: &str,
         range: Option<(usize, usize)>,
         change: impl FnOnce(&Path),
-    ) -> Vec<String> {
+    ) -> Option<Vec<String>> {
         let reference = home()
             .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/readable-runs")
             .join(format!("{name}.mzML"));
         if !present(&[src, &reference]) {
-            return Vec::new();
+            return None;
         }
         let tag = name.replace('/', "-");
         let dir =
@@ -1212,10 +1213,17 @@ mod readable_runs {
             .1
         });
         std::fs::remove_dir_all(&dir).unwrap();
-        result.unwrap_or_else(|_| panic!("{name} differs"))
+        Some(result.unwrap_or_else(|_| panic!("{name} differs")))
     }
 
-    fn one_warning(warnings: &[String], parts: &[&str]) {
+    fn no_warning(warnings: Option<Vec<String>>, what: &str) {
+        assert_eq!(warnings.unwrap_or_default(), Vec::<String>::new(), "{what}");
+    }
+
+    fn one_warning(warnings: &Option<Vec<String>>, parts: &[&str]) {
+        let Some(warnings) = warnings else {
+            return;
+        };
         assert_eq!(warnings.len(), 1, "{parts:?}: {warnings:?}");
         for part in parts {
             assert!(warnings[0].contains(part), "{part}: {warnings:?}");
@@ -1227,7 +1235,7 @@ mod readable_runs {
     #[test]
     fn positive_sir_mrm_and_ms2_functions() {
         let quiet = check(&qc10(), "pos", Some((0, 2999)), positive);
-        assert_eq!(quiet, Vec::<String>::new());
+        no_warning(quiet, "");
     }
 
     /// MRM function 6 or 7 (three values per scan) stored as SIR: each mass sums the channels
@@ -1245,14 +1253,14 @@ mod readable_runs {
                 masses(d, 6, q1);
                 masses(d, 7, [300.0, 400.0, 500.0]);
             });
-            assert_eq!(quiet, Vec::<String>::new());
+            no_warning(quiet, "");
         }
         let quiet = check(&qc10(), "pos_sir_far", first, |d| {
             masses(d, 6, [300.0, 400.0, 500.0]);
             masses(d, 7, [300.0, 400.0, 500.0]);
             positive(d);
         });
-        assert_eq!(quiet, Vec::<String>::new());
+        no_warning(quiet, "");
     }
 
     /// Bits 5 and 6 of the index flags decide between profile and centroid.
@@ -1301,7 +1309,7 @@ mod readable_runs {
             let quiet = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
                 function_type(d, 3, t);
             });
-            assert_eq!(quiet, Vec::<String>::new(), "type {t}");
+            no_warning(quiet, &format!("type {t}"));
         }
         for (t, name) in [(14u16, "PSD"), (30, "ASP NRMS")] {
             let w = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
@@ -1336,7 +1344,7 @@ mod readable_runs {
                 b[at + key.len() - 1] = b'2';
             });
         });
-        assert_eq!(quiet, Vec::<String>::new());
+        no_warning(quiet, "");
         let w = check(&hdmse, "im_noind", None, |d| remove(d, &["_func002.ind"]));
         one_warning(&w, &["_func002.ind", "function 2"]);
         let w = check(&hdmse, "im_nocdt", None, |d| remove(d, &["_func002.cdt"]));
