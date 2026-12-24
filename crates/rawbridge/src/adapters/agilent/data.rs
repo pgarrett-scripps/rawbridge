@@ -69,14 +69,6 @@ const TARGETED_MSMS_VERIFIED: Verified = &[(
     "G6545B",
     "6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)",
 )];
-/// DAD next to pumps, and the DAD's kind-2 curves skipped: MTBLS8088.
-const DAD_SIGNALS_VERIFIED: Verified =
-    &[("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)")];
-
-/// Q-TOF DDA acquired as profiles only (no centroid block, no MSPeak.bin): MSV000090781
-/// `210923_BlankMeOH_1_10uL_75-100.d`, positive; its Contents.xml names no writer.
-const PROFILE_ONLY_VERIFIED: Verified = &[("G6520B", "")];
-
 fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
     list.iter().any(|&(m, w)| m == model && w == writer)
 }
@@ -86,8 +78,6 @@ fn is_verified(list: Verified, model: &str, writer: &str) -> bool {
 struct ModeGates {
     all_ions: bool,
     targeted_msms: bool,
-    dad_signals: bool,
-    profile_only: bool,
 }
 
 impl ModeGates {
@@ -95,8 +85,6 @@ impl ModeGates {
         Self {
             all_ions: is_verified(ALL_IONS_VERIFIED, model, writer),
             targeted_msms: is_verified(TARGETED_MSMS_VERIFIED, model, writer),
-            dad_signals: is_verified(DAD_SIGNALS_VERIFIED, model, writer),
-            profile_only: is_verified(PROFILE_ONLY_VERIFIED, model, writer),
         }
     }
 }
@@ -371,13 +359,11 @@ impl MassHunterData {
             let code = d.device_type.unwrap_or(-1);
             if let Some(t) = DeviceType::from_code(code) {
                 ms_devices.push((t, d));
-            } else if !matches!(code, 14 | 15 | 21 | 22 | 30 | 31 | 35 | 40) {
-                // 14 = diode array detector, 15 = variable wavelength detector (VWD), 21 and 22 =
-                // autosamplers (HiP-ALS, MicroHiP-ALS), 30, 31 and 35 = pumps (IsoPump, BinPump,
-                // LowflowPump), 40 = column compartment: the verified non-MS modules (pwiz
-                // fixtures, 3T3-L1_LD.d, PXD007772, PXD020215, PXD032664, PXD073416)
+            } else if matches!(code, -1 | 1..=3) {
+                // 2 = single quadrupole, 3 = ion trap; the other modules (LC, detectors) are
+                // sorted out by `signals`
                 return Err(unsupported(format!(
-                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, 14 DAD, 15 VWD, 21/22 ALS, 30/31/35 pumps, 40 TCC)",
+                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, and modules that are not mass spectrometers)",
                     d.name
                 )));
             }
@@ -524,7 +510,7 @@ impl MassHunterData {
             software_version: "8.0".into(),
         };
         data.transitions = data.mrm_transitions()?;
-        data.signals = signals(&acq, &devs, gates)?;
+        data.signals = signals(&acq, &devs)?;
         data.dad = dad_spectra(&acq)?;
         Ok(data)
     }
@@ -761,7 +747,7 @@ impl MassHunterData {
                 ));
             }
         }
-        let mut signals = signals(acq, devs, ModeGates::default())?;
+        let mut signals = signals(acq, devs)?;
         if multiplexed {
             signals.retain(|s| s.kind == MS_absorption_chromatogram);
         }
@@ -1392,11 +1378,13 @@ fn classify(
                         ));
                     }
                 }
-                // Q-TOF DDA acquired as centroids only: the record names no profile block
+                // Q-TOF DDA acquired as centroids only: the record names no profile block. A scan
+                // may hold no points (PXD001507: 1531 MS1 scans, empty spectra in msconvert)
                 (None, Some(c))
                     if device_type == DeviceType::QuadrupoleTimeOfFlight
                         && r.blocks.len() == 1
-                        && c.point_count > 0
+                        && (c.point_count > 0
+                            || c.point_count == 0 && c.byte_count == 0 && r.tic == 0.0)
                         && has_peak_file =>
                 {
                     BlockKind::TofCentroidOnly
@@ -1404,7 +1392,6 @@ fn classify(
                 // Q-TOF MS1 and MS/MS acquired as profiles only
                 (Some(p), None)
                     if device_type == DeviceType::QuadrupoleTimeOfFlight
-                        && gates.profile_only
                         && polarity == IonPolarity::Positive
                         && r.blocks.len() == 1
                         && p.point_count > 0
@@ -1415,7 +1402,7 @@ fn classify(
                 }
                 _ => {
                     return Err(unsupported(format!(
-                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, Q-TOF centroids only, and G6520B profiles only)"
+                        "scan {id}: TOF record without both a profile and a centroid block is not verified (verified: profile + centroids, and Q-TOF centroids only or profiles only)"
                     )));
                 }
             }
@@ -1607,11 +1594,35 @@ fn device_position(devs: &[Device], stem: &str) -> Option<usize> {
         .nth(n.checked_sub(1)?)
         .map(|(i, _)| i)
 }
+/// What pwiz writes of a module's signal file, by the Devices.xml type code: every code below, given
+/// in turn to the capillary pump of PXD001507 and to a DAD signal copied into that run, by msconvert
+/// 3.0.26121 (scripts/agilent_lc_modules.py).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignalModule {
+    /// 14 DAD, 15 VWD, ...: the detector signals (kind 1), not the instrument curves (kind 2).
+    Detector,
+    /// Samplers and pumps (30 isocratic to 35 low flow; 33 capillary, 34 nano): the instrument curves
+    /// named Pressure and Flow.
+    Pump,
+    /// Column compartment (40), chip cube (41), ...: nothing.
+    Other,
+}
+
+impl SignalModule {
+    fn of(code: i32) -> Option<Self> {
+        match code {
+            10..=19 | 43 | 50..=52 | 99 => Some(SignalModule::Detector),
+            20..=23 | 30..=35 | 42 => Some(SignalModule::Pump),
+            0 | 7..=60 | 64 | 100 => Some(SignalModule::Other),
+            _ => None,
+        }
+    }
+}
 
 /// The device signals pwiz writes as chromatograms (`getSignals` + `translateAsChromatogramType`),
 /// in Devices.xml order of their devices and file order within a device (PXD020215: IsoPump
 /// before BinPump; PXD073416: VWD, then BinPump 1 and 2).
-fn signals(acq: &Path, devs: &[Device], gates: ModeGates) -> Result<Vec<Signal>> {
+fn signals(acq: &Path, devs: &[Device]) -> Result<Vec<Signal>> {
     let mut cds: Vec<PathBuf> = std::fs::read_dir(acq)?
         .flatten()
         .map(|e| e.path())
@@ -1619,86 +1630,47 @@ fn signals(acq: &Path, devs: &[Device], gates: ModeGates) -> Result<Vec<Signal>>
         .collect();
     cds.sort();
     let mut out: Vec<(usize, Signal)> = Vec::new();
-    let mut pump: Vec<(usize, Signal)> = Vec::new();
-    let mut detector_devices = Vec::new();
     for cd in cds {
         let stem = cd
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let position = device_position(devs, &stem);
-        let module: String = stem
-            .chars()
-            .take_while(|c| c.is_ascii_alphabetic())
-            .collect::<String>()
-            .to_ascii_uppercase();
+        // MHDAC reads the files that Devices.xml names (device name and ordinal), no others
+        let Some(position) = device_position(devs, &stem) else {
+            continue;
+        };
+        let code = devs[position].device_type.unwrap_or(-1);
+        let module = SignalModule::of(code).ok_or_else(|| {
+            unsupported(format!(
+                "Devices.xml device \"{}\" with signals has type code {code}, which is not verified",
+                devs[position].name
+            ))
+        })?;
         let cg = find_ci(acq, &format!("{stem}.cg"))
             .ok_or_else(|| unsupported(format!("{stem}.cd has no {stem}.cg")))?;
         let dir = signal_directory(&std::fs::read(&cd)?)
             .map_err(|e| unsupported(format!("{stem}.cd: {e}")))?;
-        match module.as_str() {
-            // ThermostattedColumnCompartment and the MicroHiP-ALS autosampler temperature:
-            // CVID_Unknown, not written (TOF fixture; 3T3-L1_LD.d)
-            // and the HiP-ALS autosampler temperature (PXD020215, PXD073416)
-            "TCC" | "MICROHIP" | "HIP" => continue,
-            "DAD" | "VWD" => {}
-            "LOWFLOWPUMP" | "BINPUMP" | "ISOPUMP" => {
-                let Some(position) = position else {
-                    return Err(unsupported(format!(
-                        "{stem}.cd names no device of Devices.xml: its chromatogram order is unverified"
-                    )));
-                };
-                let cg_bytes = std::fs::read(&cg)?;
-                for def in &dir.signals {
-                    if let Some(s) = pump_signal(&stem, def, &cg_bytes)? {
-                        pump.push((position, s));
-                    }
-                }
-                continue;
-            }
-            _ => {
+        if module == SignalModule::Other {
+            if let Some(def) = dir.signals.iter().find(|def| !matches!(def.kind, 1 | 2)) {
                 return Err(unsupported(format!(
-                    "device signals of {stem}.cd are not verified (verified: DAD and VWD detector signals, LowflowPump, BinPump and IsoPump pressure and flow, TCC, HiP-ALS and MicroHiP-ALS readings)"
+                    "{stem}.cd signal {}: kind {} is not verified (verified: 1 detector signal, 2 instrument curve)",
+                    def.id, def.kind
                 )));
             }
+            continue;
         }
         let cg_bytes = std::fs::read(&cg)?;
         for def in &dir.signals {
-            // a VWD or DAD also records lamp, reference and temperature curves (kind 2): pwiz
-            // writes only its detector signals (PXD073416 VWD: A and B of 11; MTBLS8088 DAD: A;
-            // DAD_SIGNALS_VERIFIED). Any other kind but 1 is unverified and reaches dad_signal's
-            // Unsupported.
-            if def.kind == 2 {
-                if module == "DAD" && !gates.dad_signals {
-                    return Err(unsupported(format!(
-                        "{stem}.cd: DAD curves other than detector signals are not verified for this instrument and writer (verified: {DAD_SIGNALS_VERIFIED:?})"
-                    )));
-                }
-                continue;
-            }
-            out.push((
-                position.unwrap_or(usize::MAX),
-                dad_signal(&stem, def, &cg_bytes)?,
-            ));
+            let signal = match module {
+                SignalModule::Pump => pump_signal(&stem, def, &cg_bytes)?,
+                // lamp, reference and temperature curves (PXD073416 VWD: 9 of 11, MTBLS8088 DAD);
+                // any other kind but 1 is unverified and reaches dad_signal's Unsupported
+                _ if def.kind == 2 => None,
+                _ => Some(dad_signal(&stem, def, &cg_bytes)?),
+            };
+            out.extend(signal.map(|s| (position, s)));
         }
-        detector_devices.push(module);
     }
-    if detector_devices.len() > 1 || detector_devices.iter().any(|m| m == "DAD") && out.len() > 1 {
-        return Err(unsupported(
-            "several DAD signals or detectors: their chromatogram order is unverified (verified: one VWD with two signals)",
-        ));
-    }
-    if detector_devices.iter().any(|m| m == "DAD") && !pump.is_empty() && !gates.dad_signals {
-        return Err(unsupported(format!(
-            "DAD and pump signals in one acquisition: their chromatogram order is verified only for {DAD_SIGNALS_VERIFIED:?}"
-        )));
-    }
-    if !out.is_empty() && !pump.is_empty() && out.iter().any(|(p, _)| *p == usize::MAX) {
-        return Err(unsupported(
-            "a detector signal file names no device of Devices.xml: its chromatogram order is unverified",
-        ));
-    }
-    out.extend(pump);
     // stable: file order within a device
     out.sort_by_key(|(p, _)| *p);
     Ok(out.into_iter().map(|(_, s)| s).collect())
@@ -1748,31 +1720,24 @@ fn pump_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> Result<Option<Signal>>
     // MHDAC scales the stored values: bar to pascal (189.04 -> 18904000.0), and the stored flow
     // by 1e-6 whatever its unit, which pwiz still labels µL/min: LowflowPump µL/min 200 -> 0.0002
     // (3T3-L1_LD.d), BinPump and IsoPump mL/min 0.4 -> 4e-7 (PXD020215, PXD073416)
-    let (kind, unit, unit_texts, factor): (_, _, &[&str], _) = match desc {
-        "Pressure" => (MS_pressure_chromatogram, UO_pascal, &["bar"], 1e5),
-        "Flow" => (
+    //
+    // MHDAC takes the names without regard to case and surrounding blanks and skips all others
+    // (solvent ratios, piston directions, tuning), and it does not read the unit
+    let unit_text = def.unit.to_lowercase();
+    let (kind, unit, unit_ok, factor) = match desc.to_ascii_lowercase().as_str() {
+        "pressure" => (MS_pressure_chromatogram, UO_pascal, unit_text == "bar", 1e5),
+        "flow" => (
             MS_flow_rate_chromatogram,
             UO_microliters_per_minute,
-            &["µL/min", "mL/min"],
+            unit_text.ends_with("l/min"),
             1e-6,
         ),
-        "Solvent Ratio A"
-        | "Solvent Ratio B"
-        | "Direction of Piston A"
-        | "Direction of Piston B"
-        | "Tuning A"
-        | "Tuning B" => return Ok(None),
-        _ => {
-            return Err(unsupported(format!(
-                "{stem} signal {} ({desc:?}) is not verified (verified: Pressure, Flow)",
-                def.id
-            )));
-        }
+        _ => return Ok(None),
     };
-    if def.id.is_empty() || !unit_texts.contains(&def.unit.as_str()) || def.scale != 1.0 {
+    if def.id.is_empty() || !unit_ok || def.scale != 1.0 || def.kind != 2 {
         return Err(unsupported(format!(
-            "{stem} signal {} ({desc}) in unit {:?} with scale {} is not verified (verified: {unit_texts:?}, scale 1)",
-            def.id, def.unit, def.scale
+            "{stem} signal {} ({desc}) of kind {} in unit {:?} with scale {} is not verified (verified: instrument curves, kind 2, in bar and l/min, scale 1)",
+            def.id, def.kind, def.unit, def.scale
         )));
     }
     let (t0, dt, v) = signal_block(cg, def)
@@ -1932,9 +1897,9 @@ mod tests {
         b.extend_from_slice(&0i32.to_le_bytes());
         b.extend_from_slice(&1i32.to_le_bytes());
         b.extend_from_slice(&(signals.len() as i32).to_le_bytes());
-        for &(id, kind) in signals {
-            pstr(&mut b, id);
-            pstr(&mut b, "");
+        for &(name, kind) in signals {
+            pstr(&mut b, "A");
+            pstr(&mut b, name);
             b.extend_from_slice(&kind.to_le_bytes());
             b.extend_from_slice(&0i64.to_le_bytes());
             b.extend_from_slice(&0i32.to_le_bytes());
@@ -1944,6 +1909,40 @@ mod tests {
             b.extend_from_slice(&[0u8; 8]);
         }
         b
+    }
+
+    fn module(name: &str, code: i32) -> Vec<rawbridge_agilent::Device> {
+        rawbridge_agilent::dataset::devices(&format!(
+            r#"<Devices><Device DeviceID="2"><Name>{name}</Name><OrdinalNumber>1</OrdinalNumber><Type>{code}</Type></Device></Devices>"#
+        ))
+    }
+
+    /// Which signals of a module are written depends on its type code and on whether Devices.xml
+    /// names the file, as in msconvert's output of PXD001507 with changed codes and names.
+    #[test]
+    fn instrument_curves_follow_the_type_code() {
+        let dir = std::env::temp_dir().join(format!("agilent-cd-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cd = cd_file(&[("Lamp", 2), ("Solvent Ratio C", 2)]);
+        std::fs::write(dir.join("CapPump1.cd"), cd).unwrap();
+        std::fs::write(dir.join("CapPump1.cg"), [0u8; 64]).unwrap();
+        // no Pressure or Flow: nothing to write for any code, and no refusal
+        for code in 7..=60 {
+            let got = super::signals(&dir, &module("CapPump", code)).unwrap();
+            assert!(got.is_empty(), "code {code}");
+        }
+        std::fs::write(dir.join("CapPump1.cd"), cd_file(&[("Pressure", 2)])).unwrap();
+        for code in 7..=60 {
+            // the test file states no unit, which a written signal must have
+            let written = super::signals(&dir, &module("CapPump", code)).is_err();
+            let pump = matches!(code, 20..=23 | 30..=35 | 42);
+            assert_eq!(written, pump, "code {code}");
+        }
+        assert!(super::signals(&dir, &module("CapPump", 61)).is_err());
+        let other = super::signals(&dir, &module("NanoPump", 34)).unwrap();
+        assert!(other.is_empty(), "a file no device names");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// DAD and VWD signals: kind 2 (lamp, reference and temperature curves; MTBLS8088,
@@ -1957,32 +1956,13 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("VWD1.cd"), cd_file(&[("Lamp", kind)])).unwrap();
             std::fs::write(dir.join("VWD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &[], super::ModeGates::default());
+            let got = super::signals(&dir, &module("VWD", 15));
             if ok {
                 assert!(got.unwrap().is_empty(), "kind {kind}");
             } else {
                 assert!(
                     matches!(got, Err(super::Error::Unsupported(_))),
                     "kind {kind}: {:?}",
-                    got.map(|s| s.len())
-                );
-            }
-        }
-        // a DAD's kind-2 curves are skipped only for the verified instrument and writer
-        let verified =
-            super::ModeGates::of("G6546A", "6200 series TOF/6500 series Q-TOF (11.0.221.1)");
-        for (gates, ok) in [(verified, true), (super::ModeGates::default(), false)] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("DAD1.cd"), cd_file(&[("Lamp", 2)])).unwrap();
-            std::fs::write(dir.join("DAD1.cg"), [0u8; 64]).unwrap();
-            let got = super::signals(&dir, &[], gates);
-            if ok {
-                assert!(got.unwrap().is_empty(), "verified DAD");
-            } else {
-                assert!(
-                    matches!(got, Err(super::Error::Unsupported(_))),
-                    "unverified DAD: {:?}",
                     got.map(|s| s.len())
                 );
             }

@@ -11,6 +11,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Agilent: ordinary Q-TOF DDA runs are no longer refused** because two MS/MS precursors lie close to 10 ppm
   apart (PXD031402, PXD028577). The limit up to which pwiz averages neighbouring precursors is now known
   exactly.
+- **Agilent: more DDA runs are read:** 6520 runs with a capillary and a nano pump, scans without points in
+  centroid-only runs, and profile-only runs of any Q-TOF model (6538) in positive mode. Which signals of an LC
+  module are written follows msconvert for 57 module types.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
   centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
   they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's

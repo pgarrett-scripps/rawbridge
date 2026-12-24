@@ -290,11 +290,15 @@ impl SpectrumListAgilent {
                 (XAxis::Values(x), y, true)
             }
             // getPeakSpectrumByRow, and getProfileSpectrumByRow without an MSProfile.bin
-            BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile | BlockKind::TofCentroidOnly => {
+            BlockKind::QuadPoints | BlockKind::TofPeaksNoProfile => {
                 let (x, y) = data.peaks(ie.row_number).map_err(read_err)?;
                 (XAxis::Values(x), y, false)
             }
             // getPeakSpectrumByRow when centroiding, else getProfileSpectrumByRow
+            BlockKind::TofCentroidOnly => {
+                let (x, y) = data.tof_centroids(ie.row_number).map_err(read_err)?;
+                (XAxis::Values(x), y, false)
+            }
             BlockKind::TofProfile if do_centroid => {
                 let (x, y) = data.tof_centroids(ie.row_number).map_err(read_err)?;
                 (XAxis::Values(x), y, false)
@@ -305,8 +309,12 @@ impl SpectrumListAgilent {
             }
         };
         // getMeasuredMassRange(): the first and last x of the spectrum MHDAC returns; an empty
-        // Q-TOF peak spectrum has the range 0-0 (3T3-L1_LD.d)
-        let empty_peaks = row.block == BlockKind::TofProfile && !has_profile && x_array.len() == 0;
+        // Q-TOF peak spectrum has the range 0-0 (3T3-L1_LD.d, PXD001507)
+        let empty_peaks = matches!(
+            row.block,
+            BlockKind::TofProfile | BlockKind::TofCentroidOnly
+        ) && !has_profile
+            && x_array.len() == 0;
         let Some((min_mz, max_mz)) = x_array.ends().or(empty_peaks.then_some((0.0, 0.0))) else {
             return Err(runtime(format!(
                 "[SpectrumList_Agilent::spectrum] scan {}: empty spectrum is not verified",
