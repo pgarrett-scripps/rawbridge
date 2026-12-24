@@ -238,6 +238,11 @@ impl Backend for ThermoBackend {
         self.remove_placeholders(index, &mut s);
         Ok((s, dropped))
     }
+
+    fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let first = self.raw.run_header.sample_info.first_scan_number;
+        Some(native_id(first.checked_add(*self.scans.get(index)?)?).into())
+    }
 }
 
 impl ThermoBackend {
@@ -330,10 +335,15 @@ impl ThermoBackend {
     }
 }
 
+/// msconvert's native id of a scan.
+fn native_id(scan_number: u32) -> String {
+    format!("controllerType=0 controllerNumber=1 scan={scan_number}")
+}
+
 fn from_metadata(m: &ScanMetadata, mode: Option<ScanMode>) -> Spectrum {
     Spectrum {
         index: m.index,
-        native_id: format!("controllerType=0 controllerNumber=1 scan={}", m.scan_number),
+        native_id: native_id(m.scan_number),
         ms_level: u8::try_from(m.ms_level).unwrap_or(u8::MAX),
         rt: m.retention_time_min * 60.0,
         polarity: match m.polarity {
@@ -377,9 +387,7 @@ fn precursor(p: &PrecursorInfo, filter: Option<&str>) -> Precursor {
         activation: activation(p, filter),
         collision_energy: p.collision_energy,
         collision_energy_is_normalized: p.ce_is_nce,
-        spectrum_ref: p
-            .master_scan_number
-            .map(|n| format!("controllerType=0 controllerNumber=1 scan={n}")),
+        spectrum_ref: p.master_scan_number.map(native_id),
     }
 }
 

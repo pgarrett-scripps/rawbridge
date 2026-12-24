@@ -223,6 +223,29 @@ pub struct Precursor {
 }
 
 impl Precursor {
+    /// The precursor's m/z: the selected ion's, else the isolation window's target. `None` when the
+    /// file has neither (a value that is not a positive number counts as absent).
+    ///
+    /// For all-ion fragmentation this is the target of a window over the whole m/z range; see
+    /// [`selected_mz`](Self::selected_mz), which is `None` there.
+    pub fn mz(&self) -> Option<f64> {
+        [self.selected_mz, self.isolation_target_mz]
+            .into_iter()
+            .flatten()
+            .find(|mz| mz.is_finite() && *mz > 0.0)
+    }
+
+    /// The isolation window as an m/z range (lower, upper): the target with its two offsets.
+    ///
+    /// `None` when the file does not give all three, or gives a window without width. The selected
+    /// ion's m/z does not stand in for a missing target: the window need not be centred on it.
+    pub fn isolation_window(&self) -> Option<(f64, f64)> {
+        let target = self.isolation_target_mz.filter(|mz| *mz > 0.0)?;
+        let low = target - self.isolation_lower_offset?;
+        let high = target + self.isolation_upper_offset?;
+        (low.is_finite() && high.is_finite() && low < high).then_some((low, high))
+    }
+
     /// Whether the isolation window covers the m/z range (`low`, `high`), so that no ion was
     /// selected from it.
     pub(crate) fn isolates_all_of(&self, (low, high): (f64, f64)) -> bool {
@@ -306,6 +329,35 @@ impl Spectrum {
         self.mz.is_empty()
     }
 
+    /// Remove the points of zero intensity, with their m/z and per-peak ion mobility. Profile data
+    /// and spectra centroided by msconvert's peak picking can hold many of them; Bruker BAF files
+    /// more than 99% of the points.
+    ///
+    /// Everything else stays: the order of the points, those with a negative or undefined
+    /// intensity, and the metadata (`tic`, base peak). In profile data the zeros mark where the
+    /// signal ends, so remove them after centroiding, not before.
+    pub fn drop_zero_intensity(&mut self) {
+        let points = self.mz.len();
+        let mobilities = self.ion_mobility.as_ref().map(|array| array.values.len());
+        if self.intensity.len() != points || mobilities.is_some_and(|n| n != points) {
+            return; // not parallel, so there is no telling which values belong together
+        }
+        if !self.intensity.contains(&0.0) {
+            return;
+        }
+        fn keep<T>(values: &mut Vec<T>, intensity: &[f32]) {
+            let mut of_point = intensity.iter();
+            values.retain(|_| of_point.next().is_some_and(|i| *i != 0.0));
+            values.shrink_to_fit();
+        }
+        keep(&mut self.mz, &self.intensity);
+        if let Some(array) = &mut self.ion_mobility {
+            keep(&mut array.values, &self.intensity);
+        }
+        self.intensity.retain(|i| *i != 0.0);
+        self.intensity.shrink_to_fit();
+    }
+
     /// Put the peaks in m/z order, as [`Spectrum::mz`] says.
     pub(crate) fn sort_by_mz(&mut self) {
         let sorted = self.mz.windows(2).all(|pair| pair[0] <= pair[1]);
@@ -340,6 +392,75 @@ mod tests {
             }),
             ..Spectrum::default()
         }
+    }
+
+    #[test]
+    fn zero_intensity_points_are_dropped_with_their_mobility() {
+        let mut s = spectrum(Some(vec![1.0, 2.0, 3.0, 4.0]));
+        s.intensity = vec![0.0, 3.0, -0.0, -4.0];
+        s.tic = Some(9.0);
+        s.drop_zero_intensity();
+        assert_eq!(s.mz, [300.0, 200.0]);
+        assert_eq!(s.intensity, [3.0, -4.0]);
+        assert_eq!(s.ion_mobility.as_ref().unwrap().values, [2.0, 4.0]);
+        assert_eq!(s.tic, Some(9.0));
+
+        let mut s = spectrum(None);
+        s.intensity = vec![0.0, f32::NAN, 0.0, 0.0];
+        s.drop_zero_intensity();
+        assert_eq!((s.mz.len(), s.intensity.len()), (1, 1));
+        assert!(s.intensity[0].is_nan());
+    }
+
+    #[test]
+    fn spectra_without_zeros_or_with_unequal_arrays_are_unchanged() {
+        let mut unequal = spectrum(Some(vec![1.0]));
+        unequal.intensity[0] = 0.0;
+        let mut short = spectrum(None);
+        short.intensity = vec![0.0];
+        for before in [spectrum(None), unequal, short, Spectrum::default()] {
+            let mut s = before.clone();
+            s.drop_zero_intensity();
+            assert_eq!(s, before);
+        }
+    }
+
+    #[test]
+    fn precursor_mz_is_the_selected_ion_or_the_target() {
+        let p = |selected_mz, isolation_target_mz| Precursor {
+            selected_mz,
+            isolation_target_mz,
+            ..Precursor::default()
+        };
+        assert_eq!(p(Some(500.3), Some(500.8)).mz(), Some(500.3));
+        assert_eq!(p(None, Some(500.8)).mz(), Some(500.8));
+        assert_eq!(p(Some(0.0), Some(500.8)).mz(), Some(500.8));
+        assert_eq!(p(Some(f64::NAN), None).mz(), None);
+        assert_eq!(p(None, None).mz(), None);
+    }
+
+    #[test]
+    fn isolation_window_is_a_range_or_unknown() {
+        let window = |target, lower, upper| {
+            Precursor {
+                selected_mz: Some(499.5),
+                isolation_target_mz: target,
+                isolation_lower_offset: lower,
+                isolation_upper_offset: upper,
+                ..Precursor::default()
+            }
+            .isolation_window()
+        };
+        assert_eq!(
+            window(Some(500.0), Some(0.5), Some(1.5)),
+            Some((499.5, 501.5))
+        );
+        assert_eq!(window(None, Some(0.5), Some(1.5)), None);
+        assert_eq!(window(Some(0.0), Some(0.5), Some(1.5)), None);
+        assert_eq!(window(Some(500.0), None, Some(1.5)), None);
+        assert_eq!(window(Some(500.0), Some(0.5), None), None);
+        assert_eq!(window(Some(500.0), Some(0.0), Some(0.0)), None);
+        assert_eq!(window(Some(500.0), Some(f64::NAN), Some(1.0)), None);
     }
 
     #[test]

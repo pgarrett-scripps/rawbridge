@@ -314,6 +314,11 @@ impl Backend for MscBackend {
         out.metadata_only = !peaks;
         Ok((out, 0))
     }
+
+    fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let identity = self.list.spectrum_identity(index).ok()?;
+        Some(identity.id.as_str().into())
+    }
 }
 
 fn value<T: rawbridge_msdata::model::LexicalCast>(p: Option<&CVParam>) -> Option<T> {

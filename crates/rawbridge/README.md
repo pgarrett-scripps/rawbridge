@@ -25,6 +25,9 @@ impl Run {                                        // Run: Send + Sync
     pub fn get(&self, index: usize) -> Result<Spectrum>;
     pub fn get_metadata(&self, index: usize) -> Result<Spectrum>;   // no peaks decoded
     pub fn spectra(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;
+    pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_;
+    pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;   // no peaks decoded
+    pub fn find(&self, native_id: &str) -> Option<usize>;
     #[cfg(feature = "rayon")]
     pub fn par_spectra(&self) -> impl IndexedParallelIterator<Item = Result<Spectrum>> + '_;
     pub fn settings_used(&self) -> &Settings;
@@ -39,6 +42,18 @@ pub mod bruker { pub use rawbridge_bruker::tdf::*; pub fn open_tdf(path) -> Resu
 
 Every call takes `&self`: share one `Run` across threads (`Arc<Run>` or scoped threads, or
 `par_spectra`). Nothing loads a whole file; `spectra()` holds one spectrum at a time.
+
+`ms_level(2)` yields the MS2 spectra only, asks for no other peaks, and counts each spectrum it
+yields once in the read report. `headers()` is `get_metadata` of every spectrum. `find(id)` gives the
+index of the spectrum with that native id without reading one.
+
+Small lossless helpers on the values:
+
+- `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z and
+  per-peak ion mobility.
+- `Precursor::mz()` is the selected m/z, else the isolation target.
+- `Precursor::isolation_window()` is the window as an m/z range, `None` when the file does not give the
+  target and both offsets, or gives a window without width.
 
 `Spectrum` (all public fields):
 

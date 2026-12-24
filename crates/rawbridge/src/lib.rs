@@ -97,6 +97,9 @@ pub(crate) trait Backend: Send + Sync {
     fn len(&self) -> usize;
     /// The spectrum at `index` and the number of peaks the reader dropped.
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)>;
+    /// The native id of the spectrum at `index`, without reading the spectrum. `None` when the
+    /// file's index does not give it.
+    fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>>;
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
 }
@@ -108,6 +111,8 @@ pub struct Run {
     settings: Settings,
     backend: Box<dyn Backend>,
     recorder: Recorder,
+    /// Spectrum indices ordered by native id, for [`Run::find`]. Built at its first call.
+    by_native_id: std::sync::OnceLock<Vec<usize>>,
     #[cfg(feature = "bruker-frames")]
     tdf: std::sync::OnceLock<std::result::Result<bruker::TdfReader, String>>,
 }
@@ -161,6 +166,7 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         settings: settings.clone(),
         backend,
         recorder: Recorder::new(report),
+        by_native_id: std::sync::OnceLock::new(),
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
     })
@@ -234,8 +240,18 @@ impl Run {
         if index >= len {
             return Err(Error::IndexOutOfRange { index, len });
         }
+        self.count(self.read(index, peaks))
+    }
+
+    /// The spectrum at `index < len` and what the reader dropped, not counted in the read report.
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
         let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
         self.recorder.warnings(warnings);
+        spectrum
+    }
+
+    /// Finish a spectrum for the caller and count it in the read report.
+    fn count(&self, spectrum: Result<(Spectrum, usize)>) -> Result<Spectrum> {
         match spectrum {
             Ok((mut s, dropped)) => {
                 s.sort_by_mz();
@@ -264,6 +280,43 @@ impl Run {
     /// is yielded as an `Err` and the stream continues.
     pub fn spectra(&self) -> impl Iterator<Item = Result<Spectrum>> + '_ {
         (0..self.len()).map(move |i| self.get(i))
+    }
+
+    /// The metadata of every spectrum in order, without peaks: [`Run::get_metadata`] of each, and
+    /// counted as such in the read report.
+    pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_ {
+        (0..self.len()).map(move |i| self.get_metadata(i))
+    }
+
+    /// The spectra of one MS level in order, with peaks: the ones [`Run::spectra`] yields at that
+    /// level. The peaks of other levels are not asked for.
+    ///
+    /// The read report counts each spectrum yielded once, and the spectra of other levels not at
+    /// all. A spectrum whose metadata cannot be read may be of any level: it is yielded as an
+    /// `Err` and counted as failed.
+    pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_ {
+        (0..self.len()).filter_map(move |i| match self.read(i, false) {
+            Ok((s, _)) if s.ms_level != ms_level => None,
+            Ok(_) => Some(self.get(i)),
+            Err(e) => Some(self.count(Err(e))),
+        })
+    }
+
+    /// The index of the spectrum with this native id ([`Spectrum::native_id`]), the first one if
+    /// several have it; `None` when the run has none.
+    ///
+    /// The whole id must match. No spectrum is read; the first call builds an index of the ids.
+    pub fn find(&self, native_id: &str) -> Option<usize> {
+        let id = |&i: &usize| self.backend.native_id(i);
+        let order = self.by_native_id.get_or_init(|| {
+            let mut order: Vec<usize> = (0..self.len()).filter(|i| id(i).is_some()).collect();
+            // stable: equal ids stay in file order
+            order.sort_by_cached_key(id);
+            order
+        });
+        let at = order.partition_point(|i| id(i).is_some_and(|other| *other < *native_id));
+        let found = *order.get(at)?;
+        (id(&found)? == native_id).then_some(found)
     }
 
     /// Every spectrum, in parallel on the rayon pool. Indexed, so `.collect::<Vec<_>>()` keeps
@@ -328,6 +381,9 @@ mod tests {
                 }
                 Ok((Spectrum::default(), 0))
             }
+            fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
+                None
+            }
         }
         let mut report = ReadReport::default();
         report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
@@ -337,6 +393,7 @@ mod tests {
             settings: Settings::default(),
             backend: Box::new(Warning),
             recorder: Recorder::new(report),
+            by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
             tdf: std::sync::OnceLock::new(),
         };
@@ -350,6 +407,103 @@ mod tests {
                 "warning: before the error"
             ]
         );
+    }
+
+    /// MS levels 1, 2, 2, 1, 3, 2 with ids `b a c a d e`. The metadata of index 4 cannot be read,
+    /// nor the peaks of index 5. Holds the indices whose peaks were asked for.
+    #[derive(Default)]
+    struct Levels(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+
+    impl super::Backend for Levels {
+        fn len(&self) -> usize {
+            6
+        }
+        fn get(&self, index: usize, peaks: bool) -> super::Result<(super::Spectrum, usize)> {
+            if peaks {
+                self.0.lock().unwrap().push(index);
+            }
+            if index == 4 || (peaks && index == 5) {
+                return Err(super::Error::Spectrum {
+                    path: "test".into(),
+                    index,
+                    message: format!("damaged {index}"),
+                });
+            }
+            let s = super::Spectrum {
+                index,
+                ms_level: [1, 2, 2, 1, 3, 2][index],
+                metadata_only: !peaks,
+                mz: if peaks { vec![200.0, 100.0] } else { vec![] },
+                intensity: if peaks { vec![2.0, 1.0] } else { vec![] },
+                ..super::Spectrum::default()
+            };
+            Ok((s, usize::from(peaks)))
+        }
+        fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
+            Some(["b", "a", "c", "a", "d", "e"][index].into())
+        }
+    }
+
+    fn run_of(backend: impl super::Backend + 'static) -> super::Run {
+        super::Run {
+            path: "test".into(),
+            format: super::Format::Mgf,
+            settings: super::Settings::default(),
+            backend: Box::new(backend),
+            recorder: super::Recorder::new(super::ReadReport::default()),
+            by_native_id: std::sync::OnceLock::new(),
+            #[cfg(feature = "bruker-frames")]
+            tdf: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[test]
+    fn one_ms_level_is_decoded_and_counted_once() {
+        let levels = Levels::default();
+        let decoded = levels.0.clone();
+        let run = run_of(levels);
+        let ms2: Vec<_> = run.ms_level(2).collect();
+        let indices: Vec<_> = ms2
+            .iter()
+            .map(|s| s.as_ref().ok().map(|s| s.index))
+            .collect();
+        // the unreadable header could be MS2, and the MS2 spectrum with damaged peaks is one
+        assert_eq!(indices, [Some(1), Some(2), None, None]);
+        assert_eq!(ms2[0].as_ref().unwrap().mz, [100.0, 200.0]);
+        assert_eq!(*decoded.lock().unwrap(), [1, 2, 5]);
+        let report = run.read_report();
+        assert_eq!((report.read, report.metadata_only), (2, 0));
+        assert_eq!(report.by_ms_level, [(2, 2)].into());
+        assert_eq!((report.failed, report.dropped_peaks), (2, 2));
+        assert_eq!(report.failures["damaged #"], 2);
+    }
+
+    #[test]
+    fn headers_read_no_peaks() {
+        let levels = Levels::default();
+        let decoded = levels.0.clone();
+        let run = run_of(levels);
+        let headers: Vec<_> = run.headers().filter_map(super::Result::ok).collect();
+        assert_eq!(headers.len(), 5);
+        assert!(headers.iter().all(|s| s.metadata_only && s.is_empty()));
+        assert!(decoded.lock().unwrap().is_empty());
+        let report = run.read_report();
+        assert_eq!(
+            (report.read, report.metadata_only, report.failed),
+            (0, 5, 1)
+        );
+    }
+
+    #[test]
+    fn find_gives_the_first_spectrum_with_the_id() {
+        let run = run_of(Levels::default());
+        let found: Vec<_> = ["a", "b", "c", "d", "e"].map(|id| run.find(id)).into();
+        assert_eq!(found, [Some(1), Some(0), Some(2), Some(4), Some(5)]);
+        for absent in ["", "aa", "f", "A"] {
+            assert_eq!(run.find(absent), None, "{absent:?}");
+        }
+        // nothing was read
+        assert_eq!(run.read_report(), super::ReadReport::default());
     }
 
     /// A reader that prints with `eprintln!` hides the warning from library users.

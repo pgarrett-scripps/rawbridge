@@ -126,6 +126,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Library helpers:** `Run::ms_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
+  `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.
 - **Opt-in Gaussian fit peak picker (not in pwiz).** `peakPicking gaussian
   [snr=] [valley=] [intensity=area|apex] [msLevel=]`, or `peak_picking.algorithm = "gaussian"` in the
   library: fitted m/z, optional area intensities and noise floor. Every other `peakPicking` form is
