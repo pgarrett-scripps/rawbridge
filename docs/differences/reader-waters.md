@@ -16,17 +16,44 @@ refused when:
 - a `Cal Function n` line cannot be applied (unknown type, unreadable or constant polynomial), or a TOF
   function whose values are not stored calibrated has none. Quadrupole functions without a line are read as
   stored (160109 functions 13-24, equal to pwiz);
-- `_HEADER.TXT`, `_extern.inf`, `_FUNCTNS.INF` or a `.STS` file exists but cannot be read;
+- `_HEADER.TXT`, `_FUNCTNS.INF` or a `.STS` file exists but cannot be read;
 - the scans of a function do not step through its `.DAT` file, or their index flags differ;
-- a `.STS` file does not describe its records, has fewer records than scans, or holds a Set Mass, Collision
-  Energy or Pusher Frequency that is not a number; a TOF MS/MS function has no Set Mass; or function 2 is an
+- the `.STS` file of an MS/MS function or of function 2 does not describe its records, has fewer records than
+  scans, or holds a Set Mass or Collision Energy that is not a number; a TOF MS/MS function has no Set Mass; or function 2 is an
   MS function without a `.STS` file (its collision energy decides between MS1 and MSe MS2);
 - an 8- or 12-byte value sets a bit whose meaning is unknown (none does in the 1.3 billion values checked);
-- a drift index (`.ind`) has no `.cdt`, `UseSONARMode` is neither TRUE nor FALSE, or a `_CHROnnn.DAT` is
-  shorter than its header.
+- a run with drift data has a `_sonar.inf` but `UseSONARMode` is neither TRUE nor FALSE or `_extern.inf` is
+  missing: its bins could be drift times or quadrupole steps.
 
 None of the 20 acquisitions on hand (13 pwiz fixtures, 6 public runs, one 1.9 GB HDMSe run) holds any of
-these. How MassLynx reads such files is unknown.
+these. msconvert 3.0.26121 reads some of them with wrong values and no message: without the
+`Cal Function 1` line of MSe_Short the m/z are uncalibrated (65 ppm off), without `_FUNC002.STS` MSe function
+2 is written as MS1, and a DDA function without its `.STS` loses its precursors.
+
+## Parts the spectra do not need
+
+These never refuse a run (2026-12-24). What is left out gives one warning, on stderr and in the library's
+`ReadReport::notes`. The behaviour is msconvert 3.0.26121's on copies of fixtures with that one change, unless
+marked "own rule" (tests: `waters_reference.rs` `readable_runs`, `waters_silent_defaults.rs`).
+
+| Part | Read as |
+| --- | --- |
+| `_CHROMS.INF` missing or cut | no analog channels |
+| `_CHROnnn.DAT` missing or cut | that channel without points |
+| NaN sample in a channel | written as it is |
+| function types pwiz does not translate (2, 3, 14, 25-27, 30) | the function is left out |
+| MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, a changing number of channels) | its chromatograms are left out |
+| `_funcNNN.cdt` or `.ind` missing | the function's drift-summed scans, without drift times |
+| `_sonar.inf` missing or of another shape | quadrupole bounds 0 |
+| `UseSONARMode` neither TRUE nor FALSE, no `_sonar.inf` | ion mobility |
+| Pusher Frequency missing, or changing between scans | no drift times (own rule) |
+| zero-intensity points of drift bins that cannot be placed | the non-zero points only (own rule) |
+| negative stored base peak intensity | no base peak (own rule) |
+| lock mass function without a known calibration, or with mixed index flags | the function is left out (own rule) |
+| function without scans, or with scans without points | read past, or empty spectra (own rule: msconvert fails on the whole run) |
+| `_extern.inf` that cannot be read | as if missing (own rule) |
+| `--ddaProcessing`: functions without mass spectra; `_dda.inf` without both offsets | left out (own rule) |
+| path with non-ASCII characters | read (own rule: pwiz refuses it when Windows has no short name for it) |
 
 ## Decoder choice
 
@@ -54,10 +81,13 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - **Functions** (`FunctionIndexList`): functions with both `_FUNCnnn.IDX` and `_FUNCnnn.DAT`, in number
   order. HDMSe_Short_noLM.raw lists a lock-spray function 3 in `_FUNCTNS.INF` without data; the oracle has no
   spectra or TIC points for it.
-- **Function type**: the low 5 bits of the `_FUNCTNS.INF` record's first word. Verified codes only:
+- **Function type**: the low 5 bits of the `_FUNCTNS.INF` record's first word. On real files:
   0 MS1 (QC_LCMS2), 1 SIR SIM (public MTBLS209 QC10), 6 Daughters MSn (160109), 9 MRM SRM (160109,
   QC10), 11 MS2 MSn (QC10 function 10), 12 diode array EMR (QC_LCMS2, QC10), 16 TOF daughter MSn
-  (DDA_IsolationWindow, 091204), 18 TOF MS MS1 (MSe_Short, HDMSe, 091204). Any other code fails closed.
+  (DDA_IsolationWindow, 091204), 18 TOF MS MS1 (MSe_Short, HDMSe, 091204). The other codes
+  come from msconvert on copies of 091204_NFDM_008 with function 3's code changed, not from real files: 5, 10, 13,
+  15, 17, 19 MS1; 24 MSn; 28, 29, 31 SRM; 7, 8 neutral loss and gain (no spectra); 4, 20-23 spectra without type
+  or MS level; 2, 3, 14, 25, 26, 27, 30 left out.
   MetaboLights MTBLS209 QC10.raw (Xevo TQ, CC0; input and pwiz 3.0.26121 output, default and
   `--srmAsSpectra`, under `~/Data/public/rawbridge/waters/MTBLS209/`) is equal to the oracle in both
   modes except the oracle's wine TIC ties (below).
@@ -65,6 +95,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   record's set mass (f32 at +0x18) where the scan statistics hold 0 (160109 function 17: 602.795, MRM
   functions 0.3; QC10 function 10: 50, MRM functions 0.5).
 - **Polarity**: bit 0x20 of the same word is negative (QC_LCMS2 function 1); all other fixtures positive.
+  It is a label only: with QC10's functions set to positive, msconvert's 23,370 spectra and all chromatograms
+  change in nothing but the polarity term and the `- ` of the SRM ids. No public run with a positive SIR or MS2 (11)
+  function was found, so these are checked on that copy only.
 - **Lock-mass function** (`TryGetLockMassFunction`): the record whose first word has bit 0x8000
   (MSe_Short, HDMSe, ATEHLSTLSEK_*, 091204 function 10). Used by the MSe heuristic and
   `--ignoreCalibrationScans`, which leaves out that function's spectra and changes nothing else
@@ -73,12 +106,10 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   `--ddaProcessing`), all equal. HDDDA_Short_noLM has a lock mass function without spectra, so nothing is
   left out, as in pwiz's HDDDA_Short_noLM-combineIMS-centroid-cwt-ignoreCalibrationScans reference.
   Without a lock mass function the option is a no-op.
-- **Profile or centroid** (`IsContinuum`): from (bytes per value, index record length, index flags):
-  12/22/0x130 and 0x020, 12/30/0x120 and 0x020, 8/22/0x020 are centroid; 8/30/0x060, 8/30/0x101,
-  8/30/0x170, 6/22/0x060 are profile (091204, ATEHLSTLSEK_LM, QC_LCMS2, MSe/HDMSe/profile,
-  DDA/Minimal_DDA, 160109; 8/30/0x170 and 12/30/0x020 from the public PXD084819 Xevo G2-XS DDA and
-  PXD026505 Xevo G2-S MSe runs, CC0, data functions profile and lock-mass function centroid). Other
-  combinations fail closed when the function would produce spectra. `_extern.inf` "Data Format" is not
+- **Profile or centroid** (`IsContinuum`): from the index flags of the function's first scan: centroid when bit
+  0x20 is set and bit 0x40 is not, else profile. Shown by msconvert on copies of MSe_Short, DDA_IsolationWindow,
+  ATEHLSTLSEK_LM_684 and 091204 with each of the ten bits changed and with eleven whole values. The flags of all
+  real files on hand agree (0x020, 0x120, 0x130 centroid; 0x060, 0x101, 0x170 profile). `_extern.inf` "Data Format" is not
   used: ATEHLSTLSEK_LM says "Continuum" for a function msconvert reports as centroid.
 - **Points** (`ReadScan`): openreadout-waters' decoding with the `Cal Function n` polynomial unless the index
   flags the values as stored calibrated, then rounded to single precision. SDK-written files (index flags
@@ -99,7 +130,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). The docker oracle (pwiz under
   wine) rounds such ties up instead (PXD084819 function 9: 769760.5 -> 769761; PXD026505 function 3:
   97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
-  intensity fails closed.
+  intensity gives no base peak.
 - **STS scan statistics** (Collision Energy, Set Mass, Pusher Frequency): `_FUNCnnn.STS` items by name;
   Set Mass falls back to the unnamed item 77 of SDK-written files (DDA_IsolationWindow: 500). Values travel
   as `%g` text (091204: set mass 1229.81).
@@ -117,14 +148,14 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   a run ending at the last index) and frames a non-empty bin with the DAT's first point and the index after
   its last point; empty bins have no points (HDMSe: 353 of 400 bins, framed by 49.979782 and 2000.115967;
   HDDDA, HDMRM and SONAR references). Zero-point m/z come from the DAT; DAT points are placed on the index
-  grid by a line through sqrt(stored mass) of the first and last non-zero points (within 0.05 of an index,
-  else fail closed). A scan whose non-zero points are too few or too close together for that (the line would
+  grid by a line through sqrt(stored mass) of the first and last non-zero points (within 0.05 of an index). A scan whose non-zero points are too few or too close together for that (the line would
   be extended more than 10 times their span) uses the line of another scan of the function, since all scans
   of a function share one grid: SYNAPT XS runs of PXD028735 (CC0), sqrt(stored mass) = 1.7591998e-4 x
   (index + 40195) in all 17 functions, where function 1 scan 1 holds two neighbouring points. Non-zero
   points never depend on the line: they take the m/z stored for them. A scan without non-zero points has
   only empty bins, as in pwiz. The closing frame point's m/z is computed on that line, so it matches within the 1e-5
-  tolerance, not bit for bit. A run touching the first frame point is unverified and fails closed.
+  tolerance, not bit for bit. Where the zero points cannot be placed (a run
+  touching the first frame point is unverified), the bins hold their non-zero points only.
 - **Long-intensity records** (`_funcNNN.ind`, second per-bin array): bytes of 8-byte (u32 point within the
   bin, i32 intensity difference) records stored between a scan's intensity and flag sections, for
   differences that do not fit the i16 of the intensity section; the record's value replaces it. Like the
@@ -148,21 +179,22 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   values, 150 of 400 HDMSe spectra pick differently). Since 2026-12-20 it runs anyway (one open picker for
   every vendor) and this difference is accepted. Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ).
-- **Drift time** (`GetDriftTime`): bin x 1000 / `Pusher Frequency` in single precision with
-  `ADC Pushes Per IMS Increment` = 1 (HDMSe: 0.069252081215 ms per bin at 14440 Hz). Other push counts, or a
-  pusher frequency that changes between scans, fail closed.
+- **Drift time** (`GetDriftTime`): bin x 1000 / `Pusher Frequency` in single precision
+  (HDMSe: 0.069252081215 ms per bin at 14440 Hz). `ADC Pushes Per IMS Increment` plays no part: msconvert gives
+  the same times for HDMSe_Short with 1, 2, 3 or no such line.
 - **SONAR quadrupole range** (`SonarBinToPrecursorMzRange`, `GetPrecursorMassRange`): `_sonar.inf` gives,
   at the start and end m/z, the bins of the window's upper edge, centre and lower edge; lower bound = line
   through the lower-edge bins, upper bound = line through the upper-edge bins, single precision
-  (SONAR_Short: bin 0 379.53732-403.2869, bin 199 951.04797-975.94879). Any other `_sonar.inf` shape fails
-  closed.
+  (SONAR_Short: bin 0 379.53732-403.2869, bin 199 951.04797-975.94879). Any other `_sonar.inf` shape gives 0
+  for both, as msconvert without the file.
 - **MRM chromatograms** (2-byte values only): Q1/Q3 from the function record (+0xA0, +0x120, one f32 per
   transition), intensities 13-bit base x 4^(3-bit power), times from the index (160109: 24 chromatograms
   exact).
 - **SIR chromatograms** (`ReadMassChromatogram(function, Q1, 1.0)`): one `SIM SIC Q1=<m/z> function=N
   offset=0` chromatogram per channel, Q1 from the function record (+0xA0), the stored 2-byte values of
-  every scan (QC10 functions 1-4, equal). A SIR function with more than one channel fails closed (a mass
-  chromatogram over +-0.5 could sum neighbouring channels).
+  every scan (QC10 functions 1-4, equal). With several masses (`offset=0..n-1`)
+  each value is the sum of the channels within 0.5 of the mass, both edges included (QC10 with an MRM function
+  stored as SIR and masses 300 with 300.49, 300.5, 300.51 and 301; no public run with such a function was found).
 - **`--srmAsSpectra`**: every scan of an MRM function becomes an SRM spectrum (MS2, centroid; the 2-byte
   layout with index flags 0x020) whose arrays are those of scan 1 (the second scan, counting from 0) as
   pwiz reads them: the transitions' Q3 and their decoded values. The isolation target is the first
@@ -201,8 +233,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 ## Fail closed (precise errors)
 
 - `--ddaProcessing` on SONAR data or files without a TOF MS/MS function (MSe, HDMSe), as pwiz 3.0.26121
-  ("Incorrect acquisition type"); on function types other than 0, 16 and 18; with an unverified
-  `_dda.inf` shape.
+  ("Incorrect acquisition type"); on other mass spectrum functions than types 0, 16 and 18.
 - The spectrum filter `lockmassRefiner` with a reference m/z on runs without a profile lock mass function, on
   centroid or already calibrated data, SONAR and MRM functions ([filters-lockmass](filters-lockmass.md)). Profile
   runs are corrected. The chromatogram filter of the same name changes no chromatogram data, as in pwiz.
@@ -212,12 +243,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   and because those m/z differ from MassLynx by up to 2e-7 relative some picked peaks differ from pwiz
   (HDDDA_Short_noLM: 99 of 400 spectra; HDMSe: 150 of 400). Test: `waters_reference.rs`
   `open_peak_picking_runs_on_drift_bins`.
-- SIR functions with more than one channel; positive-ion SIR (code 1) and MS2 (code 11) functions (QC10,
-  the only oracle, is negative-ion).
 - `--reportSonarBins` (pwiz's bin-number array layout is unverified).
-- Unverified function type codes, storage layouts, MRM value layouts, drift push counts, `_sonar.inf` and
-  `_CHROMS.INF` shapes, non-finite analog samples, drift bins that do not sum to the DAT spectrum.
-- Unicode in the path (as pwiz), multiple runs (as pwiz).
+- Drift bins that do not sum to the DAT spectrum; multiple runs (as pwiz).
 
 ## Other differences
 

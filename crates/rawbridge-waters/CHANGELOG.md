@@ -10,7 +10,10 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
   unexpected; opening the directory (or reading the scan) is an unsupported-feature error: a calibration
   line that cannot be applied or is missing for a TOF function, mixed index flags, an index that does not
   step through the data, unreadable sidecars or scan statistics, a TOF MS/MS function without Set Mass,
-  a function type without a known MS level, value bits of unknown meaning.
+  value bits of unknown meaning. Scan statistics are checked for MS/MS functions and function 2 only.
+- Functions of a type without mass spectra (neutral loss, voltage scans and others) are not listed as spectra; opening
+  such a run is no error. A lock-spray reference function without a known calibration is left out, an
+  unreadable `_extern.inf` is not used; `WatersRawDataset::warnings` tells.
 - Quadrupole "MS2" functions (type 11) are MS2 with the function's set mass, not MS1.
 
 - `_CHROMS.INF`: the analog channel count is the number of records that tile the file after

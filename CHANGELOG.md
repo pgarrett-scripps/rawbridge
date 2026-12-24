@@ -8,6 +8,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: runs whose spectra can be read are read.** Refused before: positive-ion SIR and quadrupole MS2 functions,
+  SIR functions with several masses, unknown storage layouts and function types, missing or cut trace files,
+  incomplete ion mobility side files, other values of `ADC Pushes Per IMS Increment`, paths with non-ASCII
+  characters. They are read as msconvert reads them; what is left out gives a warning. Runs whose m/z calibration or
+  precursors are missing are still refused. See docs/differences/reader-waters.md.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
   centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
   they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's
