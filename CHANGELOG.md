@@ -134,6 +134,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Opt-in Gaussian fit peak picker (not in pwiz).** `peakPicking gaussian
+  [snr=] [valley=] [intensity=area|apex] [msLevel=]`, or `peak_picking.algorithm = "gaussian"` in the
+  library: fitted m/z, optional area intensities and noise floor. Every other `peakPicking` form is
+  unchanged. See docs/differences/filters-peakpicking.md.
+
 - **Library: reader warnings are in the read report.** `ReadReport::notes` holds every warning a reader prints to
   stderr while the run is opened or read, once each, as `warning: ...` (at most 100). A program that does not
   show stderr missed them. What is printed is unchanged.

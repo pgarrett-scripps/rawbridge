@@ -13,8 +13,11 @@
 //! it. The processing method names what ran: the vendor's centroids, the open
 //! picker, or both; with both, every open-picked spectrum carries a
 //! [`OPEN_PICKED_PARAM`] userParam.
+//!
+//! `gaussian` is a rawbridge extension, not in pwiz: [`GaussianFitPeakDetector`].
 
 mod cwt;
+mod gaussian_fit;
 mod local_maximum;
 mod stored;
 mod zero_sample_filler;
@@ -23,6 +26,7 @@ mod zero_sample_filler;
 mod tests;
 
 pub use cwt::CwtPeakDetector;
+pub use gaussian_fit::{GaussianFitPeakDetector, PeakIntensity};
 pub use local_maximum::LocalMaximumPeakDetector;
 pub use stored::{StoredCentroidCoverage, StoredCentroids, register_stored_centroids};
 
@@ -55,6 +59,12 @@ pub trait PeakDetector: Send + Sync {
 
     /// Name recorded in the processing method. pwiz: `name()`.
     fn name(&self) -> &'static str;
+
+    /// Settings recorded in the processing method after the name. Empty for pwiz's pickers, which
+    /// record none.
+    fn settings(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
 }
 
 /// Shared peak detector. pwiz: `PeakDetectorPtr`.
@@ -175,6 +185,14 @@ impl SpectrumListPeakPicker {
             method.set_cv(MS_peak_picking);
             for name in names {
                 method.user_params.push(UserParam::named(*name));
+            }
+            // settings of an open picker that ran (pwiz's pickers have none)
+            if let Some(a) = algorithm.as_ref().filter(|a| names.contains(&a.name())) {
+                for (name, value) in a.settings() {
+                    method
+                        .user_params
+                        .push(UserParam::new(name, value, "", Default::default()));
+                }
             }
             if ms_levels_str != "1-" {
                 method.user_params.push(UserParam::new(
@@ -520,6 +538,9 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
         .split(|c: char| c.is_ascii() && is_space(c as u8))
         .filter(|t| !t.is_empty());
     let picker_type = tokens.next().unwrap_or("");
+    if picker_type.eq_ignore_ascii_case("gaussian") {
+        return create_gaussian(inner, tokens);
+    }
 
     let backwards_compatible = picker_type == "true" || picker_type == "false";
 
@@ -609,6 +630,54 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
         }
     }
     Ok(Arc::new(list))
+}
+
+/// `peakPicking gaussian [snr=<x>] [valley=<x>] [intensity=area|apex] [msLevel=<ms_levels>]`
+/// (rawbridge extension). Unlike pwiz's pickers, a keyword in the wrong case is an error, not
+/// silently ignored.
+fn create_gaussian<'a>(
+    inner: SpectrumListPtr,
+    tokens: impl Iterator<Item = &'a str>,
+) -> Result<SpectrumListPtr> {
+    let user = |what: String| FilterError::user(format!("[SpectrumList_PeakPicker] {what}"));
+    let number = |text: &str, token: &str| {
+        text.parse::<f64>()
+            .map_err(|_| user(format!("expected a number: {token}")))
+    };
+    let (mut snr, mut valley) = (None, None);
+    let mut intensity = PeakIntensity::default();
+    let mut ms_levels = "1-";
+    for token in tokens {
+        match token.split_once('=') {
+            Some(("snr", v)) => snr = Some(number(v, token)?),
+            Some(("valley", v)) => valley = Some(number(v, token)?),
+            Some(("intensity", "area")) => intensity = PeakIntensity::Area,
+            Some(("intensity", "apex")) => intensity = PeakIntensity::Apex,
+            Some(("intensity", _)) => {
+                return Err(user("intensity must be area or apex.".into()));
+            }
+            Some(("msLevel", v)) => ms_levels = v,
+            Some((keyword, _)) => {
+                return Err(user(format!("Invalid keyword argument: {keyword}")));
+            }
+            None => {
+                return Err(user(format!(
+                    "= sign required after keyword argument: {token}"
+                )));
+            }
+        }
+    }
+    let detector = GaussianFitPeakDetector::new(
+        snr.unwrap_or(gaussian_fit::DEFAULT_SNR),
+        valley.unwrap_or(gaussian_fit::DEFAULT_VALLEY),
+        intensity,
+    )
+    .map_err(user)?;
+    Ok(Arc::new(SpectrumListPeakPicker::new(
+        inner,
+        Some(Arc::new(detector)),
+        IntegerSet::parsed(ms_levels)?,
+    )))
 }
 
 /// Name and pwiz help text (verbatim; checked against tests/fixtures/pwiz_usage.json).
