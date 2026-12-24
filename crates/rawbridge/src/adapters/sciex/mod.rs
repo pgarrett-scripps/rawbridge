@@ -105,10 +105,7 @@ impl Reader for ReaderABI {
             )));
         }
         if let Some(why) = &wiff.samples[run_index].unreadable {
-            return Err(Error::Malformed(format!(
-                "[Reader_ABI::read] Error opening run {}: {why}",
-                run_index + 1
-            )));
+            return Err(Error::Malformed(why.clone()));
         }
         let mut msd = MSData::new();
         let sl = SpectrumListABI::new(wiff.clone(), run_index, config.clone())?;
