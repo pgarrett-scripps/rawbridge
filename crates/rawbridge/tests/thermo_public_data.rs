@@ -2120,10 +2120,15 @@ fn pxd000233_lcq_is_read_by_the_library_only() {
     assert_eq!(s.mz.len(), 787);
     assert_eq!(s.mz[..2], [270.28106689453125, 271.9754638671875]);
     assert_eq!(s.intensity[..2], [18365.0, 66321.0]);
+    // as `rawbridge convert` reads without `--ignoreUnknownInstrumentError`
+    let convert = ReaderConfig {
+        unknown_instrument_is_error: true,
+        ..ReaderConfig::default()
+    };
+    let error = ReaderThermo.read(&path, &[], 0, &convert).err().unwrap();
     assert!(
-        ReaderThermo
-            .read(&path, &[], 0, &ReaderConfig::default())
-            .is_err()
+        error.to_string().contains("model(LCQ) name(LCQ)"),
+        "{error}"
     );
 }
 
