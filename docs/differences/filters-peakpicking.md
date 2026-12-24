@@ -87,9 +87,12 @@ Q Exactive b1906 first 5,000 spectra 0.72 times (37.9 against 52.8 s), TripleTOF
 does; `gaussian` writes peaks only. On 20 spectra of b1906 (index 2000-2019) both give the same 5,341
 peaks, but local maximum writes 35,391 points, 30,050 of them zero. `--filter "zeroSamples removeExtra"`
 after `peakPicking` removes them and keeps the same 5,341 peaks (checked on those spectra). Whole b1906
-file (67,599 spectra), default mzML output: local maximum 4.25 GB, local maximum with `zeroSamples
-removeExtra` 1.21 GB, `gaussian` 1.21 GB. On the Xevo file `gaussian` writes more points than local
-maximum (601 against 373 MB of mzML); the cause was not examined.
+file (67,599 spectra), default mzML output (zlib): local maximum 4.25 GB, local maximum with `zeroSamples
+removeExtra` 1.21 GB, `gaussian` 1.21 GB. On the Xevo file (1,932 spectra) local maximum writes 75,734,470 points, 19,640,874 of
+them zero (56,093,596 nonzero), and `gaussian` 53,999,464 points, none zero; yet the `gaussian` mzML
+is larger (601 against 373 MB). Both files use zlib compression, rawbridge's default, with 64-bit m/z
+and 32-bit intensity arrays: before compression the `gaussian` arrays are smaller (about 648 against
+909 MB), so the local maximum arrays compress better. Why they compress better was not checked.
 
 Not tested: Agilent, Bruker BAF, Shimadzu, timsTOF profile data; ion trap MS2; Orbitrap Astral,
 Exploris and other newer Orbitraps; SCIEX ZenoTOF and SCIEX instruments other than the TripleTOF 6600;
