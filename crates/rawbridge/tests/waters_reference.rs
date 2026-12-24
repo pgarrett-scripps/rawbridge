@@ -82,6 +82,14 @@ fn assert_matches_at(
         dp: None,
     };
     let (sa, mut sb) = (take(a.as_ref()), take(b.as_ref()));
+    for y in &mut sb.spectra {
+        // pwiz writes the term `??:0000000` where a function type has no spectrum type
+        if y.params.cv_params.iter().any(|c| c.cvid == CVID_Unknown) {
+            let mut fixed = (**y).clone();
+            fixed.params.cv_params.retain(|c| c.cvid != CVID_Unknown);
+            *y = Arc::new(fixed);
+        }
+    }
     if wine_ties {
         // The docker oracle (pwiz under wine) rounds a stored TIC ending in .5 away from zero;
         // the Windows-made pwiz references, which the reader follows, round it to even
@@ -1143,10 +1151,6 @@ mod readable_runs {
     /// within 0.5 of it, edges included.
     #[test]
     fn sir_functions_with_several_masses() {
-        let far = |d: &Path| {
-            masses(d, 6, [300.0, 400.0, 500.0]);
-            masses(d, 7, [300.0, 400.0, 500.0]);
-        };
         let first = Some((0, 0));
         for (name, q1) in [
             ("sir_half", [300.0f32, 300.5, 301.0]),
@@ -1155,13 +1159,14 @@ mod readable_runs {
             ("sir_hi", [565.5, 566.0, 565.0]),
         ] {
             let quiet = check(&qc10(), name, first, |d| {
-                far(d);
                 masses(d, 6, q1);
+                masses(d, 7, [300.0, 400.0, 500.0]);
             });
             assert_eq!(quiet, Vec::<String>::new());
         }
         let quiet = check(&qc10(), "pos_sir_far", first, |d| {
-            far(d);
+            masses(d, 6, [300.0, 400.0, 500.0]);
+            masses(d, 7, [300.0, 400.0, 500.0]);
             positive(d);
         });
         assert_eq!(quiet, Vec::<String>::new());
@@ -1253,8 +1258,5 @@ mod readable_runs {
         one_warning(&w, &["_func002.ind", "function 2"]);
         let w = check(&hdmse, "im_nocdt", None, |d| remove(d, &["_func002.cdt"]));
         one_warning(&w, &["_func002.cdt", "function 2"]);
-        let sonar = data().join("SONAR_Short.raw");
-        let w = check(&sonar, "so_noinf", None, |d| remove(d, &["_sonar.inf"]));
-        one_warning(&w, &["_sonar.inf"]);
     }
 }

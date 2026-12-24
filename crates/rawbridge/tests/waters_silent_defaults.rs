@@ -283,6 +283,58 @@ fn set_stat(dir: &Path, function: u32, name: &str, value: impl Fn(usize) -> f32)
     });
 }
 
+/// Points and quadrupole bounds of every spectrum.
+fn sonar_spectra(dir: &Path, config: &ReaderConfig) -> Vec<(Vec<f64>, Vec<f64>, usize)> {
+    let msd = ReaderWaters
+        .read(dir.to_str().unwrap(), &[], 0, config)
+        .unwrap();
+    let list = msd.run.spectrum_list_ptr.as_ref().unwrap();
+    (0..list.size())
+        .map(|i| {
+            let s = list.spectrum(i, true).unwrap();
+            let data = |a: Option<_>| -> Vec<f64> {
+                a.map_or_else(
+                    Vec::new,
+                    |a: rawbridge_msdata::model::BinaryDataArrayPtr| a.data.clone(),
+                )
+            };
+            let bounds = s.scan_list.scans[0].user_params.len()
+                + s.binary_data_array_ptrs.len().saturating_sub(2);
+            (
+                data(s.get_mz_array()),
+                data(s.get_intensity_array()),
+                bounds,
+            )
+        })
+        .collect()
+}
+
+/// msconvert 3.0.26121 reads the same spectra without `_sonar.inf`, with bounds from memory it
+/// never set (0 or 1.17549e-38); they are left out here.
+#[test]
+fn unknown_quadrupole_ranges_are_left_out() {
+    for combine in [false, true] {
+        let cfg = ReaderConfig {
+            combine_ion_mobility_spectra: combine,
+            ..Default::default()
+        };
+        let Some(dir) = copy("SONAR_Short.raw", &format!("no-sonar-{combine}")) else {
+            return;
+        };
+        let with = sonar_spectra(&dir, &cfg);
+        std::fs::remove_file(dir.join("_sonar.inf")).unwrap();
+        let (without, warnings) = rawbridge_msdata::warning::collect(|| sonar_spectra(&dir, &cfg));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(with.len(), without.len());
+        for (a, b) in with.iter().zip(&without) {
+            assert_eq!((&a.0, &a.1), (&b.0, &b.1));
+            assert_eq!((a.2, b.2), (2, 0));
+        }
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("_sonar.inf"), "{warnings:?}");
+    }
+}
+
 #[test]
 fn unknown_drift_times_are_left_out() {
     const HDMSE: &str = "HDMSe_Short_noLM.raw";

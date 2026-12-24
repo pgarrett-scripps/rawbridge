@@ -44,7 +44,7 @@ marked "own rule" (tests: `waters_reference.rs` `readable_runs`, `waters_silent_
 | function types pwiz does not translate (2, 3, 14, 25-27, 30) | the function is left out |
 | MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, a changing number of channels) | its chromatograms are left out |
 | `_funcNNN.cdt` or `.ind` missing | the function's drift-summed scans, without drift times |
-| `_sonar.inf` missing or of another shape | quadrupole bounds 0 |
+| `_sonar.inf` missing or of another shape | the same spectra without quadrupole bounds (msconvert writes bounds from memory it never set, 0 or 1.17549e-38) |
 | `UseSONARMode` neither TRUE nor FALSE, no `_sonar.inf` | ion mobility |
 | Pusher Frequency missing, or changing between scans | no drift times (own rule) |
 | zero-intensity points of drift bins that cannot be placed | the non-zero points only (own rule) |
@@ -87,7 +87,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   (DDA_IsolationWindow, 091204), 18 TOF MS MS1 (MSe_Short, HDMSe, 091204). The other codes
   come from msconvert on copies of 091204_NFDM_008 with function 3's code changed, not from real files: 5, 10, 13,
   15, 17, 19 MS1; 24 MSn; 28, 29, 31 SRM; 7, 8 neutral loss and gain (no spectra); 4, 20-23 spectra without type
-  or MS level; 2, 3, 14, 25, 26, 27, 30 left out.
+  or MS level (pwiz writes the invalid term `??:0000000` there); 2, 3, 14, 25, 26, 27, 30 left out.
   MetaboLights MTBLS209 QC10.raw (Xevo TQ, CC0; input and pwiz 3.0.26121 output, default and
   `--srmAsSpectra`, under `~/Data/public/rawbridge/waters/MTBLS209/`) is equal to the oracle in both
   modes except the oracle's wine TIC ties (below).
@@ -185,8 +185,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - **SONAR quadrupole range** (`SonarBinToPrecursorMzRange`, `GetPrecursorMassRange`): `_sonar.inf` gives,
   at the start and end m/z, the bins of the window's upper edge, centre and lower edge; lower bound = line
   through the lower-edge bins, upper bound = line through the upper-edge bins, single precision
-  (SONAR_Short: bin 0 379.53732-403.2869, bin 199 951.04797-975.94879). Any other `_sonar.inf` shape gives 0
-  for both, as msconvert without the file.
+  (SONAR_Short: bin 0 379.53732-403.2869, bin 199 951.04797-975.94879). Without a `_sonar.inf` of this shape the
+  bounds are left out.
 - **MRM chromatograms** (2-byte values only): Q1/Q3 from the function record (+0xA0, +0x120, one f32 per
   transition), intensities 13-bit base x 4^(3-bit power), times from the index (160109: 24 chromatograms
   exact).

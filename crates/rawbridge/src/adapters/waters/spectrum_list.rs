@@ -447,9 +447,11 @@ impl SpectrumListWaters {
                 f64::from(max_mz),
                 x_unit,
             ));
-            if !self.config.combine_ion_mobility_spectra && self.has_sonar_functions() {
-                // Get the quadrupole filter range this spectrum
-                let (min_quad_mz, max_quad_mz) = raw.sonar_bin_range(ie.scan);
+            // the quadrupole filter range of this spectrum
+            if !self.config.combine_ion_mobility_spectra
+                && self.has_sonar_functions()
+                && let Some((min_quad_mz, max_quad_mz)) = raw.sonar_bin_range(ie.scan)
+            {
                 scan.user_params.push(UserParam::new(
                     "scanning quadrupole position lower bound",
                     min_quad_mz.set_value_string(),
@@ -598,7 +600,9 @@ impl SpectrumListWaters {
                     MS_number_of_detector_counts,
                     x_unit,
                 )?;
-                if self.has_sonar_functions() {
+                if low.iter().any(|v| v.is_nan()) {
+                    // the drift times or quadrupole ranges are unknown
+                } else if self.has_sonar_functions() {
                     let mut quad_low = BinaryDataArray::default();
                     quad_low.set(
                         MS_scanning_quadrupole_position_lower_bound_m_z_array,
@@ -615,8 +619,7 @@ impl SpectrumListWaters {
                     );
                     quad_high.data = high;
                     result.binary_data_array_ptrs.push(Arc::new(quad_high));
-                } else if !low.iter().any(|t| t.is_nan()) {
-                    // no array when the drift times are unknown
+                } else {
                     let mut mobility = BinaryDataArray::default();
                     mobility.set(MS_raw_ion_mobility_array, "", UO_millisecond);
                     mobility.data = low;
@@ -676,14 +679,13 @@ impl SpectrumListWaters {
             if masses.is_empty() {
                 continue;
             }
+            // NaN: unknown, and the array is left out
             let (lo, hi) = if sonar {
-                let (lo, hi) = raw.sonar_bin_range(bin);
-                (f64::from(lo), f64::from(hi))
+                raw.sonar_bin_range(bin)
+                    .map_or((f64::NAN, f64::NAN), |(lo, hi)| (lo.into(), hi.into()))
             } else {
-                match raw.drift_time(function, bin).map_err(io_err)? {
-                    Some(t) => (t, 0.0),
-                    None => (f64::NAN, 0.0),
-                }
+                let t = raw.drift_time(function, bin).map_err(io_err)?;
+                (t.unwrap_or(f64::NAN), 0.0)
             };
             for (&m, &i) in masses.iter().zip(intensities) {
                 if self.config.ignore_zero_intensity_points && i == 0.0 {

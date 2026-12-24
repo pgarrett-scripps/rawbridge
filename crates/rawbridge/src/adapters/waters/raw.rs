@@ -522,7 +522,7 @@ impl RawData {
             sonar: extern_info.sonar,
             sonar_calibration: if extern_info.sonar {
                 SonarCalibration::read(dir)
-                    .map_err(|e| warn(&format!("{e}: they are written as 0, as by msconvert")))
+                    .map_err(|e| warn(&format!("{e} and left out")))
                     .ok()
             } else {
                 None
@@ -1221,12 +1221,11 @@ impl RawData {
     }
 
     /// `SonarBinToPrecursorMzRange(bin)` (also `GetPrecursorMassRange(function, bin)`): the
-    /// quadrupole range of a SONAR drift bin, in single precision; 0 without a readable
-    /// `_sonar.inf`, as msconvert writes it (SONAR_Short.raw without the file).
-    pub(crate) fn sonar_bin_range(&self, bin: usize) -> (f32, f32) {
-        self.sonar_calibration.map_or((0.0, 0.0), |c| {
-            (c.mz(2, bin as f64) as f32, c.mz(0, bin as f64) as f32)
-        })
+    /// quadrupole range of a SONAR drift bin, in single precision. `None` without a readable
+    /// `_sonar.inf` (msconvert then writes whatever its memory held, such as 1.17549e-38).
+    pub(crate) fn sonar_bin_range(&self, bin: usize) -> Option<(f32, f32)> {
+        self.sonar_calibration
+            .map(|c| (c.mz(2, bin as f64) as f32, c.mz(0, bin as f64) as f32))
     }
 
     /// `ReadScan(function, 1, precursorMZs, intensities, productMZs)` of an MRM function: the
@@ -1489,7 +1488,7 @@ impl SonarCalibration {
     fn read(dir: &Path) -> Result<SonarCalibration> {
         let fail = |what: &str| {
             unsupported(format!(
-                "[Reader_Waters] SONAR acquisition: {what}; the quadrupole ranges are unverified"
+                "[Reader_Waters] SONAR acquisition: {what}; the quadrupole ranges are unknown"
             ))
         };
         let text = find_file(dir, "_sonar.inf")
