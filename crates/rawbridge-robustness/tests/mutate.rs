@@ -994,6 +994,21 @@ fn agilent_targeted_msms_d() {
     );
 }
 
+/// Agilent G6520A chip DDA: centroids only, scans without points, CapPump and NanoPump signals.
+#[test]
+fn agilent_6520_nano_pumps_d() {
+    mutate_public_agilent(
+        "PXD001507/HemocyteCellIngelS4_6.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/Devices.xml",
+            "AcqData/CapPump1.cd",
+            "AcqData/CapPump1.cg",
+        ],
+        64,
+    );
+}
+
 /// Agilent calibrations saved after the acquisition (MSUserCal.bin and its index), in a copy of
 /// PXD007772 made by scripts/agilent_user_calibration.py.
 #[test]

@@ -236,6 +236,19 @@ fn msv000090781_profile_only_recalibrated() {
     );
 }
 
+/// G6520A Q-TOF chip DDA, centroids only, 1531 MS1 scans without points, CapPump and NanoPump signals.
+#[test]
+fn pxd001507_6520_empty_scans_and_nano_pumps() {
+    assert_matches_oracle("PXD001507", "HemocyteCellIngelS4_6.d");
+}
+
+/// MS/MS precursors at chosen distances around MHDAC's 10 ppm grouping limit, written into a copy of
+/// PXD007772 by scripts/agilent_precursor_groups.py.
+#[test]
+fn precursor_groups() {
+    assert_matches_oracle("precursor-groups", "160915KatESPsample11.d");
+}
+
 /// Calibrations saved after the acquisition (MSUserCal.bin), written into copies of two of the
 /// runs above by scripts/agilent_user_calibration.py: a different one for each scan, and offset 0
 /// (the default calibration) for every third. Profiles, no MSMassCal.bin.
