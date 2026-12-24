@@ -1926,7 +1926,7 @@ fn mass_range(v: &Value) -> Option<MassRange> {
 /// `encode_xml_datetime` of sample `n`'s acquisition start: pwiz writes the local clock with
 /// "Z" (both fixtures: 2007-09-18T21:59:06Z). The decoder reports the local clock with the
 /// computer's UTC offset when it can infer one (`2007-09-18T21:59:06.000-07:00`); the offset
-/// is dropped. `None` where the decoder reports none (a clock before 1990 or after 2100).
+/// is dropped. `None` where the decoder reports none (a clock before 1990) and after 2037.
 fn start_time_stamp(started_at: Option<&str>) -> Option<String> {
     let s = started_at?;
     let clock = s.get(..19).filter(|c| {
@@ -1945,7 +1945,10 @@ fn start_time_stamp(started_at: Option<&str>) -> Option<String> {
         || (rest.len() == 6
             && matches!(rest.as_bytes()[0], b'+' | b'-')
             && rest.as_bytes()[3] == b':');
-    clock.filter(|_| zone_ok).map(|c| format!("{c}Z"))
+    // The clock is a signed 32-bit number of seconds to pwiz, which ends in January 2038.
+    clock
+        .filter(|c| zone_ok && c.get(..4).is_some_and(|year| year < "2038"))
+        .map(|c| format!("{c}Z"))
 }
 
 /// LC device channels of a sample (`Devices/Device_K/{Channel,DevData}`), in device then channel
@@ -2138,6 +2141,7 @@ mod tests {
             start_time_stamp(Some("2019-03-29T11:53:15")).as_deref(),
             Some("2019-03-29T11:53:15Z")
         );
+        assert!(start_time_stamp(Some("2097-08-05T09:04:00")).is_none());
         assert!(start_time_stamp(None).is_none());
         assert!(start_time_stamp(Some("2019-03-29")).is_none());
     }

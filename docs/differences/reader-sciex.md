@@ -144,7 +144,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **Start time.** `SampleTable`: u16 sample count at 0x2A, 30-byte records from 0x30, u16 sample number at
   +0, u32 local clock as Unix seconds at +0x0E, written as that clock with `Z` (all 10 samples of E, P).
   OpenReadout gives sample 1 only.
-  A clock the decoder cannot read (before 1990 or after 2100) gives no start time and a warning; pwiz writes
+  A clock before 1990 or after 2037 gives no start time and a warning; pwiz writes
   1970-01-01 or 1961 for such values.
 - **Instrument.** Model from the text after `Mass Spectrometer:` in the sample's own `Log`, up to the next comma
   or colon, not from the `Component ID` beside it (changing only that one changes nothing in pwiz); serial from
