@@ -242,7 +242,10 @@ fn edited_attributes_are_read_with_a_warning() {
         assert_eq!(a.size(), b.size());
         for i in 0..a.size() {
             let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
-            assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+            assert_eq!(
+                arrays(&a.binary_data_array_ptrs),
+                arrays(&b.binary_data_array_ptrs)
+            );
             assert_eq!(b.params.has_cv_param(MS_negative_scan), tag == "neg");
         }
         std::fs::remove_file(&copy).unwrap();
@@ -297,4 +300,9 @@ fn the_read_report_has_the_residual_warning() {
         assert_eq!(held.len(), warnings, "{name}: {notes:?}");
         assert!(held.iter().all(|n| n.contains("residual")), "{held:?}");
     }
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }

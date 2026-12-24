@@ -828,11 +828,11 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_text_is_corrupt_data() {
+    fn invalid_utf8_text_is_read_lossily() {
         let def = sql_ddl::parse_table("CREATE TABLE t(a TEXT)").unwrap();
         // Header 2 bytes, serial 15 (one byte of text), the byte 0xFF.
         let record = [2u8, 15, 0xFF];
-        let error = row_values(
+        let values = row_values(
             &def,
             &["a".to_owned()],
             1,
@@ -840,9 +840,8 @@ mod tests {
             &MetadataLimits::default(),
             &mut 0,
         )
-        .unwrap_err();
-        assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData, "{error}");
-        assert!(error.contexts().any(|c| c.field.as_deref() == Some("a")));
+        .unwrap();
+        assert_eq!(values, [SqlValue::Text("\u{fffd}".into())]);
     }
 
     #[test]

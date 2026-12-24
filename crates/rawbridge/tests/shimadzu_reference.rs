@@ -378,8 +378,8 @@ fn a_run_without_a_readable_tic_is_read() {
         assert_eq!(list.size(), plain.size());
         for i in [0, plain.size() / 2, plain.size() - 1] {
             assert_eq!(
-                list.spectrum(i, true).unwrap().binary_data_array_ptrs,
-                plain.spectrum(i, true).unwrap().binary_data_array_ptrs
+                arrays(&list.spectrum(i, true).unwrap().binary_data_array_ptrs),
+                arrays(&plain.spectrum(i, true).unwrap().binary_data_array_ptrs)
             );
         }
     }
@@ -443,4 +443,9 @@ fn calibration_inputs_have_no_silent_default() {
     table[at] = 0xAA; // field 21
     case("table-other-field", TABLE, Some(&table));
     assert!(accepted.is_empty(), "accepted: {accepted:?}");
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }

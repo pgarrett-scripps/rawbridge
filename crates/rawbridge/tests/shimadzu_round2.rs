@@ -382,7 +382,10 @@ fn a_quadrupole_file_without_method_or_system_name_is_read() {
     assert_eq!((a.size(), b.size()), (2400, 2400));
     for i in 0..a.size() {
         let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
-        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+        assert_eq!(
+            arrays(&a.binary_data_array_ptrs),
+            arrays(&b.binary_data_array_ptrs)
+        );
         assert_eq!(a.scan_list.scans[0].scan_windows.len(), 1);
         assert!(b.scan_list.scans[0].scan_windows.is_empty());
     }
@@ -412,6 +415,14 @@ fn an_srm_file_of_another_model_is_read() {
             edited.chromatogram(i, true).unwrap(),
         );
         assert_eq!(a.identity.id, b.identity.id);
-        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+        assert_eq!(
+            arrays(&a.binary_data_array_ptrs),
+            arrays(&b.binary_data_array_ptrs)
+        );
     }
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }

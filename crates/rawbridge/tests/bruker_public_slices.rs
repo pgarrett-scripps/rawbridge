@@ -659,7 +659,11 @@ fn what_the_spectra_do_not_need_is_left_out() {
         assert_eq!(a.size(), b.size());
         for i in (0..a.size()).step_by(97) {
             let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
-            assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs, "{tag}");
+            assert_eq!(
+                arrays(&a.binary_data_array_ptrs),
+                arrays(&b.binary_data_array_ptrs),
+                "{tag}"
+            );
         }
         let chromatograms = msd.run.chromatogram_list_ptr.unwrap();
         let ids: Vec<String> = (0..chromatograms.size())
@@ -771,4 +775,9 @@ fn recalibrated_precursors_hit_their_ms1_peaks() {
 
     let plain = TdfReader::open(fixtures().join("PXD036134_EV1106_frames_327-343.d")).unwrap();
     assert_eq!(plain.recalibrated_mz(1, 622.0290).unwrap(), 622.0290);
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }

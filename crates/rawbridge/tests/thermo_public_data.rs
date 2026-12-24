@@ -466,7 +466,10 @@ fn srm_of_another_model_is_read_with_a_warning() {
             a.chromatogram(i, true).unwrap(),
             b.chromatogram(i, true).unwrap(),
         );
-        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+        assert_eq!(
+            arrays(&a.binary_data_array_ptrs),
+            arrays(&b.binary_data_array_ptrs)
+        );
     }
 }
 
@@ -2122,4 +2125,9 @@ fn pxd000233_lcq_is_read_by_the_library_only() {
             .read(&path, &[], 0, &ReaderConfig::default())
             .is_err()
     );
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }
