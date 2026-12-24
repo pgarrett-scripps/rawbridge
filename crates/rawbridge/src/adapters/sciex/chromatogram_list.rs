@@ -23,7 +23,6 @@ struct IndexEntry {
 /// pwiz `ChromatogramList_ABI`.
 pub struct ChromatogramListABI {
     wiff: Arc<WiffFile>,
-    sample: usize,
     config: ReaderConfig,
     index: Vec<IndexEntry>,
     dp: Option<DataProcessingPtr>,
@@ -35,9 +34,8 @@ fn os(v: f64) -> String {
 }
 
 impl ChromatogramListABI {
-    /// `ChromatogramList_ABI` + `createIndex`. `sample` is the 0-based position in
-    /// `wiff.samples`.
-    pub(crate) fn new(wiff: Arc<WiffFile>, sample: usize, config: ReaderConfig) -> Self {
+    /// `ChromatogramList_ABI` + `createIndex` of the run `wiff` was opened for.
+    pub(crate) fn new(wiff: Arc<WiffFile>, config: ReaderConfig) -> Self {
         let mut index = Vec::new();
         let mut push = |id: String, t: CVID, experiment: usize, transition: usize| {
             let n = index.len();
@@ -56,7 +54,7 @@ impl ChromatogramListABI {
         // wiff2 (refused at read) has no BPC.
         push("BPC".into(), MS_basepeak_chromatogram, 0, 0);
 
-        let s = &wiff.samples[sample];
+        let s = &wiff.sample;
         // Experiment by experiment, transitions numbered within each (MTBLS14720 e11.wiff:
         // "experiment=2 transition=1" after experiment 1's 78).
         for (e, exp) in wiff.experiments.iter().enumerate() {
@@ -107,11 +105,10 @@ impl ChromatogramListABI {
             };
             push(name, t, 0, i);
         }
-        // No TWC: DAD data are refused at read.
+        // No TWC: DAD data are left out with a warning when the sample is opened.
 
         ChromatogramListABI {
             wiff,
-            sample,
             config,
             index,
             dp: None,
@@ -123,7 +120,7 @@ impl ChromatogramListABI {
     }
 
     fn sample(&self) -> &Sample {
-        &self.wiff.samples[self.sample]
+        &self.wiff.sample
     }
 
     /// The full-file TIC (`bpc` false) or BPC: per experiment `getTIC` / `getBPC` merged by
@@ -240,7 +237,7 @@ impl ChromatogramListABI {
         let n_exp = self.wiff.experiments.len();
         let exp = &self.wiff.experiments[e];
         let mine = s.index.iter().zip(rows).enumerate().skip(e).step_by(n_exp);
-        if !exp.method_windows.is_empty() {
+        if s.windows_from_method.get(e) == Some(&true) {
             // Scheduled MRM without stored windows: from the first to the last record that meets
             // the method's window or holds counts. A transition without any count starts at the
             // run's first record, as if its first count were there (ZEN7845394: 3 of 434
@@ -290,11 +287,10 @@ impl ChromatogramListABI {
             // series that starts non-zero instead drops the zero cycles after its last non-zero
             // value (pwiz-sciex-enolase-srm: 60 transitions, 2 of the second kind).
             Layout::MassRange => {
+                // A transition without any count has an empty chromatogram (pwiz-sciex-enolase-srm
+                // with one transition's counts zeroed).
                 let Some(first) = all.iter().position(|p| p.1 != 0.0) else {
-                    return Err(rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[ChromatogramList_ABI] sample {} transition {transition}: an all-zero SRM chromatogram in the MassRange layout is not verified",
-                        s.number
-                    )));
+                    return Ok((Vec::new(), Vec::new()));
                 };
                 if first > 0 {
                     &all[first..]
