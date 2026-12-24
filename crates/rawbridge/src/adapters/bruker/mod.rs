@@ -20,6 +20,7 @@ pub use spectrum_list::SpectrumListBruker;
 
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tims::{Backend, CompassData};
@@ -276,9 +277,9 @@ fn read_data(
     // initializeInstrumentConfigurationPtrs
     let family = data.global_text("InstrumentFamily");
     if family.trim() != "9" {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Bruker] InstrumentFamily {family:?} is not timsTOF (9); only timsTOF TDF/TSF acquisitions are supported"
-        )));
+        warn(&format!(
+            "[Reader_Bruker] InstrumentFamily {family:?} is not timsTOF (9); the instrument is written as timsTOF, which alone writes TDF and TSF"
+        ));
     }
     let mut common = ParamGroup::new("CommonInstrumentParams");
     common.set_cv(MS_Bruker_Daltonics_timsTOF_series);
@@ -286,7 +287,7 @@ fn read_data(
     msd.param_group_ptrs.push(common.clone());
 
     let mut ic = InstrumentConfiguration::new("IC1");
-    for c in source_components(&data)? {
+    if let Some(c) = source_component(&data)? {
         ic.component_list.push(c);
     }
     for (cvid, order) in [
@@ -399,16 +400,16 @@ const SCAN_MODE_MALDI: u32 = 20;
 /// `InstrumentSourceType`. Codes follow the acquisition's own `Source_Type` property
 /// definition ("1:ESI;2:APCI;3:Nano ESI Offline;...") plus 18, which the oracle writes as ESI for
 /// TDF runs of a timsTOF HT and a timsTOF fleX MALDI 2 (MassIVE MSV000100748, MSV000100513). A
-/// TSF whose first frame has ScanMode 20 is MALDI whatever the code (TsfDataImpl). Codes without
-/// a known pwiz mapping fail closed.
-fn source_components(data: &CompassData) -> Result<Vec<Component>> {
+/// TSF whose first frame has ScanMode 20 is MALDI whatever the code (TsfDataImpl). Any other code
+/// gives a warning and no source component.
+fn source_component(data: &CompassData) -> Result<Option<Component>> {
     let code = data.global_text("InstrumentSourceType");
-    let c = |cvid: CVID, inlet: Option<CVID>| -> Result<Vec<Component>> {
+    let c = |cvid: CVID, inlet: Option<CVID>| -> Result<Option<Component>> {
         let mut comp = Component::from_cvid(cvid, 1).map_err(Error::Model)?;
         if let Some(i) = inlet {
             comp.set_cv(i);
         }
-        Ok(vec![comp])
+        Ok(Some(comp))
     };
     if let Backend::Tsf(t) = &data.backend
         && t.frames.first().and_then(|f| f.scan_mode) == Some(SCAN_MODE_MALDI)
@@ -420,9 +421,12 @@ fn source_components(data: &CompassData) -> Result<Vec<Component>> {
         "3" | "4" | "9" | "11" => c(MS_nanoelectrospray, Some(MS_nanospray_inlet)),
         "2" | "12" | "14" => c(MS_atmospheric_pressure_chemical_ionization, None),
         "5" => c(MS_atmospheric_pressure_photoionization, None),
-        other => Err(Error::Unsupported(format!(
-            "[Reader_Bruker::createInstrumentConfigurations] InstrumentSourceType {other:?} has no verified ion source mapping"
-        ))),
+        other => {
+            warn(&format!(
+                "[Reader_Bruker::createInstrumentConfigurations] ion source left out: InstrumentSourceType {other:?} has no known ion source"
+            ));
+            Ok(None)
+        }
     }
 }
 
@@ -430,10 +434,7 @@ fn source_components(data: &CompassData) -> Result<Vec<Component>> {
 /// truncated to seconds and marked "Z" (the oracle does not apply the recorded offset).
 fn start_time_stamp(value: &str) -> String {
     let v = value.trim();
-    if v.len() < 19 {
-        return String::new();
-    }
-    format!("{}Z", &v[..19])
+    v.get(..19).map(|v| format!("{v}Z")).unwrap_or_default()
 }
 
 /// `getDiaFrameMsMsWindowsTable()`: header plus one line per DiaFrameMsMsWindows row with

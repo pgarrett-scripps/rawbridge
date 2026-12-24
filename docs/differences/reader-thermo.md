@@ -94,17 +94,9 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     (`flat_peak_scans_fail_closed`), CRM, Q1 and Q3 scan types themselves, and format-63 SRM files
     outside the verified layout (flat peaks, no per-scan events, no trailer, a template table:
     `v63_needs_the_verified_layout`).
-  - SRM other than on the verified instruments (TSQ Altis, Altis Plus and Quantiva, RAW 66; TSQ
-    Vantage, RAW 63, 64 and 66; TSQ Quantum Ultra, RAW 64; TSQ Quantum, RAW 63, Xcalibur 1.4: `srm_is_read_on_verified_instruments_only`), negative-polarity SRM, an SRM scan without
-    Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
-  - Controller table type 1 (no public or local file found: 537 local RAW files, PRIDE and
-    MassIVE searches), more than one MS controller, or a run header chosen by sage-plus-raw that
-    is not the single type-0 controller's. The table numbers the controllers MS 0, ADCard 2
+  - An SRM scan without Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
+  - A run header chosen by sage-plus-raw that is not the first type-0 controller's. The table numbers the controllers MS 0, ADCard 2
     (pump pressure), PDA 3, UV-type 4 (CAD, pumps) and Other 5 (pwiz writes nothing for it).
-  - An analog controller whose axis label is empty or starts with "UV" with a channel code not seen
-    with oracle output (`analog_channels_by_label_and_code`), or whose three flag words are not
-    zero. A PDA packet with
-    more than one segment or scale words other than 0 and 1.
   - Reaction words other than the verified 1 (CID), 9 (ETD), 11 (HCD), 17 (PTR) and 23 (UVPD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
     `qualified_activation()` or with the preamble's electron-transfer flag.
@@ -112,17 +104,24 @@ Principle: anything not verified against an oracle fixture fails closed with a p
     other than the chained-activation flag 0x1000 on an EThcD/ETciD supplemental step.
   - MSn above MS2 without SPS in RAW format 65 (formats 64 and 66 are verified); SPS scans whose
     first SPS mass is not the MSn-1 reaction m/z (within the trailer's 0.005 rounding).
-  - FAIMS together with source CID (`sid=`): the position of `cv=` against it is not observed
-    (`cv= t`, `cv= r` and `cv= d sa` are). Preamble byte 129 values other than 0, 1 and 2;
-    turbo and rapid together.
-  - Wideband activation (`w`, preamble byte 32 = 1) together with `t`, `cv=` or `sa`: only
-    `d w` and `r d w` are observed.
-  - Source CID (`sid=`) together with `r`, `w` or `sa`: only `sid= t` and `sid= d` are observed
-    (`unverified_sid_and_lock_combinations_fail_closed`, branch `rb/thermo-land`).
-  - Lock mass (`lock`) on a scan that is not a full MS1 scan (SIM, zoom, msx, MSn): only
-    `Full lock ms` is observed.
   - A multiplexed (msx, preamble byte 124 = 1) MS1 scan that is neither SIM nor Full.
-  - A precursor with no `MSn Isolation Width:` trailer value and no method isolation width.
+- **Read with a warning (2026-12-24).** What no spectrum needs, or only the instrument's name, does not refuse a
+  run. One warning per cause names it (stderr; `ReadReport.notes` in the library):
+  - LC and detector devices that cannot be read are left out: a device type other than 0, 2, 3, 4 and 5; an analog
+    channel whose label is empty or starts with "UV" with a channel code not seen with msconvert's output
+    (`analog_channels_by_label_and_code`) or with nonzero flag words; a PDA unlike the verified one. A trace that
+    fails while it is written has no points and the user parameter `unreadable chromatogram`.
+  - SRM on other instruments than TSQ Altis, Altis Plus and Quantiva (RAW 66), TSQ Vantage (63, 64, 66), TSQ Quantum
+    Ultra (64) and TSQ Quantum (63, Xcalibur 1.4), and in negative polarity; RAW formats 57 to 63 from other models.
+    The data layout is checked, the name is not.
+  - Filter strings whose token order is not known: `sid=` with `cv=`, `r`, `w` or `sa`; `w` with `t`, `cv=` or `sa`;
+    `lock` or `E` beyond plain full MS1 scans; turbo with rapid; an unknown scan rate. The order is ours.
+  - SIM chromatograms of MSn scans, and of files with SIM scans of both polarities, are left out
+    (`--simAsSpectra` writes the scans); where filter and m/z order differ, their order may differ from msconvert's.
+  - An MS2 precursor with no `MS2 Isolation Width:` trailer value and no method that could give it has no isolation
+    offsets, as pwiz writes a width of 0.
+  - With several MS controllers the first is read, as in pwiz.
+  - Sample names, comments and paths with invalid UTF-16 (half of a character cut off by a field) are read lossily.
   - Neutral loss, neutral gain and parent scans (MS order not readable).
   - RAW formats 57, 60, 62 and 63 from an instrument model without oracle output
     (`old_formats_are_read_on_verified_instruments_only`), LCQ files other than from an LCQ Deca XP, and

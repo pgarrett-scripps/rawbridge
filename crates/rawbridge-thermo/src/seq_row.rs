@@ -36,7 +36,7 @@ impl SeqRow {
         let _unk1 = r.read_u32()?;
         let row_number = r.read_u32()?;
         let _unk2 = r.read_u32()?;
-        let vial_inj = r.read_utf16_fixed(12)?;
+        let vial_inj = r.read_utf16_text(12)?;
         let injection_volume = r.read_f64()?;
         let sample_weight = r.read_f64()?;
         let sample_volume = r.read_f64()?;
@@ -54,31 +54,31 @@ impl SeqRow {
         };
 
         // PascalString fields
-        let _unk_a = r.read_pascal_string()?;
-        let _unk_b = r.read_pascal_string()?;
-        let id = r.read_pascal_string()?;
-        let comment = r.read_pascal_string()?;
+        let _unk_a = r.read_pascal_text()?;
+        let _unk_b = r.read_pascal_text()?;
+        let id = r.read_pascal_text()?;
+        let comment = r.read_pascal_text()?;
         let mut user_labels = Vec::new();
         for _ in 0..5 {
-            user_labels.push(r.read_pascal_string()?);
+            user_labels.push(r.read_pascal_text()?);
         }
-        let inst_method = r.read_pascal_string()?;
-        let proc_method = r.read_pascal_string()?;
-        let file_name = r.read_pascal_string()?;
-        let path = r.read_pascal_string()?;
-        let vial = r.read_pascal_string()?;
+        let inst_method = r.read_pascal_text()?;
+        let proc_method = r.read_pascal_text()?;
+        let file_name = r.read_pascal_text()?;
+        let path = r.read_pascal_text()?;
+        let vial = r.read_pascal_text()?;
 
         if version >= 57 {
             // unk_c, unk_d
-            let _unk_c = r.read_pascal_string()?;
-            let _unk_d = r.read_pascal_string()?;
+            let _unk_c = r.read_pascal_text()?;
+            let _unk_d = r.read_pascal_text()?;
             let _unk_long = r.read_u32()?;
         }
 
         if version >= 60 {
             // 15 additional text fields (unk_e through unk_s)
             for _ in 0..15 {
-                let _ = r.read_pascal_string()?;
+                let _ = r.read_pascal_text()?;
             }
         }
 

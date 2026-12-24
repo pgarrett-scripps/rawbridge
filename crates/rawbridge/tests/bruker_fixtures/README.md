@@ -23,3 +23,7 @@ The oracle was run on a writable copy of the recalibrated slice: Bruker's librar
 
 Do not regenerate or edit these files to make a test pass. A mismatch means the reader is
 wrong, or the expectation was never justified.
+
+`lc_traces/chromatography-data.sqlite` is not from a run: five made-up LC traces, three of which cannot be
+written (unknown unit, unknown type, a cut chunk). The tests put it beside a run to check that these
+are left out and the spectra are still read.

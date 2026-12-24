@@ -117,9 +117,9 @@ impl RawFileInfo {
         // 5 label heading strings + computer name
         let mut label_headings = Vec::with_capacity(5);
         for _ in 0..5 {
-            label_headings.push(r.read_pascal_string()?);
+            label_headings.push(r.read_pascal_text()?);
         }
-        let computer_name = r.read_pascal_string()?;
+        let computer_name = r.read_pascal_text()?;
 
         Ok(Self {
             preamble,

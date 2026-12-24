@@ -183,7 +183,8 @@ against pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, strict diff
 
 ## Triple-quadrupole SRM (LCMS-8050/8060, `TLM Raw Data`, since 2026-12-20)
 
-SRM chromatograms are read; srmAsSpectra (and so LCMS-8060RX files, which pwiz switches to it) fails closed.
+SRM chromatograms are read; srmAsSpectra fails closed. pwiz switches LCMS-8060RX files to it; here they give
+chromatograms, with a warning.
 Verified against pwiz 3.0.26121 on the pwiz fixture `20140312_六mix_column_1 (scheduled) 一个试.lcd` (LCMS-8050,
 reference written by an older pwiz with 32-bit times) and PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd`,
 PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_round2.rs`.
@@ -211,13 +212,27 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   means negative, by analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
   disagrees with the method.
 
+## Read with a warning (2026-12-24)
+
+What no spectrum needs does not refuse a run. It is left out, with one warning per cause that names it
+(stderr, and `ReadReport.notes` in the library):
+
+- The TIC chromatogram of Q-TOF runs, when `Centroid SumTIC` is missing or has another layout, or when the
+  display settings that decide its smoothing are not the verified ones.
+- The scan windows of single-quadrupole spectra, when the method is not stored as an LCMS-2020 stores it (probably
+  every other model). Polarity, time and peaks are in the scans, whose size and intensity sum are checked.
+- SRM events that were never acquired (a run stopped early). SRM files without the LCMS-8050/8060 method storage
+  are read; every block is checked against the method's transitions.
+- A file without a system name is a file of an unknown instrument, which `rawbridge convert` refuses without
+  `--ignoreUnknownInstrumentError`, as msconvert does, and the library reads.
+
 ## Fail-closed list (Error::Unsupported, with the reason)
 
 - `.lcd` without `QTFL RawData`, `Mass Raw Data` or `TLM Raw Data`:
   - IT-TOF (`TTFL Raw Data`): pwiz 3.0.26121 refuses it too (`E_UNSUPPORTEDFILE`), so there is no oracle;
   - GC-MS;
   - PDA-only files.
-- Single-quadrupole files without the LCMS-2020 method parameters, other scan modes or intensity widths.
+- Single-quadrupole files with other scan modes or intensity widths.
 - SRM: srmAsSpectra, negative polarity, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
@@ -229,7 +244,7 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   - a profile run touching the window edge;
   - two runs separated by exactly one empty bin;
   - a raw intensity that rounds to 0.
-- TIC when `Mass Data Load Format/Profile Load Parameter` differs from the fixture's bytes. It probably holds
+- (The TIC chromatogram only, left out with a warning:) when `Mass Data Load Format/Profile Load Parameter` differs from the fixture's bytes. It probably holds
   the chromatogram smoothing settings, so the smoothing would be unknown.
 - TIC with `globalChromatogramsAreMs1Only`. msconvert cannot set this option (it is API-only), so the oracle
   cannot run it. pwiz's reference for it was written by 3.0.25282 and has a different time axis: minutes, 0.02

@@ -110,13 +110,13 @@ impl RawFileReader {
         r.read_u32()?;
         let channel_code = r.read_u32()?;
         r.read_u32()?;
-        let name = r.read_pascal_string()?;
-        let model = r.read_pascal_string()?;
-        let serial_number = r.read_pascal_string()?;
-        let software_version = r.read_pascal_string()?;
-        let hardware_version = r.read_pascal_string()?;
+        let name = r.read_pascal_text()?;
+        let model = r.read_pascal_text()?;
+        let serial_number = r.read_pascal_text()?;
+        let software_version = r.read_pascal_text()?;
+        let hardware_version = r.read_pascal_text()?;
         let flags = [r.read_u32()?, r.read_u32()?, r.read_u32()?];
-        let axis_label = r.read_pascal_string()?;
+        let axis_label = r.read_pascal_text()?;
         Ok(ControllerInstrument {
             name,
             model,

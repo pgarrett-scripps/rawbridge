@@ -153,8 +153,11 @@ impl SpectrumListMobilion {
             return Ok(result);
         }
 
-        // negative polarity is refused when the file is opened
-        result.set_cv(MS_positive_scan);
+        result.set_cv(if frame.negative {
+            MS_negative_scan
+        } else {
+            MS_positive_scan
+        });
         result.set_cv(MS_profile_spectrum);
         // pwiz writes the total of the whole frame on each of its drift scans
         result.set(
@@ -191,9 +194,11 @@ impl SpectrumListMobilion {
             precursor
                 .activation
                 .set_cv(MS_beam_type_collision_induced_dissociation);
-            precursor
-                .activation
-                .set(MS_collision_energy, frame.collision_energy, UO_electronvolt);
+            if let Some(energy) = frame.collision_energy {
+                precursor
+                    .activation
+                    .set(MS_collision_energy, energy, UO_electronvolt);
+            }
             precursor.selected_ions.push(SelectedIon::new(half));
             result.precursors.push(precursor);
         }

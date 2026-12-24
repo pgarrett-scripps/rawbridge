@@ -190,26 +190,63 @@ fn all_ions_ms2() {
     assert_matches_pwiz("pamaf", "scans-part", SCANS, (PAMAF_SCANS, 4000));
 }
 
-/// A negative-polarity file, made by editing the stored text: refused, naming the reason.
+/// Files with other text in an attribute, made by editing the stored bytes: negative polarity is
+/// written as such, and a label or a date that cannot be read is left out. One warning each; the
+/// points are the same.
 #[test]
-fn negative_polarity_is_refused() {
+fn edited_attributes_are_read_with_a_warning() {
     let Some(path) = fixture("ccs.mbi") else {
         return;
     };
-    let mut bytes = std::fs::read(&path).unwrap();
-    let mut edited = 0;
-    for i in 0..bytes.len() - 8 {
-        if &bytes[i..i + 8] == b"positive" {
-            bytes[i..i + 8].copy_from_slice(b"negative");
-            edited += 1;
+    let original = read(&path, true, false).unwrap();
+    for (tag, from, to, warning) in [
+        (
+            "neg",
+            "positive",
+            "negative",
+            "negative polarity (first: frame 1)",
+        ),
+        (
+            "date",
+            "2024-02-16 ",
+            "16.02.2024 ",
+            "start time left out: ",
+        ),
+        (
+            "model",
+            "acq-ms-model",
+            "acq-ms-modeX",
+            "acq-ms-model left out: ",
+        ),
+    ] {
+        let mut bytes = std::fs::read(&path).unwrap();
+        let mut edited = 0;
+        for i in 0..bytes.len() - from.len() {
+            if bytes[i..].starts_with(from.as_bytes()) {
+                bytes[i..i + from.len()].copy_from_slice(to.as_bytes());
+                edited += 1;
+            }
         }
+        assert!(edited > 0, "{tag}");
+        let copy = std::env::temp_dir().join(format!("rawbridge-{tag}-{}.mbi", std::process::id()));
+        std::fs::write(&copy, bytes).unwrap();
+        let (msd, warnings) =
+            rawbridge_msdata::warning::collect(|| read(&copy, true, false).unwrap());
+        assert_eq!(warnings.len(), 1, "{tag}: {warnings:?}");
+        assert!(warnings[0].contains(warning), "{tag}: {warnings:?}");
+        assert_eq!(msd.run.start_time_stamp.is_empty(), tag == "date");
+        let (a, b) = (
+            original.run.spectrum_list_ptr.as_ref().unwrap(),
+            msd.run.spectrum_list_ptr.as_ref().unwrap(),
+        );
+        assert_eq!(a.size(), b.size());
+        for i in 0..a.size() {
+            let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
+            assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+            assert_eq!(b.params.has_cv_param(MS_negative_scan), tag == "neg");
+        }
+        std::fs::remove_file(&copy).unwrap();
     }
-    assert!(edited > 0);
-    let copy = std::env::temp_dir().join(format!("rawbridge-neg-{}.mbi", std::process::id()));
-    std::fs::write(&copy, bytes).unwrap();
-    let error = read(&copy, true, false).err().unwrap().to_string();
-    std::fs::remove_file(&copy).unwrap();
-    assert!(error.contains("only positive polarity"), "{error}");
 }
 
 /// The spectra API finds the format from the content, not the extension.

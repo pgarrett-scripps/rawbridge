@@ -198,6 +198,46 @@ fn null_blob_is_refused() {
     assert_eq!(failed.count(), 64);
 }
 
+/// The start date and the frame count of the run are not needed for the spectra. Both files are
+/// made by editing the stored bytes: a 24-hour clock without AM or PM, and one frame number more.
+#[test]
+fn a_run_with_an_odd_date_or_frame_count_is_read() {
+    let Some(path) = fixture("BSA_10ugml_CID.UIMF") else {
+        return;
+    };
+    // DateStarted, then NumFrames (100, one byte) as the record stores them
+    let date = b"8/27/2012 2:13:08 PM";
+    for (tag, warning) in [
+        ("date", "start time left out: DateStarted"),
+        ("frames", "the run names 101 frames, but 100 are stored"),
+    ] {
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at = (0..bytes.len())
+            .find(|&i| bytes[i..].starts_with(date))
+            .unwrap();
+        let end = at + date.len();
+        if tag == "date" {
+            bytes[end - 2..end].copy_from_slice(b"  ");
+        } else {
+            let n = (end..end + 8).find(|&i| bytes[i] == 100).unwrap();
+            bytes[n] = 101;
+        }
+        let copy = std::env::temp_dir().join(format!("rb-uimf-{tag}-{}.uimf", std::process::id()));
+        std::fs::write(&copy, bytes).unwrap();
+        let (msd, warnings) = rawbridge_msdata::warning::collect(|| read(&copy).unwrap());
+        // the file itself has the warning about its pressures
+        assert_eq!(warnings.len(), 2, "{tag}: {warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains(warning)),
+            "{tag}: {warnings:?}"
+        );
+        let list = msd.run.spectrum_list_ptr.unwrap();
+        assert_eq!(list.size(), 547);
+        assert!((0..547).all(|i| list.spectrum(i, true).is_ok()));
+        std::fs::remove_file(&copy).unwrap();
+    }
+}
+
 /// Frame type 0: pwiz fails with "invalid frame type".
 #[test]
 fn frame_type_0_is_refused() {

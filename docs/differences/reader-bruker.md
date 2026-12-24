@@ -173,16 +173,24 @@ pwiz skips every frame whose `NumPeaks` is 0 or NULL and would list none. No suc
 - TSF with MsMsType other than 0/2, with neither HasLineSpectra nor HasProfileSpectra set, or with either
   flag missing or not 0 or 1 (the SDK refuses a missing or text HasProfileSpectra too).
 - A value the reader needs that is missing from its table or of the wrong type (`FrameMsMsInfo`,
-  `PrmTargets`, chromatography-data.sqlite). NULL is 0, as pwiz reads it.
-- A diaPASEF window table with more than one TimsCalibration row (the table uses one calibration).
-- prm-PASEF and whole diaPASEF frames (Synchro-PASEF, or `--passEntireDiaPasefFrame` on any diaPASEF run)
-  on an instrument, writer version, polarity or scan mode other than the run that verified them (see "Both
-  modes accept only the acquisition the oracle verified" above).
-- InstrumentFamily other than 9,
-  unmapped InstrumentSourceType codes, chromatography-data.sqlite traces with no chromatogram type, and
-  traces whose unit mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is
-  other than `[psi]` or `[V]` (this also covers every unit pwiz scales: mAU, mL/min, nL/min, mW, mbar, kPa, MPa, cP, mJ, µJ).
+  `PrmTargets`). NULL is 0, as pwiz reads it.
 - BAF, YEP, FID and U2 are not identified by this reader.
+
+## Read with a warning (2026-12-24)
+
+What no spectrum needs does not refuse a run. It is left out, with one warning per cause that names it
+(stderr, and `ReadReport.notes` in the library):
+
+- LC traces of chromatography-data.sqlite with no chromatogram type, with a damaged chunk, or whose unit
+  mapping is unverified: any Unit other than 2-7, or Unit 0 whose description suffix is other than `[psi]` or
+  `[V]` (this also covers every unit pwiz scales: mAU, mL/min, nL/min, mW, mbar, kPa, MPa, cP, mJ, µJ). All of
+  them when the database cannot be read. The unit of a stored TIC or BPC is not looked at: the run's own is written.
+- The ion source, when InstrumentSourceType is not a mapped code. An InstrumentFamily other than 9 is written as
+  timsTOF, the only family that writes TDF and TSF.
+- The diaPASEF window table (a userParam of the instrument) when the file has several TimsCalibration rows; each
+  spectrum uses its own frame's calibration.
+- prm-PASEF and whole diaPASEF frames on an instrument, writer version, polarity or scan mode other than the run
+  compared with msconvert are read by the same rules, which are pwiz's (TimsData.cpp).
 
 ## Vendor peak picking
 

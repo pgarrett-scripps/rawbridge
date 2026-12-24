@@ -182,6 +182,15 @@ impl RawFile {
         }
     }
 
+    /// What the decoder left out.
+    fn notes(&self) -> &[String] {
+        match self {
+            RawFile::Qtof(_) => &[],
+            RawFile::Quad(f) => f.notes(),
+            RawFile::Srm(f) => f.notes(),
+        }
+    }
+
     /// pwiz `getTransitions`.
     pub fn transitions(&self) -> &[SrmTransition] {
         match self {
@@ -196,22 +205,27 @@ pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     // instantiate RawFile, share ownership with SpectrumList_Shimadzu
     let data_reader = Arc::new(RawFile::open(Path::new(filename)).map_err(lcd::io_err)?);
 
-    // workaround for Shimadzu 8060RX SRM chromatogram bug: pwiz reopens the file with
-    // srmAsSpectra
-    let mut workaround_config = config.clone();
-    if !config.srm_as_spectra && data_reader.system_name().contains("8060RX") {
-        workaround_config.srm_as_spectra = true;
-    }
-    // SRM spectra (srmAsSpectra) were not verified: pwiz's reference for them
-    // (`-srmSpectra-centroid.mzML`) is not reproduced yet
-    if workaround_config.srm_as_spectra && !data_reader.transitions().is_empty() {
-        return Err(IoError::Unsupported(
-            "[Reader_Shimadzu] SRM data as spectra (srmAsSpectra, or an LCMS-8060RX file) is not supported; the SRM chromatograms are".into(),
-        ));
+    for note in data_reader.notes() {
+        warn(&format!("[Reader_Shimadzu] {note}"));
     }
 
-    let mut sl = SpectrumListShimadzu::new(data_reader.clone(), &workaround_config);
-    let mut cl = ChromatogramListShimadzu::new(data_reader.clone(), &workaround_config)?;
+    // SRM spectra (srmAsSpectra) were not verified: pwiz's reference for them
+    // (`-srmSpectra-centroid.mzML`) is not reproduced yet
+    let srm = !data_reader.transitions().is_empty();
+    if config.srm_as_spectra && srm {
+        return Err(IoError::Unsupported(
+            "[Reader_Shimadzu] SRM data as spectra (srmAsSpectra) is not supported; the SRM chromatograms are".into(),
+        ));
+    }
+    // pwiz reopens such a file with srmAsSpectra, a workaround for a bug of the vendor library
+    if srm && data_reader.system_name().contains("8060RX") {
+        warn(
+            "[Reader_Shimadzu] LCMS-8060RX: the SRM data are written as chromatograms; msconvert writes them as spectra",
+        );
+    }
+
+    let mut sl = SpectrumListShimadzu::new(data_reader.clone(), config);
+    let mut cl = ChromatogramListShimadzu::new(data_reader.clone(), config)?;
     let mut result = MSData::new();
     fill_in_metadata(
         filename,
@@ -219,7 +233,7 @@ pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
         &mut result,
         &mut sl,
         &mut cl,
-        &workaround_config,
+        config,
     )?;
     sl.set_default_instrument_configuration(
         result.run.default_instrument_configuration_ptr.clone(),

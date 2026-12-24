@@ -715,10 +715,8 @@ fn row_values(
                 Some(Field::Null) => SqlValue::Null,
                 Some(Field::Int(n)) => SqlValue::Integer(n),
                 Some(Field::Real(x)) => SqlValue::Real(x),
-                Some(Field::Text(b)) => SqlValue::Text(
-                    String::from_utf8(b.to_vec())
-                        .map_err(|_| at_field(sqlite::corrupt("text value is not UTF-8")))?,
-                ),
+                // An operator or sample name in another encoding must not refuse the run.
+                Some(Field::Text(b)) => SqlValue::Text(String::from_utf8_lossy(b).into_owned()),
                 Some(Field::Blob(b)) => SqlValue::Blob(b.to_vec()),
                 // Written before ALTER TABLE ADD COLUMN: the column default.
                 None => match &column.default {

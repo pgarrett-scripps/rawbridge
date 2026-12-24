@@ -10,6 +10,7 @@ use crate::adapters::bruker::tims::{Backend, CompassData, nullable_f64, nullable
 use rawbridge_bruker::tdf::{MetadataDatabase, SqlValue};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -150,7 +151,7 @@ fn trace_unit_to_cvid(unit: i64) -> (CVID, bool) {
 }
 
 /// The TraceUnit (pwiz enum order, see [`trace_unit_to_cvid`]) of a chromatography-data.sqlite
-/// trace, for the cases verified against oracle output; anything else fails closed.
+/// trace, for the cases verified against oracle output; a trace with another one is left out.
 ///
 /// - Unit 2 (uL/min), 3 (bar), 4 (%), 5 (degC), 6 (counts) and 7 (unknown: no unit written) match
 ///   the oracle as the TraceUnit of the same number (timsTOF urine TSF, Ultra 2, SCP files).
@@ -192,9 +193,26 @@ pub(crate) fn resolve_trace_unit(
 
 /// `readChromatographyDataSqlite`: TraceSources in Id order, each with its TraceChunks in row
 /// order (times: little-endian f64 seconds plus TimeOffset; intensities: little-endian f32).
-pub(crate) fn read_chromatography_data_sqlite(
-    root: &Path,
-) -> rawbridge_msdata::io::Result<Vec<LcTrace>> {
+///
+/// No spectrum needs them: a trace that cannot be read, or whose type or unit has no known
+/// chromatogram, is left out with a warning, and so are all of them if the database is unreadable.
+pub(crate) fn read_chromatography_data_sqlite(root: &Path) -> Vec<LcTrace> {
+    warning::optional(
+        "LC traces (chromatography-data.sqlite)",
+        trace_sources(root),
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .filter_map(|(description, trace)| {
+        warning::optional(&format!("LC trace \"{description}\""), trace)
+    })
+    .collect()
+}
+
+/// Every trace of the database: its description, and its data or why it cannot be written.
+type TraceSource = (String, rawbridge_msdata::io::Result<LcTrace>);
+
+fn trace_sources(root: &Path) -> rawbridge_msdata::io::Result<Vec<TraceSource>> {
     let path = root.join("chromatography-data.sqlite");
     if !path.is_file() {
         return Ok(Vec::new());
@@ -210,9 +228,8 @@ pub(crate) fn read_chromatography_data_sqlite(
     } else {
         Vec::new()
     };
-    let mut traces = Vec::new();
-    for s in sources {
-        let id = nullable_i64(&s, "TraceSources", "Id")?;
+    let read = |s: &rawbridge_bruker::tdf::MetadataRow, description: &str| {
+        let id = nullable_i64(s, "TraceSources", "Id")?;
         let text = |k: &str| {
             s.get(k)
                 .and_then(SqlValue::as_str)
@@ -220,7 +237,7 @@ pub(crate) fn read_chromatography_data_sqlite(
                 .to_string()
         };
         // NULL is 0, as pwiz reads it.
-        let offset = nullable_f64(&s, "TraceSources", "TimeOffset")?;
+        let offset = nullable_f64(s, "TraceSources", "TimeOffset")?;
         let mut times = Vec::new();
         let mut intensities = Vec::new();
         for c in chunks
@@ -255,18 +272,33 @@ pub(crate) fn read_chromatography_data_sqlite(
                     .map(|&b| f64::from(f32::from_le_bytes(b))),
             );
         }
-        let description = text("Description");
-        let unit = resolve_trace_unit(nullable_i64(&s, "TraceSources", "Unit")?, &description)?;
-        traces.push(LcTrace {
-            description,
+        let trace_type = nullable_i64(s, "TraceSources", "Type")?;
+        let unit = match nullable_i64(s, "TraceSources", "Unit")? {
+            // a stored TIC or BPC: the run's own is written, without this unit
+            _ if trace_type == 1 => 0,
+            unit => resolve_trace_unit(unit, description)?,
+        };
+        let trace = LcTrace {
+            description: description.to_string(),
             instrument: text("Instrument"),
-            trace_type: nullable_i64(&s, "TraceSources", "Type")?,
+            trace_type,
             unit,
             times,
             intensities,
-        });
-    }
-    Ok(traces)
+        };
+        trace.chromatogram_type()?;
+        Ok(trace)
+    };
+    Ok(sources
+        .iter()
+        .map(|s| {
+            let description = s
+                .get("Description")
+                .and_then(SqlValue::as_str)
+                .unwrap_or("");
+            (description.to_string(), read(s, description))
+        })
+        .collect())
 }
 
 struct IndexEntry {
@@ -305,7 +337,7 @@ impl ChromatogramListBruker {
         };
         push("TIC".into(), MS_TIC_chromatogram, None);
         push("BPC".into(), MS_basepeak_chromatogram, None);
-        let lc_traces = read_chromatography_data_sqlite(root)?;
+        let lc_traces = read_chromatography_data_sqlite(root);
         for (i, t) in lc_traces.iter().enumerate() {
             let cvid = t.chromatogram_type()?;
             push(t.description.clone(), cvid, Some(i));

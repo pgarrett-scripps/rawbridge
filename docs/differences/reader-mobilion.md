@@ -56,13 +56,23 @@ These follow msconvert and may surprise a user of the data:
 
 No public file verifies these, so they are refused with the reason:
 
-- negative polarity; multiplexed frames (`frm-mux-gate` other than 0, or a `frm-mux-sequence`);
-- more than one collision energy setpoint in a frame, or a negative one; fragmentation fields
-  (`frm-frag-energy`, `-mode`, `-op-mode`) that are not empty;
+- multiplexed frames (`frm-mux-gate` other than 0, or a `frm-mux-sequence`);
+- collision energy setpoints that are negative, or some 0 and some not (the MS level is then unclear);
 - a `cal-ms-polynomial` or an unknown term in `cal-ms-traditional`;
-- `acq-num-frames` different from the frames in the file; arrays other than 32-bit integers.
+- arrays other than 32-bit integers.
 
 Conversion between drift time and CCS (`cal-ccs`) is not implemented; no filter here uses it.
+
+## Read with a warning (2026-12-24)
+
+What no spectrum needs does not refuse a run. It is left out, with one warning per cause that names it
+(stderr, and `ReadReport.notes` in the library):
+
+- Negative polarity is written as such, as pwiz's code does; no negative file was available to compare.
+- The collision energy of a frame with several setpoints above 0 V. The frame is MS2.
+- The software version, the instrument model and the start time, when absent or unreadable. As in pwiz, the fraction
+  of a second is optional and the UTC offset is not looked at.
+- An `acq-num-frames` that differs from the frames in the file: those in the file are read.
 
 ## Memory
 

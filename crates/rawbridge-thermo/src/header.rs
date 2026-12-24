@@ -51,7 +51,7 @@ impl FileHeader {
         r.skip(60)?;
 
         // Tag: 1028 bytes UTF-16-LE (514 code units)
-        let tag = r.read_utf16_fixed(1028)?;
+        let tag = r.read_utf16_text(1028)?;
 
         Ok(Self {
             magic,

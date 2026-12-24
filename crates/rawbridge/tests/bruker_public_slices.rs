@@ -521,21 +521,33 @@ fn schema_4_fails_as_the_sdk_does() {
 /// prm-PASEF) and on a Frames.NumScans too large to allocate (2^32 on an empty frame, refused
 /// by the TDF reader's `Limits` when the file is opened).
 #[test]
-fn unverified_or_oversized_runs_fail_closed() {
+fn unverified_runs_are_read_with_a_warning_and_oversized_ones_refused() {
     for (name, expected) in [
         (
             "synthetic/SyS_601-611_other_instrument.d",
-            "whole diaPASEF frames is verified only on impacTEM-pt 3.0.21",
+            "whole diaPASEF frames compared with msconvert only on impacTEM-pt 3.0.21",
         ),
         (
             "synthetic/prm_3204-3224_negative.d",
-            "prm-PASEF is verified only on timsTOF Pro 2.0.18.0",
-        ),
-        (
-            "synthetic/SyS_601-611_numscans_huge.d",
-            "field NumScans: resource limit scans exceeded: observed 4294967296, maximum 100000",
+            "prm-PASEF compared with msconvert only on timsTOF Pro 2.0.18.0",
         ),
     ] {
+        let d = public().join(name);
+        if !d.exists() {
+            require_fixtures::skip(d.display());
+            continue;
+        }
+        let (msd, warnings) = read_with_warnings(&d);
+        assert!(msd.run.spectrum_list_ptr.unwrap().size() > 0, "{name}");
+        assert!(
+            warnings.iter().any(|w| w.contains(expected)),
+            "{warnings:?}"
+        );
+    }
+    for (name, expected) in [(
+        "synthetic/SyS_601-611_numscans_huge.d",
+        "field NumScans: resource limit scans exceeded: observed 4294967296, maximum 100000",
+    )] {
         let d = public().join(name);
         if !d.exists() {
             require_fixtures::skip(d.display());
@@ -546,6 +558,127 @@ fn unverified_or_oversized_runs_fail_closed() {
             .unwrap_err()
             .to_string();
         assert!(err.contains(expected), "{name}: {err}");
+    }
+}
+
+fn read_with_warnings(d: &Path) -> (MSData, Vec<String>) {
+    let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
+        ReaderBruker.read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+    });
+    (msd.unwrap(), warnings)
+}
+
+/// A copy of a fixture run with every `from` in its `analysis.tdf` replaced by `to`.
+fn edited(tag: &str, name: &str, from: &str, to: &str) -> PathBuf {
+    assert_eq!(from.len(), to.len());
+    let out = std::env::temp_dir()
+        .join(format!("tdf-extras-{tag}-{}", std::process::id()))
+        .join("run.d");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    for e in std::fs::read_dir(fixtures().join(name)).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), out.join(e.file_name())).unwrap();
+    }
+    let p = out.join("analysis.tdf");
+    let mut b = std::fs::read(&p).unwrap();
+    let mut found = 0;
+    for i in 0..b.len() - from.len() {
+        if b[i..].starts_with(from.as_bytes()) {
+            b[i..i + from.len()].copy_from_slice(to.as_bytes());
+            found += 1;
+        }
+    }
+    assert!(found > 0 || from.is_empty(), "{from}");
+    std::fs::write(&p, b).unwrap();
+    out
+}
+
+/// A label or an LC trace that cannot be read is left out with one warning that names it; the
+/// spectra are the same. Each of these refused the run.
+#[test]
+fn what_the_spectra_do_not_need_is_left_out() {
+    let name = "PXD036134_EV1106_frames_327-343.d";
+    let (whole, warnings) = read_with_warnings(&fixtures().join(name));
+    assert_eq!(warnings, Vec::<String>::new());
+    let lc = fixtures().join("lc_traces/chromatography-data.sqlite");
+    let empty = Path::new("");
+    for (tag, from, to, database, expected) in [
+        (
+            "source",
+            "InstrumentSourceType",
+            "InstrumentSourceTypX",
+            None,
+            vec!["ion source left out: InstrumentSourceType"],
+        ),
+        (
+            "family",
+            "InstrumentFamily",
+            "InstrumentFamilX",
+            None,
+            vec!["InstrumentFamily \"\" is not timsTOF (9)"],
+        ),
+        (
+            "nolc",
+            "",
+            "",
+            Some(empty),
+            vec!["LC traces (chromatography-data.sqlite) left out: "],
+        ),
+        (
+            "lc",
+            "",
+            "",
+            Some(lc.as_path()),
+            vec![
+                "LC trace \"Pump B pressure\" left out: ",
+                "LC trace \"Tray\" left out: ",
+                "LC trace \"Oven\" left out: ",
+            ],
+        ),
+    ] {
+        let d = edited(tag, name, from, to);
+        match database {
+            Some(p) if p == empty => {
+                std::fs::write(d.join("chromatography-data.sqlite"), b"").unwrap();
+            }
+            Some(p) => {
+                std::fs::copy(p, d.join("chromatography-data.sqlite")).unwrap();
+            }
+            None => {}
+        }
+        let (msd, warnings) = read_with_warnings(&d);
+        assert_eq!(warnings.len(), expected.len(), "{tag}: {warnings:?}");
+        for (w, e) in warnings.iter().zip(expected) {
+            assert!(w.contains(e), "{tag}: {w}");
+        }
+        let (a, b) = (
+            whole.run.spectrum_list_ptr.as_ref().unwrap(),
+            msd.run.spectrum_list_ptr.as_ref().unwrap(),
+        );
+        assert_eq!(a.size(), b.size());
+        for i in (0..a.size()).step_by(97) {
+            let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
+            assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs, "{tag}");
+        }
+        let chromatograms = msd.run.chromatogram_list_ptr.unwrap();
+        let ids: Vec<String> = (0..chromatograms.size())
+            .map(|i| {
+                chromatograms
+                    .chromatogram(i, true)
+                    .unwrap()
+                    .identity
+                    .id
+                    .clone()
+            })
+            .collect();
+        let traces: &[&str] = if tag == "lc" {
+            &["Pump pressure", "TIC"]
+        } else {
+            &[]
+        };
+        assert_eq!(ids[2..], *traces, "{tag}");
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
     }
 }
 

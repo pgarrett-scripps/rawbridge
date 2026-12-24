@@ -234,7 +234,7 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     let mut msd = MSData::new();
     let mut sl = SpectrumListBrukerBaf::new(data.clone(), config.clone());
     let mut cl =
-        ChromatogramListBrukerBaf::new(data.clone(), read_chromatography_data_sqlite(rootpath)?)?;
+        ChromatogramListBrukerBaf::new(data.clone(), read_chromatography_data_sqlite(rootpath))?;
 
     // fillSourceList (BAF): "<dir>\Analysis.baf" with the Windows separator, as pwiz builds it.
     let leaf = rootpath
@@ -338,13 +338,14 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
 
     // createInstrumentConfigurations: the source, then the family's analyzers and detectors.
     let mut ic = InstrumentConfiguration::new("IC1");
-    let (source_cvid, inlet) = match data.source {
+    if let Some((source_cvid, inlet)) = data.source.map(|s| match s {
         baf::IonSource::Esi => (MS_ESI, MS_electrospray_inlet),
         baf::IonSource::NanoEsi => (MS_nanoelectrospray, MS_nanospray_inlet),
-    };
-    let mut source = Component::from_cvid(source_cvid, 1).map_err(Error::Model)?;
-    source.set_cv(inlet);
-    ic.component_list.push(source);
+    }) {
+        let mut source = Component::from_cvid(source_cvid, 1).map_err(Error::Model)?;
+        source.set_cv(inlet);
+        ic.component_list.push(source);
+    }
     let rest: &[(CVID, i32)] = match family {
         InstrumentFamily::Ftms | InstrumentFamily::SolariX => {
             &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)]

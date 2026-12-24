@@ -337,3 +337,81 @@ fn quadrupole_mass_correction_is_ignored() {
         );
     }
 }
+
+/// Reads a copy of `source` after `edit`, with the reader's warnings.
+fn read_edited(
+    source: &Path,
+    edit: impl FnOnce(&mut cfb::CompoundFile<std::fs::File>),
+) -> (MSData, Vec<String>) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("rb-lcd-extras-{n}-{}.lcd", std::process::id()));
+    std::fs::copy(source, &path).unwrap();
+    edit(&mut cfb::open_rw(&path).unwrap());
+    let (msd, warnings) = rawbridge_msdata::warning::collect(|| read(&path));
+    let _ = std::fs::remove_file(&path);
+    (msd, warnings)
+}
+
+/// Another single quadrupole than the LCMS-2020 keeps its method elsewhere. Only the scan window
+/// comes from the method; and the system name is a label.
+#[test]
+fn a_quadrupole_file_without_method_or_system_name_is_read() {
+    let source = root().join("MTBLS1960/st.lcd");
+    if !present(&[&source]) {
+        return;
+    }
+    let plain = read(&source);
+    let (edited, warnings) = read_edited(&source, |c| {
+        c.remove_stream("/GUMM_Information/ShimadzuLCMS2020.1/GUC.1.METHOD")
+            .unwrap();
+        c.remove_stream("/GUMM_Information/GUMMSubStg/SystemInformation")
+            .unwrap();
+    });
+    let has = |text: &str| warnings.iter().filter(|w| w.contains(text)).count();
+    assert_eq!(
+        has("scan windows left out: no /GUMM_Information"),
+        1,
+        "{warnings:?}"
+    );
+    assert_eq!(has("unable to parse instrument model"), 1, "{warnings:?}");
+    let (a, b) = (
+        plain.run.spectrum_list_ptr.unwrap(),
+        edited.run.spectrum_list_ptr.unwrap(),
+    );
+    assert_eq!((a.size(), b.size()), (2400, 2400));
+    for i in 0..a.size() {
+        let (a, b) = (a.spectrum(i, true).unwrap(), b.spectrum(i, true).unwrap());
+        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+        assert_eq!(a.scan_list.scans[0].scan_windows.len(), 1);
+        assert!(b.scan_list.scans[0].scan_windows.is_empty());
+    }
+}
+
+/// A triple quadrupole without the LCMS-8050/8060 method storage: every block is checked anyway.
+#[test]
+fn an_srm_file_of_another_model_is_read() {
+    let source = root().join("PXD080393/PRT_G495F-1F22.lcd");
+    if !present(&[&source]) {
+        return;
+    }
+    let plain = read(&source).run.chromatogram_list_ptr.unwrap();
+    let (edited, warnings) = read_edited(&source, |c| {
+        c.remove_storage_all("/GUMM_Information/ShimadzuLCMS3030.1")
+            .unwrap();
+    });
+    assert!(
+        warnings.iter().any(|w| w.contains("not an LCMS-8050")),
+        "{warnings:?}"
+    );
+    let edited = edited.run.chromatogram_list_ptr.unwrap();
+    assert_eq!(plain.size(), edited.size());
+    for i in 0..plain.size() {
+        let (a, b) = (
+            plain.chromatogram(i, true).unwrap(),
+            edited.chromatogram(i, true).unwrap(),
+        );
+        assert_eq!(a.identity.id, b.identity.id);
+        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+    }
+}

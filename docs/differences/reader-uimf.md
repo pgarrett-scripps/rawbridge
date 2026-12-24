@@ -40,10 +40,18 @@ These follow msconvert and may surprise a user of the data:
 - No `Frame_Parameters` table: pwiz lists the spectra from it.
 - `Frame_Parameters` funnel pressures above 100 (mTorr) when a frame's drift time uses them: msconvert divides them
   by 1000 in every frame but the first, so its own drift times disagree between frames.
-- A pressure that is negative, not a number, or a NULL `PressureBack`; a NULL intensity blob; a frame or parameter
-  stored twice. msconvert fails on the NULLs, and writes negative or unnormalised drift times for the others.
-- TOF intensity types other than ADC; pressure units other than Torr; a missing start time or a `DateStarted` in
-  another format; a TOF bin beyond the end of the range. No public file verifies these.
+- A pressure used for the drift time that is negative or not a number, or a NULL `PressureBack`; a NULL intensity
+  blob; a frame stored twice, or a parameter stored twice with different values. msconvert fails on the NULLs, and writes negative or unnormalised drift times for the others.
+- TOF intensity types other than ADC; pressure units other than Torr when a pressure is used; a missing start time; a TOF bin beyond the end of the range. No public file verifies these.
+
+## Read with a warning (2026-12-24)
+
+What no spectrum needs does not refuse a run. It is left out, with one warning per cause that names it
+(stderr, and `ReadReport.notes` in the library):
+
+- The run's start time, when `DateStarted` is absent or in another format.
+- A `NumFrames` that differs from the stored frames (a run stopped early, an excerpt): the stored ones are read.
+- The TIC chromatogram leaves out scans without a stored TIC, and frames without scans may lack parameters.
 
 ## Memory
 

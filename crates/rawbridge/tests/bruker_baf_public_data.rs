@@ -356,7 +356,7 @@ fn refusal(d: &Path) -> String {
 #[test]
 fn lost_index_entries_are_refused() {
     for (tag, record, nth) in [
-        ("lost profile", 0xBFA0_1001, 3),
+        ("lost profile", 0xBFA0_3001, 3),
         ("lost last spectrum", 0xBFA0_2002, 57),
     ] {
         let Some(d) = edited_maxis_plus(&tag.replace(' ', "-"), |b| {
@@ -375,7 +375,7 @@ fn lost_index_entries_are_refused() {
 #[test]
 fn index_that_disagrees_with_the_spectra_is_refused() {
     for (tag, record, nth, want) in [
-        ("profile", 0xBFA0_1001, 3, "block flags"),
+        ("profile", 0xBFA0_3001, 3, "block flags"),
         ("last-spectrum", 0xBFA0_2002, 57, "summary table"),
     ] {
         let Some(d) = edited_maxis_plus(tag, |b| {
@@ -428,9 +428,9 @@ fn unknown_compensation_switch_is_refused_on_open() {
 }
 
 /// A spectrum's scan range comes from its segment's first list when no list has its scan type;
-/// lists that disagree leave it unknown.
+/// lists that disagree leave it unknown, and the spectra are written without a scan window.
 #[test]
-fn disagreeing_scan_ranges_are_refused() {
+fn disagreeing_scan_ranges_leave_the_window_out() {
     let Some(d) = edited_maxis_plus("window", |b| {
         // Mode_ScanEnd (variable 1189, 1500) of the last list of the segment.
         let mut pat = 1189u16.to_le_bytes().to_vec();
@@ -442,8 +442,49 @@ fn disagreeing_scan_ranges_are_refused() {
     }) else {
         return;
     };
-    let r = refusal(&d);
-    assert!(r.contains("scan range"), "{r}");
+    let (n, warnings) = spectra_and_warnings(&d);
+    assert!(n > 0);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("scan window left out where unknown: spectrum "),
+        "{warnings:?}"
+    );
+}
+
+/// Number of spectra, each read with its peaks, and the reader's warnings.
+fn spectra_and_warnings(d: &Path) -> (usize, Vec<String>) {
+    let (n, warnings) = rawbridge_msdata::warning::collect(|| {
+        let msd = ReaderBrukerBaf
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.unwrap();
+        (0..list.size())
+            .filter(|&i| list.spectrum(i, true).is_ok())
+            .count()
+    });
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    (n, warnings)
+}
+
+/// The date in the acquisition header gives only the run's start time.
+#[test]
+fn a_run_without_a_date_is_read() {
+    let Some(d) = edited_maxis_plus("nodate", |b| {
+        let mut at = u32_at(b, 0);
+        while u32_at(b, at + 4) != 0xBFA0_3001 {
+            at += u32_at(b, at);
+        }
+        b[at + 48..at + 56].fill(0);
+    }) else {
+        return;
+    };
+    let (n, warnings) = spectra_and_warnings(&d);
+    assert!(n > 0);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("acquisition date left out: "),
+        "{warnings:?}"
+    );
 }
 
 /// Name of the pwiz output beside a recalibrated acquisition. pwiz converted a writable copy: on a

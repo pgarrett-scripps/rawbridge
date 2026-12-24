@@ -202,18 +202,12 @@ timsTOF `AIDA6.4.0.2` (156 runs), apex-Ultra `BCC4_4_4_7` (150), timsTOF Pro `AI
 - FT-ICR: time-of-flight calibrations, apex spectra with nonzero retention time, MS/MS other than positive MS2
   of solariX acquisitions written by `AIDA4.7.436.6` (the ETD and ECD files of
   PXD031926 are bare `.baf` files, which pwiz refuses without the `_xtr`), line-only spectra.
-- Q-TOF: calibration kinds other than 3 and 10, MS3 and above, fragmentation modes other than CID
-  (`MSMS_FragmentationMode_Act` 0; ETD unverified: the one public maXis II ETD file, PXD024662, is a bare
-  `.baf` without `analysis.baf_xtr`, and PXD038066's maXis II ETD run used CID only), MS2 without
-  `Quadrupole_IsolationResolution_Act`, `Collision_Energy_Act` or `MSMS_PreCursorChargeState`, isolation
-  width 0, `Source_Type` other than 1, 9, 10 or 11, line blocks with an element code the writer's runs did not show, spectra
+- Q-TOF: calibration kinds other than 3 and 10, MS3 and above, line blocks with an element code the writer's runs did not show, spectra
   without data blocks outside the maXis of otofControl 3.2 and 3.4.
 - Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF); packed marker
   0xBCA2 outside the micrOTOF-Q (`BCC4_4_4_8`, `BCC4_3_84_1`) and 0xEE77 on those, other markers; zlib float32 is decoded upstream but unverified here. Empty profiles.
-- Polarities the table above does not list, unknown polarity codes (other than 0 and 1), no summary entry, no scan range (on a spectrum with a data
-  block), ids not 1..N.
+- Polarities the table above does not list, unknown polarity codes (other than 0 and 1), no summary entry, ids not 1..N.
 - No trailer index (unfinished acquisition; msconvert fails on these too: MSV000081955, MSV000092952).
-- Traces of chromatography-data.sqlite with an unverified unit or no chromatogram type.
 - A `calibration.sqlite` that is present and cannot be used (see "Recalibrated runs"), or that has a state for an
   FT-ICR run.
 - Values that would otherwise be guessed (silent-default check, 2026-12-21): `TOF_SwitchTempCompensation`
@@ -222,15 +216,30 @@ timsTOF `AIDA6.4.0.2` (156 runs), apex-Ultra `BCC4_4_4_7` (150), timsTOF Pro `AI
   are chosen for the first spectrum); a recalibration that cannot be brought to a spectrum's temperatures; a
   `Calibrator.ami` that is present but not read; a trailer index entry that leads nowhere, or an index that
   disagrees with the spectra's block flags or the summary table's count; Q-TOF scan modes other than full scan
-  (0), MS/MS (2) and broad-band CID (5); segment lists with different scan ranges when none has the
-  spectrum's scan type.
-- BAF+U2 whose `.u2` does not start with the HyStar header `#BFALCCHROM#`.
+  (0), MS/MS (2) and broad-band CID (5).
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):
   `SpectrumListBrukerBaf::spectrum_centroided` fails closed when asked for centroids. **No stored centroids are returned (2026-12-21).** `peakPicking vendor` runs the local maximum picker and warns once. See [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking).
 - YEP (`Analysis.yep`, esquire/HCT): no open decoder. FID (flex MALDI `fid` + `acqus`): OpenReadout's flex reader
   is not in a released crate and no FID oracle cell exists. U2 alone: no open decoder. These are
   identified with pwiz's type names ("Bruker YEP", "Bruker FID", "Bruker U2") and refused at read time.
+
+## Read with a warning (2026-12-24)
+
+What no spectrum needs does not refuse a run. It is left out, with one warning per cause that names it
+(stderr, and `ReadReport.notes` in the library):
+
+- LC traces of chromatography-data.sqlite, as in [bruker](reader-bruker.md).
+- The ion source: `Source_Type` other than 1, 9, 10 or 11, or segment lists that disagree; on FT-ICR another
+  `SourceType`. The serial number, when the instrument record is missing or has another form. The acquisition date.
+- The scan window, when the lists disagree or none is stored, when a bound is not positive, and when its
+  fraction is exactly 1/2 (the vendor's rounding is unknown).
+- Isolation width, collision energy or charge of an MS2 spectrum that does not store it, and the activation when
+  `MSMS_FragmentationMode_Act` is not 0 (CID). The one public maXis II ETD file, PXD024662, is a bare `.baf`
+  without `analysis.baf_xtr`; PXD038066's maXis II ETD run used CID only.
+- A `.u2` that does not start with the HyStar header `#BFALCCHROM#` is named as a source file, like the others.
+
+The writer and instrument gate stays: it also selects the peak codings and calibrations that were compared.
 
 ## Identification
 

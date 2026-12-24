@@ -9,6 +9,8 @@ use crate::adapters::thermo::detail::{
     InstrumentModelType, IonizationType, MassAnalyzerType, PolarityType, ScanType, activation,
 };
 use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::warning::{optional, warn};
+use rawbridge_thermo::controller_data::PdaScanInfo;
 use rawbridge_thermo::scan_event::ScanEvent;
 use rawbridge_thermo::scan_index::ScanIndexEntry;
 use rawbridge_thermo::{OpenOptions, RawFileReader, ScanParams};
@@ -79,6 +81,19 @@ pub struct RawFile {
     /// How many [`ScanInfo`]s were built: lets a test prove a list reads the file in a bounded
     /// number of passes (review finding 3: SRM chromatograms were quadratic).
     scan_info_builds: std::sync::atomic::AtomicUsize,
+    pda: std::sync::OnceLock<Vec<PdaController>>,
+    /// Keys of the warnings given ([`RawFile::warn_first`]).
+    warned: Mutex<std::collections::HashSet<&'static str>>,
+}
+
+/// A photodiode array detector whose spectra can be read.
+pub struct PdaController {
+    /// Position in [`RawFile::controllers`].
+    pub controller: usize,
+    /// Number among the detectors of its type, from 1.
+    pub number: usize,
+    /// Its scans.
+    pub scans: Vec<PdaScanInfo>,
 }
 
 /// Size of a version 64+ RunHeader: SampleInfo (592), 13 file names (13 x 520) with two
@@ -146,13 +161,17 @@ impl RawFile {
                 !raw.scan_event_templates.is_empty(),
             );
             let srm = raw.scan_format.is_flat();
-            if !old_format_verified(&instrument_data.model, raw.version, srm)
-                || raw.flat_peaks != srm_layout
-            {
+            if raw.flat_peaks != srm_layout {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] RAW format {} from a {:?} is not verified against ProteoWizard: only LTQ (57 to 63), LTQ Orbitrap (60 to 63), LTQ FT (62), and LTQ XL, LTQ Velos, LTQ FT Ultra, LTQ Orbitrap Discovery, LTQ Orbitrap XL, and TSQ Quantum and Vantage SRM (63) are",
+                    "[Reader_Thermo] RAW format {} from a {:?}: the scan data layout is not the one of its format",
                     raw.version, instrument_data.model
                 )));
+            }
+            if !old_format_verified(&instrument_data.model, raw.version, srm) {
+                warn(&format!(
+                    "[Reader_Thermo] RAW format {} from a {:?} was not compared with msconvert's output: only LTQ (57 to 63), LTQ Orbitrap (60 to 63), LTQ FT (62), and LTQ XL, LTQ Velos, LTQ FT Ultra, LTQ Orbitrap Discovery, LTQ Orbitrap XL, and TSQ Quantum and Vantage SRM (63) were",
+                    raw.version, instrument_data.model
+                ));
             }
         }
         let controllers = if raw.version < 64 {
@@ -165,7 +184,7 @@ impl RawFile {
             {
                 if addr != 0 {
                     out.push(Controller {
-                        type_: controller_type(out.len(), t)?,
+                        type_: controller_type(out.len(), t),
                         addr,
                     });
                 }
@@ -190,6 +209,59 @@ impl RawFile {
             controllers,
             method_text: std::sync::OnceLock::new(),
             scan_info_builds: std::sync::atomic::AtomicUsize::new(0),
+            pda: std::sync::OnceLock::new(),
+            warned: Mutex::default(),
+        })
+    }
+
+    /// Prints `msg` the first time a warning with this `key` is given for the file.
+    pub fn warn_first(&self, key: &'static str, msg: impl FnOnce() -> String) {
+        let new = self
+            .warned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key);
+        if new {
+            warn(&msg());
+        }
+    }
+
+    /// The photodiode array detectors. One whose index or first scan cannot be read is left out
+    /// with a warning: no MS spectrum needs it.
+    pub fn pda_controllers(&self) -> &[PdaController] {
+        self.pda.get_or_init(|| {
+            let of_type = |(_, c): &(usize, &Controller)| c.type_ == ControllerType::Pda;
+            self.controllers
+                .iter()
+                .enumerate()
+                .filter(of_type)
+                .enumerate()
+                .filter_map(|(n, (controller, _))| {
+                    let scans = self.with_source(|src| {
+                        let scans = self.raw.pda_index(src, controller).map_err(|e| {
+                            Error::Unsupported(format!("controller {controller}: {e}"))
+                        })?;
+                        if let Some(first) = scans.first() {
+                            self.raw.pda_spectrum(src, controller, first).map_err(|e| {
+                                Error::Unsupported(format!("controller {controller}: {e}"))
+                            })?;
+                        }
+                        Ok(scans)
+                    });
+                    let number = n + 1;
+                    optional(
+                        &format!(
+                            "[Reader_Thermo] spectra and chromatogram of the detector PDA {number}"
+                        ),
+                        scans,
+                    )
+                    .map(|scans| PdaController {
+                        controller,
+                        number,
+                        scans,
+                    })
+                })
+                .collect()
         })
     }
 
@@ -528,8 +600,7 @@ fn read_pascal(f: &mut BufReader<File>) -> Result<String> {
         .map(|&c| u16::from_le_bytes(c))
         .collect();
     let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
-    String::from_utf16(&units[..end])
-        .map_err(|_| malformed("[Reader_Thermo] invalid UTF-16 in the InstID block"))
+    Ok(String::from_utf16_lossy(&units[..end]))
 }
 
 /// The InstID block that follows the MS RunHeader: three u32, then the pascal strings
@@ -570,13 +641,13 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
     let u32_at = |p: usize| u32::from_le_bytes(head[p..p + 4].try_into().expect("4 bytes"));
     let u64_at = |p: usize| u64::from_le_bytes(head[p..p + 8].try_into().expect("8 bytes"));
     let mut found = None;
-    // Device types are RawFileReader `Device` values 0-5 (see [`ControllerType`]).
+    // Device types are RawFileReader `Device` values (0-5 seen, see [`ControllerType`]).
     let mut p = 8;
     while p + 16 * addrs.len() <= head.len() {
         if head[p..p + 8] == needle
             && (0..addrs.len()).all(|k| {
                 let e = p + 16 * k;
-                u64_at(e) == addrs[k] && u32_at(e - 4) == k as u32 && u32_at(e - 8) <= 5
+                u64_at(e) == addrs[k] && u32_at(e - 4) == k as u32 && u32_at(e - 8) < 256
             })
         {
             found = Some(p);
@@ -585,47 +656,56 @@ fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result
         p += 1;
     }
     let p = found.ok_or_else(|| malformed("[Reader_Thermo] cannot locate the controller table"))?;
-    // Only the table types seen in oracle fixtures are accepted: the type numbering differs
+    // Only the table types seen in oracle fixtures are read: the type numbering differs
     // between pwiz's ControllerType and Thermo's Device enumerations for UV and PDA (table 3 is
     // a PDA, written by pwiz as controllerType=4).
     let mut out = Vec::with_capacity(addrs.len());
     for (k, &addr) in addrs.iter().enumerate() {
         out.push(Controller {
-            type_: controller_type(k, u32_at(p + 16 * k - 8))?,
+            type_: controller_type(k, u32_at(p + 16 * k - 8)),
             addr,
         });
     }
     check_ms_controller(raw, out)
 }
 
-/// The device type of controller `k` from its table entry.
-fn controller_type(k: usize, table_type: u32) -> Result<ControllerType> {
-    Ok(match table_type {
+/// The device type of controller `k` from its table entry. A type no file with msconvert output
+/// has is left out like `Device.Other`, with a warning.
+fn controller_type(k: usize, table_type: u32) -> ControllerType {
+    match table_type {
         0 => ControllerType::Ms,
         2 => ControllerType::Type2,
         3 => ControllerType::Pda,
         4 => ControllerType::Type4,
         5 => ControllerType::Other,
         t => {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] controller {k} has device type {t}, which no verified fixture has (only 0, 2, 3, 4 and 5 are read)"
-            )));
+            warn(&format!(
+                "[Reader_Thermo] device {k} left out: its type {t} is not known (0, 2, 3, 4 and 5 are)"
+            ));
+            ControllerType::Other
         }
-    })
+    }
 }
 
-/// `out` when its one MS controller is the run header the decoder read.
+/// `out` when its first MS controller is the run header the decoder read. As pwiz, only that one is
+/// read.
 fn check_ms_controller(raw: &RawFileReader, out: Vec<Controller>) -> Result<Vec<Controller>> {
     let ms: Vec<&Controller> = out
         .iter()
         .filter(|c| c.type_ == ControllerType::Ms)
         .collect();
-    if ms.len() != 1 || ms[0].addr != raw.run_header.own_addr {
+    if ms.is_empty() || ms[0].addr != raw.run_header.own_addr {
         return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] {} MS controllers, or the decoder chose a run header (0x{:x}) other than the MS controller's; only files with one MS controller are read",
+            "[Reader_Thermo] {} MS controllers, or the decoder chose a run header (0x{:x}) other than the first MS controller's",
             ms.len(),
             raw.run_header.own_addr
         )));
+    }
+    if ms.len() > 1 {
+        // pwiz's text (SpectrumList_Thermo.cpp)
+        warn(
+            "[SpectrumList_Thermo::createIndex] RAW file has multiple MS controllers; only the first one will be read.",
+        );
     }
     Ok(out)
 }
@@ -906,22 +986,21 @@ fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     }
 }
 
-/// SRM scans read only on the instruments and formats an oracle verifies, and with positive
-/// polarity, the only one any SRM fixture has.
-fn check_srm_scan(raw: &RawFile, event: &ScanEvent, scan: u32) -> Result<()> {
+/// Warns about SRM scans of an instrument, format or polarity no file with msconvert output has.
+/// They are stored and read the same way.
+fn check_srm_scan(raw: &RawFile, event: &ScanEvent) {
     let id = &raw.instrument_data;
     if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: SRM on {:?} (RAW format {}, Xcalibur {:?}) is not verified against ProteoWizard: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63, 64 and 66), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) are",
+        raw.warn_first("srm model", || format!(
+            "[Reader_Thermo] SRM on {:?} (RAW format {}, Xcalibur {:?}) was not compared with msconvert's output: only TSQ Altis, Altis Plus and Quantiva (format 66), TSQ Vantage (63, 64 and 66), Quantum Ultra (64) and Quantum (63, Xcalibur 1.4) were",
             id.model, raw.raw.version, id.software_version
-        )));
+        ));
     }
     if event.preamble.polarity() != Some(rawbridge_thermo::Polarity::Positive) {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {scan}: negative-polarity SRM is not verified against ProteoWizard"
-        )));
+        raw.warn_first("srm polarity", || {
+            "[Reader_Thermo] negative-polarity SRM was not compared with msconvert's output".into()
+        });
     }
-    Ok(())
 }
 
 impl<'a> ScanInfo<'a> {
@@ -936,7 +1015,7 @@ impl<'a> ScanInfo<'a> {
         check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
         check_analyzer_byte(event, scan_type, is_lcq(entry), scan)?;
         if scan_type == ScanType::Srm {
-            check_srm_scan(raw, event, scan)?;
+            check_srm_scan(raw, event);
         }
         let mut info = ScanInfo {
             raw,
@@ -1386,16 +1465,29 @@ impl<'a> ScanInfo<'a> {
 
     /// Rapid ion-trap scan rate, the filter token "r" (preamble byte 129 of the 136-byte
     /// preamble: 1 on every "r" scan of PXD016766, Orbitrap Eclipse ITMS MS2; 0 on every other
-    /// Tribrid scan and 2 on every Q Exactive scan observed). Another value fails closed.
-    pub fn rapid_scan(&self) -> Result<bool> {
+    /// Tribrid scan and 2 on every Q Exactive scan observed). Another value gives no token.
+    pub fn rapid_scan(&self) -> bool {
         match self.event.preamble.bytes.get(129) {
-            None | Some(0) | Some(2) => Ok(false),
-            Some(1) => Ok(true),
-            Some(b) => Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {}: unknown scan-rate value {b} in preamble byte 129",
-                self.scan
-            ))),
+            None | Some(0) | Some(2) => false,
+            Some(1) => true,
+            Some(b) => {
+                self.warn_filter(
+                    "scan rate",
+                    format_args!("unknown scan-rate value {b}, no token written"),
+                );
+                false
+            }
         }
+    }
+
+    /// One warning per kind of doubt about how msconvert spells the filter string.
+    pub fn warn_filter(&self, key: &'static str, what: std::fmt::Arguments<'_>) {
+        self.raw.warn_first(key, || {
+            format!(
+                "[Reader_Thermo] the filter string may differ from msconvert's, first in scan {}: {what}",
+                self.scan
+            )
+        });
     }
 
     /// Multiplexed acquisition flag (preamble byte 124: 1 on the msx MS2 scans of

@@ -342,6 +342,134 @@ fn pxd022452_wideband_matches_oracle() {
     );
 }
 
+/// Reads a copy of `path` after `edit`, with the reader's warnings.
+fn read_edited(path: &str, tag: &str, edit: impl FnOnce(&mut Vec<u8>)) -> (MSData, Vec<String>) {
+    let mut bytes = std::fs::read(path).unwrap();
+    edit(&mut bytes);
+    let copy = std::env::temp_dir().join(format!("rb-extras-{tag}-{}.raw", std::process::id()));
+    std::fs::write(&copy, bytes).unwrap();
+    let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
+        ReaderThermo.read(copy.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+    });
+    // an open file stays readable
+    let _ = std::fs::remove_file(&copy);
+    (msd.unwrap(), warnings)
+}
+
+fn chromatogram_ids(msd: &MSData) -> Vec<String> {
+    let list = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+    (0..list.size())
+        .map(|i| list.chromatogram(i, true).unwrap().identity.id.clone())
+        .collect()
+}
+
+/// An LC device that cannot be read is left out with one warning; the MS spectra stay. Each edit of
+/// the controller table [5, 4, 5, 0, 3] or of a label refused the whole run.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn an_unknown_lc_device_does_not_refuse_the_run() {
+    let path = public("MSV000096510", "20220301_OK_75_OK2_50_29_1_neg.raw");
+    let raw = rawbridge::adapters::thermo::raw::RawFile::open(std::path::Path::new(&path)).unwrap();
+    let addrs: Vec<u64> = raw.controllers.iter().map(|c| c.addr).collect();
+    // an entry is (u32 type, u32 number, u64 address)
+    let entry = |bytes: &[u8], k: usize| {
+        let mut want = (k as u32).to_le_bytes().to_vec();
+        want.extend(addrs[k].to_le_bytes());
+        (4..1 << 20)
+            .find(|&i| bytes[i..].starts_with(&want))
+            .unwrap()
+            - 4
+    };
+    let label: Vec<u8> = "CAD_1 pA"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+
+    // a device type no file has
+    let (msd, warnings) = read_edited(&path, "type", |b| {
+        let e = entry(b, 0);
+        b[e] = 9;
+    });
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("device 0 left out: its type 9"));
+    assert_eq!(chromatogram_ids(&msd), ["TIC", "CAD 1", "PDA 1"]);
+    assert_eq!(msd.run.spectrum_list_ptr.unwrap().size(), 15581);
+
+    // an analog channel with a label and code no file has together
+    let (msd, warnings) = read_edited(&path, "label", |b| {
+        let from = addrs[1] as usize;
+        let at = (from..b.len())
+            .find(|&i| b[i..].starts_with(&label))
+            .unwrap();
+        b[at] = b'U';
+        b[at + 2] = b'V';
+    });
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("chromatogram of the LC device 1 left out: "),
+        "{warnings:?}"
+    );
+    assert_eq!(chromatogram_ids(&msd), ["TIC", "PDA 1"]);
+    assert_eq!(msd.run.spectrum_list_ptr.unwrap().size(), 15581);
+
+    // a detector whose data are not those of a PDA: the analog device, named one
+    let (msd, warnings) = read_edited(&path, "pda", |b| {
+        let e = entry(b, 1);
+        b[e] = 3;
+    });
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("the detector PDA 1 left out: "),
+        "{warnings:?}"
+    );
+    assert_eq!(chromatogram_ids(&msd), ["TIC", "PDA 2"]);
+    assert_eq!(msd.run.spectrum_list_ptr.unwrap().size(), 15581);
+}
+
+/// The name of the instrument does not decide whether its SRM data are read: a "TSQ Altis" renamed
+/// to a model without a file to compare gives the same chromatograms.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn srm_of_another_model_is_read_with_a_warning() {
+    let path = public(
+        "PXD072595",
+        "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+    );
+    let original = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let utf16 = |t: &str| -> Vec<u8> { t.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let (from, to) = (utf16("TSQ Altis"), utf16("TSQ Endur"));
+    let (msd, warnings) = read_edited(&path, "model", |b| {
+        let mut at = 0;
+        while let Some(i) = b[at..].windows(from.len()).position(|w| w == from) {
+            b[at + i..at + i + to.len()].copy_from_slice(&to);
+            at += i + to.len();
+        }
+        assert!(at > 0);
+    });
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("SRM on \"TSQ Endur\"") && w.contains("not compared")),
+        "{warnings:?}"
+    );
+    let ids = chromatogram_ids(&original);
+    assert!(ids.len() > 1);
+    assert_eq!(chromatogram_ids(&msd), ids);
+    let (a, b) = (
+        original.run.chromatogram_list_ptr.unwrap(),
+        msd.run.chromatogram_list_ptr.unwrap(),
+    );
+    for i in 0..a.size() {
+        let (a, b) = (
+            a.chromatogram(i, true).unwrap(),
+            b.chromatogram(i, true).unwrap(),
+        );
+        assert_eq!(a.binary_data_array_ptrs, b.binary_data_array_ptrs);
+    }
+}
+
 #[test]
 #[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
 fn msv000096510_pda_and_cad_match_oracle() {

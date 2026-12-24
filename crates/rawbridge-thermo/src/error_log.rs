@@ -13,7 +13,7 @@ pub struct ErrorEntry {
 impl ErrorEntry {
     pub(crate) fn read<R: Read + Seek>(r: &mut BinaryReader<R>) -> Result<Self> {
         let time = r.read_f32()?;
-        let message = r.read_pascal_string()?;
+        let message = r.read_pascal_text()?;
         Ok(Self { time, message })
     }
 }

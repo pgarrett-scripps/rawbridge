@@ -8,6 +8,15 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **A run is not refused for something its spectra do not need.** An unknown pump, detector, trace unit, ion source,
+  serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a
+  part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Shimadzu, UIMF and Mobilion;
+  each reader's page in `docs/differences` lists its cases.
+- **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models, SRM in negative
+  polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles other than the LCMS-2020, 8050 and
+  8060 are read with a warning. Mobilion runs in negative polarity are read.
+- **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as
+  msconvert does.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
   centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
   they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's
