@@ -1320,6 +1320,12 @@ fn sciex_wiff_polarity_switching_mrm() {
     sciex_public("MTBLS14720", "e11.wiff", 64, 48);
 }
 
+/// Twenty samples: a run finds its own through `SampleIdxTable`.
+#[test]
+fn sciex_wiff_many_samples() {
+    sciex_public("ZEN22807392", "Data_1_4-HNE_SWY_CRFD_20.wiff", 64, 48);
+}
+
 /// Scheduled MRM without stored windows (QTRAP 6500+; Triple Quad 7500, three experiments).
 #[test]
 fn sciex_wiff_scheduled_mrm_method_windows() {
