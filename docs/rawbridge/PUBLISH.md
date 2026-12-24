@@ -168,10 +168,14 @@ minutes. `scripts/publish.sh` paces itself to this. Publishing is permanent (yan
 
 ```sh
 git checkout main && git pull
-cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract
-scripts/publish.sh                                                  # dry run, crate by crate
+scripts/publish.sh                                                  # plan, then the dry run
 RAWBRIDGE_PUBLISH_CONFIRM=yes scripts/publish.sh --for-real         # owner only; resumable
 ```
+
+Use the script for a local dry run, not `cargo publish --dry-run` alone. Cargo keeps the crates it
+unpacked for an earlier dry run and reuses them while the version is the same, so a second dry run
+can check old code. The script removes those copies first and builds in an empty directory
+(`publish-dry-run` in the target directory). CI starts from a clean machine.
 
 rawbridge-formats reads and writes mzMLb with hdf5-pure (pure Rust). Only its feature
 `hdf5-c-write` builds the HDF5 C library, so the verify step needs a C compiler and CMake only when

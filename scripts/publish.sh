@@ -3,7 +3,9 @@
 #
 # Default is a dry run: print the plan (which crates are already on crates.io, which would be
 # published, where it would pause), then run `cargo publish --dry-run --workspace`, which packages
-# every crate into a local overlay registry and builds each one from its .crate file.
+# every crate into a local overlay registry and builds each one from its .crate file. It first
+# removes what an earlier dry run left behind, so it always checks the current code; do not run two
+# dry runs at the same time.
 #
 # A real publish needs BOTH the --for-real flag and RAWBRIDGE_PUBLISH_CONFIRM=yes.
 #   RAWBRIDGE_PUBLISH_CONFIRM=yes scripts/publish.sh --for-real
@@ -42,7 +44,7 @@ while [[ $# -gt 0 ]]; do
         --burst) BURST=$2; shift ;;
         --delay) DELAY=$2; shift ;;
         --from) FROM=$2; shift ;;
-        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -132,6 +134,22 @@ for name in "${ORDER[@]}"; do
 done
 
 if [[ $FOR_REAL -eq 0 && $PLAN_ONLY -eq 0 ]]; then
-    echo "dry run: cargo publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract"
-    "$CARGO" publish --dry-run --locked --workspace --exclude rawbridge-msc-diff --exclude rawbridge-cli-contract
+    # Cargo unpacks the packaged crates into a cache under $CARGO_HOME/registry/src and reuses a
+    # copy with the same name and version, whatever its content; compiled dependencies in the
+    # target directory likewise. Without a version bump a dry run would then check old code and
+    # could fail or pass wrongly. So remove this version's copies from the local overlay's folder
+    # (its name starts with "-"; crates.io's is index.crates.io-*) and build in an empty directory.
+    CARGO_CACHE=${CARGO_HOME:-$HOME/.cargo}/registry/src
+    for name in "${ORDER[@]}"; do
+        for old in "${CARGO_CACHE:?}"/-*/"${name:?}-${VERSION[$name]:?}"; do
+            [[ -d $old ]] || continue
+            echo "remove   $old (copy of an earlier dry run)"
+            rm -rf -- "${old:?}"
+        done
+    done
+    DRY_TARGET=$(jq -er .target_directory <<<"$META")/publish-dry-run
+    rm -rf -- "${DRY_TARGET:?}"
+    EXCLUDE=(--exclude rawbridge-msc-diff --exclude rawbridge-cli-contract --exclude rawbridge-robustness)
+    echo "dry run: cargo publish --dry-run --locked --workspace ${EXCLUDE[*]}"
+    CARGO_TARGET_DIR=$DRY_TARGET "$CARGO" publish --dry-run --locked --workspace "${EXCLUDE[@]}"
 fi
