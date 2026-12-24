@@ -346,6 +346,45 @@ fn write_stream(c: &mut cfb::CompoundFile<std::fs::File>, stream: &str, bytes: &
     std::io::Write::write_all(&mut c.create_stream(stream).unwrap(), bytes).unwrap();
 }
 
+/// The TIC chromatogram needs streams that no spectrum needs: it is left out with one warning.
+#[test]
+fn a_run_without_a_readable_tic_is_read() {
+    if !present(&[&data().join(format!("{QTOF}.lcd"))]) {
+        return;
+    }
+    const SUM_TIC: &str = "/QTFL RawData/Centroid SumTIC";
+    const LOAD: &str = "/Mass Data Load Format/Profile Load Parameter";
+    let plain = open_edited("tic-plain", |_| ()).unwrap();
+    assert_eq!(plain.run.chromatogram_list_ptr.unwrap().size(), 1);
+    let plain = plain.run.spectrum_list_ptr.unwrap();
+    for (name, stream, bytes) in [
+        ("sumtic-missing", SUM_TIC, None),
+        ("sumtic-short", SUM_TIC, Some(&[0u8; 24][..])),
+        ("load-other", LOAD, Some(&[1u8; 56][..])),
+    ] {
+        let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
+            open_edited(name, |c| match bytes {
+                Some(b) => write_stream(c, stream, b),
+                None => c.remove_stream(stream).unwrap(),
+            })
+        });
+        let msd = msd.unwrap();
+        let tic = warnings
+            .iter()
+            .filter(|w| w.contains("TIC chromatogram left out: "));
+        assert_eq!(tic.count(), 1, "{name}: {warnings:?}");
+        assert_eq!(msd.run.chromatogram_list_ptr.unwrap().size(), 0, "{name}");
+        let list = msd.run.spectrum_list_ptr.unwrap();
+        assert_eq!(list.size(), plain.size());
+        for i in [0, plain.size() / 2, plain.size() - 1] {
+            assert_eq!(
+                arrays(&list.spectrum(i, true).unwrap().binary_data_array_ptrs),
+                arrays(&plain.spectrum(i, true).unwrap().binary_data_array_ptrs)
+            );
+        }
+    }
+}
+
 /// Values that choose the m/z calibration must not fall back to a default when they are
 /// missing or unexpected: every file checked against the oracle has them, and a wrong choice
 /// shifts every m/z with no error.
@@ -404,4 +443,9 @@ fn calibration_inputs_have_no_silent_default() {
     table[at] = 0xAA; // field 21
     case("table-other-field", TABLE, Some(&table));
     assert!(accepted.is_empty(), "accepted: {accepted:?}");
+}
+
+/// The numbers of a spectrum's or chromatogram's arrays.
+fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
+    ptrs.iter().map(|a| &a.data[..]).collect()
 }

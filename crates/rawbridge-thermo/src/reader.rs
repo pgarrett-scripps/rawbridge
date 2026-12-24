@@ -462,7 +462,7 @@ impl RawFileReader {
 
         // 3. ASInfo (read and discard preamble + string)
         let _as_preamble = r.read_bytes(24)?; // ASInfoPreamble: 24 bytes
-        let _as_text = r.read_pascal_string()?;
+        let _as_text = r.read_pascal_text()?;
 
         // 4. RawFileInfo
         let raw_file_info = RawFileInfo::read(&mut r, version)?;

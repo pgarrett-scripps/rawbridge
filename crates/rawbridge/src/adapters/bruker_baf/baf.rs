@@ -21,6 +21,7 @@ use rawbridge_bruker::baf::baf::spectrum::{
 };
 use rawbridge_bruker::baf::common::source::Input;
 use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::warning;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -105,8 +106,17 @@ pub(crate) struct BafPrecursor {
     pub collision_energy: f64,
     /// `MSMS_PreCursorChargeState` (0: not determined).
     pub charge: i32,
+    pub activation: BafActivation,
+}
+
+/// The activation of an MS/MS spectrum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BafActivation {
+    Cid,
     /// Broad-band CID, which the vendor API reports as in-source CID.
-    pub in_source: bool,
+    InSourceCid,
+    /// `MSMS_FragmentationMode_Act` missing or not 0: written without an activation.
+    Unknown,
 }
 
 /// pwiz vendor_api `InstrumentFamily` of the acquisitions this reader admits.
@@ -301,7 +311,8 @@ pub(crate) struct BafData {
     /// `getAnalysisDateTime`, already as pwiz writes it.
     pub start_time_stamp: String,
     pub family: Family,
-    pub source: IonSource,
+    /// `None` when the file's source code is not a known one (written as no source component).
+    pub source: Option<IonSource>,
     /// `getInstrumentSerialNumber`.
     pub serial_number: String,
     /// File name of the empty `<name>.u2` of a BAF+U2 acquisition.
@@ -414,13 +425,24 @@ pub(crate) fn scan_bound(name: &str, v: f64) -> Result<f64> {
     Ok(v.round())
 }
 
+/// What a warning about the ion source names.
+const ION_SOURCE: &str = "ion source of the instrument configuration";
+
+/// The variables that describe an MS/MS spectrum's isolation and activation, and what they give.
+const MSMS_VALUES: [(&str, &str); 4] = [
+    ("Quadrupole_IsolationResolution_Act", "isolation width"),
+    ("Collision_Energy_Act", "collision energy"),
+    ("MSMS_PreCursorChargeState", "precursor charge"),
+    ("MSMS_FragmentationMode_Act", "activation (0 is CID)"),
+];
+
 /// Where the ion source of an acquisition comes from.
 #[derive(Clone, Copy)]
 enum SourceRule {
     /// apex: the `SourceType` variable of every spectrum (must be 1, ESI).
     FtmsSource(u16),
     /// Q-TOF: `Source_Type` of the segment variable lists.
-    QtofSource(IonSource),
+    QtofSource(Option<IonSource>),
 }
 use SourceRule::{FtmsSource, QtofSource};
 
@@ -557,39 +579,53 @@ impl BafData {
             )));
         };
         let family = verified.family;
-        let (serial_number, source) = match family {
+        // Labels: no spectrum needs them, so what is not known is left out.
+        let serial = |parse: &dyn Fn(&[u8]) -> Result<String>| {
+            let record = instrument_record
+                .as_deref()
+                .ok_or_else(|| unsupported("no instrument record"));
+            warning::optional("instrument serial number", record.and_then(parse))
+                .unwrap_or_default()
+        };
+        let ftms_source = |id: Result<u16>| {
+            warning::optional(ION_SOURCE, id).map_or(QtofSource(None), FtmsSource)
+        };
+        let (serial_number, mut source) = match family {
             Family::Ftms => {
-                let id = header.variable_id("SourceType").ok_or_else(|| {
-                    unsupported("no SourceType variable: the ion source is unknown")
-                })?;
-                (OBSERVED_FTMS_SERIAL.to_string(), FtmsSource(id))
+                let id = header
+                    .variable_id("SourceType")
+                    .ok_or_else(|| unsupported("no SourceType variable"));
+                (OBSERVED_FTMS_SERIAL.to_string(), ftms_source(id))
             }
             Family::SolariX => {
-                let rec = instrument_record.ok_or_else(|| {
-                    unsupported("no instrument record (serial number): the vendor API's serial number is unknown")
-                })?;
-                let id = header.variable_id("API_SourceType").ok_or_else(|| {
-                    unsupported("no API_SourceType variable: the ion source is unknown")
-                })?;
-                (solarix_serial(&rec)?, FtmsSource(id))
+                let id = header
+                    .variable_id("API_SourceType")
+                    .ok_or_else(|| unsupported("no API_SourceType variable"));
+                (serial(&solarix_serial), ftms_source(id))
             }
             Family::MaxisImpactCompact | Family::MicrOtofQ | Family::Unknown => {
-                let rec = instrument_record.ok_or_else(|| {
-                    unsupported("no instrument record (serial number): the vendor API's serial number is unknown")
-                })?;
-                let serial = qtof_serial(&rec, &instrument)?;
                 let dataset = BafDataset::open(&Input::local(dir)).map_err(decoder)?;
-                let source = qtof_source(&dataset.vendor_metadata().map_err(decoder)?)?;
-                (serial, QtofSource(source))
+                let source = dataset
+                    .vendor_metadata()
+                    .map_err(decoder)
+                    .and_then(|m| qtof_source(&m));
+                (
+                    serial(&|rec| qtof_serial(rec, &instrument)),
+                    QtofSource(warning::optional(ION_SOURCE, source)),
+                )
             }
         };
 
-        let (started, offset) = header
+        let start_time_stamp = header
             .started_utc
-            .clone()
-            .ok_or_else(|| unsupported("no acquisition date in the header"))?;
-        let start_time_stamp = local_time_stamp(&started, offset)
-            .ok_or_else(|| malformed(format!("acquisition date {started:?}")))?;
+            .as_ref()
+            .ok_or_else(|| unsupported("the header holds no date"))
+            .and_then(|(started, offset)| {
+                local_time_stamp(started, *offset)
+                    .ok_or_else(|| malformed(format!("the header holds {started:?}")))
+            });
+        let start_time_stamp =
+            warning::optional("acquisition date", start_time_stamp).unwrap_or_default();
 
         // Record offsets from the trailer index.
         let (tag, trailer) = read_record(&mut file, &baf, pointers.trailer, len)?;
@@ -658,12 +694,9 @@ impl BafData {
             .check_calibrations()
             .map_err(|e| unsupported(format!("m/z calibration: {e}")))?;
         let var = |name: &str| header.variable_id(name);
-        let msms_vars = [
-            var("Quadrupole_IsolationResolution_Act"),
-            var("Collision_Energy_Act"),
-            var("MSMS_PreCursorChargeState"),
-            var("MSMS_FragmentationMode_Act"),
-        ];
+        let msms_vars = MSMS_VALUES.map(|(name, _)| var(name));
+        let mut warned = [false; MSMS_VALUES.len()];
+        let mut warned_scan_window = false;
         let mut spectra = Vec::with_capacity(spectra_at.len());
         for (n, (&id, &off)) in spectra_at.iter().enumerate() {
             // pwiz numbers spectra 1..N (`scan=` ids); the vendor API's numbering of files
@@ -744,9 +777,10 @@ impl BafData {
                 // 3 on other solariX XR (MSV000100692, MSV000092130, MSV000102979).
                 let esi = v == Some(1.0) || (v == Some(3.0) && family == Family::SolariX);
                 if !esi {
-                    return Err(unsupported(format!(
-                        "spectrum {id} has SourceType {v:?}; only 1 and, on solariX, 3 (both ESI) are verified"
-                    )));
+                    warning::warn(&format!(
+                        "{ION_SOURCE} left out: spectrum {id} has SourceType {v:?}; only 1 and, on solariX, 3 (both ESI) are known"
+                    ));
+                    source = QtofSource(None);
                 }
             }
             let precursor = match s.precursors.len() {
@@ -766,39 +800,41 @@ impl BafData {
                         isolation_width: high - low,
                         collision_energy: ce,
                         charge: 0,
-                        in_source: true,
+                        activation: BafActivation::InSourceCid,
                     })
                 }
                 0 => None,
                 1 if !family.is_ft() => {
                     let get = |k: usize| variable(&s.variables, &header.variables, msms_vars[k]);
-                    let mode = get(3);
-                    if mode != Some(0.0) {
-                        return Err(unsupported(format!(
-                            "spectrum {id} has MSMS_FragmentationMode_Act {mode:?}; only 0 (CID) is verified"
-                        )));
-                    }
-                    let (Some(width), Some(ce), Some(charge)) = (get(0), get(1), get(2)) else {
-                        return Err(unsupported(format!(
-                            "spectrum {id} lacks Quadrupole_IsolationResolution_Act, Collision_Energy_Act or MSMS_PreCursorChargeState: its isolation window, collision energy or charge is unknown"
-                        )));
+                    // The peaks and the precursor m/z do not depend on these; an unknown one is
+                    // left out (0 writes nothing), with one warning per run and value.
+                    let mut known = |k: usize, ok: fn(f64) -> bool| {
+                        let v = get(k);
+                        let v = v.filter(|v| v.is_finite() && ok(*v));
+                        if v.is_none() && !std::mem::replace(&mut warned[k], true) {
+                            warning::warn(&format!(
+                                "{} left out where unknown: spectrum {id} has {} {:?}",
+                                MSMS_VALUES[k].1,
+                                MSMS_VALUES[k].0,
+                                get(k)
+                            ));
+                        }
+                        v
                     };
-                    if width.is_nan()
-                        || width <= 0.0
-                        || charge < 0.0
-                        || charge.fract() != 0.0
-                        || charge > 1e6
-                    {
-                        return Err(unsupported(format!(
-                            "spectrum {id}: isolation width {width} or charge {charge} outside what an oracle verified"
-                        )));
-                    }
+                    let width = known(0, |v| v > 0.0).unwrap_or(0.0);
+                    let ce = known(1, |_| true).unwrap_or(0.0);
+                    let charge =
+                        known(2, |v| (0.0..=1e6).contains(&v) && v.fract() == 0.0).unwrap_or(0.0);
+                    let activation = match known(3, |v| v == 0.0) {
+                        Some(_) => BafActivation::Cid,
+                        None => BafActivation::Unknown,
+                    };
                     Some(BafPrecursor {
                         mz: f64::from(s.precursors[0]),
                         isolation_width: width,
                         collision_energy: ce,
                         charge: charge as i32,
-                        in_source: false,
+                        activation,
                     })
                 }
                 // solariX XR MS/MS (PXD048811: ftmsControl 2.3, positive, ECD switched on in
@@ -816,7 +852,7 @@ impl BafData {
                         isolation_width: 0.0,
                         collision_energy: 0.0,
                         charge: 0,
-                        in_source: false,
+                        activation: BafActivation::Cid,
                     })
                 }
                 k => {
@@ -898,12 +934,23 @@ impl BafData {
             let scan_range = if no_block {
                 (0.0, 0.0)
             } else {
-                let Some(Some([low, high])) = windows.get(&u64::from(id)).copied() else {
-                    return Err(unsupported(format!(
-                        "spectrum {id} lacks a scan range (Mode_ScanBegin/Mode_ScanEnd or MW_low/MW_high): the scan window is unknown"
-                    )));
+                let range = match windows.get(&u64::from(id)).copied() {
+                    Some(Some([low, high])) => scan_bound(low_name, low)
+                        .and_then(|low| Ok((low, scan_bound(high_name, high)?))),
+                    _ => Err(unsupported(format!("no {low_name} and {high_name}"))),
                 };
-                (scan_bound(low_name, low)?, scan_bound(high_name, high)?)
+                match range {
+                    Ok(range) => range,
+                    // written without a scan window
+                    Err(e) => {
+                        if !std::mem::replace(&mut warned_scan_window, true) {
+                            warning::warn(&format!(
+                                "scan window left out where unknown: spectrum {id}: {e}"
+                            ));
+                        }
+                        (0.0, 0.0)
+                    }
+                }
             };
             spectra.push(BafSpectrum {
                 id,
@@ -937,10 +984,10 @@ impl BafData {
                     .and_then(|mut f| f.read_exact(&mut head))
                     .is_ok();
                 if !ok || head != U2_MAGIC {
-                    return Err(unsupported(format!(
-                        "{} does not start with the HyStar trace header #BFALCCHROM#; only HyStar trace files are verified beside a BAF",
+                    warning::warn(&format!(
+                        "{} is named as a source file only: it does not start with the HyStar trace header #BFALCCHROM#",
                         n.display()
-                    )));
+                    ));
                 }
                 Some(n.to_string_lossy().into_owned())
             }
@@ -954,7 +1001,7 @@ impl BafData {
             start_time_stamp,
             family,
             source: match source {
-                FtmsSource(_) => IonSource::Esi,
+                FtmsSource(_) => Some(IonSource::Esi),
                 QtofSource(s) => s,
             },
             serial_number,

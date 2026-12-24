@@ -715,10 +715,8 @@ fn row_values(
                 Some(Field::Null) => SqlValue::Null,
                 Some(Field::Int(n)) => SqlValue::Integer(n),
                 Some(Field::Real(x)) => SqlValue::Real(x),
-                Some(Field::Text(b)) => SqlValue::Text(
-                    String::from_utf8(b.to_vec())
-                        .map_err(|_| at_field(sqlite::corrupt("text value is not UTF-8")))?,
-                ),
+                // An operator or sample name in another encoding must not refuse the run.
+                Some(Field::Text(b)) => SqlValue::Text(String::from_utf8_lossy(b).into_owned()),
                 Some(Field::Blob(b)) => SqlValue::Blob(b.to_vec()),
                 // Written before ALTER TABLE ADD COLUMN: the column default.
                 None => match &column.default {
@@ -830,11 +828,11 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_text_is_corrupt_data() {
+    fn invalid_utf8_text_is_read_lossily() {
         let def = sql_ddl::parse_table("CREATE TABLE t(a TEXT)").unwrap();
         // Header 2 bytes, serial 15 (one byte of text), the byte 0xFF.
         let record = [2u8, 15, 0xFF];
-        let error = row_values(
+        let values = row_values(
             &def,
             &["a".to_owned()],
             1,
@@ -842,9 +840,8 @@ mod tests {
             &MetadataLimits::default(),
             &mut 0,
         )
-        .unwrap_err();
-        assert_eq!(error.kind(), crate::tdf::ErrorKind::CorruptData, "{error}");
-        assert!(error.contexts().any(|c| c.field.as_deref() == Some("a")));
+        .unwrap();
+        assert_eq!(values, [SqlValue::Text("\u{fffd}".into())]);
     }
 
     #[test]

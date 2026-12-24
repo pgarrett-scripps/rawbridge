@@ -697,7 +697,8 @@ pub struct LcdFile {
     analysis_date: Option<i64>,
     scans: Vec<ScanEntry>,
     /// `Centroid SumTIC`: (rt ms, TIC) per scan.
-    sum_tic: Vec<(u32, u64)>,
+    /// Why it cannot be read, else (rt ms, TIC) of each MS1 scan. Only the TIC chromatogram uses it.
+    sum_tic: std::result::Result<Vec<(u32, u64)>, String>,
     tic_verified: bool,
     /// Calibrations of the positive and negative polarity, when the file has them.
     calibrations: (Option<Calibration>, Option<Calibration>),
@@ -722,6 +723,28 @@ fn records(b: &[u8], size: usize, what: &str) -> Result<usize> {
         )));
     }
     Ok(b.len() / size)
+}
+
+/// `Centroid SumTIC` as (rt ms, TIC) of each MS1 scan.
+fn parse_sum_tic(b: &[u8], ms1: &[&ScanEntry]) -> Result<Vec<(u32, u64)>> {
+    if b.len() != 8 + 16 * ms1.len() || u64_at(b, 0) != INTENSITY_NUMERATOR {
+        return Err(unsupported(
+            "QTFL RawData/Centroid SumTIC layout differs from the verified one (u64 100, then one 16-byte record per MS1 scan)",
+        ));
+    }
+    ms1.iter()
+        .enumerate()
+        .map(|(k, e)| {
+            let s = &b[8 + k * 16..];
+            if u32_at(s, 4) as usize != k + 1 || u32_at(s, 0) != e.rt_ms {
+                return Err(malformed(format!(
+                    "QTFL RawData/Centroid SumTIC record {k} does not match MS1 scan {}",
+                    k + 1
+                )));
+            }
+            Ok((u32_at(s, 0), u64_at(s, 8)))
+        })
+        .collect()
 }
 
 impl LcdFile {
@@ -781,7 +804,7 @@ impl LcdFile {
         let cidx = read_stream(&mut c, "/QTFL RawData/Centroid Index")?;
         let rt = read_stream(&mut c, "/QTFL RawData/Retention Time")?;
         let ptic = read_stream(&mut c, "/QTFL RawData/Profile TIC")?;
-        let sumtic = read_stream(&mut c, "/QTFL RawData/Centroid SumTIC")?;
+        let sumtic = read_stream(&mut c, "/QTFL RawData/Centroid SumTIC");
         let n = records(&pidx, INDEX_RECORD_SIZE, "QTFL RawData/Profile Index")?;
         let counts = [
             records(&cidx, INDEX_RECORD_SIZE, "QTFL RawData/Centroid Index")?,
@@ -842,22 +865,9 @@ impl LcdFile {
             .iter()
             .filter(|s| events[s.event].ms_level == 1)
             .collect();
-        if sumtic.len() != 8 + 16 * ms1.len() || u64_at(&sumtic, 0) != INTENSITY_NUMERATOR {
-            return Err(unsupported(
-                "QTFL RawData/Centroid SumTIC layout differs from the verified one (u64 100, then one 16-byte record per MS1 scan)",
-            ));
-        }
-        let mut sum_tic = Vec::with_capacity(ms1.len());
-        for (k, e) in ms1.iter().enumerate() {
-            let s = &sumtic[8 + k * 16..];
-            if u32_at(s, 4) as usize != k + 1 || u32_at(s, 0) != e.rt_ms {
-                return Err(malformed(format!(
-                    "QTFL RawData/Centroid SumTIC record {k} does not match MS1 scan {}",
-                    k + 1
-                )));
-            }
-            sum_tic.push((u32_at(s, 0), u64_at(s, 8)));
-        }
+        let sum_tic = sumtic
+            .and_then(|b| parse_sum_tic(&b, &ms1))
+            .map_err(|e| e.to_string());
 
         // dependent scans: each MS2 scan has one DDA record naming its survey cycle; the
         // survey scan is the MS1 scan of that cycle
@@ -918,9 +928,8 @@ impl LcdFile {
         } else {
             None
         }
-        .ok_or_else(|| {
-            unsupported("no system name (<IN> of GUMM_Information/GUMMSubStg/SystemInformation)")
-        })?;
+        // empty is an unknown instrument, like a name without a known model
+        .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
             parse_analysis_date(&read_stream(&mut c, "/File Property")?)
         } else {
@@ -1401,14 +1410,15 @@ impl LcdFile {
         // rounding matters: 8 of the fixture's 9 sums that are exact multiples of 9 come out
         // just below the integer and floor to one less, as the oracle's do.
         const WEIGHTS: [f64; 5] = [1.0 / 9.0, 2.0 / 9.0, 3.0 / 9.0, 2.0 / 9.0, 1.0 / 9.0];
-        let n = self.sum_tic.len();
+        let sum_tic = self.sum_tic.as_deref().map_err(unsupported)?;
+        let n = sum_tic.len();
         let mut t = Vec::with_capacity(n);
         let mut v = Vec::with_capacity(n);
-        for (k, &(rt, _)) in self.sum_tic.iter().enumerate() {
+        for (k, &(rt, _)) in sum_tic.iter().enumerate() {
             let mut acc = 0.0f64;
             for (j, w) in WEIGHTS.iter().enumerate() {
                 let i = (k + j).saturating_sub(2).min(n - 1);
-                acc += self.sum_tic[i].1 as f64 * w;
+                acc += sum_tic[i].1 as f64 * w;
             }
             t.push(f64::from(rt) / 1000.0);
             v.push(acc.floor());
@@ -1436,7 +1446,7 @@ mod tests {
             system_name: String::new(),
             analysis_date: None,
             scans: Vec::new(),
-            sum_tic: Vec::new(),
+            sum_tic: Ok(Vec::new()),
             tic_verified: false,
             calibrations: (None, None),
             events: Vec::new(),

@@ -18,6 +18,7 @@ use rawbridge_bruker::tdf::{
     SqlValue, TdfReader, TsfFrameInfo, TsfReader,
 };
 use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -425,13 +426,13 @@ const WHOLE_FRAME_VERIFIED: [VerifiedAcquisition; 1] = [VerifiedAcquisition {
     scan_mode: 9,
 }];
 
-/// Fails closed unless the run matches one acquisition in `verified` exactly: a mode read
-/// only from one public run is not assumed to hold for other instruments, writers or polarity.
-fn verified_mode(
+/// Warns unless the run matches one acquisition in `verified`: pwiz reads these modes from the
+/// same tables on every instrument (TimsData.cpp), but only these were compared with its output.
+fn warn_unverified_mode(
     meta: &rawbridge_bruker::tdf::GlobalMetadata,
     frames: &[TdfFrame],
     verified: &[VerifiedAcquisition],
-) -> Result<()> {
+) {
     let instrument = meta.text("InstrumentName").unwrap_or("");
     let version = meta.text("AcquisitionSoftwareVersion").unwrap_or("");
     let ok = verified.iter().any(|v| {
@@ -447,7 +448,7 @@ fn verified_mode(
             })
     });
     if ok {
-        return Ok(());
+        return;
     }
     let list: Vec<String> = verified
         .iter()
@@ -461,11 +462,11 @@ fn verified_mode(
             )
         })
         .collect();
-    Err(Error::Unsupported(format!(
-        "[Reader_Bruker] {} is verified only on {}; this run is {instrument:?} {version:?}",
+    warn(&format!(
+        "[Reader_Bruker] {} compared with msconvert only on {}; this run is {instrument:?} {version:?}",
         verified[0].mode,
         list.join(", ")
-    )))
+    ));
 }
 
 /// `PrmFrameMsMsInfo f JOIN PrmTargets t ON t.Id = f.Target`, as (frame id, window).
@@ -610,14 +611,14 @@ impl Tdf {
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
+        // (table, frame) of the isolations of frames that `Frames` does not list
+        let mut missing: Vec<(&str, u64)> = Vec::new();
         let pasef = reader.pasef_frame_msms_info().map_err(tdf_err)?;
         let is_dda_pasef = !pasef.is_empty();
         for row in pasef {
             let Some(&pos) = frame_pos.get(&row.frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] PasefFrameMsMsInfo refers to missing frame {}",
-                    row.frame
-                )));
+                missing.push(("PasefFrameMsMsInfo", row.frame));
+                continue;
             };
             // `JOIN Precursors p ON p.id=f.precursor`: a row without a precursor (the column
             // may be NULL) is not an isolation, and its scans carry no precursor.
@@ -674,10 +675,8 @@ impl Tdf {
         let has_dia_info = !dia_info.is_empty();
         for info in dia_info {
             let Some(&pos) = frame_pos.get(&info.frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] DiaFrameMsMsInfo refers to missing frame {}",
-                    info.frame
-                )));
+                missing.push(("DiaFrameMsMsInfo", info.frame));
+                continue;
             };
             let windows = groups.get(&info.window_group).ok_or_else(|| {
                 Error::Malformed(format!(
@@ -701,15 +700,20 @@ impl Tdf {
         };
         let has_prm_info = !prm.is_empty();
         if has_prm_info {
-            verified_mode(reader.global_metadata(), &frames, &PRM_VERIFIED)?;
+            warn_unverified_mode(reader.global_metadata(), &frames, &PRM_VERIFIED);
         }
         for (frame, window) in prm {
             let Some(&pos) = frame_pos.get(&frame) else {
-                return Err(Error::Malformed(format!(
-                    "[Reader_Bruker] PrmFrameMsMsInfo refers to missing frame {frame}"
-                )));
+                missing.push(("PrmFrameMsMsInfo", frame));
+                continue;
             };
             frames[pos as usize].windows.push(window);
+        }
+        if let Some((table, frame)) = missing.first() {
+            warn(&format!(
+                "[Reader_Bruker] {} rows of {table} skipped: their frames are not in the file, first frame {frame}",
+                missing.len()
+            ));
         }
         let kind = if is_dda_pasef {
             PasefKind::Dda
@@ -739,7 +743,7 @@ impl Tdf {
             pass_entire = pass_entire_dia_pasef_frame
                 || (max_scans >= max_per_group && max_scans - max_per_group < 10);
             if pass_entire {
-                verified_mode(reader.global_metadata(), &frames, &WHOLE_FRAME_VERIFIED)?;
+                warn_unverified_mode(reader.global_metadata(), &frames, &WHOLE_FRAME_VERIFIED);
                 let groups = optional_table(db, "DiaFrameMsMsWindowGroups")?.len();
                 active_scans = whole_frame_scans(groups, &dia_windows, max_scans)?;
                 for f in frames.iter_mut().filter(|f| f.window_group > 0) {

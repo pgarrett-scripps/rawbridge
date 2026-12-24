@@ -8,7 +8,7 @@
 use crate::adapters::thermo::detail::{
     ScanType, set_activation_type, translate_analyzer, translate_polarity,
 };
-use crate::adapters::thermo::raw::{ControllerType, RawFile, ScanInfo};
+use crate::adapters::thermo::raw::{RawFile, ScanInfo};
 use rawbridge_filters::IntegerSet;
 use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
@@ -154,12 +154,6 @@ impl SpectrumListThermo {
     /// pwiz `createIndex`: the MS controller's scans, then the PDA controllers' (below).
     fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
         let raw = self.raw.clone();
-        let n_ms = raw.number_of_controllers_of_type(ControllerType::Ms);
-        if n_ms > 1 {
-            return Err(rawbridge_msdata::io::Error::Unsupported(
-                "[SpectrumList_Thermo::createIndex] RAW file has multiple MS controllers; only one can be read".into(),
-            ));
-        }
         for scan in raw.first_scan()..=raw.last_scan() {
             // Validates every scan up front so unsupported acquisition modes fail before any
             // output is written.
@@ -230,31 +224,20 @@ impl SpectrumListThermo {
                 stores_centroids: OnceLock::new(),
             });
         }
-        self.create_pda_index()?;
+        self.create_pda_index();
         Ok(())
     }
 
     /// pwiz `createIndex` for the PDA controllers: one spectrum per scan, after the MS
     /// spectra, with the id "controllerType=4 controllerNumber=<n> scan=<scan>".
-    fn create_pda_index(&mut self) -> rawbridge_msdata::io::Result<()> {
+    fn create_pda_index(&mut self) {
         if self.config.prefer_only_ms_level > 0 {
-            return Ok(());
+            return;
         }
         let raw = self.raw.clone();
-        let mut n = 0;
-        for (k, c) in raw.controllers.iter().enumerate() {
-            if c.type_ != ControllerType::Pda {
-                continue;
-            }
-            n += 1;
-            let scans = raw.with_source(|src| {
-                raw.raw.pda_index(src, k).map_err(|e| {
-                    rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[SpectrumList_Thermo::createIndex] PDA controller {k}: {e}"
-                    ))
-                })
-            })?;
-            for (i, info) in scans.into_iter().enumerate() {
+        for pda in raw.pda_controllers() {
+            let (k, n) = (pda.controller, pda.number);
+            for (i, info) in pda.scans.iter().cloned().enumerate() {
                 let scan = i as u32 + 1;
                 let index = self.index.len();
                 let id = format!("controllerType=4 controllerNumber={n} scan={scan}");
@@ -275,7 +258,6 @@ impl SpectrumListThermo {
                 self.pda_spectra += 1;
             }
         }
-        Ok(())
     }
 
     /// pwiz `numSpectraOfController(Controller_PDA)`.
@@ -842,7 +824,7 @@ impl SpectrumListThermo {
                     // Fusion Lumos MS2-MS3 crosslink: no "MS3 Isolation Width:" value, no
                     // method width). An MS2 has none either when the method lists the segment's scan
                     // events but no width for this one (PXD000594: "Scan Events 2 and 3 repeated for
-                    // top 3 peaks"); without such a list it is refused.
+                    // top 3 peaks"); without such a list there is a warning.
                     // SRM scans (TSQ Altis, PXD072595): no width anywhere, no offsets in the
                     // oracle either. A file with neither trailer records nor a method (MSV000081157,
                     // LTQ FT) has no width to find.
@@ -854,9 +836,12 @@ impl SpectrumListThermo {
                         && ie.scan_type != ScanType::Srm
                         && !self.raw.method_lists_scan_events(scan_segment)
                     {
-                        return Err(runtime(format!(
-                            "[SpectrumList_Thermo] no \"{tag}\" trailer value and no isolation width in the instrument method; the isolation window cannot be verified"
-                        )));
+                        self.raw.warn_first("isolation width", || {
+                            format!(
+                                "[SpectrumList_Thermo] isolation window offsets left out, first in scan {}: no \"{tag}\" trailer value and no isolation width in the instrument method",
+                                ie.scan
+                            )
+                        });
                     }
                 }
                 let isolation_mz = ie.isolation_mz;

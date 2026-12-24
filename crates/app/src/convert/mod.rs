@@ -29,6 +29,7 @@ use crate::cli::{Config, Console, ConvertError, Engine};
 use progress::{Feedback, Period};
 use rawbridge_msdata::io::{Error, NoProgress, Progress, ReaderList, Writer};
 use rawbridge_msdata::model::{MS_command_line_parameters, MSData};
+use rawbridge_msdata::warning::warn;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -285,6 +286,11 @@ impl Converter {
 
     /// `ReaderList::read(filename, results, config)`: identify (first reader in registry order
     /// whose `identify` accepts the input), then read every run of the input.
+    ///
+    /// As in pwiz `Reader_ABI::read(results)`, the only pwiz reader of files with several runs, a
+    /// run that cannot be read is reported on stderr and the others are returned; `runIndexSet`
+    /// counts the returned ones. If no run can be read, the first error is returned (pwiz writes
+    /// nothing and reports success).
     pub fn read_runs(
         &self,
         input: &str,
@@ -299,9 +305,26 @@ impl Converter {
             o.identified(input, reader.type_name());
         }
         let n = reader.run_count(input, &head)?;
-        (0..n)
-            .map(|i| reader.read(input, &head, i, &config.reader))
-            .collect()
+        let mut runs = Vec::with_capacity(n);
+        let mut first_error = None;
+        for i in 0..n {
+            match reader.read(input, &head, i, &config.reader) {
+                Ok(msd) => runs.push(msd),
+                Err(e) if n == 1 || matches!(e, Error::User(_)) => return Err(e),
+                Err(e) => {
+                    warn(&format!(
+                        "[Reader_ABI::read] Error opening run {} in \"{}\":\n{e}",
+                        i + 1,
+                        path_filename(input)
+                    ));
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) if runs.is_empty() => Err(e),
+            _ => Ok(runs),
+        }
     }
 
     /// `SpectrumListFactory::wrap(msd, config.filters)` then

@@ -43,7 +43,7 @@ impl RunHeader {
                 let _unk_d1 = r.read_f64()?;
                 let _unk_d2 = r.read_f64()?;
             }
-            file_names.push(r.read_utf16_fixed(520)?);
+            file_names.push(r.read_utf16_text(520)?);
         }
 
         if version >= 64 {

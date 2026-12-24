@@ -348,6 +348,22 @@ impl<R: Read + Seek> BinaryReader<R> {
         String::from_utf16(&units[..end]).map_err(|_| Error::InvalidUtf16(pos))
     }
 
+    /// [`Self::read_pascal_string`] for text that nothing is decoded from (sample names, comments,
+    /// paths): invalid UTF-16, such as half of a character cut off by a field, becomes U+FFFD.
+    pub(crate) fn read_pascal_text(&mut self) -> Result<String> {
+        let pos = self.pos;
+        let units = self.read_u32()? as usize;
+        let bytes = units.checked_mul(2).ok_or(Error::InvalidUtf16(pos))?;
+        self.read_utf16_text(bytes)
+    }
+
+    /// [`Self::read_utf16_fixed`] for such text.
+    pub(crate) fn read_utf16_text(&mut self, byte_len: usize) -> Result<String> {
+        let mut out = String::new();
+        self.read_utf16_fixed_lossy_into(byte_len, &mut Vec::new(), &mut out)?;
+        Ok(out)
+    }
+
     /// Read a Windows FILETIME and return Unix timestamp as f64 seconds.
     pub fn read_windows_filetime(&mut self) -> Result<f64> {
         let ft = self.read_u64()?;
@@ -362,6 +378,17 @@ impl<R: Read + Seek> BinaryReader<R> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn text_with_half_a_character_is_read() {
+        // "A", the first half of an emoji, no terminator
+        let mut data = 2u32.to_le_bytes().to_vec();
+        data.extend([0x41, 0, 0x3D, 0xD8]);
+        let mut r = BinaryReader::new(Cursor::new(data.clone()));
+        assert!(r.read_pascal_string().is_err());
+        let mut r = BinaryReader::new(Cursor::new(data));
+        assert_eq!(r.read_pascal_text().unwrap(), "A\u{fffd}");
+    }
 
     #[test]
     fn read_bytes_returns_requested_slice() {

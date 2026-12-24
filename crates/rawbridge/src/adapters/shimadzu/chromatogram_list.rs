@@ -10,7 +10,7 @@ use crate::adapters::shimadzu::RawFile;
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
-use rawbridge_msdata::warning::warn;
+use rawbridge_msdata::warning::{self, warn};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -40,9 +40,8 @@ impl ChromatogramListShimadzu {
     /// pwiz constructor plus `createIndex`.
     ///
     /// pwiz silently omits the TIC when the vendor library cannot give one ("some LabSolutions
-    /// versions don't provide TIC"). Here the TIC is refused when its smoothing was not
-    /// verified, and that is an error, not an omission: dropping it would look like the
-    /// vendor case.
+    /// versions don't provide TIC"). Here a TIC that cannot be read, or whose smoothing was not
+    /// verified, is left out with a warning.
     pub(crate) fn new(
         rawfile: Arc<RawFile>,
         config: &ReaderConfig,
@@ -120,8 +119,13 @@ impl ChromatogramListShimadzu {
             return Ok(());
         }
         // support file-level TIC for all file types
-        qtof.tic(self.global_chromatograms_are_ms1_only)
-            .map_err(crate::adapters::shimadzu::lcd::io_err)?;
+        let tic = qtof.tic(self.global_chromatograms_are_ms1_only);
+        if self.global_chromatograms_are_ms1_only {
+            // an option that was asked for is not ignored
+            tic.map_err(crate::adapters::shimadzu::lcd::io_err)?;
+        } else if warning::optional("[ChromatogramList_Shimadzu] TIC chromatogram", tic).is_none() {
+            return Ok(());
+        }
         let index = self.index.len();
         self.id_map.insert("TIC".into(), index);
         self.index.push(IndexEntry {

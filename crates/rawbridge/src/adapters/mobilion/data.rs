@@ -17,6 +17,7 @@ use hdf5_pure::{
     AttrValue, DType, Dataset, File, FileAccessProperties, FileLocking, Group, Layout,
 };
 use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::warning::{optional, warn};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -47,9 +48,19 @@ impl Attributes {
             .group(group)
             .and_then(|g| g.attrs())
             .map_err(|e| malformed(format!("group {group}: {e}")))?;
+        // Numbers are stored as text, but some writers store a few as numbers.
+        let as_text = |v: AttrValue| match &v {
+            AttrValue::F32(x) => AttrValue::VarLenString(x.to_string()),
+            AttrValue::F64(x) => AttrValue::VarLenString(x.to_string()),
+            AttrValue::I32(x) => AttrValue::VarLenString(x.to_string()),
+            AttrValue::I64(x) => AttrValue::VarLenString(x.to_string()),
+            AttrValue::U32(x) => AttrValue::VarLenString(x.to_string()),
+            AttrValue::U64(x) => AttrValue::VarLenString(x.to_string()),
+            _ => v,
+        };
         Ok(Attributes {
             group: group.to_string(),
-            values,
+            values: values.into_iter().map(|(k, v)| (k, as_text(v))).collect(),
         })
     }
 
@@ -172,26 +183,35 @@ impl Calibration {
     }
 }
 
-/// The collision energy of a frame from `frm-collision-energy`: absent or empty (0), or JSON
-/// with one setpoint.
-fn collision_energy(text: Option<&str>) -> Result<f64> {
+/// The MS level and collision energy of a frame from `frm-collision-energy`: absent or empty (MS1,
+/// 0), or JSON with setpoints. Several of them, all above 0, are MS2 with an unknown energy.
+fn collision_energy(text: Option<&str>) -> Result<(i32, Option<f64>)> {
     let Some(text) = text.filter(|t| !t.is_empty()) else {
-        return Ok(0.0);
+        return Ok((1, Some(0.0)));
     };
     let json: serde_json::Value = serde_json::from_str(text)
         .map_err(|_| unsupported(format!("frm-collision-energy {text:.60?} is not JSON")))?;
     let setpoints = json.get("setpoints").and_then(|s| s.as_array());
-    let Some([setpoint]) = setpoints.map(Vec::as_slice) else {
-        return Err(unsupported(format!(
-            "frm-collision-energy has {} setpoints; only one per frame could be checked against msconvert",
-            setpoints.map_or(0, Vec::len)
-        )));
-    };
-    setpoint
-        .get("collision_energy_v")
-        .and_then(serde_json::Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .ok_or_else(|| unsupported("frm-collision-energy has no collision energy of 0 V or more"))
+    let energies = setpoints
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            s.get("collision_energy_v")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+        })
+        .collect::<Option<Vec<f64>>>()
+        .filter(|e| !e.is_empty())
+        .ok_or_else(|| {
+            unsupported("frm-collision-energy has no collision energy of 0 V or more")
+        })?;
+    match energies.as_slice() {
+        [e] => Ok((if *e > 0.0 { 2 } else { 1 }, Some(*e))),
+        several if several.iter().all(|e| *e > 0.0) => Ok((2, None)),
+        several => Err(unsupported(format!(
+            "frm-collision-energy {several:?} is partly 0 V: the frame is neither MS1 nor MS2"
+        ))),
+    }
 }
 
 /// Metadata of one frame.
@@ -199,8 +219,11 @@ fn collision_energy(text: Option<&str>) -> Result<f64> {
 pub struct Frame {
     /// Start time in seconds.
     pub start_time: f64,
-    /// Collision energy in V; above 0 is MS2 (all-ions fragmentation).
-    pub collision_energy: f64,
+    /// 2 for a frame with a collision energy (all-ions fragmentation), else 1.
+    ms_level: i32,
+    /// Collision energy in V; `None` when it was stepped.
+    pub collision_energy: Option<f64>,
+    pub negative: bool,
     drift_period: f64,
     calibration: Calibration,
 }
@@ -208,7 +231,7 @@ pub struct Frame {
 impl Frame {
     /// 2 for a frame with a collision energy, else 1.
     pub fn ms_level(&self) -> i32 {
-        if self.collision_energy > 0.0 { 2 } else { 1 }
+        self.ms_level
     }
 
     /// True when the frame stores a residual m/z correction that is not applied, as in
@@ -278,14 +301,15 @@ fn xml_date_time(text: &str) -> Result<String> {
             "acq-timestamp {text:.60?} is not in the known format"
         ))
     };
-    let (whole, _) = text.split_once('.').ok_or_else(bad)?;
+    // as pwiz: the fraction and what follows it are not looked at
+    let whole = text.split('.').next().unwrap_or_default();
     let pattern = b"0000-00-00 00:00:00";
     let matches = whole.len() == pattern.len()
         && whole.bytes().zip(pattern).all(|(b, &p)| match p {
             b'0' => b.is_ascii_digit(),
             _ => b == p,
         });
-    if !matches || !text.ends_with("+00:00") {
+    if !matches {
         return Err(bad());
     }
     Ok(format!("{}T{}Z", &whole[..10], &whole[11..]))
@@ -310,11 +334,12 @@ impl MbiFile {
             .and_then(|g: Group| g.groups())
             .map_err(|e| malformed(format!("group data-cubes: {e}")))?;
         let count = cubes.len();
-        if global.text("acq-num-frames")?.trim().parse() != Ok(count) {
-            return Err(unsupported(format!(
-                "acq-num-frames is {:?} but the file holds {count} frames",
-                global.text("acq-num-frames")?
-            )));
+        let named = global.text("acq-num-frames");
+        if named.as_ref().ok().and_then(|n| n.trim().parse().ok()) != Some(count) {
+            warn(&format!(
+                "{WHO} the run names {} frames, but the file holds {count}; those are read",
+                named.unwrap_or("no number of")
+            ));
         }
         let frames = (1..=count)
             .map(|n| {
@@ -322,13 +347,34 @@ impl MbiFile {
                     .and_then(|m| parse_frame(&m))
                     .map_err(|e| in_frame(n, e))
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<Frame>>>()?;
+        if let Some(n) = frames.iter().position(|f| f.negative) {
+            warn(&format!(
+                "{WHO} negative polarity (first: frame {}) is written as msconvert's code does, but was not compared with its output",
+                n + 1
+            ));
+        }
+        if let Some(n) = frames.iter().position(|f| f.collision_energy.is_none()) {
+            warn(&format!(
+                "{WHO} collision energy left out where it was stepped (first: frame {})",
+                n + 1
+            ));
+        }
+        let label = |name: &str| {
+            optional(&format!("{WHO} {name}"), global.text(name))
+                .unwrap_or_default()
+                .to_string()
+        };
         Ok(MbiFile {
             sample_rate,
             max_mz,
-            software_version: global.text("acq-software-version")?.to_string(),
-            instrument_model: global.text("acq-ms-model")?.to_string(),
-            start_time_stamp: xml_date_time(global.text("acq-timestamp")?)?,
+            software_version: label("acq-software-version"),
+            instrument_model: label("acq-ms-model"),
+            start_time_stamp: optional(
+                &format!("{WHO} start time"),
+                global.text("acq-timestamp").and_then(xml_date_time),
+            )
+            .unwrap_or_default(),
             file,
             file_len,
             frames,
@@ -501,18 +547,16 @@ fn in_frame(n: usize, e: Error) -> Error {
 
 fn parse_frame(m: &Attributes) -> Result<Frame> {
     let polarity = m.text("frm-polarity")?;
-    if !polarity.eq_ignore_ascii_case("positive") {
-        return Err(unsupported(format!(
-            "polarity {polarity:.20?}: only positive polarity could be checked against msconvert"
-        )));
+    // pwiz `translatePolarity`
+    let negative = polarity.eq_ignore_ascii_case("negative");
+    if !negative && !polarity.eq_ignore_ascii_case("positive") {
+        return Err(unsupported(format!("unknown polarity {polarity:.20?}")));
     }
-    // Multiplexed frames, and fields that are empty in every file checked.
+    // Multiplexed frames, and calibration fields that are empty in every file checked. The
+    // frm-frag-* fields describe the method; nothing here depends on them.
     m.only("frm-mux-gate", &["0"])?;
     for name in [
         "frm-mux-sequence",
-        "frm-frag-energy",
-        "frm-frag-energy-mode",
-        "frm-frag-op-mode",
         "cal-ms-polynomial",
         "cal-ms-power-flags",
     ] {
@@ -522,9 +566,12 @@ fn parse_frame(m: &Attributes) -> Result<Frame> {
     if drift_period <= 0.0 {
         return Err(malformed(format!("frm-dt-period is {drift_period}")));
     }
+    let (ms_level, collision_energy) = collision_energy(m.optional("frm-collision-energy")?)?;
     Ok(Frame {
         start_time: m.number("frm-start-time")?,
-        collision_energy: collision_energy(m.optional("frm-collision-energy")?)?,
+        ms_level,
+        collision_energy,
+        negative,
         drift_period,
         calibration: Calibration::parse(m.text("cal-ms-traditional")?)?,
     })
@@ -535,15 +582,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn collision_energy_takes_one_setpoint() {
+    fn collision_energy_and_level() {
         let json =
             |setpoints: &str| format!(r#"{{"interval_ms": 1.0, "setpoints": [{setpoints}]}}"#);
         let one = r#"{"interval_count": 1, "collision_energy_v": 21.0}"#;
-        assert_eq!(collision_energy(None).unwrap(), 0.0);
-        assert_eq!(collision_energy(Some("")).unwrap(), 0.0);
-        assert_eq!(collision_energy(Some(&json(one))).unwrap(), 21.0);
+        assert_eq!(collision_energy(None).unwrap(), (1, Some(0.0)));
+        assert_eq!(collision_energy(Some("")).unwrap(), (1, Some(0.0)));
+        assert_eq!(collision_energy(Some(&json(one))).unwrap(), (2, Some(21.0)));
+        let stepped = json(&format!("{one}, {one}"));
+        assert_eq!(collision_energy(Some(&stepped)).unwrap(), (2, None));
         for bad in [
-            json(&format!("{one}, {one}")),
+            json(&format!("{one}, {}", r#"{"collision_energy_v": 0.0}"#)),
             json(""),
             json(r#"{"interval_count": 1}"#),
             json(r#"{"collision_energy_v": -5.0}"#),
@@ -619,12 +668,14 @@ mod tests {
             parse_frame(&m)
         };
         assert_eq!(frame(&[]).unwrap().ms_level(), 1);
+        assert!(!frame(&[]).unwrap().negative);
+        assert!(frame(&[("frm-polarity", "Negative")]).unwrap().negative);
+        assert!(frame(&[("frm-frag-energy", "20")]).is_ok());
         for change in [
-            ("frm-polarity", "negative"),
+            ("frm-polarity", "both"),
             ("frm-polarity", ""),
             ("frm-mux-gate", "1"),
             ("frm-mux-sequence", "0101"),
-            ("frm-frag-energy", "20"),
             ("cal-ms-polynomial", "{}"),
             ("frm-dt-period", "0"),
             ("frm-dt-period", "NaN"),
@@ -641,12 +692,10 @@ mod tests {
             xml_date_time("2024-02-16 21:02:20.178720+00:00").unwrap(),
             "2024-02-16T21:02:20Z"
         );
-        for bad in [
-            "",
-            "2024-02-16 21:02:20+00:00",
-            "16.02.2024 21:02",
-            "2024-02-16 21:02:20.1-05:00",
-        ] {
+        for text in ["2024-02-16 21:02:20", "2024-02-16 21:02:20.1-05:00"] {
+            assert_eq!(xml_date_time(text).unwrap(), "2024-02-16T21:02:20Z");
+        }
+        for bad in ["", "2024-02-16 21:02:20+00:00", "16.02.2024 21:02"] {
             assert!(xml_date_time(bad).is_err(), "{bad}");
         }
     }

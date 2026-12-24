@@ -84,6 +84,7 @@ pub struct SrmTransition {
 /// An open triple-quadrupole SRM .lcd file.
 pub struct SrmFile {
     system_name: String,
+    notes: Vec<String>,
     analysis_date: Option<i64>,
     transitions: Vec<SrmTransition>,
     /// Per transition: (times in seconds, stored intensities).
@@ -191,10 +192,11 @@ impl SrmFile {
         }
         // every verified file (LCMS-8050 and LCMS-8060) has the LCMS-3030 family's method
         // storage; another family's TLM layout was not checked against an oracle
+        let mut notes = Vec::new();
         if !c.is_storage(METHOD_STORAGE) {
-            return Err(unsupported(format!(
-                "triple-quadrupole file without {METHOD_STORAGE}; only the LCMS-8050/8060 layout was verified"
-            )));
+            notes.push(format!(
+                "no {METHOD_STORAGE}: not an LCMS-8050 or 8060, the models compared with msconvert"
+            ));
         }
         let method = parse_mass_parameters(&read_stream(&mut c, "/TLM Raw Data/Mass Parameters")?)?;
         let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
@@ -289,10 +291,17 @@ impl SrmFile {
             tic.0.push(f64::from(t) * TIME_MULTIPLIER);
             tic.1.push(sum as f64);
         }
-        if let Some(e) = method.keys().find(|e| !series.contains_key(e)) {
-            return Err(unsupported(format!(
-                "event {e} of Mass Parameters has no data; not observed"
-            )));
+        // a run stopped before a scheduled window opened
+        let never: Vec<String> = method
+            .iter()
+            .filter(|(e, _)| !series.contains_key(e))
+            .map(|(e, channels)| format!("{e} ({} transitions)", channels.len()))
+            .collect();
+        if !never.is_empty() {
+            notes.push(format!(
+                "SRM events left out, no data was acquired for them: {}",
+                never.join(", ")
+            ));
         }
 
         // segments: events with the same first and last cycle
@@ -339,15 +348,15 @@ impl SrmFile {
         } else {
             None
         }
-        .ok_or_else(|| {
-            unsupported("no system name (<IN> of GUMM_Information/GUMMSubStg/SystemInformation)")
-        })?;
+        // empty is an unknown instrument, like a name without a known model
+        .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
             parse_analysis_date(&read_stream(&mut c, "/File Property")?)
         } else {
             None
         };
         Ok(SrmFile {
+            notes,
             system_name,
             analysis_date,
             transitions,
@@ -356,7 +365,12 @@ impl SrmFile {
         })
     }
 
-    /// pwiz `getSystemName`.
+    /// What was left out or not compared with msconvert.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// pwiz `getSystemName`; empty when the file has none.
     pub fn system_name(&self) -> &str {
         &self.system_name
     }

@@ -20,8 +20,8 @@ impl AuditTag {
 
     pub(crate) fn read<R: Read + Seek>(r: &mut BinaryReader<R>) -> Result<Self> {
         let time = r.read_windows_filetime()?;
-        let tag1 = r.read_utf16_fixed(50)?;
-        let tag2 = r.read_utf16_fixed(50)?;
+        let tag1 = r.read_utf16_text(50)?;
+        let tag2 = r.read_utf16_text(50)?;
         let unknown_long = r.read_u32()?;
         Ok(Self {
             time,

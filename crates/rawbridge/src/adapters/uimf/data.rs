@@ -13,6 +13,7 @@ use rawbridge_bruker::tdf::{
     Error as DbError, ErrorKind, MetadataDatabase, MetadataLimits, MetadataRow, SqlValue,
 };
 use rawbridge_msdata::io::{Error, Result};
+use rawbridge_msdata::warning::{optional, warn};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -187,7 +188,8 @@ fn for_each_row(
 /// The run's parameters, from `Global_Params` when present, else `Global_Parameters`.
 struct Globals {
     date_started: String,
-    num_frames: i64,
+    /// `None` when missing.
+    num_frames: Option<i64>,
     bin_width: f64,
     bins: i32,
     tof_correction_time: f64,
@@ -235,8 +237,7 @@ impl Globals {
                 .and_then(SqlValue::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            num_frames: integer(get(global_param::NUM_FRAMES, "NumFrames"))
-                .ok_or_else(|| missing("NumFrames"))?,
+            num_frames: integer(get(global_param::NUM_FRAMES, "NumFrames")),
             bin_width: number(get(global_param::BIN_WIDTH, "BinWidth"))
                 .filter(|w| *w > 0.0)
                 .ok_or_else(|| missing("BinWidth"))?,
@@ -272,7 +273,8 @@ fn frame_params(db: &MetadataDatabase) -> Result<Option<HashMap<(i32, i64), SqlV
             && READ.contains(&id)
         {
             let frame = key(&row, "Frame_Params", "FrameNum")?;
-            if params.insert((frame, id), value.clone()).is_some() {
+            let previous = params.insert((frame, id), value.clone());
+            if previous.is_some_and(|p| Some(&p) != row.get("ParamValue")) {
                 return Err(malformed(format!("frame {frame} has parameter {id} twice")));
             }
         }
@@ -283,7 +285,10 @@ fn frame_params(db: &MetadataDatabase) -> Result<Option<HashMap<(i32, i64), SqlV
 
 /// Every frame of `Frame_Parameters`, with the values of `Frame_Params` when the file has that
 /// table. pwiz lists the spectra by joining `Frame_Parameters`, so a file without it cannot be read.
-fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Frame>> {
+///
+/// A frame whose parameters cannot be read is an error only if it has scans, so that is left to
+/// the caller.
+fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Result<Frame>>> {
     use frame_param::*;
     if !db.has_table("Frame_Parameters").map_err(db_error)? {
         return Err(unsupported(
@@ -301,50 +306,62 @@ fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Frame>> {
             Some(p) => p.get(&(frame, id)),
             None => row.get(column),
         };
-        let need = |id: i64, column: &str| {
-            number(stored(id, column))
-                .ok_or_else(|| malformed(format!("frame {frame} has no {column}")))
-        };
-        if stored(PRESSURE_UNITS, "PressureUnits").is_some_and(|u| number(Some(u)) != Some(0.0)) {
-            return Err(unsupported(format!(
-                "frame {frame}: pressures in units other than Torr are unverified"
-            )));
-        }
-        // An older table always has PressureBack; msconvert fails when it is NULL.
-        if params.is_none() && matches!(row.get("PressureBack"), None | Some(SqlValue::Null)) {
-            return Err(malformed(format!("frame {frame} has no PressureBack")));
-        }
-        let read = |id: i64, column: &str| pressure(stored(id, column), frame, column);
-        let back = read(PRESSURE_BACK, "PressureBack")?;
-        let rear = read(REAR_ION_FUNNEL_PRESSURE, "RearIonFunnelPressure")?;
-        let trap = read(ION_FUNNEL_TRAP_PRESSURE, "IonFunnelTrapPressure")?;
-        // The first pressure that is set; without one, drift times are not normalised.
-        let mut pressure = [back, rear, trap]
-            .into_iter()
-            .find(|p| *p != 0.0)
-            .unwrap_or(0.0);
-        if params.is_some() {
-            // UIMFLibrary holds the pressures of Frame_Params as 32-bit floats.
-            pressure = f64::from(pressure as f32);
-        } else {
-            let column = "HighPressureFunnelPressure";
-            let funnel = self::pressure(row.get(column), frame, column)?;
-            legacy_mtorr |= [back, rear, trap, funnel].iter().any(|p| *p > LARGEST_TORR);
-            legacy_rear |= back == 0.0 && pressure != 0.0;
-        }
-        let frame_type = integer(row.get("FrameType"))
-            .ok_or_else(|| malformed(format!("frame {frame} has no FrameType")))?;
-        let previous = frames.insert(
-            frame,
-            Frame {
+        let mut parse = || -> Result<Frame> {
+            let need = |id: i64, column: &str| {
+                number(stored(id, column))
+                    .ok_or_else(|| malformed(format!("frame {frame} has no {column}")))
+            };
+            // An older table always has PressureBack; msconvert fails when it is NULL.
+            if params.is_none() && matches!(row.get("PressureBack"), None | Some(SqlValue::Null)) {
+                return Err(malformed(format!("frame {frame} has no PressureBack")));
+            }
+            // The first pressure that is set; without one, drift times are not normalised. The ones
+            // after it are not used, whatever they hold.
+            let mut pressure = 0.0;
+            for (id, column) in [
+                (PRESSURE_BACK, "PressureBack"),
+                (REAR_ION_FUNNEL_PRESSURE, "RearIonFunnelPressure"),
+                (ION_FUNNEL_TRAP_PRESSURE, "IonFunnelTrapPressure"),
+            ] {
+                pressure = self::pressure(stored(id, column), frame, column)?;
+                if pressure != 0.0 {
+                    break;
+                }
+            }
+            if pressure != 0.0
+                && stored(PRESSURE_UNITS, "PressureUnits")
+                    .is_some_and(|u| number(Some(u)) != Some(0.0))
+            {
+                return Err(unsupported(format!(
+                    "frame {frame}: pressures in units other than Torr are unverified"
+                )));
+            }
+            if params.is_some() {
+                // UIMFLibrary holds the pressures of Frame_Params as 32-bit floats.
+                pressure = f64::from(pressure as f32);
+            } else {
+                legacy_mtorr |= [
+                    "PressureBack",
+                    "RearIonFunnelPressure",
+                    "IonFunnelTrapPressure",
+                    "HighPressureFunnelPressure",
+                ]
+                .iter()
+                .any(|c| number(row.get(c)).is_some_and(|p| p > LARGEST_TORR));
+                legacy_rear |= pressure != 0.0 && number(row.get("PressureBack")) == Some(0.0);
+            }
+            let frame_type = integer(row.get("FrameType"))
+                .ok_or_else(|| malformed(format!("frame {frame} has no FrameType")))?;
+            Ok(Frame {
                 frame_type: FrameType::new(frame, frame_type)?,
                 start_time: need(START_TIME, "StartTime")?,
                 average_tof_length: need(AVERAGE_TOF_LENGTH, "AverageTOFLength")?,
                 slope: need(CALIBRATION_SLOPE, "CalibrationSlope")?,
                 intercept: need(CALIBRATION_INTERCEPT, "CalibrationIntercept")?,
                 pressure,
-            },
-        );
+            })
+        };
+        let previous = frames.insert(frame, parse());
         if previous.is_some() {
             return Err(malformed(format!(
                 "frame {frame} has two sets of parameters"
@@ -376,15 +393,19 @@ impl UimfFile {
         )
         .map_err(db_error)?;
         let globals = Globals::read(&db)?;
-        let frames = frames(&db)?;
+        let stored_frames = frames(&db)?;
 
         let mut index = Vec::new();
         let mut sums: HashMap<i32, f64> = HashMap::new();
+        let mut no_tic = None;
         for_each_row(&db, "Frame_Scans", &mut |rowid, row| {
             let frame = key(&row, "Frame_Scans", "FrameNum")?;
             let scan = key(&row, "Frame_Scans", "ScanNum")?;
-            let tic = number(row.get("TIC"))
-                .ok_or_else(|| malformed(format!("frame {frame} scan {scan} has no TIC")))?;
+            // only the TIC chromatogram uses it
+            let tic = number(row.get("TIC")).unwrap_or_else(|| {
+                no_tic.get_or_insert((frame, scan));
+                0.0
+            });
             *sums.entry(frame).or_default() += tic;
             index.push(ScanEntry { frame, scan, rowid });
             Ok(())
@@ -399,16 +420,40 @@ impl UimfFile {
                 w[0].frame, w[0].scan
             )));
         }
-        // pwiz asks for the parameters of frames 1..=NumFrames.
-        let named = (frames
+        if let Some((frame, scan)) = no_tic {
+            warn(&format!(
+                "[Reader_UIMF] TIC chromatogram without the scans that have no stored TIC (first: frame {frame} scan {scan})"
+            ));
+        }
+        let mut frames = HashMap::new();
+        let mut skipped = Vec::new();
+        for (n, frame) in stored_frames {
+            match frame {
+                Ok(f) => {
+                    frames.insert(n, f);
+                }
+                Err(e) if sums.contains_key(&n) => return Err(e),
+                Err(e) => skipped.push((n, e)),
+            }
+        }
+        skipped.sort_unstable_by_key(|s| s.0);
+        if let Some((_, e)) = skipped.first() {
+            warn(&format!(
+                "{} frames without scans left out, their parameters cannot be read (first: {e})",
+                skipped.len()
+            ));
+        }
+        // pwiz asks for the parameters of frames 1..=NumFrames. The spectra are those stored.
+        let last = globals.num_frames.unwrap_or(0);
+        let named = frames
             .keys()
-            .filter(|f| **f >= 1 && i64::from(**f) <= globals.num_frames))
-        .count() as i64;
-        if globals.num_frames < 1 || named != globals.num_frames {
-            return Err(malformed(format!(
-                "{named} of {} frames have parameters",
-                globals.num_frames
-            )));
+            .filter(|f| **f >= 1 && i64::from(**f) <= last)
+            .count() as i64;
+        if last < 1 || named != last {
+            warn(&format!(
+                "[Reader_UIMF] the run names {last} frames, but {} are stored; the stored ones are read",
+                frames.len()
+            ));
         }
 
         let mut tic: Vec<(i32, f64)> = sums.into_iter().collect();
@@ -427,12 +472,16 @@ impl UimfFile {
             frames,
             index,
             tic,
-            start_time_stamp: xml_datetime(&globals.date_started).ok_or_else(|| {
-                unsupported(format!(
-                    "DateStarted {:?} is not M/d/yyyy h:mm:ss AM/PM or yyyy-M-d h:mm:ss AM/PM",
-                    globals.date_started
-                ))
-            })?,
+            start_time_stamp: optional(
+                "[Reader_UIMF] start time",
+                xml_datetime(&globals.date_started).ok_or_else(|| {
+                    format!(
+                        "DateStarted {:?} is not M/d/yyyy h:mm:ss AM/PM or yyyy-M-d h:mm:ss AM/PM",
+                        globals.date_started
+                    )
+                }),
+            )
+            .unwrap_or_default(),
             bin_width: globals.bin_width,
             tof_correction_time: globals.tof_correction_time,
             bins: globals.bins,
@@ -470,9 +519,15 @@ impl UimfFile {
         root * root
     }
 
-    /// pwiz `getScanRange`: the m/z of the first and last bin of frame 1.
+    /// pwiz `getScanRange`: the m/z of the first and last bin of frame 1, or of the first frame
+    /// stored.
     pub fn scan_range(&self) -> Result<(f64, f64)> {
-        let frame = self.frame(1)?;
+        let first = if self.frames.contains_key(&1) {
+            1
+        } else {
+            self.frames.keys().copied().min().unwrap_or(1)
+        };
+        let frame = self.frame(first)?;
         Ok((self.mz(frame, 1), self.mz(frame, self.bins)))
     }
 

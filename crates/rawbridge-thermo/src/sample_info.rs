@@ -57,9 +57,9 @@ impl SampleInfo {
         r.skip(56)?;
 
         // Tags
-        let tag1 = r.read_utf16_fixed(88)?; // 44 chars
-        let tag2 = r.read_utf16_fixed(40)?; // 20 chars
-        let tag3 = r.read_utf16_fixed(320)?; // 160 chars
+        let tag1 = r.read_utf16_text(88)?; // 44 chars
+        let tag2 = r.read_utf16_text(40)?; // 20 chars
+        let tag3 = r.read_utf16_text(320)?; // 160 chars
 
         Ok(Self {
             first_scan_number,

@@ -66,6 +66,7 @@ pub struct QuadFile {
     events: Vec<QuadEvent>,
     system_name: String,
     analysis_date: Option<i64>,
+    notes: Vec<String>,
 }
 
 fn parse_method_events(method: &[u8]) -> Result<Vec<QuadEvent>> {
@@ -139,12 +140,21 @@ impl QuadFile {
             ));
         }
         let method = "/GUMM_Information/ShimadzuLCMS2020.1/GUC.1.METHOD";
-        if !c.exists(method) {
-            return Err(unsupported(format!(
-                "single-quadrupole file without {method}; only the LCMS-2020 method layout was verified"
-            )));
-        }
-        let events = parse_method_events(&read_stream(&mut c, method)?)?;
+        // The method gives only the scan windows; polarity, time and peaks are in the scan
+        // itself, whose size and intensity sum are checked. Models other than the LCMS-2020
+        // keep their method elsewhere.
+        let events = if c.exists(method) {
+            read_stream(&mut c, method).and_then(|b| parse_method_events(&b))
+        } else {
+            Err(unsupported(format!(
+                "no {method}; only the LCMS-2020 method layout is known"
+            )))
+        };
+        let mut notes = Vec::new();
+        let events = events.unwrap_or_else(|e| {
+            notes.push(format!("scan windows left out: {e}"));
+            Vec::new()
+        });
         let raw = read_stream(&mut c, "/Mass Raw Data/MS Raw Data")?;
         let idx = read_stream(&mut c, "/Mass Raw Data/Spectrum Index")?;
         let rt = read_stream(&mut c, "/Mass Raw Data/Retention Time")?;
@@ -184,13 +194,16 @@ impl QuadFile {
                 )));
             }
             let event = usize::from(u16_at(h, 8));
-            let ev = events.get(event).ok_or_else(|| {
-                unsupported(format!(
-                    "scan {scan}: scan event {event} is not in the method"
-                ))
-            })?;
+            let ev = events.get(event);
+            if ev.is_none() && notes.is_empty() {
+                notes.push(format!(
+                    "scan windows left out where unknown: scan {scan}: scan event {event} is not in the method"
+                ));
+            }
             let mode = u16_at(h, 0x2C);
-            if mode != ev.mode {
+            if let Some(ev) = ev
+                && mode != ev.mode
+            {
                 return Err(unsupported(format!(
                     "scan {scan}: scan mode {mode:#06x} differs from its method event's {:#06x}",
                     ev.mode
@@ -227,9 +240,8 @@ impl QuadFile {
         } else {
             None
         }
-        .ok_or_else(|| {
-            unsupported("no system name (<IN> of GUMM_Information/GUMMSubStg/SystemInformation)")
-        })?;
+        // empty is an unknown instrument, like a name without a known model
+        .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
             parse_analysis_date(&read_stream(&mut c, "/File Property")?)
         } else {
@@ -241,6 +253,7 @@ impl QuadFile {
             events,
             system_name,
             analysis_date,
+            notes,
         };
         // every scan must decode before any output is written
         for scan in 1..=file.scans.len() {
@@ -249,7 +262,12 @@ impl QuadFile {
         Ok(file)
     }
 
-    /// pwiz `getSystemName`.
+    /// What was left out because it could not be read; no peak depends on it.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// pwiz `getSystemName`; empty when the file has none.
     pub fn system_name(&self) -> &str {
         &self.system_name
     }
@@ -317,11 +335,12 @@ impl QuadFile {
                 base = (mz(m), y);
             }
         }
-        let ev = &self.events[s.event];
+        // 0 to 0 when the method does not give it
+        let window = self.events.get(s.event).map_or((0, 0), |e| e.window);
         Ok(QtofSpectrum {
             scan_time_ms: f64::from(s.rt_ms),
-            min_x: f64::from(ev.window.0) * MASS_MULTIPLIER,
-            max_x: f64::from(ev.window.1) * MASS_MULTIPLIER,
+            min_x: f64::from(window.0) * MASS_MULTIPLIER,
+            max_x: f64::from(window.1) * MASS_MULTIPLIER,
             base_peak_x: base.0,
             base_peak_y: f64::from(base.1),
             sum_y: s.tic as f64,

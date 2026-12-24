@@ -168,21 +168,21 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
             }
         });
     }
-    let rapid = info.rapid_scan()?;
+    let rapid = info.rapid_scan();
     if info.source_cid_on() {
         if let Some(token) = unverified_with_sid(rapid, info.wideband(), has_sa(info)) {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"{token}\" is not verified",
-                info.scan
-            )));
+            info.warn_filter(
+                "sid order",
+                format_args!("the order of \"sid=\" and \"{token}\" is not known"),
+            );
         }
         let _ = write!(out, " sid={}", fixed(info.source_offset_voltage()?, 2));
     }
     if info.turbo_scan() && rapid {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: both turbo and rapid scan rate are set",
-            info.scan
-        )));
+        info.warn_filter(
+            "turbo and rapid",
+            format_args!("both turbo and rapid scan rate are set"),
+        );
     }
     let faims_cv = if info.faims_on() {
         info.compensation_voltage()
@@ -193,20 +193,20 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
     // (PXD081612: "cv=" before the scan rate), "NSI cv=-40.00 t d Full" (MSV000098360),
     // "NSI d w Full" (PXD022452), "NSI r d w Full" (PXD029089), "NSI sid=10.00 t Full"
-    // (source_cid_test_3scans), "NSI sid=26.00 d Full" (PXD055586). Unobserved, refused:
+    // (source_cid_test_3scans), "NSI sid=26.00 d Full" (PXD055586). Unobserved, written in this order with a warning:
     // "cv=" with "sid=", "w" with "t", "cv=" or "sa", and "sid=" with "r", "w" or "sa"
     // (checked above).
     if info.wideband() && (info.turbo_scan() || faims_cv.is_some() || has_sa(info)) {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of the wideband token \"w\" against \"t\", \"cv=\" or \"sa\" is not verified",
-            info.scan
-        )));
+        info.warn_filter(
+            "wideband order",
+            format_args!("the order of \"w\" and \"t\", \"cv=\" or \"sa\" is not known"),
+        );
     }
     if faims_cv.is_some() && info.source_cid_on() {
-        return Err(Error::Unsupported(format!(
-            "[Reader_Thermo] scan {}: the filter order of \"sid=\" against \"cv=\" is not verified",
-            info.scan
-        )));
+        info.warn_filter(
+            "sid and cv order",
+            format_args!("the order of \"sid=\" and \"cv=\" is not known"),
+        );
     }
     if let Some(cv) = faims_cv {
         let _ = write!(out, " cv={}", fixed(cv, 2));
@@ -237,10 +237,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
             || info.lock_mass()
             || info.is_msx);
         if !plain || info.scan_type != ScanType::Full || info.ms_order != 1 {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {}: the enhanced token \"E\" is verified on plain full MS1 scans only",
-                info.scan
-            )));
+            info.warn_filter(
+                "enhanced",
+                format_args!("\"E\" is known on plain full MS1 scans only"),
+            );
         }
         out.push_str(" E");
     }
@@ -259,10 +259,10 @@ pub fn render(info: &ScanInfo, precision: usize) -> Result<String> {
     // 1 on its 122 other MS1 scans, 2 in files without lock mass)
     if info.lock_mass() {
         if !lock_verified(info.scan_type, info.is_msx, info.ms_order) {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {}: the lock mass token \"lock\" is verified on plain full MS1 scans only",
-                info.scan
-            )));
+            info.warn_filter(
+                "lock",
+                format_args!("\"lock\" is known on plain full MS1 scans only"),
+            );
         }
         out.push_str(" lock");
     }
