@@ -26,6 +26,7 @@ impl Run {                                        // Run: Send + Sync
     pub fn get_metadata(&self, index: usize) -> Result<Spectrum>;   // no peaks decoded
     pub fn spectra(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;
     pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_;
+    pub fn get_at_level(&self, index: usize, ms_level: u8) -> Result<Option<Spectrum>>;
     pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;   // no peaks decoded
     pub fn find(&self, native_id: &str) -> Option<usize>;
     #[cfg(feature = "rayon")]
@@ -44,8 +45,13 @@ Every call takes `&self`: share one `Run` across threads (`Arc<Run>` or scoped t
 `par_spectra`). Nothing loads a whole file; `spectra()` holds one spectrum at a time.
 
 `ms_level(2)` yields the MS2 spectra only, asks for no other peaks, and counts each spectrum it
-yields once in the read report. `headers()` is `get_metadata` of every spectrum. `find(id)` gives the
-index of the spectrum with that native id without reading one.
+yields once in the read report; `get_at_level(i, 2)` is the same for one index, for use from several
+threads. `headers()` is `get_metadata` of every spectrum. `find(id)` gives the index of the spectrum with
+that native id without reading one.
+
+Metadata are cheap for Thermo and Bruker BAF only. For the other vendors they include values computed
+from the peaks (base peak, total ion current, number of points), so `headers()` takes about as long as
+`spectra()`. To read one MS level use `ms_level`, not `headers()` and then `get()`.
 
 Small lossless helpers on the values:
 

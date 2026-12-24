@@ -289,8 +289,9 @@ impl Run {
     /// The metadata of every spectrum in order, without peaks: [`Run::get_metadata`] of each, and
     /// counted as such in the read report.
     ///
-    /// Cheap for most formats. For timsTOF and Shimadzu the metadata include values computed from
-    /// the peaks, so this takes about as long as [`Run::spectra`]; [`Run::ms_level`] avoids that.
+    /// Cheap for Thermo and Bruker BAF only. The other vendors' metadata include values computed
+    /// from the peaks (base peak, total ion current, number of points), so there this takes about as
+    /// long as [`Run::spectra`]. [`Run::ms_level`] does not need them.
     pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_ {
         (0..self.len()).map(move |i| self.get_metadata(i))
     }
