@@ -6,6 +6,7 @@ use rawbridge_msdata::io::{Format, NoProgress, WriteConfig};
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::numcodec::Precision;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 fn config(precision: Precision) -> WriteConfig {
     let mut c = WriteConfig {
