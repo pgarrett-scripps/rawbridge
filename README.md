@@ -99,8 +99,9 @@ pwiz's option parsing, so it is not recorded in the output's command-line parame
 ### `peakPicking gaussian`: fitted peak picker
 
 `--filter "peakPicking gaussian [snr=<x>] [valley=<x>] [intensity=area|apex] [msLevel=<ms_levels>]"`
-gives fitted m/z values, with optional area intensities and noise floor. Not the default: in database
-searches it gained 102 PSMs on a Q Exactive file and nothing on SCIEX or Waters files ([details](docs/differences/filters-peakpicking.md#gaussian-fit-picker-extension)).
+gives fitted m/z values, with optional area intensities and noise floor. Not the default: on held-out
+runs it gained 1.25% PSMs on profile-only Q Exactive data, 0.2% on SCIEX TripleTOF 6600 at 20 ppm and
+0.3% to 1.5% on Waters Synapt XS (exploratory) ([which picker to use](docs/differences/filters-peakpicking.md#which-picker-to-use-round-2-benchmark-2026-12-24)).
 
 ### `--mzPeak`: mzPeak output (experimental)
 

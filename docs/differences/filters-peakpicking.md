@@ -33,7 +33,8 @@ runs its local maximum picker for it. The pwiz help text is unchanged. In the li
 
 The processing method records `Gaussian fit peak picker` and the three settings.
 
-It is not the default picker: it did not beat local maximum on every held-out file. Benchmark
+**Superseded by round 2 (2026-12-24), below.** Round 1 benchmark, kept for the record: it did not beat
+local maximum on every held-out file
 (2026-12-21, sage-plus branch `bench/peak-picker`, `benchmarks/peak_picking/README.md`; rule and
 18-setting grid fixed before the first run, defaults selected on the tuning file, held-out files
 searched once; target PSMs at 1% FDR against local maximum, 95% interval):
@@ -76,8 +77,19 @@ held-out run. Verdict on every family: keep local maximum as the default.
 | SCIEX TripleTOF 6600 | local maximum (default) | `gaussian` +506 (+0.22%, +189 to +823) at 20 ppm; none at 50 ppm | 20 ppm gives local maximum +4.2% over 50 ppm |
 | Waters Synapt XS | local maximum (default) | `gaussian` +0.3% to +1.5% at 15 to 50 ppm (exploratory: measured after the decision) | tune per instrument: 30 ppm best, 15 ppm -5.3% against 50 ppm |
 
-Round 2 timed conversion CPU for the `segment` picker only (0.74 to 0.95 times local maximum); `gaussian`'s
-CPU was not measured. On TOF data the fragment tolerance changes PSMs more than the picker does.
+Conversion CPU of `gaussian` against local maximum (user plus system time, one thread, 3 alternating
+repeats, exclusive ajs jobs 9150-9152, not contended, not throttled; same files as the output check):
+Q Exactive b1906 first 5,000 spectra 0.72 times (37.9 against 52.8 s), TripleTOF 6600 Alpha_01 first
+5,000 spectra 0.58 times (15.8 against 27.2 s), Xevo G2-XS RF436 whole file (1,932 spectra) 0.97 times
+(89.7 against 92.3 s). On TOF data the fragment tolerance changes PSMs more than the picker does.
+
+**Zero-intensity samples.** Local maximum keeps the zero-intensity samples around each peak, as pwiz
+does; `gaussian` writes peaks only. On 20 spectra of b1906 (index 2000-2019) both give the same 5,341
+peaks, but local maximum writes 35,391 points, 30,050 of them zero. `--filter "zeroSamples removeExtra"`
+after `peakPicking` removes them and keeps the same 5,341 peaks (checked on those spectra). Whole b1906
+file (67,599 spectra), default mzML output: local maximum 4.25 GB, local maximum with `zeroSamples
+removeExtra` 1.21 GB, `gaussian` 1.21 GB. On the Xevo file `gaussian` writes more points than local
+maximum (601 against 373 MB of mzML); the cause was not examined.
 
 Not tested: Agilent, Bruker BAF, Shimadzu, timsTOF profile data; ion trap MS2; Orbitrap Astral,
 Exploris and other newer Orbitraps; SCIEX ZenoTOF and SCIEX instruments other than the TripleTOF 6600;
