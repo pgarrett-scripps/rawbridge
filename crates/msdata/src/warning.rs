@@ -4,7 +4,12 @@
 //! The readers do their work on the caller's thread, so a thread-local collector sees every
 //! warning of the call it wraps and none of another run's.
 
+use crate::model::{
+    CVID, CVID_Unknown, Chromatogram, ChromatogramIdentity, MS_number_of_detector_counts,
+    UO_minute, UserParam,
+};
 use std::cell::RefCell;
+use std::fmt::Display;
 
 thread_local! {
     static COLLECTED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
@@ -18,6 +23,46 @@ pub fn warn(msg: &str) {
             messages.push(msg.to_string());
         }
     });
+}
+
+/// `result`'s value, or `None` with the warning `<what> left out: <error>`.
+///
+/// For what the spectra do not need: an LC or detector trace, a label, a date, method text. Such a
+/// part never refuses a run. Call it once per cause, and name the part in `what` so that the user
+/// can see what is missing. Not for anything that changes a spectrum, its m/z, intensities,
+/// precursor, retention time or ion mobility: those stay errors.
+pub fn optional<T, E: Display>(what: &str, result: Result<T, E>) -> Option<T> {
+    result
+        .map_err(|e| warn(&format!("{what} left out: {e}")))
+        .ok()
+}
+
+/// The chromatogram to return for a trace that fails only when its data are read, after the list
+/// has been indexed: its identity and type, no points, and the reason as the user parameter
+/// `unreadable chromatogram`. The writers have already written the number of chromatograms by then,
+/// so it cannot be left out. The caller warns, once per trace (`warn_once` of its list).
+///
+/// Only for a trace beside the spectra. When the chromatograms are the data (SRM, SIM), or pwiz
+/// fails in the same place, return the error.
+pub fn unreadable_chromatogram(
+    identity: &ChromatogramIdentity,
+    chromatogram_type: CVID,
+    error: &dyn Display,
+) -> Chromatogram {
+    let mut c = Chromatogram {
+        identity: identity.clone(),
+        ..Chromatogram::default()
+    };
+    c.params.set_cv(chromatogram_type);
+    // mzML requires both arrays; they are equally long, so this cannot fail
+    let _ = c.set_time_intensity_arrays(&[], &[], UO_minute, MS_number_of_detector_counts);
+    c.params.user_params.push(UserParam::new(
+        "unreadable chromatogram",
+        error.to_string(),
+        "xsd:string",
+        CVID_Unknown,
+    ));
+    c
 }
 
 /// Run `f` and return its result with the warnings this thread printed through [`warn()`]
@@ -57,6 +102,32 @@ mod tests {
         });
         assert_eq!((value, messages), (7, vec!["a".to_string(), "b".into()]));
         assert_eq!(collect(|| ()).1, Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_optional_part_is_left_out_with_a_warning() {
+        let (value, messages) = collect(|| {
+            (
+                optional("pump trace \"A\"", Ok::<_, String>(1)),
+                optional::<i32, _>("pump trace \"B\"", Err("unit 99")),
+            )
+        });
+        assert_eq!(value, (Some(1), None));
+        assert_eq!(messages, ["pump trace \"B\" left out: unit 99"]);
+    }
+
+    #[test]
+    fn an_unreadable_chromatogram_keeps_its_name_and_says_why() {
+        let identity = ChromatogramIdentity {
+            index: 3,
+            id: "Pump Pressure 1".into(),
+            ..Default::default()
+        };
+        let c = unreadable_chromatogram(&identity, crate::model::MS_pressure_chromatogram, &"cut");
+        assert_eq!((c.identity.index, &*c.identity.id), (3, "Pump Pressure 1"));
+        assert_eq!(c.default_array_length, 0);
+        assert_eq!(c.binary_data_array_ptrs.len(), 2);
+        assert_eq!(c.params.user_params[0].value, "cut");
     }
 
     #[test]

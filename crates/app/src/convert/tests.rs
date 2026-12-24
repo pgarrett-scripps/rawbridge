@@ -302,6 +302,30 @@ fn converts_each_run_named_by_run_id() {
     assert!(text.ends_with(".txt\n\n"), "{text:?}");
 }
 
+/// pwiz `Reader_ABI::read(results)`: one sample that cannot be read does not stop the others.
+#[test]
+fn a_broken_run_does_not_stop_the_others() {
+    let s = Scratch::new("brokenrun");
+    let input = s.file("a.fake", "r0,broken,r2");
+    let (c, _) = converter();
+    let cfg = config(&s, vec![input.clone()]);
+    let (mut con, _, _) = Console::capture(false);
+    let (exit, warnings) =
+        rawbridge_msdata::warning::collect(|| run_with_console(&cfg, &c, &mut con));
+    assert_eq!(exit, 0);
+    assert_eq!(s.names(), vec!["a.fake", "r0.txt", "r2.txt"]);
+    assert_eq!(
+        warnings,
+        ["[Reader_ABI::read] Error opening run 2 in \"a.fake\":\n[FakeReader] broken run"]
+    );
+
+    // no run can be read: the input fails
+    let input = s.file("b.fake", "broken,broken");
+    let cfg = config(&s, vec![input]);
+    assert_eq!(run_with_console(&cfg, &c, &mut con), 1);
+    assert_eq!(s.names(), vec!["a.fake", "b.fake", "r0.txt", "r2.txt"]);
+}
+
 #[test]
 fn run_index_set_selects_runs() {
     let s = Scratch::new("runidx");
@@ -751,16 +775,16 @@ fn merge_files_end_to_end() {
     let mut cfg = config(&s, vec![a, b, c_, missing.clone()]);
     cfg.merge = true;
     let (mut con, out, err) = Console::capture(false);
-    // b fails as a whole (one of its runs is broken), missing fails: exit 2
-    assert_eq!(run_with_console(&cfg, &c, &mut con), 2);
+    // one run of b is broken, the other is merged; missing fails: exit 1
+    assert_eq!(run_with_console(&cfg, &c, &mut con), 1);
     let text = read(&s.path("sample.txt"));
     assert!(text.contains("run=sample"), "{text}");
     assert_eq!(
         text.lines().filter(|l| l.starts_with("spectrum")).count(),
-        10
+        15
     );
     assert!(
-        text.contains("spectrum 5 scan=19 sample_C_tiny1.yep"),
+        text.contains("spectrum 10 scan=19 sample_C_tiny1.yep"),
         "{text}"
     );
     // merge writes no MS:1001885

@@ -363,6 +363,43 @@ fn awkward_document_round_trips_at_tier_a() {
     }
 }
 
+/// A trace whose data cannot be read keeps its place in the list, in mzML and mzPeak.
+#[test]
+fn an_unreadable_chromatogram_is_written_without_points() {
+    let mut msd = awkward();
+    let list = msd.run.chromatogram_list_ptr.clone().unwrap();
+    let c = rawbridge_msdata::warning::unreadable_chromatogram(
+        list.chromatogram_identity(0).unwrap(),
+        MS_pressure_chromatogram,
+        &"the trace is cut",
+    );
+    let id = c.identity.id.clone();
+    msd.run.chromatogram_list_ptr = Some(Arc::new(ChromatogramListSimple {
+        chromatograms: vec![Arc::new(c), list.chromatogram(1, true).unwrap()],
+        dp: list.data_processing_ptr(),
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(Precision::Bits64);
+    let mzpeak = round_trip(&msd, &cfg, dir.path(), "unreadable.mzpeak");
+    let path = dir.path().join("unreadable.mzML");
+    let mut out = Vec::new();
+    crate::mzml::write::write_mzml(&msd, &mut out, &(&cfg).into(), &mut NoProgress).unwrap();
+    std::fs::write(&path, out).unwrap();
+    let mzml = crate::mzml::read::read_mzml(&path).unwrap();
+    for back in [mzpeak, mzml] {
+        let list = back.run.chromatogram_list_ptr.unwrap();
+        assert_eq!(list.size(), 2);
+        let c = list.chromatogram(0, true).unwrap();
+        assert_eq!(
+            (c.identity.id.as_str(), c.default_array_length),
+            (id.as_str(), 0)
+        );
+        assert!(c.params.has_cv_param(MS_pressure_chromatogram));
+        assert_eq!(c.params.user_params[0].value, "the trace is cut");
+        assert_eq!(list.chromatogram(1, true).unwrap().default_array_length, 2);
+    }
+}
+
 #[test]
 fn worker_threads_give_identical_archives() {
     let input = &mini_parity_inputs()[0];
