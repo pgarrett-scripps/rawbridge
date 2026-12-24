@@ -415,6 +415,12 @@ impl MassHunterData {
             .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
         let peak_path = find_ci(&acq, "MSPeak.bin");
 
+        if profile_path.is_none() && peak_path.is_none() {
+            return Err(unsupported(
+                "the directory holds no spectra: AcqData has no MSPeak.bin, and its MSProfile.bin is missing or empty (msconvert fails too)",
+            ));
+        }
+
         // MSScan.bin rows
         let mut rows = Vec::with_capacity(ds.records().len());
         let mut ion_modes = Vec::new();
@@ -444,7 +450,7 @@ impl MassHunterData {
             )));
         }
         if device_type == DeviceType::QuadrupoleTimeOfFlight {
-            group_precursors(&mut rows)?;
+            group_precursors(&mut rows);
         }
         let mut scan_types = 0u32;
         let (mut has_profile, mut has_peak) = (false, false);
@@ -1425,44 +1431,28 @@ fn classify(
     })
 }
 
-/// Relative m/z gap up to which MHDAC chains two Q-TOF MS/MS precursors into one group.
+/// Relative m/z gap below which MHDAC chains two Q-TOF MS/MS precursors into one group.
 const PRECURSOR_GROUP_PPM: f64 = 10.0;
-/// The verified bounds around [`PRECURSOR_GROUP_PPM`]: neighbours 9.889 ppm apart were chained and
-/// neighbours 10.094 ppm apart were not (PXD020215, PXD032664; 3T3-L1_LD.d agrees: 9.787 chained,
-/// 11.215 split); a gap in between fails closed.
-const PRECURSOR_GROUP_VERIFIED: (f64, f64) = (9.89, 10.09);
 
 /// MHDAC's precursor m/z of Q-TOF MS/MS scans. All MS/MS `MzOfInterest` values of the file, in
-/// ascending order, are split wherever a value lies more than 10 ppm above the previous one; every
-/// scan reports the mean of its run, whatever its survey scan, time or charge state. Verified on
-/// every MS/MS scan of 3T3-L1_LD.d (354, oracle slices), PXD007772 (578), PXD020215 (699),
-/// PXD020434 (1296) and PXD032664 (105), runs of up to dozens of scans chained across 15 ppm.
-/// A neighbour gap between the verified bounds fails closed.
-fn group_precursors(rows: &mut [Row]) -> Result<()> {
+/// ascending order, are split wherever a value lies 10 ppm or more above the previous one (relative
+/// to that one); every scan reports the mean of its run, whatever its survey scan, time or charge
+/// state. Verified on every MS/MS scan of 3T3-L1_LD.d (354, oracle slices), PXD007772 (578),
+/// PXD020215 (699), PXD020434 (1296) and PXD032664 (105), and with chosen precursors written into
+/// PXD007772: 280 pairs within three last bits of the limit, and chains of up to 5 members in any
+/// scan order (scripts/agilent_precursor_groups.py).
+fn group_precursors(rows: &mut [Row]) {
     let mut ms2: Vec<usize> = (0..rows.len())
         .filter(|&i| rows[i].scan_type == MSScanType::ProductIon)
         .collect();
     let mz = |rows: &[Row], i: usize| rows[i].rec.mz_of_interest.unwrap_or(0.0);
     ms2.sort_by(|&a, &b| mz(rows, a).total_cmp(&mz(rows, b)).then(a.cmp(&b)));
     let mut runs: Vec<Vec<usize>> = Vec::new();
-    for (k, &i) in ms2.iter().enumerate() {
-        let m = mz(rows, i);
-        let gap = (k > 0).then(|| {
-            let prev = mz(rows, ms2[k - 1]);
-            (m - prev) / prev * 1e6
-        });
-        match gap {
-            Some(d) if d > PRECURSOR_GROUP_VERIFIED.0 && d < PRECURSOR_GROUP_VERIFIED.1 => {
-                return Err(unsupported(format!(
-                    "MS/MS precursors {} and {m} (scans {} and {}) are {d:.3} ppm apart: whether MHDAC chains them is unverified (verified: chained up to {} ppm, split from {} ppm)",
-                    mz(rows, ms2[k - 1]),
-                    rows[ms2[k - 1]].rec.scan_id,
-                    rows[i].rec.scan_id,
-                    PRECURSOR_GROUP_VERIFIED.0,
-                    PRECURSOR_GROUP_VERIFIED.1
-                )));
+    for &i in &ms2 {
+        match runs.last_mut() {
+            Some(run) if same_precursor_group(mz(rows, run[run.len() - 1]), mz(rows, i)) => {
+                run.push(i);
             }
-            Some(d) if d <= PRECURSOR_GROUP_PPM => runs.last_mut().expect("k > 0").push(i),
             _ => runs.push(vec![i]),
         }
     }
@@ -1474,7 +1464,11 @@ fn group_precursors(rows: &mut [Row]) -> Result<()> {
             rows[j].precursor_mz = mean;
         }
     }
-    Ok(())
+}
+
+/// Whether MHDAC puts two neighbouring precursor m/z, `lower` first, into one group.
+fn same_precursor_group(lower: f64, upper: f64) -> bool {
+    (upper - lower) / lower * 1e6 < PRECURSOR_GROUP_PPM
 }
 
 /// `encode_xml_datetime(getAcquisitionTime(false))`: Contents.xml `AcquiredTime` written with "Z".
@@ -2053,6 +2047,22 @@ mod tests {
         );
     }
     use super::*;
+
+    /// Neighbours around the limit, as msconvert groups them (agilent_precursor_groups.py), and the
+    /// two pairs that used to be refused: PXD031402 ecoli_4 (9.979 ppm), PXD028577 (10.056 ppm).
+    #[test]
+    fn precursor_groups_end_at_10_ppm() {
+        let above = |ppm: f64| 500.0 * (1.0 + ppm * 1e-6);
+        for (ppm, chained) in [
+            (0.0, true),
+            (9.979, true),
+            (9.999_999, true),
+            (10.000_001, false),
+            (10.056, false),
+        ] {
+            assert_eq!(same_precursor_group(500.0, above(ppm)), chained, "{ppm}");
+        }
+    }
 
     #[test]
     fn decimal7_gives_the_short_decimal() {
