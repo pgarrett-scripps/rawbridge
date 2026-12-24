@@ -1316,22 +1316,36 @@ impl RawData {
         Ok((times, values))
     }
 
-    /// `ChromatogramReader.ReadMassChromatogram(function, Q1, 1.0)` of a SIR function: for the mass
-    /// at `offset`, the sum of the channels whose mass lies within 0.5 of it, both edges included
-    /// (public MTBLS209 QC10 with an MRM function stored as SIR and masses 300, 300.49, 300.5,
-    /// 300.51, 301 and more, msconvert 3.0.26121).
-    pub(crate) fn sir_chromatogram(&self, function: i32, offset: usize) -> Result<Points> {
-        let masses = self.mrm_transitions(function)?;
-        let (times, mut sum) = self.mrm_chromatogram(function, offset)?;
-        for (k, m) in masses.iter().enumerate() {
-            if k != offset && (m.0 - masses[offset].0).abs() <= 0.5 {
-                let (_, other) = self.mrm_chromatogram(function, k)?;
-                for (s, v) in sum.iter_mut().zip(other) {
-                    *s += v;
+    /// `ReadScan(function, 1, precursorMZs, intensities)` of a SIR function: its masses in ascending
+    /// order (public MTBLS209 QC10 with an MRM function stored as SIR and masses 565.5, 566, 565,
+    /// msconvert 3.0.26121).
+    pub(crate) fn sir_masses(&self, function: i32) -> Result<Vec<f32>> {
+        let transitions = self.mrm_transitions(function)?;
+        let mut masses: Vec<f32> = transitions.into_iter().map(|t| t.0).collect();
+        masses.sort_by(f32::total_cmp);
+        Ok(masses)
+    }
+
+    /// `ChromatogramReader.ReadMassChromatogram(function, mass, 1.0)` of a SIR function: the sum of
+    /// the channels whose mass lies within 0.5 of `mass`, both edges included (the same copy of
+    /// QC10 with masses 300, 300.49, 300.5, 300.51, 301 and more).
+    pub(crate) fn sir_chromatogram(&self, function: i32, mass: f32) -> Result<Points> {
+        let mut sum: Option<Points> = None;
+        for (k, (m, _)) in self.mrm_transitions(function)?.into_iter().enumerate() {
+            if (m - mass).abs() > 0.5 {
+                continue;
+            }
+            let channel = self.mrm_chromatogram(function, k)?;
+            match &mut sum {
+                None => sum = Some(channel),
+                Some((_, total)) => {
+                    for (t, v) in total.iter_mut().zip(channel.1) {
+                        *t += v;
+                    }
                 }
             }
         }
-        Ok((times, sum))
+        Ok(sum.unwrap_or_default())
     }
 
     /// `AnalogChannelNames`, `AnalogChannelUnits`, `AnalogTimesByChannel` and

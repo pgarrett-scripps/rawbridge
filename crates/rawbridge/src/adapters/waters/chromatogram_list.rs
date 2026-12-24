@@ -120,8 +120,8 @@ impl ChromatogramListWaters {
                 }
             };
             if spectrum_type == MS_SIM_spectrum {
-                // SIR: one chromatogram per channel (`RawData::sir_chromatogram`)
-                for (i, (q1, _)) in channels.into_iter().enumerate() {
+                // SIR: one chromatogram per mass
+                for (i, q1) in raw.sir_masses(function)?.into_iter().enumerate() {
                     let id = format!(
                         "SIM SIC Q1={} function={} offset={i}",
                         stream_float(q1),
@@ -302,7 +302,7 @@ impl ChromatogramList for ChromatogramListWaters {
                 )?;
                 let (times, intensities) = self
                     .raw
-                    .sir_chromatogram(ie.function, ie.offset)
+                    .sir_chromatogram(ie.function, ie.q1)
                     .map_err(io_err)?;
                 if get_binary_data {
                     let t: Vec<f64> = times.iter().map(|&x| f64::from(x)).collect();

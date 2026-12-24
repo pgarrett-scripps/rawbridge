@@ -195,7 +195,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   exact).
 - **SIR chromatograms** (`ReadMassChromatogram(function, Q1, 1.0)`): one `SIM SIC Q1=<m/z> function=N
   offset=0` chromatogram per channel, Q1 from the function record (+0xA0), the stored 2-byte values of
-  every scan (QC10 functions 1-4, equal). With several masses (`offset=0..n-1`)
+  every scan (QC10 functions 1-4, equal). With several masses (ascending, `offset=0..n-1`)
   each value is the sum of the channels within 0.5 of the mass, both edges included (QC10 with an MRM function
   stored as SIR and masses 300 with 300.49, 300.5, 300.51 and 301; no public run with such a function was found).
 - **`--srmAsSpectra`**: every scan of an MRM function becomes an SRM spectrum (MS2, centroid; the 2-byte
