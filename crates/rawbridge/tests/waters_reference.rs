@@ -461,79 +461,6 @@ fn dda_processing_on_ion_mobility_dda() {
     );
 }
 
-/// A SIR function with more than one channel fails closed: only one channel per function is
-/// verified (public MTBLS209 QC10), and several channels could fall in one another's +-0.5 m/z
-/// window of `ReadMassChromatogram`. The input is a copy of QC10.raw's SIR and MRM functions
-/// (1-9) whose function 1 index and data are rewritten to store two 2-byte values per scan.
-#[test]
-fn sir_function_with_several_channels_fails_closed() {
-    let src = PathBuf::from(std::env::var("HOME").unwrap_or_default())
-        .join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw");
-    if !present(&[&src]) {
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("rb-waters-sir2-{}.raw", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for e in std::fs::read_dir(&src).unwrap() {
-        let p = e.unwrap().path();
-        let name = p.file_name().unwrap().to_string_lossy().to_string();
-        // functions 10 and 11 (tens of MB) are left out: a function without its files is skipped
-        if name.starts_with("_FUNC010") || name.starts_with("_FUNC011") {
-            continue;
-        }
-        std::fs::copy(&p, dir.join(&name)).unwrap();
-    }
-    // Function 1: 22-byte index records, one 2-byte value per scan. Store each value twice
-    // and give every record a count of 2 at offset 4 x scan.
-    let idx = std::fs::read(src.join("_FUNC001.IDX")).unwrap();
-    let dat = std::fs::read(src.join("_FUNC001.DAT")).unwrap();
-    assert_eq!(idx.len() % 22, 0);
-    assert_eq!(dat.len(), idx.len() / 22 * 2);
-    let mut idx2 = idx.clone();
-    for (i, r) in idx2.as_chunks_mut::<22>().0.iter_mut().enumerate() {
-        let w = u32::from_le_bytes(r[4..8].try_into().unwrap());
-        assert_eq!(w & 0x003F_FFFF, 1);
-        r[0..4].copy_from_slice(&(4 * i as u32).to_le_bytes());
-        r[4..8].copy_from_slice(&((w & !0x003F_FFFF) | 2).to_le_bytes());
-    }
-    let dat2: Vec<u8> = dat
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .flat_map(|v| [v[0], v[1], v[0], v[1]])
-        .collect();
-    std::fs::write(dir.join("_FUNC001.IDX"), idx2).unwrap();
-    std::fs::write(dir.join("_FUNC001.DAT"), dat2).unwrap();
-
-    let read = |d: &Path| {
-        ReaderWaters
-            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    };
-    let unchanged = dir.with_extension("orig.raw");
-    let _ = std::fs::remove_dir_all(&unchanged);
-    std::fs::create_dir_all(&unchanged).unwrap();
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        std::fs::copy(&p, unchanged.join(p.file_name().unwrap())).unwrap();
-    }
-    std::fs::copy(src.join("_FUNC001.IDX"), unchanged.join("_FUNC001.IDX")).unwrap();
-    std::fs::copy(src.join("_FUNC001.DAT"), unchanged.join("_FUNC001.DAT")).unwrap();
-    let ok = read(&unchanged);
-    let err = read(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-    std::fs::remove_dir_all(&unchanged).unwrap();
-    // the copy without functions 10 and 11 reads; only the second channel makes it fail
-    ok.unwrap();
-    let e = err.expect_err("a SIR function with two channels should fail closed");
-    assert!(
-        e.contains("SIR function 1: 2 channels are unverified"),
-        "{e}"
-    );
-}
-
 /// A copy of public MTBLS209 QC10.raw's SIR and MRM functions (1-9) in a new temporary
 /// directory named after `tag`, or `None` (skipped) when QC10.raw is absent.
 fn qc10_sir_mrm_copy(tag: &str) -> Option<PathBuf> {
@@ -556,52 +483,12 @@ fn qc10_sir_mrm_copy(tag: &str) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// `dir` read with the default configuration: `Ok`, or the error as a string after checking it
-/// is `Error::Unsupported`.
-fn read_unsupported(dir: &Path) -> std::result::Result<(), String> {
-    match ReaderWaters.read(dir.to_str().unwrap(), &[], 0, &ReaderConfig::default()) {
-        Ok(_) => Ok(()),
-        Err(rawbridge_msdata::io::Error::Unsupported(m)) => Err(m),
-        Err(e) => panic!("{}: not an Unsupported error: {e}", dir.display()),
-    }
-}
-
-/// SIR (code 1) and MS2 (code 11) are verified on negative-ion functions only (QC10, ES-):
-/// a positive-ion one fails closed. The input is the QC10 copy whose function 1 record code
-/// (`_FUNCTNS.INF` +0) is rewritten without the negative-ion bit 0x20, as SIR and as MS2.
-#[test]
-fn positive_ion_sir_and_ms2_functions_fail_closed() {
-    let Some(dir) = qc10_sir_mrm_copy("pos") else {
-        return;
-    };
-    let functns = std::fs::read(dir.join("_FUNCTNS.INF")).unwrap();
-    assert_eq!(u16::from_le_bytes([functns[0], functns[1]]), 0x0921);
-    let mut results = vec![("unchanged", read_unsupported(&dir))];
-    for (code, label) in [(0x0901u16, "SIR"), (0x090B, "MS2")] {
-        let mut f = functns.clone();
-        f[0..2].copy_from_slice(&code.to_le_bytes());
-        std::fs::write(dir.join("_FUNCTNS.INF"), f).unwrap();
-        results.push((label, read_unsupported(&dir)));
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-    for (label, r) in results {
-        match label {
-            "unchanged" => r.unwrap(),
-            _ => {
-                let e = r.expect_err(label);
-                let want = format!("function 1: positive-ion {label} functions are unverified");
-                assert!(e.contains(&want), "{label}: {e}");
-            }
-        }
-    }
-}
-
 /// The `_FUNCTNS.INF` record holds the (Q1, Q3) of at most 32 MRM transitions (+0xA0 and
-/// +0x120, 32 f32 slots each), so a function with more fails closed rather than reading past
-/// them. The input is the QC10 copy whose MRM function 9 (3 transitions, 22-byte index records,
-/// 2-byte values) is rewritten to store `n` values per scan: 32 reads, 33 fails.
+/// +0x120, 32 f32 slots each), so the chromatograms of a function with more are left out, with a
+/// warning, and the rest is read. The input is the QC10 copy whose MRM function 9 (3 transitions, 22-byte index records,
+/// 2-byte values) is rewritten to store `n` values per scan: 32 gives all of them, 33 none.
 #[test]
-fn more_than_32_mrm_transitions_fail_closed() {
+fn more_than_32_mrm_transitions_are_left_out() {
     let mut results = Vec::new();
     for n in [32usize, 33] {
         let Some(dir) = qc10_sir_mrm_copy(&format!("mrm{n}")) else {
@@ -627,22 +514,30 @@ fn more_than_32_mrm_transitions_fail_closed() {
             .collect();
         std::fs::write(dir.join("_FUNC009.IDX"), idx2).unwrap();
         std::fs::write(dir.join("_FUNC009.DAT"), dat2).unwrap();
-        results.push((n, read_unsupported(&dir)));
+        let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
+            ReaderWaters
+                .read(dir.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+                .unwrap()
+        });
+        let chromatograms = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+        let of_9 = (0..chromatograms.size())
+            .filter(|&i| {
+                let id = &chromatograms.chromatogram_identity(i).unwrap().id;
+                id.contains(" function=9 ")
+            })
+            .count();
+        results.push((n, chromatograms.size(), of_9, warnings));
         std::fs::remove_dir_all(&dir).unwrap();
     }
-    for (n, r) in results {
-        if n <= 32 {
-            r.unwrap_or_else(|e| panic!("{n} transitions: {e}"));
-        } else {
-            let e = r.expect_err("33 MRM transitions should fail closed");
-            assert!(
-                e.contains(
-                    "MRM function 9: 33 transitions exceed the 32 the function record holds"
-                ),
-                "{e}"
-            );
-        }
-    }
+    let (_, with, all, quiet) = &results[0];
+    assert_eq!((*all, quiet.len()), (32, 0));
+    let (_, without, none, warnings) = &results[1];
+    assert_eq!((*none, *without), (0, with - 32));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("function 9") && warnings[0].contains("33 transitions exceed the 32"),
+        "{warnings:?}"
+    );
 }
 
 /// `--ignoreCalibrationScans` on public files with a lock mass function, against pwiz 3.0.26121
@@ -1131,5 +1026,235 @@ fn public_synapt_xs_lockmass_matches_pwiz() {
                 ppm[ppm.len() - 1]
             );
         }
+    }
+}
+
+/// Runs with a missing, odd or unreadable part the spectra do not need are read as msconvert
+/// reads them. Each case changes one thing in a copy of a fixture and compares everything with
+/// msconvert 3.0.26121 on the same copy (references under
+/// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/readable-runs/`), and checks the
+/// warnings.
+mod readable_runs {
+    use super::*;
+
+    const RECORD: usize = 416;
+
+    fn home() -> PathBuf {
+        PathBuf::from(std::env::var("HOME").unwrap_or_default())
+    }
+
+    fn qc10() -> PathBuf {
+        home().join("Data/public/rawbridge/waters/MTBLS209/raw/QC10.raw")
+    }
+
+    fn edit(path: PathBuf, f: impl FnOnce(&mut Vec<u8>)) {
+        let old = std::fs::read(&path).unwrap();
+        let mut new = old.clone();
+        f(&mut new);
+        assert_ne!(old, new, "{}: nothing changed", path.display());
+        std::fs::write(path, new).unwrap();
+    }
+
+    fn remove(dir: &Path, names: &[&str]) {
+        for n in names {
+            std::fs::remove_file(dir.join(n)).unwrap();
+        }
+    }
+
+    /// Changes the first word of a function's `_FUNCTNS.INF` record.
+    fn code(dir: &Path, function: usize, f: impl Fn(u16) -> u16) {
+        edit(dir.join("_FUNCTNS.INF"), |b| {
+            let at = (function - 1) * RECORD;
+            let w = f(u16::from_le_bytes([b[at], b[at + 1]]));
+            b[at..at + 2].copy_from_slice(&w.to_le_bytes());
+        });
+    }
+
+    fn function_type(dir: &Path, function: usize, t: u16) {
+        code(dir, function, |w| (w & !0x1F) | t);
+    }
+
+    fn masses(dir: &Path, function: usize, q1: [f32; 3]) {
+        function_type(dir, function, 1);
+        edit(dir.join("_FUNCTNS.INF"), |b| {
+            for (k, m) in q1.iter().enumerate() {
+                let at = (function - 1) * RECORD + 0xA0 + 4 * k;
+                b[at..at + 4].copy_from_slice(&m.to_le_bytes());
+            }
+        });
+    }
+
+    fn positive(dir: &Path) {
+        for function in 1..=10 {
+            code(dir, function, |w| (w & !0x3E0) | 0x100);
+        }
+    }
+
+    /// `src` with `change` applied reads like the reference `name`; returns the warnings.
+    fn check(
+        src: &Path,
+        name: &str,
+        range: Option<(usize, usize)>,
+        change: impl FnOnce(&Path),
+    ) -> Vec<String> {
+        let reference = home()
+            .join("Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/readable-runs")
+            .join(format!("{name}.mzML"));
+        if !present(&[src, &reference]) {
+            return Vec::new();
+        }
+        let tag = name.replace('/', "-");
+        let dir =
+            std::env::temp_dir().join(format!("rb-waters-rr-{}-{tag}.raw", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for e in std::fs::read_dir(src).unwrap() {
+            let p = e.unwrap().path();
+            std::fs::write(dir.join(p.file_name().unwrap()), std::fs::read(&p).unwrap()).unwrap();
+        }
+        change(&dir);
+        let cfg = ReaderConfig::default();
+        let result = std::panic::catch_unwind(|| {
+            rawbridge_msdata::warning::collect(|| {
+                assert_matches_at(&dir, &reference, &cfg, range, true);
+            })
+            .1
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        result.unwrap_or_else(|_| panic!("{name} differs"))
+    }
+
+    fn one_warning(warnings: &[String], parts: &[&str]) {
+        assert_eq!(warnings.len(), 1, "{parts:?}: {warnings:?}");
+        for part in parts {
+            assert!(warnings[0].contains(part), "{part}: {warnings:?}");
+        }
+    }
+
+    /// The polarity bits of every function set to positive: no public positive SIR or MS2 run was
+    /// found. Only the polarity terms and the `- ` of the SRM ids change in msconvert's output.
+    #[test]
+    fn positive_sir_mrm_and_ms2_functions() {
+        let quiet = check(&qc10(), "pos", Some((0, 2999)), positive);
+        assert_eq!(quiet, Vec::<String>::new());
+    }
+
+    /// MRM function 6 or 7 (three values per scan) stored as SIR: each mass sums the channels
+    /// within 0.5 of it, edges included.
+    #[test]
+    fn sir_functions_with_several_masses() {
+        let far = |d: &Path| {
+            masses(d, 6, [300.0, 400.0, 500.0]);
+            masses(d, 7, [300.0, 400.0, 500.0]);
+        };
+        let first = Some((0, 0));
+        for (name, q1) in [
+            ("sir_half", [300.0f32, 300.5, 301.0]),
+            ("sir_in", [300.0, 300.49, 301.2]),
+            ("sir_out", [300.0, 300.51, 301.2]),
+            ("sir_hi", [565.5, 566.0, 565.0]),
+        ] {
+            let quiet = check(&qc10(), name, first, |d| {
+                far(d);
+                masses(d, 6, q1);
+            });
+            assert_eq!(quiet, Vec::<String>::new());
+        }
+        let quiet = check(&qc10(), "pos_sir_far", first, |d| {
+            far(d);
+            positive(d);
+        });
+        assert_eq!(quiet, Vec::<String>::new());
+    }
+
+    /// Bits 5 and 6 of the index flags decide between profile and centroid.
+    #[test]
+    fn profile_or_centroid_from_the_index_flags() {
+        for (fixture, short, len) in [
+            ("MSe_Short.raw", "MSe_Sh", 30),
+            ("DDA_IsolationWindow.raw", "DDA_Is", 30),
+            ("ATEHLSTLSEK_LM_684.3469.raw", "ATEHLS", 30),
+            ("091204_NFDM_008.raw", "091204", 22),
+        ] {
+            for (name, change) in [
+                ("flag5", (|f| f ^ 0x20) as fn(u32) -> u32),
+                ("flag6", |f| f ^ 0x40),
+            ] {
+                check(
+                    &data().join(fixture),
+                    &format!("flags/{short}_{name}"),
+                    Some((0, 0)),
+                    |d| {
+                        for e in std::fs::read_dir(d).unwrap() {
+                            let p = e.unwrap().path();
+                            let n = p.file_name().unwrap().to_string_lossy().to_uppercase();
+                            if !(n.starts_with("_FUNC0") && n.ends_with(".IDX")) {
+                                continue;
+                            }
+                            edit(p, |b| {
+                                for r in b.chunks_exact_mut(len) {
+                                    let w = u32::from_le_bytes(r[4..8].try_into().unwrap());
+                                    let w = (w & 0x003F_FFFF) | (change(w >> 22) << 22);
+                                    r[4..8].copy_from_slice(&w.to_le_bytes());
+                                }
+                            });
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    /// The type code of function 3 of 091204_NFDM_008 (TOF Daughter) changed.
+    #[test]
+    fn function_types() {
+        let nfdm = data().join("091204_NFDM_008.raw");
+        for t in [0u16, 4, 5, 7, 8, 10, 12, 13, 20, 24] {
+            let quiet = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
+                function_type(d, 3, t);
+            });
+            assert_eq!(quiet, Vec::<String>::new(), "type {t}");
+        }
+        for (t, name) in [(14u16, "PSD"), (30, "ASP NRMS")] {
+            let w = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
+                function_type(d, 3, t);
+            });
+            one_warning(&w, &[name, "function 3 (4 scans)"]);
+        }
+        let w = check(&nfdm, "f3_31", None, |d| function_type(d, 3, 31));
+        one_warning(&w, &["chromatograms of function 3 (4 scans)"]);
+    }
+
+    #[test]
+    fn analog_channels_that_cannot_be_read() {
+        let qc = data().join("QC_LCMS2-2_23_268-1-1.raw");
+        let w = check(&qc, "an_noinf", None, |d| remove(d, &["_CHROMS.INF"]));
+        one_warning(&w, &["_CHROMS.INF", "4 analog channels"]);
+        let w = check(&qc, "an_no2", None, |d| remove(d, &["_CHRO002.DAT"]));
+        one_warning(&w, &["_CHRO002.DAT"]);
+        let w = check(&qc, "an_cut3", None, |d| {
+            edit(d.join("_CHRO003.DAT"), |b| b.truncate(b.len() - 3));
+        });
+        one_warning(&w, &["_CHRO003.DAT"]);
+    }
+
+    #[test]
+    fn drift_functions_without_their_side_files() {
+        let hdmse = data().join("HDMSe_Short_noLM.raw");
+        let quiet = check(&hdmse, "im_push2", None, |d| {
+            edit(d.join("_extern.inf"), |b| {
+                let key = b"ADC Pushes Per IMS Increment\t\t\t1";
+                let at = b.windows(key.len()).position(|w| w == key).unwrap();
+                b[at + key.len() - 1] = b'2';
+            });
+        });
+        assert_eq!(quiet, Vec::<String>::new());
+        let w = check(&hdmse, "im_noind", None, |d| remove(d, &["_func002.ind"]));
+        one_warning(&w, &["_func002.ind", "function 2"]);
+        let w = check(&hdmse, "im_nocdt", None, |d| remove(d, &["_func002.cdt"]));
+        one_warning(&w, &["_func002.cdt", "function 2"]);
+        let sonar = data().join("SONAR_Short.raw");
+        let w = check(&sonar, "so_noinf", None, |d| remove(d, &["_sonar.inf"]));
+        one_warning(&w, &["_sonar.inf"]);
     }
 }

@@ -12,6 +12,7 @@ use crate::adapters::waters::raw::RawData;
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::SetValue;
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -113,19 +114,15 @@ impl SpectrumListWaters {
             if self.config.ignore_calibration_scans && self.is_lock_mass_function(function) {
                 continue;
             }
-            let (_, spectrum_type) = translate_function_type(f.function_type(), f.number)?;
+            let Some((_, spectrum_type)) = translate_function_type(f.function_type()) else {
+                continue;
+            };
             if (spectrum_type == MS_SRM_spectrum && !self.config.srm_as_spectra)
                 || spectrum_type == MS_SIM_spectrum
                 || spectrum_type == MS_constant_neutral_loss_spectrum
                 || spectrum_type == MS_constant_neutral_gain_spectrum
             {
                 continue;
-            }
-            if f.continuum.is_none() {
-                return Err(crate::adapters::waters::raw::unsupported(format!(
-                    "[SpectrumList_Waters] function {}: whether its spectra are profile or centroid is unverified for this storage layout",
-                    f.number
-                )));
             }
             if f.drift_bins > 0 {
                 bins_of.insert(function, f.drift_bins);
@@ -209,6 +206,18 @@ impl SpectrumListWaters {
             let survey = match f.function_type() {
                 0 | 18 => true,
                 16 => false,
+                // chromatograms only, as without --ddaProcessing
+                1 | 9 => continue,
+                code if !translate_function_type(code)
+                    .is_some_and(|(_, t)| t == MS_MS1_spectrum || t == MS_MSn_spectrum) =>
+                {
+                    warn(&format!(
+                        "[SpectrumList_Waters] --ddaProcessing: function {} ({} scans) holds no mass spectra and is left out",
+                        f.number,
+                        raw.scans_in_function(function)?
+                    ));
+                    continue;
+                }
                 code => {
                     return Err(crate::adapters::waters::raw::unsupported(format!(
                         "[SpectrumList_Waters] --ddaProcessing: function {} has type code {code}; how the MassLynx DDA processor reports it is unverified",
@@ -217,12 +226,6 @@ impl SpectrumListWaters {
                 }
             };
             // drift functions: the processor reads the drift-summed DAT scans (HDDDA_Short_noLM)
-            if f.continuum.is_none() {
-                return Err(crate::adapters::waters::raw::unsupported(format!(
-                    "[SpectrumList_Waters] --ddaProcessing: function {} has an unverified storage layout",
-                    f.number
-                )));
-            }
             let n = raw.scans_in_function(function)?;
             let mut first = 0;
             while first < n {
@@ -310,9 +313,15 @@ impl SpectrumListWaters {
             ..Default::default()
         };
 
-        let (mut ms_level, mut spectrum_type) =
-            translate_function_type(f.function_type(), f.number).map_err(io_err)?;
-        let is_ms = spectrum_type != MS_EMR_spectrum;
+        let (mut ms_level, mut spectrum_type) = translate_function_type(f.function_type())
+            .ok_or_else(|| {
+                runtime(format!(
+                    "[SpectrumList_Waters] function {} has no known type",
+                    f.number
+                ))
+            })?;
+        // pwiz writes spectra of type Off and of the voltage and magnetic scans without type or level
+        let is_ms = spectrum_type != MS_EMR_spectrum && spectrum_type != CVID_Unknown;
         let x_unit = if is_ms { MS_m_z } else { UO_nanometer };
 
         let mut collision_energy = 0.0;
@@ -339,7 +348,9 @@ impl SpectrumListWaters {
             }
         }
 
-        result.set_cv(spectrum_type);
+        if spectrum_type != CVID_Unknown {
+            result.set_cv(spectrum_type);
+        }
         if is_ms {
             result.set(MS_ms_level, ms_level, CVID_Unknown);
         }
@@ -377,12 +388,7 @@ impl SpectrumListWaters {
             }
         }
 
-        let is_profile = f.continuum.ok_or_else(|| {
-            runtime(format!(
-                "[SpectrumList_Waters] function {}: profile/centroid is unverified",
-                f.number
-            ))
-        })?;
+        let is_profile = f.continuum;
         if is_profile {
             // let peakPicker know this was a profile spectrum even if centroiding is requested
             result.set_cv(MS_profile_spectrum);
@@ -425,12 +431,10 @@ impl SpectrumListWaters {
             _ => {
                 let s = ie.block.unwrap_or(ie.scan);
                 let stats = raw.index_stats(ie.function, s).map_err(io_err)?;
-                result.set(MS_base_peak_m_z, stats.base_peak_mass, CVID_Unknown);
-                result.set(
-                    MS_base_peak_intensity,
-                    stats.base_peak_intensity,
-                    CVID_Unknown,
-                );
+                if let Some((mass, intensity)) = stats.base_peak {
+                    result.set(MS_base_peak_m_z, mass, CVID_Unknown);
+                    result.set(MS_base_peak_intensity, intensity, CVID_Unknown);
+                }
                 result.set(MS_total_ion_current, stats.tic, CVID_Unknown);
                 result.default_array_length = stats.peaks;
             }
@@ -445,7 +449,7 @@ impl SpectrumListWaters {
             ));
             if !self.config.combine_ion_mobility_spectra && self.has_sonar_functions() {
                 // Get the quadrupole filter range this spectrum
-                let (min_quad_mz, max_quad_mz) = raw.sonar_bin_range(ie.scan).map_err(io_err)?;
+                let (min_quad_mz, max_quad_mz) = raw.sonar_bin_range(ie.scan);
                 scan.user_params.push(UserParam::new(
                     "scanning quadrupole position lower bound",
                     min_quad_mz.set_value_string(),
@@ -468,8 +472,9 @@ impl SpectrumListWaters {
 
         // block >= 0 is ion mobility or SONAR
         if ie.block.is_some() && !self.has_sonar_functions() {
-            let drift_time = raw.drift_time(ie.function, ie.scan).map_err(io_err)?;
-            scan.set(MS_ion_mobility_drift_time, drift_time, UO_millisecond);
+            if let Some(t) = raw.drift_time(ie.function, ie.scan).map_err(io_err)? {
+                scan.set(MS_ion_mobility_drift_time, t, UO_millisecond);
+            }
         }
 
         if ms_level > 1 && is_ms {
@@ -610,7 +615,8 @@ impl SpectrumListWaters {
                     );
                     quad_high.data = high;
                     result.binary_data_array_ptrs.push(Arc::new(quad_high));
-                } else {
+                } else if !low.iter().any(|t| t.is_nan()) {
+                    // no array when the drift times are unknown
                     let mut mobility = BinaryDataArray::default();
                     mobility.set(MS_raw_ion_mobility_array, "", UO_millisecond);
                     mobility.data = low;
@@ -631,12 +637,7 @@ impl SpectrumListWaters {
                     None => {
                         let points = match ie.last_scan {
                             Some(last) => raw
-                                .read_dda_scan(
-                                    ie.function,
-                                    ie.scan,
-                                    last,
-                                    f.continuum == Some(true),
-                                )
+                                .read_dda_scan(ie.function, ie.scan, last, f.continuum)
                                 .map_err(io_err)?,
                             None if spectrum_type == MS_SRM_spectrum => {
                                 raw.mrm_spectrum(ie.function).map_err(io_err)?
@@ -676,10 +677,13 @@ impl SpectrumListWaters {
                 continue;
             }
             let (lo, hi) = if sonar {
-                let (lo, hi) = raw.sonar_bin_range(bin).map_err(io_err)?;
+                let (lo, hi) = raw.sonar_bin_range(bin);
                 (f64::from(lo), f64::from(hi))
             } else {
-                (raw.drift_time(function, bin).map_err(io_err)?, 0.0)
+                match raw.drift_time(function, bin).map_err(io_err)? {
+                    Some(t) => (t, 0.0),
+                    None => (f64::NAN, 0.0),
+                }
             };
             for (&m, &i) in masses.iter().zip(intensities) {
                 if self.config.ignore_zero_intensity_points && i == 0.0 {

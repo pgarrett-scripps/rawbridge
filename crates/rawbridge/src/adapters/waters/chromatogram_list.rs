@@ -2,7 +2,7 @@
 // ChromatogramList_Waters.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
 // The MassLynx calls of the original are answered by `crate::adapters::waters::raw`. SIR (SIM) functions
-// give one chromatogram per channel (one channel per function is verified, public MTBLS209 QC10)
+// give one chromatogram per channel (public MTBLS209 QC10)
 // (docs/differences/reader-waters.md).
 
 //! Chromatogram list over a Waters `.raw` directory.
@@ -12,6 +12,7 @@ use crate::adapters::waters::raw::{AnalogChannel, RawData};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -56,7 +57,7 @@ impl ChromatogramListWaters {
         raw: Arc<RawData>,
         config: &ReaderConfig,
     ) -> rawbridge_msdata::io::Result<Self> {
-        let analog = raw.analog_channels()?;
+        let analog = raw.analog_channels();
         let mut list = ChromatogramListWaters {
             base: ChromatogramListBase::default(),
             raw,
@@ -96,7 +97,9 @@ impl ChromatogramListWaters {
 
         let raw = self.raw.clone();
         for f in &raw.functions {
-            let (_, spectrum_type) = translate_function_type(f.function_type(), f.number)?;
+            let Some((_, spectrum_type)) = translate_function_type(f.function_type()) else {
+                continue;
+            };
             if spectrum_type != MS_SRM_spectrum && spectrum_type != MS_SIM_spectrum {
                 continue;
             }
@@ -104,18 +107,20 @@ impl ChromatogramListWaters {
                 continue;
             }
             let function = f.number as i32 - 1;
-            if spectrum_type == MS_SIM_spectrum {
-                // SIR: one chromatogram per channel, `ReadMassChromatogram(function, Q1, 1.0)`:
-                // with one channel that is the stored value of every scan (public MTBLS209 QC10,
-                // functions 1-4). Several channels could fall in one another's +-0.5 window.
-                let channels = raw.mrm_transitions(function)?;
-                if channels.len() != 1 {
-                    return Err(crate::adapters::waters::raw::unsupported(format!(
-                        "[ChromatogramList_Waters] SIR function {}: {} channels are unverified (only one channel per function is verified)",
+            // pwiz: "Unable to read scan 1 of function n", and the function is left out
+            let channels = match raw.mrm_transitions(function) {
+                Ok(c) => c,
+                Err(e) => {
+                    warn(&format!(
+                        "[ChromatogramList_Waters] the chromatograms of function {} ({} scans) are left out: {e}",
                         f.number,
-                        channels.len()
-                    )));
+                        raw.scans_in_function(function)?
+                    ));
+                    continue;
                 }
+            };
+            if spectrum_type == MS_SIM_spectrum {
+                // SIR: one chromatogram per channel (`RawData::sir_chromatogram`)
                 for (i, (q1, _)) in channels.into_iter().enumerate() {
                     let id = format!(
                         "SIM SIC Q1={} function={} offset={i}",
@@ -127,7 +132,7 @@ impl ChromatogramListWaters {
                 continue;
             }
             // MRM: (Q1, Q3) per transition
-            for (i, (q1, q3)) in raw.mrm_transitions(function)?.into_iter().enumerate() {
+            for (i, (q1, q3)) in channels.into_iter().enumerate() {
                 let polarity = if f.is_negative() { "- " } else { "" };
                 let id = format!(
                     "{polarity}SRM SIC Q1={} Q3={} function={} offset={i}",
@@ -168,8 +173,8 @@ impl ChromatogramListWaters {
         for f in &raw.functions {
             let function = f.number as i32 - 1;
             if self.config.global_chromatograms_are_ms1_only {
-                let (_, spectrum_type) = translate_function_type(f.function_type(), f.number)?;
-                if spectrum_type != MS_MS1_spectrum {
+                let spectrum_type = translate_function_type(f.function_type()).map(|t| t.1);
+                if spectrum_type != Some(MS_MS1_spectrum) {
                     continue;
                 }
                 // heuristic to detect high-energy MSe function
@@ -297,7 +302,7 @@ impl ChromatogramList for ChromatogramListWaters {
                 )?;
                 let (times, intensities) = self
                     .raw
-                    .mrm_chromatogram(ie.function, ie.offset)
+                    .sir_chromatogram(ie.function, ie.offset)
                     .map_err(io_err)?;
                 if get_binary_data {
                     let t: Vec<f64> = times.iter().map(|&x| f64::from(x)).collect();

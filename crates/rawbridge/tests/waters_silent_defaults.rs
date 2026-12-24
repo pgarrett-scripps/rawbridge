@@ -136,7 +136,7 @@ fn an_unreadable_sidecar_is_refused() {
     refused(MSE, "big-header", &cfg, "sidecar", |d| {
         edit(d.join("_HEADER.TXT"), pad);
     });
-    refused(MSE, "big-extern", &cfg, "sidecar", |d| {
+    read_with_warning(MSE, "big-extern", &["_extern.inf is not used"], |d| {
         edit(d.join("_extern.inf"), pad);
     });
 }
@@ -237,17 +237,6 @@ fn value_bits_of_unknown_meaning_are_refused() {
 }
 
 #[test]
-fn a_drift_index_without_its_data_is_refused() {
-    refused(
-        "HDMSe_Short_noLM.raw",
-        "no-cdt",
-        &ReaderConfig::default(),
-        "_func001.cdt",
-        |d| std::fs::remove_file(d.join("_func001.cdt")).unwrap(),
-    );
-}
-
-#[test]
 fn an_unknown_sonar_mode_is_refused() {
     refused(
         "SONAR_Short.raw",
@@ -265,13 +254,91 @@ fn an_unknown_sonar_mode_is_refused() {
     );
 }
 
+/// The spectra do not need the values damaged here: the copy reads, with exactly these warnings.
+fn read_with_warning(fixture: &str, tag: &str, want: &[&str], damage: impl FnOnce(&Path)) {
+    let Some(dir) = copy(fixture, tag) else {
+        return;
+    };
+    damage(&dir);
+    let (result, warnings) =
+        rawbridge_msdata::warning::collect(|| read_all(&dir, &ReaderConfig::default()));
+    std::fs::remove_dir_all(&dir).unwrap();
+    result.unwrap_or_else(|e| panic!("{tag}: {e}"));
+    assert_eq!(warnings.len(), want.len(), "{tag}: {warnings:?}");
+    for (w, part) in warnings.iter().zip(want) {
+        assert!(w.contains(part), "{tag}: {warnings:?}");
+    }
+}
+
+/// Rewrites every scan's value of a statistics field.
+fn set_stat(dir: &Path, function: u32, name: &str, value: impl Fn(usize) -> f32) {
+    edit(dir.join(format!("_FUNC{function:03}.STS")), |b| {
+        let at = sts_field(b, name);
+        let header = u16::from_le_bytes([b[0], b[1]]) as usize;
+        let record = u16::from_le_bytes([b[4], b[5]]) as usize;
+        let offset = u16::from_le_bytes([b[at + 4], b[at + 5]]) as usize;
+        for (scan, r) in b[header..].chunks_exact_mut(record).enumerate() {
+            r[offset..offset + 4].copy_from_slice(&value(scan).to_le_bytes());
+        }
+    });
+}
+
 #[test]
-fn an_analog_file_shorter_than_its_header_is_refused() {
-    refused(
-        "QC_LCMS2-2_23_268-1-1.raw",
-        "chro",
-        &ReaderConfig::default(),
-        "_CHRO001.DAT",
-        |d| edit(d.join("_CHRO001.DAT"), |b| b.truncate(100)),
+fn unknown_drift_times_are_left_out() {
+    const HDMSE: &str = "HDMSe_Short_noLM.raw";
+    read_with_warning(
+        HDMSE,
+        "no-pusher",
+        &["function 1: a scan has no Pusher"],
+        |d| {
+            set_stat(d, 1, "Pusher Frequency", |_| 0.0);
+        },
     );
+}
+
+#[test]
+fn a_function_without_scans_or_points_is_read_past() {
+    const NFDM: &str = "091204_NFDM_008.raw";
+    read_with_warning(NFDM, "no-scans", &["function 2 has no scans"], |d| {
+        edit(d.join("_FUNC002.IDX"), Vec::clear);
+        edit(d.join("_FUNC002.DAT"), Vec::clear);
+    });
+    read_with_warning(NFDM, "no-points", &[], |d| {
+        edit(d.join("_FUNC002.DAT"), Vec::clear);
+        edit(d.join("_FUNC002.IDX"), |b| {
+            for r in b.as_chunks_mut::<22>().0 {
+                r[0..6].copy_from_slice(&[0; 6]);
+                r[6] &= 0xC0;
+            }
+        });
+    });
+}
+
+#[test]
+fn a_reference_function_without_calibration_is_left_out() {
+    read_with_warning(
+        MSE,
+        "ref-cal",
+        &["function 3 (lock mass reference, 1 scans)"],
+        |d| {
+            edit(d.join("_HEADER.TXT"), |b| {
+                let text: String = b.iter().map(|&c| char::from(c)).collect();
+                let out = text.replace("$$ Cal Function 3:", "$$ Cal Function 9:");
+                assert_ne!(out, text);
+                *b = out.chars().map(|c| c as u8).collect();
+            });
+        },
+    );
+}
+
+#[test]
+fn a_path_with_other_than_ascii_characters_is_read() {
+    let Some(dir) = copy(MSE, "ascii") else {
+        return;
+    };
+    let accented = dir.with_file_name(format!("rb-waters-Größe-{}.raw", std::process::id()));
+    std::fs::rename(&dir, &accented).unwrap();
+    let result = read_all(&accented, &ReaderConfig::default());
+    std::fs::remove_dir_all(&accented).unwrap();
+    result.unwrap();
 }

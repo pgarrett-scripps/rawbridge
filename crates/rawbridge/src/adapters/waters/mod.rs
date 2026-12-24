@@ -104,25 +104,9 @@ impl Reader for ReaderWaters {
                 "[Reader_Waters::read] multiple runs not supported".into(),
             ));
         }
-        if let Some(c) = path.chars().find(|c| !c.is_ascii() || c.is_ascii_control()) {
-            return Err(Error::Malformed(format!(
-                "[Reader_Waters::read()] Waters API does not support Unicode in filepaths ('{c}')"
-            )));
-        }
+        // pwiz refuses a path with non-ASCII characters only when Windows has no short name for
+        // it, for its vendor library's sake; nothing here needs ASCII.
         let raw = Arc::new(RawData::open(Path::new(path))?);
-        // SIR (code 1) and MS2 (code 11) are verified on negative-ion functions only (public
-        // MTBLS209 QC10, ES-); a positive-ion one fails closed until an oracle shows it.
-        if let Some(f) = raw
-            .functions
-            .iter()
-            .find(|f| matches!(f.function_type(), 1 | 11) && !f.is_negative())
-        {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Waters] function {}: positive-ion {} functions are unverified (only negative-ion ones are)",
-                f.number,
-                if f.function_type() == 1 { "SIR" } else { "MS2" }
-            )));
-        }
         // pwiz 3.0.26121 itself fails --ddaProcessing on SONAR, MSe and HDMSe ("Incorrect
         // acquisition type"): only DDA acquisitions (a TOF MS/MS function, code 16) are read.
         // Ion-mobility DDA (HDDDA_Short_noLM) gives the drift-summed scans.
@@ -194,8 +178,9 @@ fn fill_in_metadata(
     }
 
     for f in &raw.functions {
-        let (_, spectrum_type) = detail::translate_function_type(f.function_type(), f.number)?;
-        if spectrum_type != CVID_Unknown {
+        if let Some((_, spectrum_type)) = detail::translate_function_type(f.function_type())
+            && spectrum_type != CVID_Unknown
+        {
             msd.file_description.file_content.set_cv(spectrum_type);
         }
     }

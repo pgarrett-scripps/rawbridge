@@ -2,14 +2,12 @@
 // (translateFunctionType, translate(PolarityType)) at ed8dc8a (Apache-2.0). See NOTICE.
 //
 // pwiz switches on the vendor API's function type enum. The numeric codes of that enum are
-// not taken from the vendor API: the table below holds only the `_FUNCTNS.INF` codes observed on
-// corpus fixtures together with the spectrum type msconvert gives them (provenance in
-// docs/differences/reader-waters.md). Other codes fail closed.
+// not taken from the vendor API: the table below holds the `_FUNCTNS.INF` codes together with the
+// spectrum type msconvert gives them, on corpus fixtures or on copies of 091204_NFDM_008.raw with
+// the code of one function changed (provenance in docs/differences/reader-waters.md).
 
 //! Function type and polarity translation.
 
-use crate::adapters::waters::raw::unsupported;
-use rawbridge_msdata::io::Result;
 use rawbridge_msdata::model::*;
 
 /// pwiz `translateFunctionType`: (ms level, spectrum type) of a function type code.
@@ -24,19 +22,40 @@ use rawbridge_msdata::model::*;
 /// | 12 | Diode_Array | 0, EMR | QC_LCMS2-2_23_268-1-1 |
 /// | 16 | TOF_Daughter | 2, MSn | DDA_IsolationWindow, 091204_NFDM_008 |
 /// | 18 | TOF_MS | 1, MS1 | MSe_Short, HDMSe_Short_noLM, 091204_NFDM_008 |
-pub(crate) fn translate_function_type(code: u16, function_number: u32) -> Result<(i32, CVID)> {
-    Ok(match code {
-        0 | 18 => (1, MS_MS1_spectrum),
+/// | 5, 10, 13, 15, 17, 19 | Parents, Q1F, TOF, TOF_Survey, MALDI_TOF, TOF_Parent | 1, MS1 | changed code |
+/// | 24 | Auto_Daughters | 2, MSn | changed code |
+/// | 7, 8 | Neutral_Loss, Neutral_Gain | 2, no spectra listed | changed code |
+/// | 28, 29, 31 | AutoSpec MRM types | 2, SRM | changed code |
+/// | 4, 20-23 | Off, voltage and magnetic scans | 0, none | changed code |
+///
+/// `None` for the types pwiz does not translate (2 DLY, 3 CAT, 14 PSD, 25 ASP BE, 26 ASP B2E,
+/// 27 ASP CNL, 30 ASP NRMS): it skips such a function with a message.
+pub(crate) fn translate_function_type(code: u16) -> Option<(i32, CVID)> {
+    Some(match code {
+        0 | 5 | 10 | 13 | 15 | 17 | 18 | 19 => (1, MS_MS1_spectrum),
         1 => (1, MS_SIM_spectrum),
-        6 | 11 | 16 => (2, MS_MSn_spectrum),
-        9 => (2, MS_SRM_spectrum),
+        6 | 11 | 16 | 24 => (2, MS_MSn_spectrum),
+        7 => (2, MS_constant_neutral_loss_spectrum),
+        8 => (2, MS_constant_neutral_gain_spectrum),
+        9 | 28 | 29 | 31 => (2, MS_SRM_spectrum),
         12 => (0, MS_EMR_spectrum),
-        other => {
-            return Err(unsupported(format!(
-                "[Reader_Waters] function {function_number}: function type {other} has no verified translation"
-            )));
-        }
+        4 | 20..=23 => (0, CVID_Unknown),
+        _ => return None,
     })
+}
+
+/// The vendor library's name of a function type pwiz does not translate.
+pub(crate) fn untranslated_name(code: u16) -> &'static str {
+    match code {
+        2 => "DLY",
+        3 => "CAT",
+        14 => "PSD",
+        25 => "ASP BE",
+        26 => "ASP B2E",
+        27 => "ASP CNL",
+        30 => "ASP NRMS",
+        _ => "unknown",
+    }
 }
 
 /// pwiz `translate(PolarityType)` for the two polarities the code bit distinguishes.
@@ -52,27 +71,28 @@ pub(crate) fn translate_polarity(negative: bool) -> CVID {
 mod tests {
     use super::*;
 
+    /// msconvert 3.0.26121 on copies of 091204_NFDM_008.raw with function 3's code changed.
     #[test]
-    fn verified_codes_only() {
+    fn function_types_as_msconvert() {
+        let codes = |want: Option<(i32, CVID)>| -> Vec<u16> {
+            (0..32)
+                .filter(|&c| translate_function_type(c) == want)
+                .collect()
+        };
         assert_eq!(
-            translate_function_type(18, 1).unwrap(),
-            (1, MS_MS1_spectrum)
+            codes(Some((1, MS_MS1_spectrum))),
+            [0, 5, 10, 13, 15, 17, 18, 19]
         );
-        assert_eq!(
-            translate_function_type(16, 2).unwrap(),
-            (2, MS_MSn_spectrum)
+        assert_eq!(codes(Some((2, MS_MSn_spectrum))), [6, 11, 16, 24]);
+        assert_eq!(codes(Some((2, MS_SRM_spectrum))), [9, 28, 29, 31]);
+        assert_eq!(codes(Some((1, MS_SIM_spectrum))), [1]);
+        assert_eq!(codes(Some((0, MS_EMR_spectrum))), [12]);
+        assert_eq!(codes(Some((0, CVID_Unknown))), [4, 20, 21, 22, 23]);
+        assert_eq!(codes(None), [2, 3, 14, 25, 26, 27, 30]);
+        assert!(
+            codes(None)
+                .iter()
+                .all(|&c| untranslated_name(c) != "unknown")
         );
-        assert_eq!(translate_function_type(9, 1).unwrap(), (2, MS_SRM_spectrum));
-        assert_eq!(
-            translate_function_type(12, 3).unwrap(),
-            (0, MS_EMR_spectrum)
-        );
-        assert_eq!(translate_function_type(1, 1).unwrap(), (1, MS_SIM_spectrum));
-        assert_eq!(
-            translate_function_type(11, 10).unwrap(),
-            (2, MS_MSn_spectrum)
-        );
-        assert!(translate_function_type(19, 1).is_err());
-        assert!(translate_function_type(2, 1).is_err());
     }
 }
