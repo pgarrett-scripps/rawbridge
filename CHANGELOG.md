@@ -8,6 +8,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: no second point at the same m/z.** Where a scan stores two neighbouring points of equal m/z, msconvert
+  returns the first only (except at the start of a scan); both were returned. Seen in quadrupole centroid scans: 36
+  of 279 scans of one fixture.
 - **Waters: runs whose spectra can be read are read.** Refused before: positive-ion SIR and quadrupole MS2 functions,
   SIR functions with several masses, unknown storage layouts and function types, missing or cut trace files,
   incomplete ion mobility side files, other values of `ADC Pushes Per IMS Increment`, paths with non-ASCII

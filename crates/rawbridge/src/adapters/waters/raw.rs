@@ -802,11 +802,10 @@ impl RawData {
 
     /// `ReadScan(function, scan)` without centroiding.
     pub(crate) fn read_scan(&self, function: i32, scan: usize) -> Result<Points> {
-        Ok(self
-            .decode_points(function, scan)?
-            .into_iter()
-            .map(|(_, m, i)| (m as f32, i as f32))
-            .unzip())
+        let points = self.decode_points(function, scan)?;
+        Ok(drop_repeated_mz(
+            points.into_iter().map(|(_, m, i)| (m as f32, i as f32)),
+        ))
     }
 
     /// `GetDDAScan`: scans `first..=last` of `function` as the MassLynx DDA processor reports
@@ -1604,6 +1603,21 @@ pub(crate) struct IndexStats {
     pub peaks: usize,
 }
 
+/// The vendor library returns no point whose m/z equals that of the point before it, in single
+/// precision; the first two points always stay. Found in QC_LCMS2-2_23_268-1-1.raw function 2 (36 of 279
+/// scans), and checked with msconvert 3.0.26121 on copies of QC_LCMS2, MSe_Short (8-byte values) and
+/// 091204_NFDM_008 (12-byte values) with equal masses at chosen places.
+fn drop_repeated_mz(points: impl Iterator<Item = (f32, f32)>) -> Points {
+    let (mut mz, mut intensity) = (Vec::new(), Vec::new());
+    for (m, i) in points {
+        if mz.len() < 2 || mz.last() != Some(&m) {
+            mz.push(m);
+            intensity.push(i);
+        }
+    }
+    (mz, intensity)
+}
+
 /// `Info.IsContinuum`, from the index flags of the function's first scan: centroid when bit 0x20 is
 /// set and bit 0x40 is not, else profile. msconvert 3.0.26121 on copies of MSe_Short,
 /// DDA_IsolationWindow, ATEHLSTLSEK_LM_684.3469 and 091204_NFDM_008 with each of the ten flag bits
@@ -1868,6 +1882,20 @@ mod tests {
             (2000.0, 0.0),
         ];
         assert_eq!(dda_profile_floor(stored), expected);
+    }
+
+    #[test]
+    fn a_point_with_the_mz_of_the_one_before_is_dropped() {
+        let kept = |mz: &[f32]| -> Vec<usize> {
+            let points = mz.iter().enumerate().map(|(k, &m)| (m, k as f32));
+            let (_, k) = drop_repeated_mz(points);
+            k.into_iter().map(|k| k as usize).collect()
+        };
+        assert_eq!(kept(&[1.0, 2.0, 3.0, 3.0, 4.0]), [0, 1, 2, 4]);
+        assert_eq!(kept(&[1.0, 2.0, 3.0, 3.0, 3.0]), [0, 1, 2]);
+        assert_eq!(kept(&[1.0, 2.0, 2.0, 3.0]), [0, 1, 3]);
+        assert_eq!(kept(&[1.0, 1.0, 2.0]), [0, 1, 2]);
+        assert_eq!(kept(&[1.0, 1.0, 1.0, 2.0]), [0, 1, 3]);
     }
 
     #[test]

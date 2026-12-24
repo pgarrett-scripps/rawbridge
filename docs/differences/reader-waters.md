@@ -115,6 +115,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   flags the values as stored calibrated, then rounded to single precision. SDK-written files (index flags
   0x101: DDA_IsolationWindow, Minimal_DDA) lose their first stored point (Minimal_DDA: (1.0, 1000) is absent
   from every scan of the reference; DDA_IsolationWindow scans become empty).
+- **Equal m/z in a scan**: from the third point on, a point whose single-precision m/z equals that of the point
+  before it is left out, with its intensity, as in msconvert (QC_LCMS2 function 2: one to four points in 36 of 279
+  scans; copies of three fixtures with equal masses at chosen places). `--ddaProcessing` has its own merging rule.
 - **Calibration changed after acquisition**: the `Cal Function n` lines now in `_HEADER.TXT` are used, as in
   pwiz. A stored lock mass correction (`lmgt.inf`) is not applied, as in pwiz, which removes it before reading
   unless `lockmassRefiner` is given (on a writable folder it deletes the file).
