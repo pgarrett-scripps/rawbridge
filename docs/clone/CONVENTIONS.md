@@ -17,7 +17,7 @@ Read this, `docs/CLONE-PLAN.md` and your work-unit brief before writing code.
 
 - **pwiz code is Apache-2.0.** Port it directly. Every Rust file that ports pwiz logic starts with:
   `// Ported from ProteoWizard <path> at ed8dc8a (Apache-2.0). See NOTICE.`
-- **Check each pwiz file's licence header before porting.** Anything not Apache-2.0 (for example LGPL `ScanFilter.cpp`) must not be ported. Reimplement it from observed behaviour and say so in the header.
+- **Check each pwiz file's licence header before porting.** Anything not Apache-2.0 must not be ported: for example `ScanFilter.cpp` (LGPL) and `vendor_api/ABI/WiffFile.cpp` (CC BY-NC-ND 3.0: non-commercial, no derivative works), which must not be opened either. Reimplement it from observed behaviour and say so in the header.
 - **Never decompile, disassemble or reflect on vendor DLLs or SDKs.** Never open `vendor-archives/*.7z`. Vendor formats come only from the open readers listed in the plan, from black-box study of data files and oracle output, and from the pwiz-authored vendor_api files below.
 - **`pwiz_aux/msrc/utility/vendor_api`: pwiz-authored Apache-2.0 files may be ported** (decided by Ty, 2026-12-21).
   - Allowed: files whose licence header names the ProteoWizard authors (or their institutions) and Apache-2.0. Check the header first, as for any pwiz file. Files ported so far: `thermo/RawFileTypes.h` (on main), `Bruker/TimsData.cpp` and `Bruker/TimsData.hpp`. Files without a licence header are not covered.
