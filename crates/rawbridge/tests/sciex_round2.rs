@@ -415,3 +415,203 @@ fn ion_trap_survey_with_epi_4000_qtrap() {
         &ReaderConfig::default(),
     );
 }
+
+/// Files with one thing about them changed (docs/differences/reader-sciex.md, "Odd files"), each
+/// converted by msconvert too: the file, the runs (0-based) that both fail to read, and what the
+/// warnings of the other runs say, one fragment per warning (of the first run that warns).
+const EDITED: &[(&str, &[usize], &[&str])] = &[
+    // A log without the mass spectrometer's line, or no log (MTBLS14720 e11.wiff).
+    (
+        "00_noMassSpecLine.wiff",
+        &[],
+        &["names no mass spectrometer"],
+    ),
+    // The copy's log is renamed `Lpg`, which is one more stream not known.
+    (
+        "01_noLog.wiff",
+        &[],
+        &["Lpg not read", "names no mass spectrometer"],
+    ),
+    ("02_unknownChild.wiff", &[], &["sample 1: "]),
+    ("recordNumber.wiff", &[], &[]),
+    ("sMRMEX2.wiff", &[], &[]),
+    // Scheduled transitions: no stored windows, windows the method does not announce, a method of
+    // scheduled and unscheduled experiments, no retention time, no name.
+    (
+        "26_windowsMissing.wiff",
+        &[],
+        &["SampleDAN not read", "no stored windows"],
+    ),
+    ("27_windowsShort.wiff", &[0], &[]),
+    ("windowsUnannounced.wiff", &[], &[]),
+    ("rt0.wiff", &[], &[]),
+    ("rt0method.wiff", &[], &[]),
+    ("unnamed.wiff", &[], &[]),
+    // Twenty samples (ZEN22807392): one of another instrument, or with a missing, empty or cut
+    // scan index.
+    ("06_mixedInstrument.wiff", &[], &[]),
+    ("08_sample2NoIdx.wiff", &[1], &[]),
+    ("10_sample2IdxEmpty.wiff", &[1], &[]),
+    ("11_sample2IdxPart.wiff", &[1], &[]),
+    ("12_scanCut.wiff", &[18, 19], &[]),
+    ("13_emptyRecord.wiff", &[], &[]),
+    ("24_mrmNoCE.wiff", &[], &[]),
+    ("25_mrmNanDP.wiff", &[], &[]),
+    // LC traces with another unit, sampling rate or name, or a cut last row (PXD022088).
+    ("14_unitBar.wiff", &[], &[]),
+    ("17_cutDevData.wiff", &[], &[]),
+    ("rate1.wiff", &[], &[]),
+    ("nameOther.wiff", &[], &[]),
+    // EPI on other instruments, in negative mode, with other collision energies, resolution
+    // settings and charge states.
+    ("18_epi4500.wiff", &[], &[]),
+    ("19_epi4000.wiff", &[], &[]),
+    ("20_epiTQ.wiff", &[], &[]),
+    ("epiNegative.wiff", &[], &[]),
+    ("22_epiCEdiffer.wiff", &[], &[]),
+    ("23_epiNoCE.wiff", &[], &[]),
+    ("28_emptyChargesEx.wiff", &[], &[]),
+    ("epiQ1res2.wiff", &[], &[]),
+    ("epiQ1res3.wiff", &[], &[]),
+    // Q1, product ion and MRM methods on another instrument, in positive mode, and with a sample of
+    // a method that does not exist (MTBLS15115); precursor ion scans with other Q3 settings.
+    ("21_gridTQ4500.wiff", &[], &[]),
+    ("gridPositive.wiff", &[], &[]),
+    ("tableMethod99.wiff", &[2], &[]),
+    // The older transition layout with a transition that counted nothing (pwiz's Enolase file).
+    ("enolaseZero.wiff", &[], &[]),
+];
+
+fn edited_config() -> ReaderConfig {
+    ReaderConfig::default()
+}
+
+/// Everything about an edited file that decides no spectrum is read past, as msconvert does.
+#[test]
+fn edited_files_match_msconvert() {
+    let mut failed = Vec::new();
+    for &(wiff, failing, warnings) in EDITED {
+        let result = std::panic::catch_unwind(|| {
+            let (compared, said) = rawbridge_msdata::warning::collect(|| {
+                whole_case_except("edited", wiff, &edited_config(), failing)
+            });
+            if compared > 0 {
+                assert_eq!(said.len(), warnings.len(), "{wiff}: {said:?}");
+                for (message, fragment) in said.iter().zip(warnings) {
+                    assert!(message.contains(fragment), "{wiff}: {said:?}");
+                }
+            }
+        });
+        if let Err(e) = result {
+            let why = e
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                .unwrap_or_default();
+            failed.push(format!(
+                "{wiff}: {}",
+                why.chars().take(400).collect::<String>()
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {}:\n{}",
+        failed.len(),
+        EDITED.len(),
+        failed.join("\n")
+    );
+}
+
+/// Collision energies of 0, absent or differing between mass ranges, and other resolution settings
+/// in a SWATH method (MTBLS851); a TOF file from software of another name (MTBLS11360).
+#[test]
+fn edited_tof_files_match_msconvert() {
+    slice_case("edited", "swathCE.wiff", 0, 60, false);
+    slice_case("edited", "tofSoftware.wiff", 0, 299, false);
+}
+
+/// Edited files that are read here although msconvert fails on them or writes something wrong:
+/// file, runs read, fragments of the warnings of run 1.
+#[test]
+fn edited_files_read_with_a_warning() {
+    let cases: &[(&str, usize, &[&str])] = &[
+        (
+            "03_noSampleName.wiff",
+            1,
+            &["SampleDABF not read", "sample 1 has no name"],
+        ),
+        ("04_emptyLog.wiff", 1, &["names no mass spectrometer"]),
+        (
+            "15_noDevData.wiff",
+            1,
+            &["Device_0 left out: no DevData stream"],
+        ),
+        (
+            "16_noChannel.wiff",
+            1,
+            &["Device_0 left out: no Channel stream"],
+        ),
+        // msconvert finds "Triple Quad 5500" for sample 2, which has no log, elsewhere in the file.
+        ("07_sample2NoLog.wiff", 20, &[]),
+        // msconvert writes 1970 and 1961.
+        ("start0.wiff", 1, &["no usable acquisition start time"]),
+        ("startFuture.wiff", 1, &["no usable acquisition start time"]),
+        // msconvert writes an isolation width of -0.5 m/z.
+        (
+            "epiQ1res4.wiff",
+            1,
+            &["quadrupole resolution setting 4 is unknown"],
+        ),
+        ("cutSample1.wiff", 20, &["leaves out the last"]),
+        ("tofUnknownModel.wiff", 1, &["unknown instrument type"]),
+    ];
+    for &(wiff, runs, warnings) in cases {
+        let Some(path) = input("edited", wiff) else {
+            continue;
+        };
+        let path = path.to_str().unwrap();
+        assert_eq!(ReaderABI.run_count(path, &[]).unwrap(), runs, "{wiff}");
+        assert_eq!(ReaderABI.read_ids(path, &[]).unwrap().len(), runs, "{wiff}");
+        for run in 0..runs {
+            let (msd, said) = rawbridge_msdata::warning::collect(|| {
+                ReaderABI.read(path, &[], run, &edited_config())
+            });
+            let msd = msd.unwrap_or_else(|e| panic!("{wiff} run {run}: {e}"));
+            assert!(msd.run.chromatogram_list_ptr.as_ref().unwrap().size() > 0);
+            if run == 0 {
+                assert_eq!(said.len(), warnings.len(), "{wiff}: {said:?}");
+                for (message, fragment) in said.iter().zip(warnings) {
+                    assert!(message.contains(fragment), "{wiff}: {said:?}");
+                }
+            }
+        }
+    }
+}
+
+/// `--ignoreUnknownInstrumentError`: without it (msconvert's default) a name pwiz does not know is
+/// an error of the run, in pwiz's words.
+#[test]
+fn unknown_instrument_is_an_error_only_when_asked() {
+    let Some(path) = input("edited", "tofUnknownModel.wiff") else {
+        return;
+    };
+    let cfg = ReaderConfig {
+        unknown_instrument_is_error: true,
+        ..Default::default()
+    };
+    let e = ReaderABI
+        .read(path.to_str().unwrap(), &[], 0, &cfg)
+        .err()
+        .expect("an error")
+        .to_string();
+    assert!(e.contains("unable to determine instrument model"), "{e}");
+    assert!(
+        e.ends_with("use the ignoreUnknownInstrumentError flag"),
+        "{e}"
+    );
+    // A log that names none is no error, as in pwiz.
+    if let Some(path) = input("edited", "01_noLog.wiff") {
+        assert!(ReaderABI.read(path.to_str().unwrap(), &[], 0, &cfg).is_ok());
+    }
+}

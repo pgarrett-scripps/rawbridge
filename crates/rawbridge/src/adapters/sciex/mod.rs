@@ -24,12 +24,13 @@ mod wiff;
 pub use chromatogram_list::ChromatogramListABI;
 pub use spectrum_list::SpectrumListABI;
 
-use detail::{IonSourceType, translate_as_instrument_configuration};
+use detail::{InstrumentModel, IonSourceType, translate_as_instrument_configuration};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
+use rawbridge_msdata::warning::warn;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wiff::{GridScan, WiffFile};
+use wiff::{GridScan, Instrument, WiffFile};
 
 fn iends_with(path: &str, ext: &str) -> bool {
     path.len() >= ext.len()
@@ -81,7 +82,7 @@ impl Reader for ReaderABI {
 
     /// pwiz `read(filename, head, results)`: one run per sample.
     fn run_count(&self, path: &str, _head: &[u8]) -> Result<usize> {
-        Ok(WiffFile::open(Path::new(path))?.samples.len())
+        Ok(WiffFile::sample_names(Path::new(path))?.len())
     }
 
     /// pwiz `Reader_ABI::read(filename, head, result, runIndex, config)`.
@@ -97,29 +98,16 @@ impl Reader for ReaderABI {
         if wiff.swath.is_some() {
             check_swath_config(config)?;
         }
-        if run_index >= wiff.samples.len() {
-            return Err(Error::Malformed(format!(
-                "[Reader_ABI::read()] sample index {} out of range ({} samples)",
-                run_index + 1,
-                wiff.samples.len()
-            )));
-        }
-        if let Some(why) = &wiff.samples[run_index].unreadable {
-            return Err(Error::Malformed(format!(
-                "[Reader_ABI::read] Error opening run {}: {why}",
-                run_index + 1
-            )));
-        }
         let mut msd = MSData::new();
         let sl = SpectrumListABI::new(wiff.clone(), run_index, config.clone())?;
-        let cl = ChromatogramListABI::new(wiff.clone(), run_index, config.clone());
-        fill_in_metadata(path, &mut msd, &wiff, run_index, sl, cl)?;
+        let cl = ChromatogramListABI::new(wiff.clone(), config.clone());
+        fill_in_metadata(path, &mut msd, &wiff, config, sl, cl)?;
         Ok(msd)
     }
 
     /// pwiz `readIds`: the sample names.
     fn read_ids(&self, path: &str, _head: &[u8]) -> Result<Vec<String>> {
-        Ok(WiffFile::open(Path::new(path))?.sample_names())
+        WiffFile::sample_names(Path::new(path))
     }
 }
 
@@ -177,17 +165,42 @@ fn sha1_of(path: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The model of `instrument`, `Unknown` where it cannot be told. As pwiz's `instrumentMetadataError`, a
+/// name that is not known is an error with `unknown_instrument_is_error` (msconvert's default) and a
+/// warning without; a log that names no mass spectrometer is never an error.
+fn instrument_model(instrument: &Instrument, config: &ReaderConfig) -> Result<InstrumentModel> {
+    if let Some(model) = instrument.model() {
+        return Ok(model);
+    }
+    let Some(name) = &instrument.name else {
+        warn(
+            "[Reader_ABI::fillInMetadata] the sample log names no mass spectrometer; the instrument model is unknown",
+        );
+        return Ok(InstrumentModel::Unknown);
+    };
+    let msg = format!(
+        "[Reader_ABI::fillInMetadata] unable to determine instrument model (unknown instrument type: {name})"
+    );
+    if config.unknown_instrument_is_error {
+        return Err(Error::Malformed(format!(
+            "{msg}; if you want to convert the file anyway, use the ignoreUnknownInstrumentError flag"
+        )));
+    }
+    warn(&msg);
+    Ok(InstrumentModel::Unknown)
+}
+
 /// pwiz `fillInMetadata`.
 fn fill_in_metadata(
     wiffpath: &str,
     msd: &mut MSData,
     wiff: &WiffFile,
-    sample_index: usize,
+    config: &ReaderConfig,
     mut sl: SpectrumListABI,
     mut cl: ChromatogramListABI,
 ) -> Result<()> {
     msd.cvs = default_cv_list();
-    let sample = &wiff.samples[sample_index];
+    let sample = &wiff.sample;
     let sample_name = sample.name.clone();
 
     // The experiments' spectrum types: MRM alone, or SWATH's TOF MS then TOF product ion.
@@ -284,7 +297,7 @@ fn fill_in_metadata(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     if !sample_name.is_empty() {
-        let sample_count = wiff.samples.len();
+        let sample_count = wiff.sample_count;
         if sample_count == 1 && sample_name.contains(&msd.id) {
             msd.id = sample_name;
         } else if sample_count > 1 || !msd.id.contains(&sample_name) {
@@ -316,11 +329,13 @@ fn fill_in_metadata(
     cl.set_data_processing_ptr(dp);
 
     // pwiz passes IonSpray whatever the source.
-    let mut ic =
-        translate_as_instrument_configuration(wiff.instrument_model, IonSourceType::IonSpray)?;
+    let model = instrument_model(&sample.instrument, config)?;
+    let mut ic = translate_as_instrument_configuration(model, IonSourceType::IonSpray)?;
     ic.software_ptr = Some(acquisition_software);
-    if !wiff.serial_number.is_empty() {
-        ic.set_value(MS_instrument_serial_number, wiff.serial_number.clone());
+    // "N/A" is pwiz's value for a sample without one.
+    let serial_number = sample.instrument.serial_number.as_deref().unwrap_or("N/A");
+    if !serial_number.is_empty() {
+        ic.set_value(MS_instrument_serial_number, serial_number.to_string());
     }
     let ic = Arc::new(ic);
     msd.instrument_configuration_ptrs.push(ic.clone());

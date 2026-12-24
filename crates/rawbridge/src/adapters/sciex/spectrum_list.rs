@@ -32,7 +32,8 @@ pub struct SpectrumListABI {
 }
 
 impl SpectrumListABI {
-    /// `SpectrumList_ABI` + `createIndex`. `sample` is the 0-based position in `wiff.samples`.
+    /// `SpectrumList_ABI` + `createIndex`. `sample` is the 0-based position of the run `wiff` was opened
+    /// for.
     pub(crate) fn new(
         wiff: Arc<WiffFile>,
         sample: usize,
@@ -51,7 +52,7 @@ impl SpectrumListABI {
     }
 
     fn sample(&self) -> &Sample {
-        &self.wiff.samples[self.sample]
+        &self.wiff.sample
     }
 
     pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
@@ -110,7 +111,7 @@ impl SpectrumListABI {
             ));
         }
         let wiff = self.wiff.clone();
-        let sample = &wiff.samples[self.sample];
+        let sample = &wiff.sample;
         let rows = wiff.rows(sample)?;
         let mut by_time: Vec<(f64, usize)> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
@@ -147,7 +148,7 @@ impl SpectrumListABI {
     /// chromatograms only (PXD009850: 559, 608 and 556 spectra).
     fn create_product_ion_index(&mut self) {
         let wiff = self.wiff.clone();
-        let sample = &wiff.samples[self.sample];
+        let sample = &wiff.sample;
         let mut by_time: Vec<(f64, usize)> = sample
             .index
             .iter()
@@ -236,16 +237,12 @@ impl SpectrumListABI {
                 let mut p = Product::default();
                 p.isolation_window
                     .set(MS_isolation_window_target_m_z, product, MS_m_z);
-                p.isolation_window.set(
-                    MS_isolation_window_lower_offset,
-                    pi.isolation_offset,
-                    MS_m_z,
-                );
-                p.isolation_window.set(
-                    MS_isolation_window_upper_offset,
-                    pi.isolation_offset,
-                    MS_m_z,
-                );
+                if let Some(offset) = pi.isolation_offset {
+                    p.isolation_window
+                        .set(MS_isolation_window_lower_offset, offset, MS_m_z);
+                    p.isolation_window
+                        .set(MS_isolation_window_upper_offset, offset, MS_m_z);
+                }
                 result.products.push(p);
             }
             // Neutral loss scan: the loss as a selected ion m/z, beam-type CID, no collision
@@ -281,16 +278,18 @@ impl SpectrumListABI {
                     precursor
                         .isolation_window
                         .set(MS_isolation_window_target_m_z, target, MS_m_z);
-                    precursor.isolation_window.set(
-                        MS_isolation_window_lower_offset,
-                        pi.isolation_offset,
-                        MS_m_z,
-                    );
-                    precursor.isolation_window.set(
-                        MS_isolation_window_upper_offset,
-                        pi.isolation_offset,
-                        MS_m_z,
-                    );
+                    if let Some(offset) = pi.isolation_offset {
+                        precursor.isolation_window.set(
+                            MS_isolation_window_lower_offset,
+                            offset,
+                            MS_m_z,
+                        );
+                        precursor.isolation_window.set(
+                            MS_isolation_window_upper_offset,
+                            offset,
+                            MS_m_z,
+                        );
+                    }
                     let mut ion = SelectedIon::default();
                     ion.set(MS_selected_ion_m_z, target, MS_m_z);
                     if pi.data_dependent
@@ -340,7 +339,7 @@ impl SpectrumListABI {
             return;
         };
         let n_exp = swath.experiments.len();
-        let sample = &wiff.samples[self.sample];
+        let sample = &wiff.sample;
         let mut by_time: Vec<(f64, usize, u64)> = Vec::new();
         let mut rank = 0u64;
         for (i, r) in sample.index.iter().enumerate() {
@@ -430,16 +429,14 @@ impl SpectrumListABI {
             precursor
                 .isolation_window
                 .set(MS_isolation_window_target_m_z, target, MS_m_z);
-            precursor.isolation_window.set(
-                MS_isolation_window_lower_offset,
-                exp.isolation_offset,
-                MS_m_z,
-            );
-            precursor.isolation_window.set(
-                MS_isolation_window_upper_offset,
-                exp.isolation_offset,
-                MS_m_z,
-            );
+            if let Some(offset) = exp.isolation_offset {
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_lower_offset, offset, MS_m_z);
+                precursor
+                    .isolation_window
+                    .set(MS_isolation_window_upper_offset, offset, MS_m_z);
+            }
             let mut ion = SelectedIon::default();
             ion.set(MS_selected_ion_m_z, target, MS_m_z);
             precursor.selected_ions.push(ion);
@@ -452,7 +449,7 @@ impl SpectrumListABI {
                     .set(MS_collision_energy, ce, UO_electronvolt);
             }
             result.precursors.push(precursor);
-        } else if let (Some((lo, hi)), Some(ce)) = (exp.isolation, exp.collision_energy) {
+        } else if let Some((lo, hi)) = exp.isolation {
             let target = (lo + hi) / 2.0;
             let mut precursor = Precursor::default();
             precursor
@@ -470,9 +467,12 @@ impl SpectrumListABI {
             precursor
                 .activation
                 .set_cv(MS_beam_type_collision_induced_dissociation);
-            precursor
-                .activation
-                .set(MS_collision_energy, ce, UO_electronvolt);
+            // None where the method stores 0 or nothing (MTBLS851 edited), as pwiz.
+            if let Some(ce) = exp.collision_energy {
+                precursor
+                    .activation
+                    .set(MS_collision_energy, ce, UO_electronvolt);
+            }
             result.precursors.push(precursor);
         }
         result.scan_list.scans.push(scan);

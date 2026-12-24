@@ -8,6 +8,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **SCIEX: runs are no longer refused for what the spectra do not need.** Any instrument is read (TripleTOF
+  4600, 5600+, 6600+, X500, QTRAP and Triple Quad of any number), with the model msconvert writes; negative MRM, EPI and
+  Q1 or product ion scans no longer depend on it. One sample without data, of another instrument or cut short fails
+  or warns by itself; the other samples are read. LC traces in other units or rates, unnamed transitions, a missing log,
+  start time, collision energy or scheduled window, and diode array data no longer stop a run: they are
+  written as msconvert does, or left out with a warning. `--ignoreUnknownInstrumentError` works for SCIEX.
+  See "Odd files" in docs/differences/reader-sciex.md.
 - **Library: `Spectrum::mz` is ascending in every format,** as documented. Orbitrap Astral files store a few MS2
   centroids out of order (1932 scans of 31 PRIDE PXD066701 files, by up to 0.057 m/z), and they were returned so;
   they are sorted now, with their intensities. A spectrum with a per-peak ion mobility array keeps msconvert's
