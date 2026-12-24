@@ -12,7 +12,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   apart (PXD031402, PXD028577). The limit up to which pwiz averages neighbouring precursors is now known
   exactly.
 - **Agilent: more DDA runs are read:** 6520 runs with a capillary and a nano pump, scans without points in
-  centroid-only runs, and profile-only runs of any Q-TOF model (6538). Which signals of an LC
+  centroid-only runs, runs without a `ChromScaleFactor` (6530), and profile-only runs of any Q-TOF model (6538). Which signals of an LC
   module are written follows msconvert for 57 module types.
 - **A run is not refused for something its spectra do not need.** An unknown pump, detector, trace unit, ion source,
   serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a

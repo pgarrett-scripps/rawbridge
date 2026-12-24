@@ -382,6 +382,12 @@ fn another_model_and_writer_is_read_with_a_warning() {
     }
 }
 
+/// G6530B Q-TOF DDA, centroids only, whose scan records have no ChromScaleFactor (factor 1).
+#[test]
+fn pxd031771_6530_without_chrom_scale_factor() {
+    assert_matches_oracle("PXD031771", "Parental_2.d");
+}
+
 /// MS/MS precursors at chosen distances around MHDAC's 10 ppm grouping limit, written into a copy of
 /// PXD007772 by scripts/agilent_precursor_groups.py.
 #[test]

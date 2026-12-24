@@ -1160,7 +1160,6 @@ fn check_fields(layout: &ScanLayout, layout_version: i32) -> Result<()> {
         6 => &[
             "CalibrationID",
             "MassCalOffset",
-            "ChromScaleFactor",
             "ChargeState",
             "DataDependentScanParamType.DDScanID",
         ],
