@@ -5,7 +5,7 @@
 //! `Send + Sync` without a lock around the decoding.
 
 use crate::spectrum::{Dissociation, MassAnalyzer, Polarity, Precursor, Spectrum};
-use crate::{Backend, Error, ErrorKind, LeftOut, Result, Settings, ThermoSettings};
+use crate::{Backend, Error, ErrorKind, Remarks, Result, Settings, ThermoSettings};
 use rawbridge_thermo::{
     OpenOptions, PrecursorInfo, RawFileReader, ScanMetadata, ScanMode, scan_metadata,
     try_extract_spectrum_into,
@@ -271,7 +271,7 @@ impl Backend for ThermoBackend {
         let [mut zoom, mut full, mut sim, mut other, mut msn] = [0usize; 5];
         for (index, &scan) in self.scans.iter().enumerate() {
             // a scan that cannot be read is reported when the caller asks for it
-            let Ok((s, LeftOut { profile: true, .. })) = self.read(index, true) else {
+            let Ok((s, Remarks { profile: true, .. })) = self.read(index, true) else {
                 continue;
             };
             let kind = self.raw.scan_event_at(scan as usize);
@@ -315,10 +315,10 @@ impl Backend for ThermoBackend {
         )
     }
 
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
-        let (mut s, left_out) = self.with_precursors(index, peaks)?;
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
+        let (mut s, remarks) = self.with_precursors(index, peaks)?;
         self.remove_placeholders(index, &mut s);
-        Ok((s, left_out))
+        Ok((s, remarks))
     }
 
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -350,9 +350,9 @@ impl ThermoBackend {
         }
     }
 
-    fn with_precursors(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
+    fn with_precursors(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
         #[allow(unused_mut)]
-        let (mut s, left_out) = self.read(index, peaks)?;
+        let (mut s, remarks) = self.read(index, peaks)?;
         s.index = index;
         s.mass_analyzer = self.mass_analyzer(index);
         #[cfg(feature = "thermo-msconvert")]
@@ -361,7 +361,7 @@ impl ThermoBackend {
             // msconvert does not list keeps the reader's precursors.
             let at = list.find(&s.native_id);
             if at >= list.size() {
-                return Ok((s, left_out));
+                return Ok((s, remarks));
             }
             let m = list
                 .spectrum_with_detail(at, rawbridge_msdata::model::DetailLevel::FullMetadata)
@@ -372,7 +372,7 @@ impl ThermoBackend {
                 })?;
             s.precursors = crate::msc::convert(&m).precursors;
         }
-        Ok((s, left_out))
+        Ok((s, remarks))
     }
 
     /// Centroid a scan the file stores no centroids for from its profile, or say that its profile
@@ -413,13 +413,13 @@ impl ThermoBackend {
         Ok(true)
     }
 
-    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
         let meta = self.metadata(index)?;
         let decode = peaks && (self.settings.decode_ms1 || meta.ms_level != 1);
         if !decode {
             let mut s = from_metadata(&meta, meta.scan_mode);
             s.metadata_only = true;
-            return Ok((s, LeftOut::default()));
+            return Ok((s, Remarks::default()));
         }
         let mut handle = self.take_handle()?;
         if !self.settings.centroid && meta.scan_mode == Some(ScanMode::Profile) {
@@ -430,7 +430,7 @@ impl ThermoBackend {
                 let mut s = from_metadata(&meta, meta.scan_mode);
                 s.mz = mz;
                 s.intensity = intensity.into_iter().map(|v| v as f32).collect();
-                return Ok((s, LeftOut::default()));
+                return Ok((s, Remarks::default()));
             }
             handle = self.take_handle()?;
         }
@@ -451,14 +451,14 @@ impl ThermoBackend {
         let mut s = from_metadata(&header.metadata, header.scan_mode);
         s.mz = mz;
         s.intensity = intensity;
-        let mut left_out = LeftOut {
+        let mut remarks = Remarks {
             peaks: header.dropped_peaks,
-            ..LeftOut::default()
+            ..Remarks::default()
         };
         if self.settings.centroid && s.mz.is_empty() {
-            left_out.profile = self.profile_only(index, &meta, &mut s)?;
+            remarks.profile = self.profile_only(index, &meta, &mut s)?;
         }
-        Ok((s, left_out))
+        Ok((s, remarks))
     }
 }
 

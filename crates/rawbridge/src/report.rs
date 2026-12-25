@@ -83,9 +83,9 @@ impl Recorder {
     }
 
     /// Count a spectrum that was read. True for the first one whose profile was left out.
-    pub(crate) fn ok(&self, s: &crate::Spectrum, left_out: crate::LeftOut) -> bool {
+    pub(crate) fn ok(&self, s: &crate::Spectrum, remarks: crate::Remarks) -> bool {
         let mut first = false;
-        if left_out.wavelengths {
+        if remarks.wavelengths {
             self.wavelengths.fetch_add(1, Relaxed);
         }
         self.with(|r| {
@@ -95,8 +95,8 @@ impl Recorder {
                 r.read += 1;
             }
             *r.by_ms_level.entry(s.ms_level).or_default() += 1;
-            r.dropped_peaks += left_out.peaks;
-            if left_out.profile {
+            r.dropped_peaks += remarks.peaks;
+            if remarks.profile {
                 first = r.empty_profile_only == 0;
                 r.empty_profile_only += 1;
             }

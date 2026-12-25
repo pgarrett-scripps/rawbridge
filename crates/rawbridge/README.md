@@ -71,7 +71,7 @@ Small lossless helpers on the values:
 | Field | Type | Notes |
 |---|---|---|
 | `index`, `native_id` | `usize`, `String` | native id as msconvert writes it |
-| `ms_level` | `u8` | 0 for spectra of a diode array detector (below) and for Shimadzu single quadrupole scans, which msconvert writes as level 0; 1 for a mass spectrum without a stated level |
+| `ms_level` | `u8` | 0 only for spectra of a diode array detector (below); 1 for a mass spectrum whose file states no level or 0 |
 | `rt` | `f64` | retention time in **seconds** (`rt_minutes()` for minutes) |
 | `polarity` | `Polarity` | `Positive`, `Negative`, `Unknown` |
 | `centroided` | `bool` | false for profile data |

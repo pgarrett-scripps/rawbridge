@@ -63,6 +63,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `Run::ms_level(0)` gives them, `Run::spectra` and `Run::get` still return them, and the read report says how many were
   read. msconvert writes them without an MS level; `rawbridge convert` is unchanged. A mass spectrum without a stated
   level is still 1.
+- **Library: Shimadzu single quadrupole scans are MS1.** They came back with `ms_level` 0, which msconvert writes for
+  them; they are full scans without a precursor. Level 0 now means only "not a mass spectrum". `rawbridge convert`
+  still writes 0.
 - **Library: no base peak at m/z 0.** For SCIEX TOF spectra whose largest count is that of the first record,
   msconvert writes the m/z of time bin 0 (7e-8), and `Spectrum::base_peak_mz` passed it on (MTBLS851, PXD066161). It is
   the m/z of the most intense peak now, or `None` when the peaks were not read. `rawbridge convert` writes what
