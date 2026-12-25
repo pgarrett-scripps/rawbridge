@@ -30,6 +30,7 @@
 
 mod baf;
 mod chromatogram_list;
+mod self_check;
 mod spectrum_list;
 
 pub use chromatogram_list::ChromatogramListBrukerBaf;

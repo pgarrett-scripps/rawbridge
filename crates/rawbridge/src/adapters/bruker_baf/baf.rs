@@ -10,6 +10,7 @@
 //! The catalog of one `analysis.baf` and the gates that keep output inside what an oracle
 //! fixture verified.
 
+use super::self_check::SelfCheck;
 use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker::baf::baf::dataset::BafDataset;
 use rawbridge_bruker::baf::baf::records::{
@@ -17,7 +18,7 @@ use rawbridge_bruker::baf::baf::records::{
     TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
 };
 use rawbridge_bruker::baf::baf::spectrum::{
-    GOLOMB_MARKER, PACKED_MARKER, parse_spectrum, variable,
+    GOLOMB_MARKER, PACKED_MARKER, parse_lines, parse_profile, parse_spectrum, variable,
 };
 use rawbridge_bruker::baf::common::source::Input;
 use rawbridge_msdata::io::{Error, Result};
@@ -242,6 +243,23 @@ static VERIFIED: &[Verified] = &[
     },
 ];
 
+/// What is read of writers and Q-TOF instruments `VERIFIED` does not list, when the file confirms its
+/// own decoding ([`SelfCheck`]): every polarity and coding the decoder knows.
+const fn unlisted(family: Family) -> Verified {
+    Verified {
+        writer: "",
+        instruments: &[],
+        family,
+        polarities: BOTH,
+        markers: &[PACKED_MARKER, GOLOMB_MARKER],
+        lines: &[1, 2, 3],
+        empty: true,
+    }
+}
+static UNLISTED_MAXIS: Verified = unlisted(Family::MaxisImpactCompact);
+static UNLISTED_MICROTOF_Q: Verified = unlisted(Family::MicrOtofQ);
+static UNLISTED_OTHER: Verified = unlisted(Family::Unknown);
+
 const fn qtof(
     writer: &'static str,
     instruments: &'static [&'static str],
@@ -283,6 +301,23 @@ impl Verified {
         VERIFIED
             .iter()
             .find(|v| v.writer == writer && v.instruments.iter().any(|p| name.starts_with(p)))
+    }
+
+    /// The rules for an acquisition [`Self::find`] does not know: the family by the instrument name.
+    /// `None` for FT-ICR instruments, whose scan range is stored too coarsely to check m/z with. An
+    /// FT-ICR of another name is refused by its calibration.
+    fn unlisted(instrument: &str) -> Option<&'static Verified> {
+        let name = instrument.trim().to_ascii_lowercase();
+        let is = |names: &[&str]| names.iter().any(|n| name.starts_with(n));
+        if is(&["apex", "solarix", "scimax", "ftms"]) {
+            None
+        } else if is(&["maxis", "impact", "compact"]) {
+            Some(&UNLISTED_MAXIS)
+        } else if is(&["microtof-q"]) {
+            Some(&UNLISTED_MICROTOF_Q)
+        } else {
+            Some(&UNLISTED_OTHER)
+        }
     }
 
     /// Whether scan-type code `code` is positive, when its polarity was verified.
@@ -570,10 +605,11 @@ impl BafData {
         let string = |k: usize| strings.get(k).cloned().unwrap_or_default();
         let instrument = string(1);
 
-        // Metadata gate: the vendor API's instrument family, description and serial number come
-        // from places the open decoder does not read, so they are reconstructed only for the
-        // writers and instruments an oracle verified.
-        let Some(verified) = Verified::find(&writer, &instrument) else {
+        // Runs of the writers and instruments an oracle verified are read as they are; those of
+        // other writers on Q-TOFs when the file confirms its own decoding (below).
+        let listed = Verified::find(&writer, &instrument);
+        let mut self_check = listed.is_none().then(SelfCheck::default);
+        let Some(verified) = listed.or_else(|| Verified::unlisted(&instrument)) else {
             let known: Vec<String> = VERIFIED
                 .iter()
                 .map(|v| format!("{} by {}", v.instruments.join("/"), v.writer))
@@ -928,6 +964,33 @@ impl BafData {
                     "spectrum {id} has no summary-table entry: its TIC and base peak intensity are unknown"
                 ))
             })?;
+            if let Some(check) = &mut self_check {
+                let failed = |e: String| {
+                    unsupported(format!(
+                        "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: spectrum {id}: {e}"
+                    ))
+                };
+                let profile = profiles_at.get(&id);
+                let lines = lines_at.get(&id);
+                if profile.is_some() || lines.is_some() {
+                    let Some(Ok(calibration)) = s.calibration.as_deref().map(parse_payload) else {
+                        return Err(unsupported(format!("spectrum {id} has no calibration")));
+                    };
+                    let mz = |k: usize| calibration.mz(f64::from(sm.stats[k]));
+                    let window = windows.get(&u64::from(id)).copied().flatten();
+                    SelfCheck::range((mz(0), mz(1)), window).map_err(failed)?;
+                }
+                if let Some(&at) = lines {
+                    let (_, rec) = read_record(&mut file, &baf, at, len)?;
+                    let lines = parse_lines(&rec).map_err(decoder)?;
+                    SelfCheck::totals(&lines, sm.stats[3], sm.stats[4]).map_err(failed)?;
+                    if let Some(&at) = profile {
+                        let (_, rec) = read_record(&mut file, &baf, at, len)?;
+                        let (_, samples) = parse_profile(&rec).map_err(decoder)?;
+                        check.profile(&lines, &samples).map_err(failed)?;
+                    }
+                }
+            }
             let (low_name, high_name) = if family.is_ft() {
                 ("MW_low", "MW_high")
             } else {
@@ -979,6 +1042,18 @@ impl BafData {
                 centroid,
                 precursor,
             });
+        }
+
+        if let Some(check) = self_check {
+            let unchecked = check.finish().map_err(|e| {
+                unsupported(format!(
+                    "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: {e}"
+                ))
+            })?;
+            let also = unchecked.map_or(String::new(), |u| format!(" Not checked: {u}."));
+            warning::warn(&format!(
+                "Bruker BAF: no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert. The scan ranges, base peaks and TICs stored in the file agree with what was read. Not proven: an m/z error of a few ppm in the middle of the range could go unseen.{also}"
+            ));
         }
 
         // BAF+U2: the `.u2` is named in the source files only; its traces are not reported.

@@ -759,3 +759,174 @@ fn unusable_calibration_state_is_refused() {
     let r = refusal(&copy);
     assert!(r.contains("calibration.sqlite"), "{r}");
 }
+
+/// A copy of a public run (its files below 5 MB and analysis.baf) with `edit` applied to
+/// analysis.baf and the writer id turned into one that is not listed, unless `listed`.
+struct Copy(PathBuf);
+
+impl Copy {
+    fn new(d: &Path, tag: &str, listed: bool, edit: impl Fn(&mut Vec<u8>)) -> Copy {
+        let to = std::env::temp_dir().join(format!("baf-{tag}-{}", std::process::id()));
+        let to = to.join(d.file_name().unwrap());
+        std::fs::create_dir_all(&to).unwrap();
+        for e in std::fs::read_dir(d).unwrap().map(|e| e.unwrap()) {
+            let meta = e.metadata().unwrap();
+            if e.file_name() == "analysis.baf" {
+                let mut baf = std::fs::read(e.path()).unwrap();
+                edit(&mut baf);
+                if !listed {
+                    // the writer record is the second of the file
+                    assert_eq!(replace(&mut baf[..4096], b"AIDA", b"TEST"), 1);
+                }
+                std::fs::write(to.join("analysis.baf"), baf).unwrap();
+            } else if meta.is_file() && meta.len() < 5_000_000 {
+                std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+            }
+        }
+        Copy(to)
+    }
+
+    fn error(&self) -> String {
+        match rawbridge::open(&self.0) {
+            Ok(_) => panic!("{} is read", self.0.display()),
+            Err(e) => e.to_string(),
+        }
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+/// Replaces every `from` by `to`, of the same length; returns their number.
+fn replace(buf: &mut [u8], from: &[u8], to: &[u8]) -> usize {
+    assert_eq!(from.len(), to.len());
+    let mut n = 0;
+    let mut at = 0;
+    while let Some(k) = buf[at..].windows(from.len()).position(|w| w == from) {
+        buf[at + k..at + k + from.len()].copy_from_slice(to);
+        at += k + from.len();
+        n += 1;
+    }
+    n
+}
+
+/// A run of a writer that is not listed is read as the listed one is, with one warning, when the
+/// file confirms its own decoding: compact (profiles), micrOTOF-Q (lines of code 2, few
+/// profiles) and timsTOF Pro (lines).
+#[test]
+fn unlisted_writers_are_read_with_a_warning() {
+    for (name, unchecked) in [
+        ("MSV000093095/ZDG-39A_79_1_1609", None),
+        ("MSV000091217/PF5_ESI_MS2_R1A_E22-E25_1-26_01_4415", None),
+        ("MSV000086335/MeOH_13213", Some("by one sample")),
+        ("PXD044484/61-52_Slot1-7_1_3838", Some("too few lines")),
+    ] {
+        let d = public(&format!("{name}.d"));
+        if !present(&[&d]) {
+            continue;
+        }
+        let copy = Copy::new(&d, "unlisted", false, |_| {});
+        let run = rawbridge::open(&copy.0).unwrap();
+        let notes = run.read_report().notes;
+        let notes: Vec<_> = notes
+            .iter()
+            .filter(|n| n.contains("no run of writer"))
+            .collect();
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+        let note = notes[0];
+        assert!(note.contains("TEST") && note.contains("few ppm"), "{note}");
+        match unchecked {
+            Some(what) => assert!(note.contains(what), "{note}"),
+            None => assert!(!note.contains("Not checked"), "{note}"),
+        }
+
+        let (a, b) = (read(&copy.0), read(&d));
+        let (a, b) = (a.run.spectrum_list_ptr, b.run.spectrum_list_ptr);
+        let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+        diff_spectrum_list(
+            a.as_deref().unwrap(),
+            b.as_deref().unwrap(),
+            &mut ab,
+            &mut ba,
+            &diff_config(),
+        )
+        .unwrap();
+        assert!(ab.spectra.is_empty() && ba.spectra.is_empty(), "{name}");
+    }
+}
+
+/// Copies a wrong decode or a missing check would hide in are refused, naming the reason.
+#[test]
+fn unlisted_writers_that_do_not_confirm_their_decoding_are_refused() {
+    use rawbridge_bruker::baf::baf::{calibration, records, spectrum};
+    let d = public("MSV000093095/ZDG-39A_79_1_1609.d");
+    if !present(&[&d]) {
+        return;
+    }
+    // the quadratic term of every spectrum's calibration
+    let no_q = |baf: &mut Vec<u8>| {
+        let mut n = 0;
+        for r in records::walk(baf, 0, baf.len()).unwrap() {
+            if r.tag != records::TAG_SPECTRUM {
+                continue;
+            }
+            let rec = &mut baf[r.offset..r.offset + r.len];
+            let payload = spectrum::parse_spectrum(rec).unwrap().calibration.unwrap();
+            let Ok(calibration::Calibration::Tof(c)) = calibration::parse_payload(&payload) else {
+                panic!("not a TOF calibration");
+            };
+            n += replace(rec, &c.q.to_le_bytes(), &0f64.to_le_bytes());
+        }
+        assert!(n >= 254, "{n}");
+    };
+    let copy = Copy::new(&d, "q", false, no_q);
+    let e = copy.error();
+    assert!(
+        e.contains("spectrum 1: its scan range is m/z 50 to 1300"),
+        "{e}"
+    );
+    // no scan range: m/z cannot be checked
+    let no_range = |baf: &mut Vec<u8>| {
+        assert!(replace(baf, b"Mode_ScanBegin", b"Mode_ScanBegix") > 0);
+    };
+    let copy = Copy::new(&d, "range", false, no_range);
+    let e = copy.error();
+    assert!(e.contains("stores no scan range"), "{e}");
+    // an unknown calibration kind stays an error
+    let kind = |baf: &mut Vec<u8>| {
+        for r in records::walk(baf, 0, baf.len()).unwrap() {
+            if r.tag == records::TAG_SPECTRUM {
+                let rec = &mut baf[r.offset..r.offset + r.len];
+                let p = spectrum::parse_spectrum(rec).unwrap().calibration.unwrap();
+                let mut q = p.clone();
+                let known = calibration::parse_payload(&p).unwrap();
+                let calibration::Calibration::Tof(c) = known else {
+                    panic!("not a TOF calibration");
+                };
+                let at = q
+                    .windows(2)
+                    .position(|w| w == c.kind.to_le_bytes())
+                    .unwrap();
+                q[at] = 77;
+                assert_eq!(replace(rec, &p, &q), 1);
+            }
+        }
+    };
+    let copy = Copy::new(&d, "kind", false, kind);
+    let e = copy.error();
+    assert!(e.contains("calibration"), "{e}");
+}
+
+/// FT-ICR writers are read only when listed: their scan range is stored too coarsely.
+#[test]
+fn unlisted_ft_icr_writers_are_refused() {
+    let d = public("MSV000102979/AKT3_Native_MS1.d");
+    if present(&[&d]) {
+        let copy = Copy::new(&d, "ft", false, |_| {});
+        let e = copy.error();
+        assert!(e.contains("only these instruments and writers"), "{e}");
+    }
+}
