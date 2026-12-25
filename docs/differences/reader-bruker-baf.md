@@ -289,7 +289,8 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
 - The scan window, when the lists disagree or none is stored, when a bound is not positive, and when its
   fraction is exactly 1/2 (the vendor's rounding is unknown).
 - Isolation width, collision energy or charge of an MS2 spectrum that does not store it, and the activation when
-  `MSMS_FragmentationMode_Act` is not 0 (CID). The one public maXis II ETD file, PXD024662, is a bare `.baf`
+  `MSMS_FragmentationMode_Act` is not 0 (CID) or not in the file. msconvert writes CID for a file without it (238 MS2 spectra
+  of maXis MSV000095122). The one public maXis II ETD file, PXD024662, is a bare `.baf`
   without `analysis.baf_xtr`; PXD038066's maXis II ETD run used CID only.
 - A `.u2` that does not start with the HyStar header `#BFALCCHROM#` is named as a source file, like the others.
 
