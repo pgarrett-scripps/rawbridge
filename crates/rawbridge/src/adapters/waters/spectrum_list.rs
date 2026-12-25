@@ -293,7 +293,7 @@ impl SpectrumListWaters {
 
     /// Whether an MS1 function is the high-energy function of an MSe run if its scans have a
     /// collision energy.
-    fn may_be_high_energy(&self, function: usize) -> bool {
+    fn may_be_high_energy(&self, function: i32) -> bool {
         function == 1 && !self.is_lock_mass_function(function)
     }
 
