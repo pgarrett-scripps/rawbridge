@@ -2,6 +2,8 @@
 //!
 //! Every read runs without the GIL. A panic becomes a `rawbridge.Error`, never an interpreter crash.
 
+mod guard;
+
 use numpy::{PyArray1, PyArrayMethods};
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
@@ -52,20 +54,10 @@ fn detached<T: Send>(
     py: Python<'_>,
     f: impl FnOnce() -> rawbridge::Result<T> + Send,
 ) -> (PyResult<T>, Vec<String>) {
-    let caught = py.detach(|| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            rawbridge_msdata::warning::capture(f)
-        }))
-    });
-    match caught {
+    match py.detach(|| guard::guarded(|| rawbridge_msdata::warning::capture(f))) {
         Ok((result, warnings)) => (result.map_err(|e| exception(&e)), warnings),
         Err(panic) => {
-            let why = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("no message");
-            let text = format!("rawbridge failed internally, please report this: {why}");
+            let text = format!("rawbridge failed internally, please report this: {panic}");
             (Err(exceptions::Error::new_err(text)), Vec::new())
         }
     }

@@ -106,55 +106,82 @@ def plain_activation(spectrum: dict[str, Any]) -> dict[str, Any]:
     return spectrum
 
 
+def extra_runs() -> list[Path]:
+    """Return the whole runs to compare too, from RAWBRIDGE_EQUALITY_RUNS (separated as PATH is)."""
+    return [Path(p) for p in os.environ.get("RAWBRIDGE_EQUALITY_RUNS", "").split(os.pathsep) if p]
+
+
+@pytest.mark.parametrize("path", extra_runs(), ids=lambda path: path.name)
+def test_whole_run_equals_rust(path: Path, tmp_path: Path) -> None:
+    compare(rawbridge.detect(path), path, {}, tmp_path)
+
+
 @pytest.mark.parametrize(("fmt", "file", "settings"), CASES)
 def test_every_spectrum_equals_rust(
     fmt: str, file: Path | tuple[str, str], settings: dict[str, Any], tmp_path: Path
 ) -> None:
+    path = file if isinstance(file, Path) else vendor_file(*file)
+    compare(fmt, path, settings, tmp_path)
+
+
+def compare(fmt: str, path: Path, settings: dict[str, Any], tmp_path: Path) -> None:
+    """Read `path` in both languages. One spectrum of each is in memory at a time."""
     dump = os.environ.get("RAWBRIDGE_DUMP")
     if not dump:
         pytest.skip("RAWBRIDGE_DUMP is not set")
-    path = file if isinstance(file, Path) else vendor_file(*file)
     out = tmp_path / "rust"
     subprocess.run([dump, path, json.dumps(settings), out], check=True, stderr=subprocess.DEVNULL)
-    *expected, last = map(json.loads, out.with_suffix(".json").read_text("utf-8").splitlines())
-    arrays = memoryview(out.with_suffix(".bin").read_bytes())
-    at = 0
+    spectra = peaks = 0
+    report: dict[str, Any] = {}
+    with (
+        warnings.catch_warnings(),
+        rawbridge_run(path, settings) as run,
+        out.with_suffix(".json").open(encoding="utf-8") as lines,
+        out.with_suffix(".bin").open("rb") as arrays,
+    ):
+        warnings.simplefilter("ignore", rawbridge.ReaderWarning)
 
-    def matches(array: np.ndarray, dtype: str, n: int) -> bool:
-        nonlocal at
-        size = n * np.dtype(dtype).itemsize
-        block, at = arrays[at : at + size], at + size
-        return array.dtype == np.dtype(dtype) and array.astype(dtype).tobytes() == block
+        def matches(array: np.ndarray, dtype: str, n: int) -> bool:
+            block = arrays.read(n * np.dtype(dtype).itemsize)
+            return array.dtype == np.dtype(dtype) and array.astype(dtype).tobytes() == block
 
-    peaks = 0
+        assert run.format == fmt
+        for line in lines:
+            rust = json.loads(line)
+            if "report" in rust:
+                report = rust["report"]
+                break
+            spectra += 1
+            if "error" in rust:
+                with pytest.raises(rawbridge.Error) as raised:
+                    run[spectra - 1]
+                assert str(raised.value) == rust["error"]
+                continue
+            s = run[spectra - 1]
+            assert finite(fields(s)) == plain_activation(rust["spectrum"])
+            analyzer = s.mass_analyzer
+            assert (analyzer and [analyzer.accession, analyzer.name]) == rust["mass_analyzer"]
+            assert len(s) == rust["peaks"]
+            assert matches(s.mz, "<f8", len(s))
+            assert matches(s.intensity, "<f4", len(s))
+            assert (s.ion_mobility and s.ion_mobility.unit) == rust["mobility_unit"]
+            if s.ion_mobility:
+                assert matches(s.ion_mobility.values, "<f8", len(s))
+            peaks += len(s)
+        assert arrays.read(1) == b""
+        assert len(run) == spectra > 0
+        python = run.read_report()
+    assert peaks > 0
+    assert python.by_ms_level == {int(k): n for k, n in report.pop("by_ms_level").items()}
+    del report["format"]
+    for name, value in report.items():
+        assert getattr(python, name) == value, name
+    assert python.read == spectra - python.failed - python.metadata_only
+    print(f"{fmt} {path.name}: {spectra} spectra, {peaks} peaks, {python.failed} failed")
+
+
+def rawbridge_run(path: Path, settings: dict[str, Any]) -> rawbridge.Run:
+    """Open a run without its warnings, which are not under test here."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", rawbridge.ReaderWarning)
-        with rawbridge.open(path, settings=settings) as run:
-            assert run.format == fmt
-            assert len(run) == len(expected) > 0
-            for i, rust in enumerate(expected):
-                if "error" in rust:
-                    with pytest.raises(rawbridge.Error) as raised:
-                        run[i]
-                    assert str(raised.value) == rust["error"]
-                    continue
-                s = run[i]
-                assert finite(fields(s)) == plain_activation(rust["spectrum"])
-                analyzer = s.mass_analyzer
-                assert (analyzer and [analyzer.accession, analyzer.name]) == rust["mass_analyzer"]
-                assert matches(s.mz, "<f8", rust["peaks"])
-                assert matches(s.intensity, "<f4", rust["peaks"])
-                assert (s.ion_mobility and s.ion_mobility.unit) == rust["mobility_unit"]
-                if s.ion_mobility:
-                    assert matches(s.ion_mobility.values, "<f8", rust["peaks"])
-                assert len(s) == rust["peaks"]
-                peaks += len(s)
-            report = run.read_report()
-    assert at == len(arrays)
-    assert peaks > 0
-    rust_report = last["report"]
-    assert report.by_ms_level == {int(k): n for k, n in rust_report.pop("by_ms_level").items()}
-    del rust_report["format"]
-    for name, value in rust_report.items():
-        assert getattr(report, name) == value, name
-    assert report.read == len(expected) - report.failed - report.metadata_only
+        return rawbridge.open(path, settings=settings)

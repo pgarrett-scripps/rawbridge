@@ -16,12 +16,12 @@ with rawbridge.open("sample.raw") as run:
     print(run.format, len(run))
 
     for spectrum in run.ms_level(2):
-        precursor = spectrum.precursors[0]
-        print(spectrum.rt, precursor.mz, precursor.charge, precursor.isolation_window)
-        print(spectrum.mz, spectrum.intensity)
+        print(spectrum.rt, spectrum.mz, spectrum.intensity)
+        for precursor in spectrum.precursors:  # usually one, but there can be none
+            print(precursor.mz, precursor.charge, precursor.isolation_window)
 
     survey = run[0]  # by index; run[-1] is the last
-    same = run[run.find(survey.native_id)]  # by native id
+    index = run.find(survey.native_id)  # by native id; None when no spectrum has it
     print(run.read_report())  # what was read, what failed and why
 ```
 

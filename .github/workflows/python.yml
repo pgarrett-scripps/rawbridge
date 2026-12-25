@@ -24,12 +24,11 @@ jobs:
           components: rustfmt, clippy
       - uses: actions/setup-python@v6
         with:
-          python-version: |
-            3.14
-            3.12
-      - run: python -m pip install maturin==1.17.0
+          python-version: '3.12'
+      - run: python -m pip install maturin==1.17.0 uv==0.14.0
       - run: cargo fmt --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release --test guard
       - run: python scripts/licences.py
       - run: maturin build --release --out dist
       - name: One wheel, with its licences and stubs; its size
@@ -50,17 +49,19 @@ jobs:
         run: |
           cargo build --locked --release --example dump
           export RAWBRIDGE_DUMP="$PWD/target/release/examples/dump"
-          for python in python3.12 python3.14; do
-            $python -m venv "venv-$python"
-            bin="venv-$python/bin"
-            [ -d "$bin" ] || bin="venv-$python/Scripts"
-            "$bin/python" -m pip install dist/*.whl pytest
-            "$bin/python" -m pytest
+          for version in 3.12 3.14; do
+            venv="$RUNNER_TEMP/venv-$version"
+            uv venv --python "$version" "$venv"
+            uv pip install --python "$venv" dist/*.whl pytest
+            python="$venv/bin/python"
+            [ -x "$python" ] || python="$venv/Scripts/python.exe"
+            "$python" -m pytest
           done
       - name: Lint and types
         if: runner.os == 'Linux'
         run: |
-          venv-python3.12/bin/python -m pip install ruff==0.17.8 ty==1.5.0
-          venv-python3.12/bin/ruff check .
-          venv-python3.12/bin/ruff format --check .
-          venv-python3.12/bin/ty check --python venv-python3.12 .
+          venv="$RUNNER_TEMP/venv-3.12"
+          uv pip install --python "$venv" ruff==0.17.8 ty==1.5.0
+          "$venv/bin/ruff" check .
+          "$venv/bin/ruff" format --check .
+          "$venv/bin/ty" check --python "$venv" .
