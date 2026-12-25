@@ -393,7 +393,13 @@ impl Backend for MscBackend {
             .unfiltered
             .spectrum_with_detail(index, DetailLevel::InstantMetadata)
             .ok()?;
-        written_ms_level(&s)
+        // An ultraviolet spectrum has no MS level in msconvert; nothing further will add one.
+        let no_level = || {
+            s.params
+                .has_cv_param(MS_EMR_spectrum)
+                .then_some(NO_MS_LEVEL)
+        };
+        written_ms_level(&s).or_else(no_level)
     }
 
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -409,6 +415,9 @@ fn value<T: rawbridge_msdata::model::LexicalCast>(p: Option<&CVParam>) -> Option
 fn f64_of(c: &ParamContainer, cvid: CVID) -> Option<f64> {
     value(c.cv_param_ref(cvid))
 }
+
+/// The MS level of a spectrum msconvert writes without one.
+const NO_MS_LEVEL: u8 = 1;
 
 /// The MS level msconvert writes, when it writes one.
 fn written_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
@@ -570,7 +579,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
-        ms_level: written_ms_level(s).unwrap_or(1),
+        ms_level: written_ms_level(s).unwrap_or(NO_MS_LEVEL),
         rt,
         polarity,
         centroided: p.has_cv_param(MS_centroid_spectrum),
