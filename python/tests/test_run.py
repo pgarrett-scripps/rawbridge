@@ -276,6 +276,18 @@ def test_reader_warnings_are_python_warnings_once(capfd: pytest.CaptureFixture[s
         rawbridge.open(path)
 
 
+def test_profile_only_scans_are_reported_or_picked() -> None:
+    path = vendor_file("Thermo", "090701-LTQVelos-unittest-01.raw")
+    with pytest.warns(rawbridge.ReaderWarning, match="stored as a profile only") as given:
+        run = rawbridge.open(path)
+        empty = [s.index for s in run if len(s) == 0]
+    assert len(given) == 1
+    assert len(empty) == run.read_report().empty_profile_only == 43
+    picked = rawbridge.open(path, settings={"peak_picking": {"enabled": True}})
+    assert all(len(picked[i]) > 0 for i in empty)
+    assert picked.read_report().empty_profile_only == 0
+
+
 def test_licence_copies_are_current() -> None:
     root = Path(__file__).parents[2]
     for name in ("LICENSE", "NOTICE"):

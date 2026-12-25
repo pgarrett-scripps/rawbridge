@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `check_master_scans` and `MasterScanCheck`: MSn scans whose "Master Scan Number:" is not in the run, not earlier than the scan, or a scan of a higher MS level. `scan_metadata` derives the master scan for the first two, as before.
 - SRM (TSQ) scans: the precursor m/z, collision energy, polarity and filter string come from the scan event each scan names. They came from a byte search for the Q3 mass, which found another transition's Q1 on 7630 of 35098 scans of PRIDE PXD020246 (TSQ Quantum) and 418 of 11056 of PXD064022 (TSQ Altis), with no error. Every scan of both, and of PXD072595, now equals the values msconvert's reader gives.
 - A file is flat-peak (TSQ) data only when it has no scan event trailer. A first scan under 100 bytes, such as an empty Orbitrap scan, made the whole file read as flat peaks, with wrong peaks and no error.
 - A scan event stream that does not decode to its exact end is refused (`Error::UnsupportedLayout`) instead of read with guessed event sizes, and so is a file whose trailer schema is not found although the run header counts trailer records.

@@ -267,6 +267,12 @@ class ReadReport:
     def dropped_peaks(self) -> int:
         """Peaks left out for an invalid m/z or intensity."""
     @property
+    def empty_profile_only(self) -> int:
+        """Spectra returned without peaks because the file has only a profile of them (Thermo).
+
+        With `{"peak_picking": {"enabled": True}}` they are centroided instead.
+        """
+    @property
     def msn_without_precursor_mz(self) -> int:
         """MSn spectra without a selected ion m/z."""
     @property

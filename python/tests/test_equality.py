@@ -32,6 +32,8 @@ CASES: list[tuple[str, Path | tuple[str, str], dict[str, Any]]] = [
 
 def vendor_cases() -> Iterator[tuple[str, tuple[str, str], dict[str, Any]]]:
     yield "Thermo RAW", ("Thermo", "FT-HCD-MSX.raw"), {}
+    yield "Thermo RAW", ("Thermo", "090701-LTQVelos-unittest-01.raw"), {}
+    yield "Thermo RAW", ("Thermo", "090701-LTQVelos-unittest-01.raw"), PICKED
     yield "Bruker BAF", ("Bruker", "CsI_Pos_0_G1_000003.d"), {}
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), {}
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), PICKED

@@ -26,6 +26,12 @@ pub struct ReadReport {
     pub failures: BTreeMap<String, usize>,
     /// Peaks the reader dropped for an invalid m/z or intensity.
     pub dropped_peaks: usize,
+    /// Spectra returned without peaks although the file has a profile signal for them: Thermo
+    /// ion-trap scans, mostly zoom scans, stored without centroids. With
+    /// [`PeakPickingSettings::enabled`](crate::PeakPickingSettings::enabled) they are centroided
+    /// instead and not counted here.
+    #[serde(default)]
+    pub empty_profile_only: usize,
     /// MSn spectra without a selected ion m/z, all-ion fragmentation spectra included (see
     /// [`Precursor::selected_mz`](crate::Precursor::selected_mz)).
     pub msn_without_precursor_mz: usize,
@@ -68,7 +74,9 @@ impl Recorder {
         f(&mut guard);
     }
 
-    pub(crate) fn ok(&self, s: &crate::Spectrum, dropped: usize) {
+    /// Count a spectrum that was read. True for the first one whose profile was left out.
+    pub(crate) fn ok(&self, s: &crate::Spectrum, left_out: crate::LeftOut) -> bool {
+        let mut first = false;
         self.with(|r| {
             if s.metadata_only {
                 r.metadata_only += 1;
@@ -76,11 +84,16 @@ impl Recorder {
                 r.read += 1;
             }
             *r.by_ms_level.entry(s.ms_level).or_default() += 1;
-            r.dropped_peaks += dropped;
+            r.dropped_peaks += left_out.peaks;
+            if left_out.profile {
+                first = r.empty_profile_only == 0;
+                r.empty_profile_only += 1;
+            }
             if s.ms_level > 1 && s.precursors.iter().all(|p| p.selected_mz.is_none()) {
                 r.msn_without_precursor_mz += 1;
             }
         });
+        first
     }
 
     /// Add the reader's warnings to the notes, each once.

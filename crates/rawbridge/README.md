@@ -26,6 +26,7 @@ impl Run {                                        // Run: Send + Sync
     pub fn get_metadata(&self, index: usize) -> Result<Spectrum>;   // no peaks decoded
     pub fn spectra(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;
     pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_;
+    pub fn get_at_level(&self, index: usize, ms_level: u8) -> Result<Option<Spectrum>>;
     pub fn headers(&self) -> impl Iterator<Item = Result<Spectrum>> + '_;   // no peaks decoded
     pub fn find(&self, native_id: &str) -> Option<usize>;
     #[cfg(feature = "rayon")]
@@ -44,8 +45,13 @@ Every call takes `&self`: share one `Run` across threads (`Arc<Run>` or scoped t
 `par_spectra`). Nothing loads a whole file; `spectra()` holds one spectrum at a time.
 
 `ms_level(2)` yields the MS2 spectra only, asks for no other peaks, and counts each spectrum it
-yields once in the read report. `headers()` is `get_metadata` of every spectrum. `find(id)` gives the
-index of the spectrum with that native id without reading one.
+yields once in the read report; `get_at_level(i, 2)` is the same for one index, for use from several
+threads. `headers()` is `get_metadata` of every spectrum. `find(id)` gives the index of the spectrum with
+that native id without reading one.
+
+Metadata are cheap for Thermo and Bruker BAF only. For the other vendors they include values computed
+from the peaks (base peak, total ion current, number of points), so `headers()` takes about as long as
+`spectra()`. To read one MS level use `ms_level`, not `headers()` and then `get()`.
 
 Small lossless helpers on the values:
 
@@ -95,7 +101,8 @@ error's `ErrorKind` (`Io`, `Corrupt`, `Unsupported`, `InvalidInput`, `Other`). A
 fails to decode is an `Err` item; the stream goes on.
 
 `ReadReport` (serde): spectra in the run, read, metadata-only, by MS level, failed with each
-failure kind and count, dropped peaks, MSn without a precursor m/z, what the file holds that is not
+failure kind and count, dropped peaks, spectra returned empty although the file has a profile for them
+(`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
 and SIM ions read as chromatograms under msconvert's defaults; the other samples of a multi-sample
 WIFF), and notes on how the file was read. The notes also hold every warning the reader printed to
@@ -158,7 +165,7 @@ detected vendor's section matters (`Format::vendor()`).
 
 | Section | Field | Default | Why this default |
 |---|---|---|---|
-| `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
+| `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. Scans stored without centroids: see `peak_picking`. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
 | `thermo` | `decode_ms1` | `true` | sage-plus sets it from `requires_ms1`; `false` returns MS1 as metadata only (dated, no peaks), as sage-plus does for MS2-only searches. |
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
@@ -169,8 +176,8 @@ detected vendor's section matters (`Format::vendor()`).
 | `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
-| `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below). |
-| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). |
+| `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
+| `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
 
 Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
@@ -189,13 +196,22 @@ conversion with:
 |---|---|
 | `local_maximum` | `--filter "peakPicking false <ms_levels>"` |
 | `cwt` | `--filter "peakPicking cwt msLevel=<ms_levels>"` |
+| `gaussian` | `--filter "peakPicking gaussian msLevel=<ms_levels>"`, in `rawbridge convert` only |
 
 `PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
-it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. This is
-pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
+it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
+for `gaussian`, this is pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
 are what `rawbridge convert --filter "peakPicking vendor"` writes (see docs/DIFFERENCES.md, also for
 the PSM comparison).
-Thermo is read directly and centroided by `thermo.centroid`; `peak_picking` does not apply to it.
+
+Thermo files usually store centroids beside each profile, and `thermo.centroid = true` returns those,
+with `peak_picking` on or off. Some ion-trap scans are stored as a profile only: zoom scans, and full
+scans when the method asks for profile data. With `peak_picking` on they are picked, equal to the
+filter above. With it off, or at an MS level outside `ms_levels`, they come back without peaks:
+`ReadReport::empty_profile_only` counts them, and the run gives one warning with the number of zoom,
+full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and picks nothing. A
+build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other format's
+feature, or `thermo-msconvert`, brings it in.
 
 Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Waters MSe_Short,
 Minimal_DDA, HDDDA_Short_noLM, DDA_IsolationWindow and Agilent RS080806_APCI_PIscan_CE35 (170

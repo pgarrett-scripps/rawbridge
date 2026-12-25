@@ -49,6 +49,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Thermo: damaged centroids are refused.** A centroid list whose m/z falls by more than 1 from one peak to the next
   is an error; msconvert writes it, with intensities up to 1e34 in one damaged download. Profile spectra of
   such a scan are still read.
+- **Library: Thermo scans stored as a profile only are no longer empty without a word.** Ion-trap zoom scans, and full
+  scans acquired in profile mode, have no stored centroids and came back without peaks (3,325 scans in 5 of 815 local
+  files; no Orbitrap scan). `peak_picking.enabled` now centroids them, equal to msconvert's `peakPicking false 1-`. With
+  it off they stay empty, with one warning per run and the count in the new `ReadReport::empty_profile_only`. Scans with
+  stored centroids are unchanged either way. A build with the `thermo` feature alone refuses `peak_picking.enabled`.
+- **Library: Thermo runs whose master scan numbers cannot be right give one warning** with the count: a number outside
+  the run, not earlier than the scan, or of a higher MS level. Precursors are unchanged: where the number is not an
+  earlier scan, the master scan was and is derived from the scan events. No ordinary local run has such a number.
 - **Library: no base peak at m/z 0.** For SCIEX TOF spectra whose largest count is that of the first record,
   msconvert writes the m/z of time bin 0 (7e-8), and `Spectrum::base_peak_mz` passed it on (MTBLS851, PXD066161). It is
   the m/z of the most intense peak now, or `None` when the peaks were not read. `rawbridge convert` writes what
@@ -127,7 +135,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 ### Added
 
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
-- **Library helpers:** `Run::ms_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
+- **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.
 - **Opt-in Gaussian fit peak picker (not in pwiz).** `peakPicking gaussian
   [snr=] [valley=] [intensity=area|apex] [msLevel=]`, or `peak_picking.algorithm = "gaussian"` in the
