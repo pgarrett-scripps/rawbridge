@@ -57,6 +57,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: Thermo runs whose master scan numbers cannot be right give one warning** with the count: a number outside
   the run, not earlier than the scan, or of a higher MS level. Precursors are unchanged: where the number is not an
   earlier scan, the master scan was and is derived from the scan events. No ordinary local run has such a number.
+- **Library: ultraviolet spectra are no longer MS1.** Spectra of a diode array detector (Waters, Agilent, and mzML,
+  mzMLb and mz5 written from such runs) came back with `ms_level` 1 and wavelengths in `mz`, so a search or a feature
+  finder would have read nanometres as m/z. They have `ms_level` 0 now: `Run::ms_level(1)` leaves them out,
+  `Run::ms_level(0)` gives them, `Run::spectra` and `Run::get` still return them, and the read report says how many were
+  read. msconvert writes them without an MS level; `rawbridge convert` is unchanged. A mass spectrum without a stated
+  level is still 1.
 - **Library: no base peak at m/z 0.** For SCIEX TOF spectra whose largest count is that of the first record,
   msconvert writes the m/z of time bin 0 (7e-8), and `Spectrum::base_peak_mz` passed it on (MTBLS851, PXD066161). It is
   the m/z of the most intense peak now, or `None` when the peaks were not read. `rawbridge convert` writes what

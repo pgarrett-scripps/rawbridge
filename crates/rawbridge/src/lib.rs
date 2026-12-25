@@ -99,6 +99,8 @@ pub(crate) struct LeftOut {
     pub(crate) peaks: usize,
     /// The file stores a profile signal and no centroids; the spectrum has no peaks.
     pub(crate) profile: bool,
+    /// Nothing is left out, but the m/z array holds wavelengths (a diode array detector).
+    pub(crate) wavelengths: bool,
 }
 
 /// How a run reads its spectra.
@@ -334,6 +336,10 @@ impl Run {
     /// The read report counts each spectrum yielded once, and the spectra of other levels not at
     /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
+    ///
+    /// Level 0 holds the spectra that have no MS level: those of a diode array detector (Waters,
+    /// Agilent, mzML), with wavelengths in `mz`, and Shimadzu single quadrupole scans, which
+    /// msconvert writes as level 0.
     pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_ {
         (0..self.len()).filter_map(move |i| self.get_at_level(i, ms_level).transpose())
     }
@@ -506,7 +512,7 @@ mod tests {
             };
             let left_out = super::LeftOut {
                 peaks: usize::from(peaks),
-                profile: false,
+                ..super::LeftOut::default()
             };
             Ok((s, left_out))
         }
@@ -573,6 +579,7 @@ mod tests {
             let left_out = super::LeftOut {
                 peaks: 0,
                 profile: peaks && index < 3,
+                ..super::LeftOut::default()
             };
             Ok((s, left_out))
         }

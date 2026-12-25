@@ -732,9 +732,11 @@ impl SpectrumList for SpectrumListWaters {
         let function = self.index.get(index)?.function;
         let f = self.raw.function(function).ok()?;
         let (level, spectrum_type) = translate_function_type(f.function_type())?;
-        let has_level = spectrum_type != MS_EMR_spectrum && spectrum_type != CVID_Unknown;
+        if spectrum_type == MS_EMR_spectrum {
+            return Some(0);
+        }
         let by_energy = level == 1 && self.may_be_high_energy(function);
-        (has_level && !by_energy).then_some(level)
+        (spectrum_type != CVID_Unknown && !by_energy).then_some(level)
     }
 
     fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {

@@ -272,7 +272,9 @@ pub struct Spectrum {
     pub index: usize,
     /// Native id, as msconvert writes it (e.g. `controllerType=0 controllerNumber=1 scan=17`).
     pub native_id: String,
-    /// MS level (1 = survey).
+    /// MS level (1 = survey). 0 for a spectrum of a diode array detector, whose `mz` holds
+    /// wavelengths, and where the file itself says 0 (Shimadzu single quadrupole scans, as
+    /// msconvert). A mass spectrum without a stated level has 1.
     pub ms_level: u8,
     /// Retention time (scan start time) in **seconds**.
     pub rt: f64,
@@ -285,6 +287,8 @@ pub struct Spectrum {
     ///
     /// The exception is a spectrum with `ion_mobility`, a frame combined over its mobility scans:
     /// its peaks keep msconvert's order, which is by m/z for Bruker but by mobility for others.
+    ///
+    /// For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
     pub mz: Vec<f64>,
     /// Intensities, parallel to `mz`.
     pub intensity: Vec<f32>,
