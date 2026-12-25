@@ -152,6 +152,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
+  (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
+  spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
 - **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.
