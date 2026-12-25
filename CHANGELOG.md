@@ -143,6 +143,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: Q-TOF and timsTOF runs of writer versions nobody has compared with pwiz are read,** with a warning, when
+  the file confirms the decoding: its stored scan ranges, base peaks and TICs, and its lines against its profiles. They
+  were refused before; a run that fails a check still is, with the reason. Not proven by the checks: an m/z error of a few
+  ppm in the middle of the range could go unseen. FT-ICR runs are read for verified versions only, as before.
 - **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
   (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
   spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.

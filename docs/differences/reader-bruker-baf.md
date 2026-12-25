@@ -191,14 +191,43 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 
 All of them are in `tests/bruker_baf_public_data.rs` or `tests/bruker_baf_reference.rs`. Names are matched by their start, without case.
 
-Anything else fails closed naming its writer and instrument. In a survey of one run from each of 415 public
+Any other FT-ICR run fails closed naming its writer and instrument; for other Q-TOF and timsTOF runs see the next section. In a survey of one run from each of 415 public
 datasets (GNPS index, 79,655 runs), these pairs cover 396 datasets with 99% of the runs. The largest others:
 timsTOF `AIDA6.4.0.2` (156 runs), apex-Ultra `BCC4_4_4_7` (150), timsTOF Pro `AIDA6.1.0.0` (123), compact
 `AIDA5.5.0.7` (112), micrOTOF-Q and microTOF II `AIDA4.7.378.0` (about 200; msconvert could not read the runs tried).
 
+## Writers that are not listed (2026-12-24)
+
+A Q-TOF or timsTOF run of a writer the table does not list is read, with one warning, when the file confirms its own
+decoding. Nothing in the decoder depends on the writer, and the file stores numbers a wrong decode does not reproduce.
+Every spectrum is checked before anything is written:
+
+| Check | Limit | Known runs |
+| --- | --- | --- |
+| m/z of the stored first and last sample, by the spectrum's stored calibration, against `Mode_ScanBegin` and `Mode_ScanEnd` | 2e-6 (relative) | at most 1.1e-6 |
+| maximum and sum of the lines against the stored base peak and TIC | 1e-5 (relative) | at most 6e-6 |
+| lines against the profile around them (2 samples): median deviation in each third of a spectrum with 5 or more lines | 0.5 | no spectrum above it |
+| lines against the profile maximum next to them: median over the run, with 20 or more such spectra | 0.5 samples | at most 0.39 |
+
+The limits come from 39 public runs of 13 writers and were fixed before a run of any other writer was tried. A run that
+fails a check, or stores no scan range, is refused with the reason. Calibration kinds, layouts and codings the decoder
+does not know stay errors, as for listed writers. All polarities, profile and line codings it knows are read. An
+instrument name without a known series is written without one, as msconvert does for the timsTOF.
+
+What the checks do not see, and the warning says:
+
+- An error in the calibration's residual polynomial or mass shift, which acts between the two ends of the range: a few
+  ppm. Leaving it out went unseen in 25 of the 39 runs.
+- A recalibration (`Calibrator.ami`, `calibration.sqlite`): the check uses the stored calibration.
+- A profile shifted by one sample, in runs with fewer than 20 spectra to compare, and anything in profiles with too few
+  lines. The warning then names it as not checked. A large step lost where few lines follow it is not seen at all.
+
+FT-ICR runs stay on the list: their stored range is only good to 5e-5, and one solariX writer has been seen.
+
 ## Modes that fail closed
 
-- Writer and instrument pairs outside the metadata gate: amaZon (no public BAF: amaZon writes `Analysis.yep`
+- FT-ICR writer and instrument pairs outside the metadata gate, and other unlisted runs that do not confirm their own
+  decoding: amaZon (no public BAF: amaZon writes `Analysis.yep`
   with a small `extension.baf`), micrOTOF without -Q, other otofControl, micrOTOFcontrol and ftmsControl
   versions.
 - FT-ICR: time-of-flight calibrations, apex spectra with nonzero retention time, MS/MS other than positive MS2
