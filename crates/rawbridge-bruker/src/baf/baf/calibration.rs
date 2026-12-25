@@ -370,6 +370,17 @@ pub enum Recalibration {
     /// One calibration per spectrum, in the order of the spectra (after a lock-mass calibration
     /// that found lock masses): used as they are.
     PerSpectrum(Vec<TofCalibration>),
+    /// The same when the lock mass was lost before the end of the run: the last `without` spectra
+    /// have the last calibration, brought to their temperatures with the reference temperatures
+    /// and gradients of their polarity.
+    LockMassLost {
+        /// The calibrations of the spectra up to the last lock mass.
+        calibrated: Vec<TofCalibration>,
+        /// Number of spectra after it.
+        without: usize,
+        /// The calibration of each polarity.
+        polarities: Vec<PolarityCalibration>,
+    },
     /// One calibration per polarity: used at each spectrum's temperatures. Empty when the file
     /// holds no calibration.
     PerPolarity(Vec<PolarityCalibration>),
@@ -446,7 +457,8 @@ impl<'a> Words<'a> {
 
 /// Parse `Calibrator.ami`.
 pub fn parse_calibrator(ami: &[u8]) -> Result<Recalibration, CalibrationIssue> {
-    if let Some(list) = per_spectrum(ami)? {
+    let per_spectrum = per_spectrum(ami)?;
+    if let Some((list, 0)) = per_spectrum {
         return Ok(Recalibration::PerSpectrum(list));
     }
     let mut w = Words { b: ami, at: 12 };
@@ -471,7 +483,11 @@ pub fn parse_calibrator(ami: &[u8]) -> Result<Recalibration, CalibrationIssue> {
         };
         w.expect(&[1, TAG_ENTRY])?;
         let entry_version = w.next()?;
-        if version == 1 && entry_version == 0x2_0000 && le_u32(ami, w.at) == Some(TAG_TEXT) {
+        if version == 1
+            && entry_version == 0x2_0000
+            && le_u32(ami, w.at) == Some(TAG_TEXT)
+            && per_spectrum.is_none()
+        {
             return Ok(Recalibration::Text);
         }
         if entry_version != 1 {
@@ -487,12 +503,20 @@ pub fn parse_calibrator(ami: &[u8]) -> Result<Recalibration, CalibrationIssue> {
         }
         out.push(c);
     }
-    Ok(Recalibration::PerPolarity(out))
+    Ok(match per_spectrum {
+        Some((calibrated, without)) => Recalibration::LockMassLost {
+            calibrated,
+            without,
+            polarities: out,
+        },
+        None => Recalibration::PerPolarity(out),
+    })
 }
 
-/// The list with one calibration per spectrum, found by the tag of its entries. `None` without
+/// The list with one calibration per spectrum, found by the tag of its entries, and the number of
+/// spectra after the last calibration. `None` without
 /// the list, or when a lock-mass calibration found no lock mass in any spectrum (MSV000081080).
-fn per_spectrum(ami: &[u8]) -> Result<Option<Vec<TofCalibration>>, CalibrationIssue> {
+fn per_spectrum(ami: &[u8]) -> Result<Option<(Vec<TofCalibration>, usize)>, CalibrationIssue> {
     // List tag and count come before the first entry.
     let Some(first) = find(ami, 0, &TAG_SPECTRUM_ENTRY.to_le_bytes()).filter(|i| *i >= 8) else {
         return Ok(None);
@@ -531,12 +555,7 @@ fn per_spectrum(ami: &[u8]) -> Result<Option<Vec<TofCalibration>>, CalibrationIs
             "Calibrator.ami has two lists of calibrations per spectrum".into(),
         ));
     }
-    // Spectra after the last lock mass keep its calibration (compact MSV000102129: 135 of 10244).
-    let Some(last) = out.last().cloned() else {
-        return Ok(None);
-    };
-    out.resize(out.len() + without, last);
-    Ok(Some(out))
+    Ok((!out.is_empty()).then_some((out, without)))
 }
 
 /// Parse the payload of one polarity with everything it holds.

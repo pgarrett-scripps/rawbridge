@@ -57,8 +57,12 @@ enum MzSource {
     /// spectrum, used as it is. It takes precedence over `Calibrator.ami`.
     #[cfg(feature = "tdf")]
     State(crate::tdf::CalibrationState),
-    /// `Calibrator.ami`'s calibration of each spectrum, used as it is.
-    PerSpectrum(Vec<TofCalibration>),
+    /// `Calibrator.ami`'s calibration of each spectrum, used as it is. Spectra after the end of
+    /// the list have its last one at their temperatures, with the drift settings of their polarity.
+    PerSpectrum(
+        Vec<TofCalibration>,
+        Vec<(PolarityCalibration, DriftSettings)>,
+    ),
     /// `Calibrator.ami`'s calibration of each polarity, at each spectrum's temperatures, with
     /// its drift settings.
     PerPolarity(Vec<(PolarityCalibration, DriftSettings)>),
@@ -378,7 +382,7 @@ impl BafDataset {
                 s.id(),
                 s.source()
             )),
-            MzSource::PerSpectrum(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami, one calibration per spectrum (a lock-mass calibration by the vendor's processing software); vendor exports of recalibrated runs use it".into()),
+            MzSource::PerSpectrum(..) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami, one calibration per spectrum (a lock-mass calibration by the vendor's processing software); vendor exports of recalibrated runs use it".into()),
             MzSource::PerPolarity(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
             MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, as stored".into()),
         }
@@ -469,6 +473,24 @@ impl BafDataset {
         ))
     }
 
+    /// The calibrations with the drift settings that bring them to a spectrum's temperatures.
+    fn with_settings(
+        &self,
+        list: Vec<PolarityCalibration>,
+    ) -> std::result::Result<Vec<(PolarityCalibration, DriftSettings)>, String> {
+        let (enabled, one_sensor) = self.switches_for(&list)?;
+        let with_settings = |p: PolarityCalibration| {
+            let settings = DriftSettings {
+                reference: p.reference,
+                gradient: p.gradient,
+                enabled,
+                one_sensor,
+            };
+            (p, settings)
+        };
+        Ok(list.into_iter().map(with_settings).collect())
+    }
+
     fn recalibration(&mut self, fs: &Fs) -> MzSource {
         let Some(p) = fs.find_in_dir(&self.dir, "Calibrator.ami") else {
             return MzSource::Acquisition;
@@ -487,9 +509,27 @@ impl BafDataset {
         };
         match parse_calibrator(&a) {
             Ok(Recalibration::PerSpectrum(list)) if list.len() == self.spectra.len() => {
-                MzSource::PerSpectrum(list)
+                MzSource::PerSpectrum(list, Vec::new())
             }
-            Ok(Recalibration::PerSpectrum(list)) => {
+            Ok(Recalibration::LockMassLost {
+                calibrated,
+                without,
+                polarities,
+            }) if calibrated.len() + without == self.spectra.len() => {
+                match self.with_settings(polarities) {
+                    Ok(p) => MzSource::PerSpectrum(calibrated, p),
+                    Err(e) => {
+                        self.ami_doubt = Some(e);
+                        MzSource::Acquisition
+                    }
+                }
+            }
+            Ok(
+                Recalibration::PerSpectrum(list)
+                | Recalibration::LockMassLost {
+                    calibrated: list, ..
+                },
+            ) => {
                 self.ami_doubt = Some(format!(
                     "Calibrator.ami holds calibrations for {} spectra of {}",
                     list.len(),
@@ -502,19 +542,8 @@ impl BafDataset {
                     .push("Calibrator.ami holds no calibration".into());
                 MzSource::Acquisition
             }
-            Ok(Recalibration::PerPolarity(list)) => match self.switches_for(&list) {
-                Ok((enabled, one_sensor)) => {
-                    let with_settings = |p: PolarityCalibration| {
-                        let settings = DriftSettings {
-                            reference: p.reference,
-                            gradient: p.gradient,
-                            enabled,
-                            one_sensor,
-                        };
-                        (p, settings)
-                    };
-                    MzSource::PerPolarity(list.into_iter().map(with_settings).collect())
-                }
+            Ok(Recalibration::PerPolarity(list)) => match self.with_settings(list) {
+                Ok(list) => MzSource::PerPolarity(list),
                 Err(e) => {
                     self.ami_doubt = Some(e);
                     MzSource::Acquisition
@@ -594,7 +623,7 @@ impl BafDataset {
                         _ => Err(other_samples()),
                     }
                 }
-                MzSource::PerSpectrum(_) => Err(other_samples()),
+                MzSource::PerSpectrum(..) => Err(other_samples()),
                 MzSource::Acquisition => match &self.ami_doubt {
                     Some(e) => Err(doubt(e.clone())),
                     None => Ok(IndexToMz::Own(own)),
@@ -628,13 +657,35 @@ impl BafDataset {
         let same_samples = |c: &TofCalibration| {
             same(c.delay_ns, own.delay_ns) && same(c.timebase_ns, own.timebase_ns)
         };
+        let factor = |settings: &DriftSettings, temperatures: Option<(f64, f64)>| {
+            let f = match temperatures {
+                Some(t) => settings.factor(t),
+                None if !settings.enabled => 1.0,
+                None => f64::NAN,
+            };
+            if f.is_finite() && f > 0.0 {
+                return Ok(f);
+            }
+            Err(doubt(
+                "the recalibration cannot be brought to its temperatures, which are not stored"
+                    .into(),
+            ))
+        };
         let calibration = match &self.mz_source {
-            MzSource::PerSpectrum(list) => {
-                let c = &list[k];
-                if !same_samples(c) {
-                    return Err(other_samples());
+            MzSource::PerSpectrum(list, polarities) => {
+                let mut c = match list.get(k).or(list.last()) {
+                    Some(c) if same_samples(c) => c.clone(),
+                    _ => return Err(other_samples()),
+                };
+                if k >= list.len() {
+                    // After the last lock mass, as msconvert has it (compact MSV000102129).
+                    let (_, settings) = polarity_entry(polarities)?;
+                    let f =
+                        factor(&settings, own.temperatures)? / factor(&settings, c.temperatures)?;
+                    c.k *= f;
+                    c.q /= f;
                 }
-                c.clone()
+                c
             }
             MzSource::PerPolarity(list) => {
                 let (p, settings) = polarity_entry(list)?;
@@ -642,16 +693,7 @@ impl BafDataset {
                     Calibration::Tof(c) if same_samples(&c) => c,
                     _ => return Err(other_samples()),
                 };
-                let f = match own.temperatures {
-                    Some(t) => settings.factor(t),
-                    None if !settings.enabled => 1.0,
-                    None => f64::NAN,
-                };
-                if !(f.is_finite() && f > 0.0) {
-                    return Err(doubt(
-                        "the recalibration cannot be brought to its temperatures, which are not stored".into(),
-                    ));
-                }
+                let f = factor(&settings, own.temperatures)?;
                 c.k *= f;
                 c.q /= f;
                 c
@@ -885,7 +927,7 @@ impl BafDataset {
             json!(match self.mz_source {
                 #[cfg(feature = "tdf")]
                 MzSource::State(_) => "calibration.sqlite",
-                MzSource::PerSpectrum(_) | MzSource::PerPolarity(_) => "Calibrator.ami",
+                MzSource::PerSpectrum(..) | MzSource::PerPolarity(_) => "Calibrator.ami",
                 MzSource::Acquisition => "acquisition",
             }),
         );

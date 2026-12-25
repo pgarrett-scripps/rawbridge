@@ -344,9 +344,15 @@ fn per_spectrum_calibrations_are_used_in_order() {
     let f = drift(30.5, 28.0);
     let none = read(&[None, None], 0).unwrap();
     assert!(close(none, mz(7.0, 1.00002e8 * f, 0.01 / f)));
-    // Spectra after the last lock mass keep its calibration (MSV000102129).
+    // Spectra after the last lock mass: its calibration, brought from the temperatures it was made
+    // at to theirs (MSV000102129).
     let end = [Some(one.clone()), None];
-    assert!(close(read(&end, 1).unwrap(), mz(11.25, 1.0001e8, 0.01)));
+    let f = drift(31.0, 28.5) / f;
+    assert!(close(read(&end, 0).unwrap(), mz(7.0, 1.0001e8, 0.01)));
+    assert!(close(
+        read(&end, 1).unwrap(),
+        mz(11.25, 1.0001e8 * f, 0.01 / f)
+    ));
     // Another number of spectra, or some before a lock mass without one: unverified.
     assert!(read(&both[..1], 0).is_err());
     assert!(read(&[None, Some(one)], 0).is_err());
