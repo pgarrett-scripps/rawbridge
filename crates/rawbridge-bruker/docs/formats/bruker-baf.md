@@ -53,7 +53,7 @@ Little-endian; the parts the reader uses (public files of otofControl 3.2 to 6.x
 - u32 2, u32 0, u32 length of the rest, u32 `0xBFA070CD`, version (`01 00 02 00`; `01 00 00 00` in the text form), one byte, u32 `0xBFA36DF5`, version;
 - a list (u32 `0xBFA00001`, u32 count), one entry per polarity: u32 `0xBFA1F2D3`, u32 0x30000, u32 polarity (0 positive, 1 negative), u32 1, u32 `0xBFA1F2D3`, u32 1, then the payload (u32 `0xBFA00001`, u32 size, bytes). Payload kind 2 is kind 3 at its reference temperatures, and kind 12 is kind 10; kind 0x0101 is an FT-ICR payload as on a spectrum. Kinds 2 and 12 hold the same constants, with 4 more bytes before the first temperature and the polynomial block 12 bytes later (kind 2), then `2, 2`, two reference temperatures and two gradients. The 92-byte form of otofControl 3.2 has one temperature (byte 52) and one gradient (byte 60). In the text form the second version word is 0x20000 and a string follows;
 - a history of the calibrations made, not read;
-- after a lock-mass calibration a list whose entries are u32 `0xBFA41C49`, u32 0x30001, u32 1 and a payload of kind 3 or 10, or u32 0 and nothing for a spectrum without a lock mass; one entry per spectrum, in their order.
+- after a lock-mass calibration a list whose entries are u32 `0xBFA41C49`, u32 0x30001, u32 1 and a payload of kind 3 or 10, or u32 0 and nothing for a spectrum without a lock mass; one entry per spectrum, in their order. Spectra after the last entry with a payload are read with that one, as msconvert does (MSV000102129); a gap before it is refused.
 
 ## Integrity checks (`check`)
 

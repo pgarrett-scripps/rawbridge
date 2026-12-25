@@ -76,7 +76,7 @@ older DataAnalysis versions in `Calibrator.ami`. pwiz applies them, and so does 
 Verified on five public runs (MassIVE MSV000092140, MSV000098901, MSV000093506, MSV000091278, MSV000100750; m/z equal
 to 1e-10) and on six edited copies. The state moved the m/z by a median of 4.4 ppm (at most 59) in MSV000092140.
 `Calibrator.ami` alone was verified on MSV000083777, MSV000087224 (one calibration per spectrum),
-MSV000084322 (no lock mass found), MSV000092553 (another calibration kind than the spectra's) and MSV000092141 (one
+MSV000102129 (none for the last 135 of 10,244 spectra: they keep the last one), MSV000084322 (no lock mass found), MSV000092553 (another calibration kind than the spectra's) and MSV000092141 (one
 temperature), to 1e-13. The older form of
 the file (micrOTOFcontrol 3.0, MTBLS2) is not applied by pwiz, nor here. A `Calibrator.ami` that holds something else is
 refused.

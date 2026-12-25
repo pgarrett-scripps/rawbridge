@@ -503,13 +503,18 @@ fn per_spectrum(ami: &[u8]) -> Result<Option<Vec<TofCalibration>>, CalibrationIs
     };
     w.expect(&[TAG_LIST])?;
     let count = w.next()?;
-    let (mut out, mut without) = (Vec::new(), 0usize);
+    let (mut out, mut without) = (Vec::<TofCalibration>::new(), 0usize);
     for _ in 0..count {
         w.expect(&[TAG_SPECTRUM_ENTRY, 0x3_0001])?;
         if le_u32(ami, w.at) == Some(0) {
             w.next()?;
             without += 1;
             continue;
+        }
+        if without > 0 {
+            return Err(CalibrationIssue::Unknown(format!(
+                "Calibrator.ami has no calibration for {without} spectra before the last that has one"
+            )));
         }
         w.expect(&[1])?;
         match parse_payload(w.payload()?)? {
@@ -526,13 +531,12 @@ fn per_spectrum(ami: &[u8]) -> Result<Option<Vec<TofCalibration>>, CalibrationIs
             "Calibrator.ami has two lists of calibrations per spectrum".into(),
         ));
     }
-    match (out.len(), without) {
-        (0, _) => Ok(None),
-        (_, 0) => Ok(Some(out)),
-        (n, _) => Err(CalibrationIssue::Unknown(format!(
-            "Calibrator.ami has calibrations for {n} spectra and none for {without}"
-        ))),
-    }
+    // Spectra after the last lock mass keep its calibration (compact MSV000102129: 135 of 10244).
+    let Some(last) = out.last().cloned() else {
+        return Ok(None);
+    };
+    out.resize(out.len() + without, last);
+    Ok(Some(out))
 }
 
 /// Parse the payload of one polarity with everything it holds.

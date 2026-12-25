@@ -143,6 +143,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: runs whose lock mass was lost before the end are read.** The last spectra keep the last lock-mass
+  calibration, as in pwiz (MSV000102129).
 - **Bruker BAF: Q-TOF and timsTOF runs of writer versions nobody has compared with pwiz are read,** with a warning, when
   the file confirms the decoding: its stored scan ranges, base peaks and TICs, and its lines against its profiles. They
   were refused before; a run that fails a check still is, with the reason. Not proven by the checks: an m/z error of a few

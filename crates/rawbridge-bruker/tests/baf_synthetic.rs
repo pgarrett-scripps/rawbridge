@@ -344,9 +344,12 @@ fn per_spectrum_calibrations_are_used_in_order() {
     let f = drift(30.5, 28.0);
     let none = read(&[None, None], 0).unwrap();
     assert!(close(none, mz(7.0, 1.00002e8 * f, 0.01 / f)));
-    // Another number of spectra, or some without a lock mass: unverified.
+    // Spectra after the last lock mass keep its calibration (MSV000102129).
+    let end = [Some(one.clone()), None];
+    assert!(close(read(&end, 1).unwrap(), mz(11.25, 1.0001e8, 0.01)));
+    // Another number of spectra, or some before a lock mass without one: unverified.
     assert!(read(&both[..1], 0).is_err());
-    assert!(read(&[Some(one), None], 0).is_err());
+    assert!(read(&[None, Some(one)], 0).is_err());
 }
 
 /// A Calibrator.ami that is there but not read is not the same as none.
