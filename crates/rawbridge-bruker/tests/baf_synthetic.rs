@@ -232,6 +232,34 @@ fn spectrum_with_other_time_constants_is_refused() {
     }
 }
 
+/// The segments of a run can start their spectra at other delays (maXis MSV000095122: 24064 ns in
+/// segment 1, 34848 ns after it). The m/z have the spectrum's own delay and, with a
+/// `Calibrator.ami`, its other constants. Another time base stays refused, and another delay does
+/// when the spectrum has the other polarity.
+#[test]
+fn spectrum_with_another_delay_has_its_own_samples() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let cal = all(&baf, &0xBFA0_0006u32.to_le_bytes())[2];
+    let unchanged = baf.clone();
+    baf[cal + 12..cal + 20].copy_from_slice(&3500.0f64.to_le_bytes());
+    // 500 ns are 1000 samples of 0.5 ns.
+    let index = 11.25 + 1000.0;
+    let f = drift(31.0, 28.5);
+    for (ami, k, q) in [(true, 1.00002e8 * f, 0.01 / f), (false, 1.0e8 * f, 0.01)] {
+        let mut ds = BrukerBafReader
+            .open(&copy("delay", &baf, ami))
+            .unwrap();
+        let s = ds.read_spectrum(0, 1).unwrap();
+        assert!(close(s.mz[0], mz(index, k, q)), "ami {ami}: {}", s.mz[0]);
+        assert_eq!(ds.read_spectrum(0, 0).unwrap().mz.len(), 40);
+    }
+    let mut timebase = unchanged;
+    timebase[cal + 20..cal + 28].copy_from_slice(&0.25f64.to_le_bytes());
+    for ami in [true, false] {
+        assert_eq!(read_code(&copy("timebase", &timebase, ami), 1), 6);
+    }
+}
+
 /// `Calibrator.ami` of the fixture with its bytes edited, on the unchanged acquisition.
 fn edited_ami(tag: &str, edit: impl FnOnce(&mut Vec<u8>)) -> PathBuf {
     let d = copy(
