@@ -291,6 +291,12 @@ impl SpectrumListWaters {
             .map(Arc::new)
     }
 
+    /// Whether an MS1 function is the high-energy function of an MSe run if its scans have a
+    /// collision energy.
+    fn may_be_high_energy(&self, function: usize) -> bool {
+        function == 1 && !self.is_lock_mass_function(function)
+    }
+
     fn build(
         &self,
         index: usize,
@@ -335,11 +341,7 @@ impl SpectrumListWaters {
 
         // heuristic to detect high-energy MSe function (must run for DetailLevel_InstantMetadata
         // so that msLevel is the same at all detail levels)
-        if ms_level == 1
-            && ie.function == 1
-            && collision_energy > 0.0
-            && !self.is_lock_mass_function(ie.function)
-        {
+        if ms_level == 1 && collision_energy > 0.0 && self.may_be_high_energy(ie.function) {
             // pwiz leaves the function-1 collision energy at 0 (its parse is disabled)
             let collision_energy_function1 = 0.0;
             if collision_energy > collision_energy_function1 {
@@ -723,6 +725,17 @@ impl SpectrumList for SpectrumListWaters {
             DetailLevel::FullMetadata
         };
         self.spectrum_centroided(index, level, &|_| false)
+    }
+
+    /// The level of the function type, except where `build` looks at the scan's collision energy.
+    fn known_ms_level(&self, index: usize) -> Option<i32> {
+        let function = self.index.get(index)?.function;
+        let f = self.raw.function(function).ok()?;
+        match translate_function_type(f.function_type())? {
+            (_, MS_EMR_spectrum | CVID_Unknown) => None,
+            (1, _) if self.may_be_high_energy(function) => None,
+            (level, _) => Some(level),
+        }
     }
 
     fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {
