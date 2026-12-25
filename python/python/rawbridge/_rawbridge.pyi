@@ -1,0 +1,277 @@
+"""The compiled part of rawbridge. Import its names from `rawbridge`."""
+
+from os import PathLike
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Literal, Self, SupportsIndex, final
+
+import numpy as np
+from numpy.typing import NDArray
+
+__version__: str
+
+type _Unit = Literal["inverse_k0_vs_per_cm2", "drift_time_ms"]
+
+def open(path: str | PathLike[str], *, settings: dict[str, Any] | None = None) -> Run:
+    """Open an acquisition. The format is detected from the content, not the file name.
+
+    `settings` has the keys of the Rust `Settings`, for example
+    `{"peak_picking": {"enabled": True}, "thermo": {"include_sim": False}}`. What is not named
+    keeps its default. An unknown key or a wrong value is a `ValueError`.
+    """
+
+def detect(path: str | PathLike[str]) -> str:
+    """Return the format of a path, as `Run.format` names it, without opening it."""
+
+@final
+class Run:
+    """An open acquisition. Only the index is in memory; spectra are read when asked for.
+
+    One run can be read from several threads at once: reading does not hold the GIL.
+    """
+
+    @property
+    def path(self) -> Path:
+        """The path that was opened (for a Bruker `analysis.tdf`, its `.d` directory)."""
+    @property
+    def format(self) -> str:
+        """The detected format, such as `"Thermo RAW"`, `"Bruker TDF"` or `"mzML"`."""
+    @property
+    def closed(self) -> bool:
+        """Whether the run was closed. Reading a closed run is a `ValueError`."""
+    def close(self) -> None:
+        """Close the file. Spectra already read keep their arrays."""
+    def __enter__(self) -> Self: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+        /,
+    ) -> None: ...
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+    def __getitem__(self, index: SupportsIndex, /) -> Spectrum: ...
+    def __iter__(self) -> Spectra: ...
+    def get_metadata(self, index: SupportsIndex) -> Spectrum:
+        """Read the spectrum at `index` without its peaks (`metadata_only` is set)."""
+    def ms_level(self, ms_level: int) -> Spectra:
+        """Iterate over the spectra of one MS level, with peaks.
+
+        The peaks of other levels are not decoded.
+        """
+    def headers(self) -> Spectra:
+        """Iterate over the metadata of every spectrum, without peaks."""
+    def find(self, native_id: str) -> int | None:
+        """Return the index of the spectrum with this native id, `None` when there is none.
+
+        The whole id must match. If several spectra have it, the first one is returned.
+        """
+    def settings_used(self) -> dict[str, Any]:
+        """Return the settings the run was opened with, defaults included."""
+    def read_report(self) -> ReadReport:
+        """Return what has been read so far: counts, failures and warnings."""
+
+@final
+class Spectra:
+    """An iterator over the spectra of a run, one in memory at a time.
+
+    A spectrum that cannot be read raises. The iterator stays usable: `next` goes on with the
+    spectrum after it. Threads may share one iterator; each spectrum goes to one of them.
+    """
+
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> Spectrum: ...
+
+@final
+class Spectrum:
+    """One spectrum. The arrays belong to it and outlive the run."""
+
+    @property
+    def index(self) -> int:
+        """Position in the run, from 0."""
+    @property
+    def native_id(self) -> str:
+        """The id msconvert writes, such as `controllerType=0 controllerNumber=1 scan=17`."""
+    @property
+    def ms_level(self) -> int:
+        """The MS level, 1 for a survey spectrum."""
+    @property
+    def rt(self) -> float:
+        """Retention time in seconds."""
+    @property
+    def rt_minutes(self) -> float:
+        """Retention time in minutes."""
+    @property
+    def polarity(self) -> Literal["positive", "negative", "unknown"]:
+        """The polarity of the scan."""
+    @property
+    def centroided(self) -> bool:
+        """Whether the peaks are centroids; false for profile data."""
+    @property
+    def mz(self) -> NDArray[np.float64]:
+        """m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead."""
+    @property
+    def intensity(self) -> NDArray[np.float32]:
+        """Intensities, one per m/z value."""
+    @property
+    def ion_mobility(self) -> IonMobilityArray | None:
+        """The ion mobility of every peak, when the spectrum has one."""
+    @property
+    def scan_ion_mobility(self) -> IonMobility | None:
+        """The ion mobility of the whole scan, when known."""
+    @property
+    def faims_cv(self) -> float | None:
+        """FAIMS compensation voltage in volts."""
+    @property
+    def injection_time_ms(self) -> float | None:
+        """Ion injection time in milliseconds."""
+    @property
+    def tic(self) -> float | None:
+        """Total ion current."""
+    @property
+    def base_peak_mz(self) -> float | None:
+        """m/z of the most intense peak."""
+    @property
+    def base_peak_intensity(self) -> float | None:
+        """Intensity of the most intense peak."""
+    @property
+    def scan_window(self) -> tuple[float, float] | None:
+        """The scanned m/z range (lower, upper)."""
+    @property
+    def filter_string(self) -> str | None:
+        """The Thermo filter string, or another vendor's description of the scan."""
+    @property
+    def mass_analyzer(self) -> MassAnalyzer | None:
+        """The analyzer that recorded the spectrum; `None` when the file does not say."""
+    @property
+    def precursors(self) -> tuple[Precursor, ...]:
+        """The precursors, empty for MS1."""
+    @property
+    def metadata_only(self) -> bool:
+        """Whether the peaks were left out on purpose."""
+    def drop_zero_intensity(self) -> Spectrum:
+        """Return a copy without the points of zero intensity.
+
+        m/z and per-peak ion mobility stay in step. `tic` and the base peak are unchanged.
+        """
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+
+@final
+class Precursor:
+    """One precursor of an MSn spectrum."""
+
+    @property
+    def mz(self) -> float | None:
+        """The selected ion's m/z, else the target of the isolation window."""
+    @property
+    def isolation_window(self) -> tuple[float, float] | None:
+        """The isolation window as an m/z range (lower, upper); `None` when it is not known."""
+    @property
+    def selected_mz(self) -> float | None:
+        """The selected ion's m/z; `None` for all-ion fragmentation."""
+    @property
+    def isolation_target_mz(self) -> float | None:
+        """The target m/z of the isolation window."""
+    @property
+    def isolation_lower_offset(self) -> float | None:
+        """Distance from the target to the lower end of the window, a positive number."""
+    @property
+    def isolation_upper_offset(self) -> float | None:
+        """Distance from the target to the upper end of the window, a positive number."""
+    @property
+    def charge(self) -> int | None:
+        """The charge state, when known."""
+    @property
+    def intensity(self) -> float | None:
+        """The precursor's intensity, when the file has it."""
+    @property
+    def ion_mobility(self) -> IonMobility | None:
+        """The precursor's ion mobility, when known."""
+    @property
+    def activation(self) -> tuple[str, ...]:
+        """The dissociation methods in file order: `"cid"`, `"hcd"`, `"etd"`, `"ecd"`, ..."""
+    @property
+    def collision_energy(self) -> float | None:
+        """Collision energy in eV, or normalized (see `collision_energy_is_normalized`)."""
+    @property
+    def collision_energy_is_normalized(self) -> bool:
+        """Whether `collision_energy` is a normalized collision energy (Thermo NCE)."""
+    @property
+    def spectrum_ref(self) -> str | None:
+        """The native id of the precursor's spectrum, for `Run.find`."""
+
+@final
+class IonMobility:
+    """An ion mobility value and its unit."""
+
+    @property
+    def value(self) -> float:
+        """The value, in `unit`."""
+    @property
+    def unit(self) -> _Unit:
+        """1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds."""
+
+@final
+class IonMobilityArray:
+    """The ion mobility of every peak and their unit."""
+
+    @property
+    def values(self) -> NDArray[np.float64]:
+        """One value per peak, in `unit`."""
+    @property
+    def unit(self) -> _Unit:
+        """1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds."""
+
+@final
+class MassAnalyzer:
+    """A PSI-MS mass analyzer type."""
+
+    @property
+    def accession(self) -> str:
+        """The PSI-MS accession, such as `MS:1000484`."""
+    @property
+    def name(self) -> str:
+        """The PSI-MS name, such as `orbitrap`."""
+    @property
+    def is_ion_trap(self) -> bool:
+        """Whether it is an ion trap. An Orbitrap or an FT-ICR cell is not one here."""
+
+@final
+class ReadReport:
+    """What a run has read so far."""
+
+    @property
+    def format(self) -> str | None:
+        """The detected format."""
+    @property
+    def spectra(self) -> int:
+        """Spectra in the run."""
+    @property
+    def read(self) -> int:
+        """Spectra read with peaks."""
+    @property
+    def metadata_only(self) -> int:
+        """Spectra read without peaks."""
+    @property
+    def by_ms_level(self) -> dict[int, int]:
+        """Spectra read, by MS level."""
+    @property
+    def failed(self) -> int:
+        """Spectra that could not be read."""
+    @property
+    def failures(self) -> dict[str, int]:
+        """Each kind of failure (digits masked) and how often it happened."""
+    @property
+    def dropped_peaks(self) -> int:
+        """Peaks left out for an invalid m/z or intensity."""
+    @property
+    def msn_without_precursor_mz(self) -> int:
+        """MSn spectra without a selected ion m/z."""
+    @property
+    def excluded(self) -> dict[str, int]:
+        """What the file has that is not a spectrum of this run, why, and how many."""
+    @property
+    def notes(self) -> list[str]:
+        """How the file was read, and every warning once."""

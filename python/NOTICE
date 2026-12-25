@@ -1,0 +1,101 @@
+rawbridge
+Copyright 2026 the rawbridge contributors. Licensed under the Apache License, Version 2.0.
+
+This product includes software ported from ProteoWizard
+(https://github.com/ProteoWizard/pwiz), commit ed8dc8ae3592fc6e5372a8eeb8acb2332c5ed35d,
+licensed under the Apache License, Version 2.0. Copyright the ProteoWizard contributors.
+Ported files carry a header naming their pwiz source path.
+
+Third-party code ported or adapted from other projects is listed below with
+repository, commit and SPDX licence.
+
+- crates/msdata/src/numcodec (rawbridge-msdata): MS-Numpress (Johan Teleman, Copyright 2013, Apache-2.0) as carried in
+  ProteoWizard pwiz/data/msdata/MSNumpress.cpp at ed8dc8a; the Zstandard codecs follow
+  pwiz/utility/misc/mzd.hpp at ed8dc8a (no per-file licence header; pwiz repository, Apache-2.0)
+- crates/cv/src/generated.rs (rawbridge-cv): CV term data from pwiz cv.hpp/cv.cpp at ed8dc8a (pwiz cvgen output);
+  see crates/cv/tools/PROVENANCE.txt. UNIMOD rows carry accession, name and relations only (no definitions or
+  property values).
+- Unimod (https://www.unimod.org), Copyright (C) 2002-2006 Unimod, Design Science License: the UNIMOD rows of
+  crates/cv/src/generated.rs. Unimod's notice, what was changed, and the licence text are in
+  crates/cv/LICENSE-unimod.txt; the rows stay under that licence.
+- PSI-MS CV 4.1.232 (HUPO-PSI), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/HUPO-PSI/psi-ms-CV
+- Units of Measurement Ontology releases/2026-01-16, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/bio-ontology-research-group/unit-ontology
+- crates/msdata/src/model/lexical.rs (rawbridge-msdata): real-number formatting reimplemented from boost::spirit::karma real_inserter
+  (boost 1.86, BSL-1.0; licence text in crates/msdata/LICENSE-BSL-1.0)
+- crates/filters/src/msvc_sort.rs (rawbridge-filters) and crates/filters/tools/msvc_sort_reference.cpp: std::sort from
+  microsoft/STL (https://github.com/microsoft/STL) commit 7581ffdf333eb8d85f5daf254687a0cc332f9336,
+  stl/inc/algorithm and stl/inc/__msvc_heap_algorithms.hpp, Copyright (c) Microsoft Corporation,
+  Apache-2.0 WITH LLVM-exception
+- crates/filters/src/spectrum/demultiplex/nnls.rs: Eigen NNLS (unsupported/Eigen/NNLS), Copyright (C) 2013 Hannes Matuschek,
+  MPL-2.0, as carried in ProteoWizard libraries/Eigen/nnls.h at ed8dc8a. This file remains under MPL-2.0
+  (https://mozilla.org/MPL/2.0/); its source is this file.
+- crates/filters/src/spectrum/charge_state_predictor/libsvm.rs: prediction code of LIBSVM 3.0
+  (https://www.csie.ntu.edu.tw/~cjlin/libsvm/) as bundled in ProteoWizard libraries/libsvm-3.0/svm.cpp at
+  ed8dc8a, Copyright (c) 2000-2010 Chih-Chung Chang and Chih-Jen Lin, BSD-3-Clause (full text in that file);
+  charge_state_predictor/models/*.b64 are the ETD SVM models embedded in pwiz
+  SpectrumList_ChargeStateCalculator.cpp at ed8dc8a (Apache-2.0)
+- crates/formats/src/hdf5fmt (rawbridge-formats, feature `hdf5fmt`): reads and writes HDF5 with hdf5-pure 0.48.0 and its sub-crates hdf5-pure-core, -filter,
+  -format and -space (pure Rust, Copyright the hdf5-pure authors, MIT OR Apache-2.0,
+  https://github.com/CramBL/hdf5-pure), and decodes Blosc chunks with blosc-decode 0.3.0 (Copyright (c) 2026
+  Nathan Zimmerman, MIT; it follows the format of c-blosc, BSD-3-Clause, which it does not include). With its
+  off-by-default feature `hdf5-c-write` (mz5 and mzMLb writing) it also statically links the HDF5 C library (Copyright 2006 The HDF Group
+  and 1998-2006 The Board of Trustees of the University of Illinois, BSD-3-Clause; HDF5 licence text in the
+  hdf5-metno-src crate, ext/hdf5/LICENSE) and zlib (Zlib), built from source by hdf5-metno-sys 0.12.8 /
+  hdf5-metno-src 0.10.6 (MIT OR Apache-2.0, https://github.com/metno/hdf5-rust)
+- crates/filters/src/spectrum/dia_umpire/: DIA-Umpire signal extraction as ported to C++ in ProteoWizard
+  pwiz/analysis/dia_umpire at ed8dc8a (Java original Copyright 2014 University of Michigan, author Chih-Chiang
+  Tsou; C++ port Copyright 2020 Matt Chambers; Apache-2.0); isotope_pattern_range.rs is the table of
+  IsotopePatternRange.ipp (from DIA-Umpire IsotopicPatternRange.csv). The chi-squared CDF is written from the
+  textbook incomplete gamma definitions, not ported from boost.
+- crates/rawbridge-*: the rawbridge instrument-file readers, imported with history from the sage-plus reader
+  repositories (docs/rawbridge/IMPORT.md, PHASE2.md). Each crate keeps its own licence and notice files:
+  rawbridge-thermo (from sage-plus-raw, fork of Sigilweaver OpenTFRaw; Apache-2.0; NOTICE, ATTRIBUTION.md),
+  rawbridge-bruker (Apache-2.0 AND MIT; NOTICE.md): its module tdf is from sage-plus-tdf (Apache-2.0 AND MIT;
+  LICENSE, LICENSE-MIT-SAGE, LICENSE-MIT-TDFPY) and its module baf from sage-plus-baf (MIT OR Apache-2.0;
+  NOTICE-OPENREADOUT); the BAF module, rawbridge-waters, rawbridge-sciex and rawbridge-agilent (from sage-plus-baf,
+  -waters, -sciex, -agilent) are forks of OpenReadout v0.5.0 commit f529b57, https://github.com/openreadout/openreadout;
+  MIT OR Apache-2.0, Copyright (c) 2026 The OpenReadout Authors; NOTICE), rawbridge-shimadzu (from
+  sage-plus-shimadzu; Apache-2.0; NOTICE) and rawbridge-core (the one shared copy of openreadout-core 0.5.0 used
+  by the four OpenReadout forks; MIT OR Apache-2.0; NOTICE). rawbridge-core depends on xxhash-rust (BSL-1.0).
+- crates/rawbridge/src/adapters/{waters,sciex,agilent,bruker_baf} (rawbridge, formerly the crates
+  rawbridge-msc-reader-*): adapters over rawbridge-waters, -sciex, -agilent and rawbridge-bruker (module baf).
+  The Waters adapter's SDK first-point handling and the Agilent adapter's quadrupole profile m/z grid
+  (adapters/agilent/data.rs, following OpenReadout's AgilentDataset::quad_profile) remain adapter code.
+- crates/rawbridge/src/adapters/{thermo,bruker,shimadzu} (rawbridge): adapters over rawbridge-thermo,
+  rawbridge-bruker (module tdf) and rawbridge-shimadzu.
+- crates/rawbridge/src/adapters/mobilion: ported from
+  pwiz/data/vendor_readers/Mobilion/{Reader_Mobilion,Reader_Mobilion_Detail,SpectrumList_Mobilion,ChromatogramList_Mobilion}.cpp at
+  ed8dc8a (Copyright 2009 Vanderbilt University, Apache-2.0). data.rs, which stands in for Mobilion's MBI SDK, was
+  written from public data files and msconvert's output for them; no SDK code, header or binary was used.
+- pwiz vendor_api ports (pwiz-authored files only, Apache-2.0, Copyright the ProteoWizard contributors; no vendor SDK code, headers or binaries are included):
+  - crates/rawbridge/src/adapters/thermo: instrument model tables from
+    pwiz_aux/msrc/utility/vendor_api/thermo/RawFileTypes.h (`nameToModelMapping`, `parseInstrumentModelType`)
+    and RawFile.cpp's "LTQ Velos"/"LTQ" disambiguation, at ed8dc8a (docs/differences/reader-thermo.md).
+  - crates/rawbridge/src/adapters/bruker: spectrum and chromatogram enumeration (per-scan and whole-frame
+    diaPASEF window groups, PASEF isolation table choice, TIC/BPC) from the TimsDataImpl constructor in
+    pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp and TimsData.hpp at ed8dc8a (Copyright 2017
+    Matt Chambers, Apache-2.0), together with pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp and
+    Reader_Bruker.cpp at ed8dc8a (Copyright 2009 Vanderbilt University, Apache-2.0).
+  - crates/rawbridge/src/adapters/uimf: pwiz/data/vendor_readers/UIMF/{Reader,SpectrumList,ChromatogramList}_UIMF.cpp
+    (Copyright 2009 Vanderbilt University, Apache-2.0) and
+    pwiz_aux/msrc/utility/vendor_api/UIMF/UIMFReader.cpp and UIMFReader.hpp (Copyright 2009 University of
+    Washington, Copyright 2014 Vanderbilt University, Apache-2.0) at ed8dc8a. The formulas for m/z, bin spacing
+    and drift time, and the parameter numbers, are those documented by the source of PNNL's UIMF-Library
+    (https://github.com/PNNL-Comp-Mass-Spec/UIMF-Library at 0ee1ca3, Copyright 2016 Pacific Northwest National
+    Laboratory, ECL-2.0); no code was copied from it.
+  - crates/rawbridge-bruker/src/tdf (TSF): the FrameMsMsInfo precursor mapping follows
+    pwiz_aux/msrc/utility/vendor_api/Bruker (see crates/rawbridge-bruker/NOTICE.md).
+- crates/app/tests/data/mini-parity/inputs: mzML test data from ProteoWizard at ed8dc8a
+  (pwiz/data/vendor_readers/{Thermo,Waters}/Reader_*_Test.data, Apache-2.0); oracle/ holds the output of
+  ProteoWizard msconvert 3.0.26121 (ed8dc8a) for those inputs. Exported by parity/tools/export_mini_parity.py.
+- crates/formats/tests/ms12/data/10-spec.*: MS1/MS2 test files from ProteoWizard at ed8dc8a (example_data,
+  Apache-2.0), unchanged.
+- crates/formats/src/mzpeak (rawbridge-formats, feature `mzpeak`; experimental mzPeak writer and reader, a rawbridge extra): written from the HUPO-PSI mzPeak
+  specification 0.9 Draft 6 (https://github.com/HUPO-PSI/mzPeak-specification, commit
+  c376de7209f83b134eddcf8bd3ec6c3f94fa8a5d; specification text CC BY-NC 4.0, not copied here). No code is taken
+  from the reference implementation (https://github.com/HUPO-PSI/mzPeak, no licence). The mzPeak name is held in
+  trust by OpenMS Inc. on behalf of HUPO-PSI. New dependencies: parquet, arrow-array, arrow-buffer, arrow-schema
+  60.2.0 and their arrow-* crates (Apache-2.0; arrow-array Apache-2.0 AND MIT), flatbuffers (Apache-2.0), sha2 0.11
+  (MIT OR Apache-2.0), bytes (MIT), half, ahash, num-bigint, num-complex, seq-macro, const-random, base64
+  (MIT OR Apache-2.0), crunchy (MIT), tiny-keccak (CC0-1.0), zstd 0.14 / zstd-safe 8 (BSD-3-Clause; the bundled
+  Zstandard C library is BSD-3-Clause OR GPL-2.0, used under BSD-3-Clause)

@@ -1,0 +1,66 @@
+name: Python package
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: python
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v6
+        with:
+          python-version: |
+            3.14
+            3.12
+      - run: python -m pip install maturin==1.17.0
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: python scripts/licences.py
+      - run: maturin build --release --out dist
+      - name: One wheel, with its licences and stubs; its size
+        run: |
+          python - <<'E'
+          import pathlib, zipfile
+          (wheel,) = pathlib.Path("dist").glob("*.whl")
+          names = zipfile.ZipFile(wheel).namelist()
+          for part in ("LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"):
+              assert any(n.endswith(f".dist-info/licenses/{part}") for n in names), part
+          for part in ("rawbridge/py.typed", "rawbridge/_rawbridge.pyi"):
+              assert part in names, part
+          assert "-abi3-" in wheel.name
+          print(f"{wheel.name}: {wheel.stat().st_size / 1e6:.1f} MB")
+          E
+      # Python 3.12 is the oldest version; the same wheel must work on the newest.
+      - name: Tests, with every spectrum compared to the Rust library's
+        run: |
+          cargo build --locked --release --example dump
+          export RAWBRIDGE_DUMP="$PWD/target/release/examples/dump"
+          for python in python3.12 python3.14; do
+            $python -m venv "venv-$python"
+            bin="venv-$python/bin"
+            [ -d "$bin" ] || bin="venv-$python/Scripts"
+            "$bin/python" -m pip install dist/*.whl pytest
+            "$bin/python" -m pytest
+          done
+      - name: Lint and types
+        if: runner.os == 'Linux'
+        run: |
+          venv-python3.12/bin/python -m pip install ruff==0.17.8 ty==1.5.0
+          venv-python3.12/bin/ruff check .
+          venv-python3.12/bin/ruff format --check .
+          venv-python3.12/bin/ty check --python venv-python3.12 .

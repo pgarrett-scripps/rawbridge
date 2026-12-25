@@ -1,0 +1,117 @@
+# rawbridge for Python
+
+Read Thermo, Bruker, Waters, SCIEX, Agilent, Shimadzu, UIMF and Mobilion files, and mzML, mzMLb, mz5
+and MGF, in Python. No vendor software, no .NET, no conversion step. The only dependency is numpy.
+
+rawbridge is not affiliated with or endorsed by Thermo Fisher Scientific, Bruker, Waters, SCIEX,
+Agilent or Shimadzu. Product names are trademarks of their owners and are used only to say which
+files are read.
+
+## Quick start
+
+```python
+import rawbridge
+
+with rawbridge.open("sample.raw") as run:
+    print(run.format, len(run))
+
+    for spectrum in run.ms_level(2):
+        precursor = spectrum.precursors[0]
+        print(spectrum.rt, precursor.mz, precursor.charge, precursor.isolation_window)
+        print(spectrum.mz, spectrum.intensity)
+
+    survey = run[0]  # by index; run[-1] is the last
+    same = run[run.find(survey.native_id)]  # by native id
+    print(run.read_report())  # what was read, what failed and why
+```
+
+The format is found from the content, not from the file name. `rawbridge.detect(path)` gives it without
+opening the file.
+
+## What you get
+
+- **`Run`**: `run[i]`, `len(run)`, iteration, `ms_level(n)`, `headers()` and `get_metadata(i)` (no
+  peaks), `find(native_id)`, `read_report()`. Iteration holds one spectrum at a time.
+- **`Spectrum`**: `mz` (float64) and `intensity` (float32) as numpy arrays, `ion_mobility` per peak
+  where the file has it, `rt` in **seconds**, `ms_level`, `polarity`, `centroided`, `precursors` and more.
+  The arrays belong to the spectrum and stay valid after the run is closed. They are the reader's own
+  memory, not a copy.
+- **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
+  `charge`, `activation`, `collision_energy` and the stored fields.
+
+Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` lists the names; the type
+stubs, which editors show, describe each one.
+
+## Settings
+
+A dictionary with the keys of the Rust `Settings`. Name only what you change; an unknown key is a
+`ValueError`.
+
+```python
+run = rawbridge.open(
+    "sample.d",
+    settings={
+        "peak_picking": {"enabled": True, "ms_levels": "2-"},
+        "agilent": {"combine_ion_mobility_spectra": True},
+    },
+)
+run.settings_used()  # all of them, defaults included
+```
+
+[The library's README](https://github.com/pgarrett-scripps/rawbridge/blob/main/crates/rawbridge/README.md#settings)
+describes every setting.
+
+## Errors and warnings
+
+| Exception | When |
+|---|---|
+| `rawbridge.Error` | the base of the others; a reader refused the file or a spectrum |
+| `rawbridge.IoError`, also an `OSError` | the file system refused a read |
+| `rawbridge.MissingFileError`, also a `FileNotFoundError` | the path does not exist |
+| `rawbridge.CorruptError` | the file is damaged |
+| `rawbridge.UnsupportedError` | not a known format, or a mode that is not read |
+| `IndexError`, `ValueError` | a wrong index; a wrong setting, or a closed run |
+
+What a reader leaves out is a `rawbridge.ReaderWarning`, once per run, and stays in
+`run.read_report().notes`.
+
+One damaged spectrum raises when it is reached, which ends a `for` loop. To go on, read by index:
+
+```python
+for i in range(len(run)):
+    try:
+        spectrum = run[i]
+    except rawbridge.Error as error:
+        print(error)
+```
+
+## Threads
+
+Reading releases the GIL, and one `Run` can be read from several threads:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+with rawbridge.open("sample.raw") as run, ThreadPoolExecutor() as pool:
+    for spectrum in pool.map(run.__getitem__, range(len(run))):
+        ...
+```
+
+`pool.map` can read ahead of the loop, so keep the range short when memory matters.
+
+## Building
+
+Not on PyPI yet. With Rust and [maturin](https://www.maturin.rs) installed:
+
+```sh
+cd python
+python scripts/licences.py     # THIRD-PARTY-LICENSES.txt, which the wheel carries
+maturin build --release        # target/wheels/rawbridge-*.whl, for Python 3.12 and later
+```
+
+Tests: `pip install target/wheels/*.whl pytest`, then `pytest`. The comparison with the Rust library also
+needs `cargo build --release --example dump` and `RAWBRIDGE_DUMP=target/release/examples/dump`.
+
+## Licence
+
+Apache-2.0. The wheel holds `LICENSE`, `NOTICE` and `THIRD-PARTY-LICENSES.txt`.

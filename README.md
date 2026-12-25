@@ -3,6 +3,7 @@
 Pure-Rust readers for mass spectrometry vendor files (Thermo, Bruker, Waters, SCIEX, Agilent, Shimadzu) with one spectra API, and a native drop-in replacement for ProteoWizard `msconvert` 3.0.26121 (`ed8dc8a`).
 
 - **Library:** the `rawbridge` crate opens any supported file and returns spectra one at a time, in batch or in parallel: `rawbridge::open(path)?.spectra()`. See [crates/rawbridge/README.md](crates/rawbridge/README.md).
+- **Python:** the same spectra as numpy arrays, `rawbridge.open(path)`. Built from [python/](python/README.md); not on PyPI yet.
 - **Command line:** the `rawbridge` binary runs msconvert as `rawbridge convert`, with pwiz's command line, help text, exit codes and output. A binary literally named `msconvert` (same code path, so existing scripts call it unchanged) is built with the off-by-default cargo feature `msconvert-bin`. No .NET runtime, vendor DLL, Wine or Docker is needed to convert.
 
 Output is checked cell by cell against the pwiz oracle (`parity/`). Every known difference, and every mode that fails closed instead of writing unverified output, is listed in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
