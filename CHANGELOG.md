@@ -57,6 +57,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: Thermo runs whose master scan numbers cannot be right give one warning** with the count: a number outside
   the run, not earlier than the scan, or of a higher MS level. Precursors are unchanged: where the number is not an
   earlier scan, the master scan was and is derived from the scan events. No ordinary local run has such a number.
+- **Library: Waters scans that are not spectra of the run are counted in `ReadReport::excluded`,** with the reason:
+  lock mass scans under `waters.ignore_calibration_scans = true`, SRM/MRM and SIM scans (chromatograms), and the scans
+  of functions that give no spectra (neutral loss and gain, unknown types, no `.DAT` file, a lock mass function
+  without a known calibration). Spectra and defaults are unchanged.
 - **Library: ultraviolet spectra are no longer MS1.** Spectra of a diode array detector (Waters, Agilent, and mzML,
   mzMLb and mz5 written from such runs) came back with `ms_level` 1 and wavelengths in `mz`, so a search or a feature
   finder would have read nanometres as m/z. They have `ms_level` 0 now: `Run::ms_level(1)` leaves them out,

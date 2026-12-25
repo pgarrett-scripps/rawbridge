@@ -327,6 +327,8 @@ pub(crate) struct RawData {
     pusher_period: Mutex<BTreeMap<i32, Option<f32>>>,
     /// Warnings given while spectra are read, each once.
     warned: Mutex<BTreeSet<String>>,
+    /// Scans of functions that are not in `functions`, and why.
+    pub(crate) left_out: Vec<(String, usize)>,
 }
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -426,10 +428,22 @@ impl RawData {
             .find(|&n| record(n).is_some_and(|r| u16::from_le_bytes([r[0], r[1]]) & 0x8000 != 0))
             .map(|n| n as i32 - 1);
 
+        let mut left_out: Vec<(String, usize)> = ds
+            .left_out_references()
+            .iter()
+            .map(|&(_, scans)| {
+                let why = "Waters lock mass scans of a function without a known calibration";
+                (why.into(), scans)
+            })
+            .collect();
         let mut functions = Vec::new();
         let mut idx_tail = Vec::new();
         for (wf, f) in ds.functions().iter().enumerate() {
             if f.dat_len.is_none() {
+                left_out.push((
+                    "Waters scans of a function without its _FUNCnnn.DAT file".into(),
+                    f.scans.len(),
+                ));
                 continue;
             }
             let Some(r) = record(f.number) else {
@@ -535,6 +549,7 @@ impl RawData {
             records,
             pusher_period: Mutex::new(BTreeMap::new()),
             warned: Mutex::new(BTreeSet::new()),
+            left_out,
         })
     }
 
