@@ -771,7 +771,7 @@ impl BafDataset {
             index: k as u64,
             scan_number: u64::from(s.id),
             ms_level: s.ms_level(),
-            rt_s: Some(f64::from(s.rt_ms) / 1000.0),
+            rt_s: Some(f64::from(s.rt_ms) * 0.001),
             polarity: match s.scan_type[0] {
                 0 => "positive",
                 1 => "negative",
@@ -898,7 +898,7 @@ impl BafDataset {
         let rts: Vec<f64> = self
             .spectra
             .iter()
-            .map(|s| f64::from(s.record.rt_ms) / 1000.0)
+            .map(|s| f64::from(s.record.rt_ms) * 0.001)
             .collect();
         let h = &self.header;
         let mut extra = BTreeMap::new();

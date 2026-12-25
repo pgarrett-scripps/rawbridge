@@ -1027,7 +1027,8 @@ impl BafData {
             spectra.push(BafSpectrum {
                 id,
                 ms_level: 1 + i32::from(precursor.is_some()),
-                retention_time: f64::from(s.rt_ms) / 1000.0,
+                // not / 1000: msconvert's last bit
+                retention_time: f64::from(s.rt_ms) * 0.001,
                 scan_range,
                 positive,
                 // A spectrum without data blocks has TIC and base peak 0 in the vendor API's

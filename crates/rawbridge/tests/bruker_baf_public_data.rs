@@ -606,6 +606,28 @@ fn stored_calibration_matches_pwiz() {
     }
 }
 
+/// Retention times have msconvert's last bit (ms * 0.001; ms / 1000 differs in every eighth). It
+/// shows in the text from 4096 s on.
+#[test]
+fn retention_times_are_exact() {
+    let times = |msd: &MSData| -> Vec<u64> {
+        let tic = msd.run.chromatogram_list_ptr.as_ref().unwrap();
+        let mut pairs = Vec::new();
+        let tic = tic.chromatogram(0, true).unwrap();
+        tic.get_time_intensity_pairs(&mut pairs).unwrap();
+        pairs.iter().map(|p| p.time.to_bits()).collect()
+    };
+    let name = "MSV000092553/Quinic acid ESI neg";
+    let d = public(&format!("{name}.d"));
+    let reference = public(&format!("{name}.{PWIZ}"));
+    if present(&[&d, &reference]) {
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).expect("read oracle");
+        let (ours, theirs) = (times(&read(&d)), times(&theirs));
+        assert_eq!(theirs.len(), 349);
+        assert_eq!(ours, theirs);
+    }
+}
+
 /// Packed profiles of a micrOTOF-Q (micrOTOFcontrol 2.3), where large steps are stored as values.
 #[test]
 fn golomb_profiles_match_pwiz() {
