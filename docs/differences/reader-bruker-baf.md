@@ -214,7 +214,11 @@ The limits come from 39 public runs of 13 writers and were fixed before a run of
 fails a check, or stores no scan range, is refused with the reason. The checks can be wrong on a good file: timsTOF
 `AIDA5.6.2.11` (MSV000092410) stores line intensities 4.4 to 4.9 times its profile maxima, which none of the 39 runs do,
 and was refused although it was decoded correctly. The message asks for a report. Calibration kinds, layouts and codings the decoder
-does not know stay errors, as for listed writers. All polarities, profile and line codings it knows are read. An
+does not know stay errors, as for listed writers.
+
+The same holds for what the entry of a listed Q-TOF or timsTOF writer does not name: a polarity, a profile coding, line
+data of another code, or spectra without data. Such a run gets the checks from its first spectrum on, and its warning
+says that runs of this writer were compared with msconvert, but none with that. What the entry names is read as before. All polarities, profile and line codings it knows are read. An
 instrument name without a known series is written without one, as msconvert does for the timsTOF.
 
 What the checks do not see:
@@ -239,11 +243,10 @@ FT-ICR runs stay on the list: their stored range is only good to 5e-5, and one s
 - FT-ICR: time-of-flight calibrations, apex spectra with nonzero retention time, MS/MS other than positive MS2
   of solariX acquisitions written by `AIDA4.7.436.6` (the ETD and ECD files of
   PXD031926 are bare `.baf` files, which pwiz refuses without the `_xtr`), line-only spectra.
-- Q-TOF: calibration kinds other than 3 and 10, MS3 and above, line blocks with an element code the writer's runs did not show, spectra
-  without data blocks outside the maXis of otofControl 3.2 and 3.4.
-- Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF); packed marker
-  0xBCA2 outside the micrOTOF-Q (`BCC4_4_4_8`, `BCC4_3_84_1`) and 0xEE77 on those, other markers; zlib float32 is decoded upstream but unverified here. Empty profiles.
-- Polarities the table above does not list, unknown polarity codes (other than 0 and 1), no summary entry, ids not 1..N.
+- Q-TOF: calibration kinds other than 3 and 10, MS3 and above, line blocks with an element code other than 1, 2 and 3.
+- Profile codings other than float32 (`09 04 ff 00`, FT-ICR) and the packed coding (Q-TOF); packed
+  markers other than 0xBCA2 and 0xEE77; zlib float32 is decoded upstream but unverified here. Empty profiles.
+- Polarities the table above does not list for an FT-ICR writer, unknown polarity codes (other than 0 and 1), no summary entry, ids not 1..N.
 - No trailer index (unfinished acquisition; msconvert fails on these too: MSV000081955, MSV000092952).
 - A `calibration.sqlite` that is present and cannot be used (see "Recalibrated runs"), or that has a state for an
   FT-ICR run.

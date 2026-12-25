@@ -880,6 +880,24 @@ fn unlisted_writers_are_read_with_a_warning() {
     }
 }
 
+/// Clears the quadratic term of every spectrum's calibration.
+fn no_q(baf: &mut [u8]) {
+    use rawbridge_bruker::baf::baf::{calibration, records, spectrum};
+    let mut n = 0;
+    for r in records::walk(baf, 0, baf.len()).unwrap() {
+        if r.tag != records::TAG_SPECTRUM {
+            continue;
+        }
+        let rec = &mut baf[r.offset..r.offset + r.len];
+        let payload = spectrum::parse_spectrum(rec).unwrap().calibration.unwrap();
+        let Ok(calibration::Calibration::Tof(c)) = calibration::parse_payload(&payload) else {
+            panic!("not a TOF calibration");
+        };
+        n += replace(rec, &c.q.to_le_bytes(), &0f64.to_le_bytes());
+    }
+    assert!(n >= 254, "{n}");
+}
+
 /// Copies a wrong decode or a missing check would hide in are refused, naming the reason.
 #[test]
 fn unlisted_writers_that_do_not_confirm_their_decoding_are_refused() {
@@ -888,23 +906,7 @@ fn unlisted_writers_that_do_not_confirm_their_decoding_are_refused() {
     if !present(&[&d]) {
         return;
     }
-    // the quadratic term of every spectrum's calibration
-    let no_q = |baf: &mut Vec<u8>| {
-        let mut n = 0;
-        for r in records::walk(baf, 0, baf.len()).unwrap() {
-            if r.tag != records::TAG_SPECTRUM {
-                continue;
-            }
-            let rec = &mut baf[r.offset..r.offset + r.len];
-            let payload = spectrum::parse_spectrum(rec).unwrap().calibration.unwrap();
-            let Ok(calibration::Calibration::Tof(c)) = calibration::parse_payload(&payload) else {
-                panic!("not a TOF calibration");
-            };
-            n += replace(rec, &c.q.to_le_bytes(), &0f64.to_le_bytes());
-        }
-        assert!(n >= 254, "{n}");
-    };
-    let copy = Copy::new(&d, "q", false, no_q);
+    let copy = Copy::new(&d, "q", false, |baf| no_q(baf));
     let e = copy.error();
     assert!(
         e.contains("spectrum 1: its scan range is m/z 50 to 1300"),
@@ -945,6 +947,60 @@ fn unlisted_writers_that_do_not_confirm_their_decoding_are_refused() {
     let copy = Copy::new(&d, "kind", false, kind);
     let e = copy.error();
     assert!(e.contains("calibration"), "{e}");
+}
+
+/// A polarity or coding the entry of a listed writer does not name goes through the same checks:
+/// positive spectra of a writer whose compact runs were negative, and a micrOTOF-Q run turned into
+/// one of an older writer. The same altered copy as above is refused.
+#[test]
+fn what_a_listed_writer_was_not_compared_with_is_checked() {
+    let compared = |d: &Path| -> Vec<String> {
+        let run = rawbridge::open(d).unwrap();
+        let notes = run.read_report().notes;
+        let notes = notes.iter().map(ToString::to_string);
+        notes.filter(|n| n.contains("compared with")).collect()
+    };
+    let compact = |baf: &mut Vec<u8>| {
+        assert_eq!(
+            replace(&mut baf[..4096], b"AIDA5.6.2.14", b"AIDA6.4.3.0\0"),
+            1
+        );
+    };
+    let d = public("MSV000093095/ZDG-39A_79_1_1609.d");
+    if present(&[&d]) {
+        assert_eq!(compared(&d), [""; 0]);
+        let copy = Copy::new(&d, "polarity", true, compact);
+        let notes = compared(&copy.0);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("runs of writer \"AIDA6.4.3.0\" on instrument \"compact\"")
+                && notes[0].contains("none with positive spectra.")
+                && notes[0].contains("few ppm"),
+            "{notes:?}"
+        );
+        let copy = Copy::new(&d, "polarity-q", true, |baf| {
+            compact(baf);
+            no_q(baf);
+        });
+        let e = copy.error();
+        assert!(
+            e.contains("none with positive spectra") && e.contains("its scan range is m/z 50"),
+            "{e}"
+        );
+    }
+    let d = public("MSV000091217/PF5_ESI_MS2_R1A_E22-E25_1-26_01_4415.d");
+    if present(&[&d]) {
+        assert_eq!(compared(&d), [""; 0]);
+        let older = |baf: &mut Vec<u8>| {
+            let n = replace(&mut baf[..4096], b"AIDA4.7.436.7", b"BCC4_4_4_8\0\0\0");
+            assert_eq!(n, 1);
+        };
+        let notes = compared(&Copy::new(&d, "coding", true, older).0);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        for what in ["negative spectra", "line blocks of code 2"] {
+            assert!(notes[0].contains(what), "{notes:?}");
+        }
+    }
 }
 
 /// FT-ICR writers are read only when listed: their scan range is stored too coarsely.

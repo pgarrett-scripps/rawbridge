@@ -52,6 +52,7 @@ histories follow, unchanged, below the merge.
 - A `Calibrator.ami` whose lock mass was lost before the end of the run is read: the last spectra keep the last
   calibration, corrected for the detector temperature, as the vendor library does
   (`Recalibration::LockMassLost`).
+- Retention times are ms * 0.001, not ms / 1000, as the vendor library has them: one in eight changes in the last bit.
 - m/z just outside the range of the residual polynomial (kind 3) are iterated as the vendor library does; they were
   0.02 ppm off in the run where this was seen.
 - FT-ICR calibrations with a quadratic term (type 5) are read (`FtCalibration::c1`), and an FT-ICR calibration in

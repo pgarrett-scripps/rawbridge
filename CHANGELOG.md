@@ -155,15 +155,18 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
+  (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
+  spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.
 - **Bruker BAF: runs whose lock mass was lost before the end are read.** The last spectra keep the last lock-mass
   calibration, corrected for the detector temperature, as in pwiz (MSV000102129).
 - **Bruker BAF: Q-TOF and timsTOF runs of writer versions nobody has compared with pwiz are read,** with a warning, when
   the file confirms the decoding: its stored scan ranges, base peaks and TICs, and its lines against its profiles. They
   were refused before; a run that fails a check still is, with the reason. Not proven by the checks: an m/z error of a few
-  ppm in the middle of the range could go unseen. FT-ICR runs are read for verified versions only, as before.
-- **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
-  (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
-  spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.
+  ppm in the middle of the range could go unseen. The same holds for a polarity or coding not
+  yet compared for a known writer. FT-ICR runs are read for verified versions only, as before.
+- **Bruker BAF: retention times have pwiz's last bit,** ms * 0.001 instead of ms / 1000. One in eight changes, by one
+  unit in the last place.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
 - **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.

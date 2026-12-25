@@ -260,10 +260,10 @@ static UNLISTED_MAXIS: Verified = unlisted(Family::MaxisImpactCompact);
 static UNLISTED_MICROTOF_Q: Verified = unlisted(Family::MicrOtofQ);
 static UNLISTED_OTHER: Verified = unlisted(Family::Unknown);
 
-/// The refusal of a run that fails a check.
-fn unconfirmed(writer: &str, instrument: &str, e: &str) -> Error {
+/// The refusal of a run that fails a check; `known` says what was compared with msconvert.
+fn unconfirmed(known: &str, e: &str) -> Error {
     unsupported(format!(
-        "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: {e}. The check can be wrong on a good file: please report this writer version to rawbridge"
+        "{known}, and this one does not confirm its own decoding: {e}. The check can be wrong on a good file: please report this writer version to rawbridge"
     ))
 }
 
@@ -325,6 +325,35 @@ impl Verified {
         } else {
             Some(&UNLISTED_OTHER)
         }
+    }
+
+    /// What of a spectrum this entry does not name but [`Self::unlisted`] does: such runs are read
+    /// when they confirm their own decoding. `marker` and `code` are those of the spectrum's data.
+    fn not_named(
+        &self,
+        polarity: u8,
+        marker: Option<u32>,
+        code: Option<u32>,
+        empty: bool,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let all = &UNLISTED_OTHER;
+        if self.positive(polarity).is_none()
+            && let Some(positive) = all.positive(polarity)
+        {
+            let sign = if positive { "positive" } else { "negative" };
+            out.push(format!("{sign} spectra"));
+        }
+        if let Some(m) = marker.filter(|&m| !self.marker(m) && all.marker(m)) {
+            out.push(format!("profiles of coding {m:#x}"));
+        }
+        if let Some(c) = code.filter(|c| !self.lines.contains(c) && all.lines.contains(c)) {
+            out.push(format!("line blocks of code {c}"));
+        }
+        if empty && !self.empty {
+            out.push("spectra without data".into());
+        }
+        out
     }
 
     /// Whether scan-type code `code` is positive, when its polarity was verified.
@@ -616,7 +645,10 @@ impl BafData {
         // other writers on Q-TOFs when the file confirms its own decoding (below).
         let listed = Verified::find(&writer, &instrument);
         let mut self_check = listed.is_none().then(SelfCheck::default);
-        let Some(verified) = listed.or_else(|| Verified::unlisted(&instrument)) else {
+        let mut known = format!(
+            "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert"
+        );
+        let Some(mut verified) = listed.or_else(|| Verified::unlisted(&instrument)) else {
             let known: Vec<String> = VERIFIED
                 .iter()
                 .map(|v| format!("{} by {}", v.instruments.join("/"), v.writer))
@@ -725,6 +757,41 @@ impl BafData {
                 spectra_at.len(),
                 summary.len()
             )));
+        }
+
+        // What a Q-TOF run holds beyond its entry is checked as an unlisted run is.
+        if self_check.is_none()
+            && !family.is_ft()
+            && let Some(all) = Verified::unlisted(&instrument)
+        {
+            let mut beyond = std::collections::BTreeSet::new();
+            for (id, &off) in &spectra_at {
+                let (_, rec) = read_record(&mut file, &baf, off, len)?;
+                let polarity = parse_spectrum(&rec).map_err(decoder)?.scan_type[0];
+                let (profile, lines) = (profiles_at.get(id), lines_at.get(id));
+                let (mut marker, mut code) = (None, None);
+                if let Some(&at) = profile {
+                    let h = read_at(&mut file, &baf, at, 12)?;
+                    let data = at + u64::from(le_u32(&h, 8).unwrap_or(0));
+                    // a damaged offset is reported below
+                    marker = read_at(&mut file, &baf, data, 4)
+                        .ok()
+                        .and_then(|p| le_u32(&p, 0));
+                } else if let Some(&at) = lines {
+                    code = le_u32(&read_at(&mut file, &baf, at, 24)?, 20);
+                }
+                let empty = profile.is_none() && lines.is_none();
+                beyond.extend(verified.not_named(polarity, marker, code, empty));
+            }
+            if !beyond.is_empty() {
+                let beyond: Vec<String> = beyond.into_iter().collect();
+                known = format!(
+                    "runs of writer {writer:?} on instrument {instrument:?} were compared with msconvert, but none with {}",
+                    beyond.join(" or ")
+                );
+                verified = all;
+                self_check = Some(SelfCheck::default());
+            }
         }
 
         // The decoder's scan window (Mode_ScanBegin/Mode_ScanEnd of TOF segments,
@@ -972,8 +1039,7 @@ impl BafData {
                 ))
             })?;
             if let Some(check) = &mut self_check {
-                let failed =
-                    |e: String| unconfirmed(&writer, &instrument, &format!("spectrum {id}: {e}"));
+                let failed = |e: String| unconfirmed(&known, &format!("spectrum {id}: {e}"));
                 let profile = profiles_at.get(&id);
                 let lines = lines_at.get(&id);
                 if profile.is_some() || lines.is_some() {
@@ -1050,12 +1116,10 @@ impl BafData {
         }
 
         if let Some(check) = self_check {
-            let unchecked = check
-                .finish()
-                .map_err(|e| unconfirmed(&writer, &instrument, &e))?;
+            let unchecked = check.finish().map_err(|e| unconfirmed(&known, &e))?;
             let also = unchecked.map_or(String::new(), |u| format!(" Not checked: {u}."));
             warning::warn(&format!(
-                "Bruker BAF: no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert. The scan ranges, base peaks and TICs stored in the file agree with what was read. Not proven: an m/z error of a few ppm in the middle of the range could go unseen.{also}"
+                "Bruker BAF: {known}. The scan ranges, base peaks and TICs stored in the file agree with what was read. Not proven: an m/z error of a few ppm in the middle of the range could go unseen.{also}"
             ));
         }
 
@@ -1261,6 +1325,15 @@ mod tests {
         let otof_q = v(MICROTOF_Q_WRITER, "micrOTOF-Q II");
         assert_eq!(otof_q.positive(1), None);
         assert!(otof_q.marker(GOLOMB_MARKER) && !otof_q.marker(PACKED_MARKER));
+        // what an entry does not name and the checks cover
+        let packed = Some(PACKED_MARKER);
+        assert!(maxis.not_named(1, packed, None, false).is_empty());
+        assert_eq!(maxis_4g.not_named(1, packed, None, false).len(), 1);
+        assert_eq!(otof_q.not_named(1, packed, None, false).len(), 2);
+        assert_eq!(otof_q.not_named(0, None, Some(3), false).len(), 1);
+        assert_eq!(otof_q.not_named(0, None, None, true).len(), 1);
+        // unknown codes stay errors
+        assert!(otof_q.not_named(2, Some(0x1234), Some(9), false).is_empty());
         assert_eq!(v(SOLARIX_WRITER, "solariX 2xR").positive(0), None);
         assert_eq!(v(SOLARIX_WRITER, "solariX 2xR").positive(1), Some(false));
         assert_eq!(v(SOLARIX_WRITER, "solariX XR").positive(0), Some(true));
