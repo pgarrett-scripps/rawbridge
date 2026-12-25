@@ -1,0 +1,7 @@
+/target/
+/dist/
+/.venv/
+/uv.lock
+/THIRD-PARTY-LICENSES.txt
+*.so
+*.pyd

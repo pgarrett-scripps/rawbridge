@@ -148,6 +148,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
 - **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.
 - **Opt-in Gaussian fit peak picker (not in pwiz).** `peakPicking gaussian
