@@ -58,9 +58,9 @@ class Run:
     def ms_level(self, ms_level: int) -> Spectra:
         """Iterate over the spectra of one MS level, with peaks.
 
-        The peaks of other levels are not decoded. Level 0 holds the spectra that have no MS
-        level: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in `mz`,
-        and Shimadzu single quadrupole scans.
+        The peaks of other levels are not decoded. Level 0 holds the spectra that are not
+        mass spectra: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in
+        `mz`.
         """
     def headers(self) -> Spectra:
         """Iterate over the metadata of every spectrum, without peaks."""
@@ -99,8 +99,8 @@ class Spectrum:
     def ms_level(self) -> int:
         """The MS level, 1 for a survey spectrum.
 
-        0 for a spectrum of a diode array detector, whose `mz` holds wavelengths, and for Shimadzu
-        single quadrupole scans, which msconvert writes as level 0.
+        0 only for what is not a mass spectrum: a spectrum of a diode array detector, whose `mz`
+        holds wavelengths. A mass spectrum whose file states no level, or 0, has 1.
         """
     @property
     def rt(self) -> float:
