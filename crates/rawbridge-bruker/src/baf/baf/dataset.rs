@@ -679,6 +679,12 @@ impl BafDataset {
                 };
                 if k >= list.len() {
                     // After the last lock mass, as msconvert has it (compact MSV000102129).
+                    let last = list.len().checked_sub(1).map(|k| &self.spectra[k].record);
+                    if last.is_none_or(|l| l.scan_type[0] != s.scan_type[0]) {
+                        return Err(doubt(
+                            "it follows the last lock mass, which is of a spectrum of the other polarity".into(),
+                        ));
+                    }
                     let (_, settings) = polarity_entry(polarities)?;
                     let f =
                         factor(&settings, own.temperatures)? / factor(&settings, c.temperatures)?;

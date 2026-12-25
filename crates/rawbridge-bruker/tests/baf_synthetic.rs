@@ -353,6 +353,28 @@ fn per_spectrum_calibrations_are_used_in_order() {
         read(&end, 1).unwrap(),
         mz(11.25, 1.0001e8 * f, 0.01 / f)
     ));
+    // Not when the last calibrated spectrum has the other polarity, although Calibrator.ami has
+    // an entry for the spectrum's: unverified.
+    let other_polarity = |negative: usize| {
+        let mut baf = baf.clone();
+        let spectra: Vec<usize> = rawbridge_bruker::baf::baf::records::walk(&baf, 0, baf.len())
+            .unwrap()
+            .iter()
+            .filter(|r| r.tag == 0xBFA0_2002)
+            .map(|r| r.offset)
+            .collect();
+        for &at in &spectra[2 - negative..] {
+            baf[at + 32] = 1;
+        }
+        let d = copy("lock-polarity", &baf, true);
+        let mut ami = std::fs::read(d.join("Calibrator.ami")).unwrap();
+        ami[0x2D] = 1;
+        ami.extend(list(&end));
+        std::fs::write(d.join("Calibrator.ami"), ami).unwrap();
+        read_code(&d, 1)
+    };
+    assert_eq!(other_polarity(2), 0);
+    assert_eq!(other_polarity(1), 6);
     // Another number of spectra, or some before a lock mass without one: unverified.
     assert!(read(&both[..1], 0).is_err());
     assert!(read(&[None, Some(one)], 0).is_err());
