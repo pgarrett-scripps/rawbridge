@@ -149,6 +149,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo install cargo-audit --locked
       - run: cargo audit --deny warnings
+      - run: cargo audit --deny warnings --file python/Cargo.lock
   fuzz-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 25

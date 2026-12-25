@@ -272,9 +272,9 @@ pub struct Spectrum {
     pub index: usize,
     /// Native id, as msconvert writes it (e.g. `controllerType=0 controllerNumber=1 scan=17`).
     pub native_id: String,
-    /// MS level (1 = survey). 0 for a spectrum of a diode array detector, whose `mz` holds
-    /// wavelengths, and where the file itself says 0 (Shimadzu single quadrupole scans, as
-    /// msconvert). A mass spectrum without a stated level has 1.
+    /// MS level (1 = survey). 0 only for what is not a mass spectrum: a spectrum of a diode array
+    /// detector, whose `mz` holds wavelengths. A mass spectrum whose file states no level, or 0
+    /// (msconvert does for Shimadzu single quadrupole scans), has 1.
     pub ms_level: u8,
     /// Retention time (scan start time) in **seconds**.
     pub rt: f64,

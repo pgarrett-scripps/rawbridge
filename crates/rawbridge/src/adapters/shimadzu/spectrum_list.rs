@@ -273,9 +273,10 @@ impl SpectrumList for SpectrumListShimadzu {
         )
     }
 
+    /// 1 where pwiz writes 0: the full scans of a single quadrupole.
     fn known_ms_level(&self, index: usize) -> Option<i32> {
         let entry = self.index.get(index)?;
-        Some(self.rawfile.ms_level(entry.scan_number))
+        Some(self.rawfile.ms_level(entry.scan_number).max(1))
     }
 
     fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {

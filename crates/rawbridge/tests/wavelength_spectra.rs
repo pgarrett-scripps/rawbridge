@@ -55,6 +55,7 @@ fn mzml_spectra_by_their_type() {
     };
     let mz = term("MS:1000514", "m/z array", "");
     let level = term("MS:1000511", "ms level", "1");
+    let zero = term("MS:1000511", "ms level", "0");
     let ms1 = term("MS:1000579", "MS1 spectrum", "");
     let light = [
         term("MS:1000804", "electromagnetic radiation spectrum", ""),
@@ -69,17 +70,22 @@ fn mzml_spectra_by_their_type() {
         spectrum(2, &ms1, th, &mz),
         spectrum(3, &light[1], nm, &mz),
         spectrum(4, &light[2], nm, &mz),
+        // so does one that states 0; light that states a level is still light
+        spectrum(5, &format!("{zero}{ms1}"), th, &mz),
+        spectrum(6, &format!("{level}{}", light[0]), nm, &mz),
     ]
     .concat();
     let text = format!(
-        r#"<?xml version="1.0" encoding="utf-8"?><mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0"><cvList count="1"><cv id="MS" fullName="PSI-MS" URI="x"/></cvList><fileDescription><fileContent/></fileDescription><softwareList count="1"><software id="s" version="1"/></softwareList><instrumentConfigurationList count="1"><instrumentConfiguration id="IC1"/></instrumentConfigurationList><dataProcessingList count="1"><dataProcessing id="d"><processingMethod order="0" softwareRef="s"/></dataProcessing></dataProcessingList><run id="r" defaultInstrumentConfigurationRef="IC1"><spectrumList count="5" defaultDataProcessingRef="d">{spectra}</spectrumList></run></mzML>"#
+        r#"<?xml version="1.0" encoding="utf-8"?><mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0"><cvList count="1"><cv id="MS" fullName="PSI-MS" URI="x"/></cvList><fileDescription><fileContent/></fileDescription><softwareList count="1"><software id="s" version="1"/></softwareList><instrumentConfigurationList count="1"><instrumentConfiguration id="IC1"/></instrumentConfigurationList><dataProcessingList count="1"><dataProcessing id="d"><processingMethod order="0" softwareRef="s"/></dataProcessing></dataProcessingList><run id="r" defaultInstrumentConfigurationRef="IC1"><spectrumList count="7" defaultDataProcessingRef="d">{spectra}</spectrumList></run></mzML>"#
     );
     let path = std::env::temp_dir().join(format!("rawbridge-uv-{}.mzML", std::process::id()));
     std::fs::write(&path, text).unwrap();
-    check(&|| rawbridge::open(&path).unwrap(), &[1, 3, 4]);
+    check(&|| rawbridge::open(&path).unwrap(), &[1, 3, 4, 6]);
     let run = rawbridge::open(&path).unwrap();
     assert_eq!(run.get(1).unwrap().mz, [200.0, 201.0]);
-    assert_eq!(run.get(2).unwrap().ms_level, 1);
+    for i in [0, 2, 5] {
+        assert_eq!(run.get(i).unwrap().ms_level, 1);
+    }
     drop(run);
     std::fs::remove_file(path).unwrap();
 }
@@ -167,4 +173,27 @@ fn waters_public_run() {
     let s = run.ms_level(0).next().unwrap().unwrap();
     assert!(s.mz.iter().all(|nm| (180.0..=610.0).contains(nm)));
     assert_eq!(s.mass_analyzer, None);
+}
+
+/// LCMS-2020: msconvert writes `ms level` 0 for full scans; they are mass spectra.
+#[cfg(all(feature = "shimadzu", feature = "mzml"))]
+#[test]
+fn shimadzu_single_quadrupole_scans_are_ms1() {
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    let path = PathBuf::from(home).join("Data/public/rawbridge/shimadzu/MTBLS1960/st.lcd");
+    if !path.exists() {
+        require_fixtures::skip(path.display());
+        return;
+    }
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!((run.len(), run.ms_level(0).count()), (2400, 0));
+    let mut read = 0;
+    for s in run.ms_level(1).map(Result::unwrap) {
+        assert!(s.precursors.is_empty());
+        assert_eq!(s.scan_window, Some((200.0, 1000.0)));
+        read += 1;
+    }
+    assert_eq!(read, 2400);
+    assert_eq!(run.read_report().by_ms_level, [(1, 2400)].into());
+    assert_eq!(note(&run), None);
 }
