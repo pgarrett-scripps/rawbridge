@@ -258,6 +258,7 @@ impl Settings {
             Format::BrukerTdf | Format::BrukerTsf | Format::BrukerBaf => {
                 c.combine_ion_mobility_spectra = self.bruker.combine_ion_mobility_spectra;
                 c.pass_entire_dia_pasef_frame = self.bruker.pass_entire_dia_pasef_frame;
+                c.selected_ion_mobility = true;
             }
             Format::Waters => {
                 c.combine_ion_mobility_spectra = self.waters.combine_ion_mobility_spectra;

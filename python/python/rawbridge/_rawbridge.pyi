@@ -130,6 +130,11 @@ class Spectrum:
     def scan_ion_mobility(self) -> IonMobility | None:
         """The ion mobility of the whole scan, when known."""
     @property
+    def ion_mobility_range(self) -> tuple[float, float] | None:
+        """The mobility range (lower, upper) a combined timsTOF spectrum covers, as 1/K0 in V·s/cm².
+        For PASEF MS2 it is the range of the isolation.
+        """
+    @property
     def faims_cv(self) -> float | None:
         """FAIMS compensation voltage in volts."""
     @property
@@ -197,7 +202,11 @@ class Precursor:
         """The precursor's intensity, when the file has it."""
     @property
     def ion_mobility(self) -> IonMobility | None:
-        """The precursor's ion mobility, when known."""
+        """The precursor's ion mobility, when the file has it.
+
+        timsTOF: 1/K0 of the precursor's apex (ddaPASEF), or the value the method states for the
+        target (prmPASEF). None for diaPASEF.
+        """
     @property
     def activation(self) -> tuple[str, ...]:
         """The dissociation methods in file order: `"cid"`, `"hcd"`, `"etd"`, `"ecd"`, ..."""

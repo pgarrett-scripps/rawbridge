@@ -209,7 +209,11 @@ pub struct Precursor {
     pub charge: Option<i32>,
     /// Precursor intensity, when the file records it.
     pub intensity: Option<f64>,
-    /// Precursor ion mobility (timsTOF PASEF), when known.
+    /// Precursor ion mobility, when the file has one. On timsTOF, 1/K0: for ddaPASEF that of the
+    /// precursor's apex; for prmPASEF the value the method states for the target, not a measured one.
+    /// `None` for diaPASEF, whose windows have no precursor, and for mzML written by msconvert from
+    /// ddaPASEF or prmPASEF data, which has only the CCS. The mobility range the precursor was
+    /// isolated over is [`Spectrum::ion_mobility_range`].
     pub ion_mobility: Option<IonMobility>,
     /// Dissociation methods, in file order.
     pub activation: Vec<Dissociation>,
@@ -296,6 +300,11 @@ pub struct Spectrum {
     pub ion_mobility: Option<IonMobilityArray>,
     /// Ion mobility of the whole scan (a single IMS scan), when known.
     pub scan_ion_mobility: Option<IonMobility>,
+    /// The ion mobility range (lower, upper) the spectrum was combined over, in the unit of
+    /// `ion_mobility` (1/K0 in V·s/cm²). For PASEF MS2 this is the range the precursor or window was
+    /// isolated over; for a timsTOF MS1 frame, all its scans. Combined timsTOF spectra have it, and
+    /// msconvert's mzML of them; other vendors state none.
+    pub ion_mobility_range: Option<(f64, f64)>,
     /// FAIMS compensation voltage, in volts.
     pub faims_cv: Option<f64>,
     /// Ion injection (fill) time in milliseconds.

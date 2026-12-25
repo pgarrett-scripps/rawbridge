@@ -10,7 +10,7 @@ use crate::spectrum::{
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
-    CVID, CVParam, DetailLevel, MS_EMR_spectrum, MS_FAIMS_compensation_voltage,
+    CVID, CVParam, DetailLevel, MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_Vs_cm_2,
     MS_absorption_spectrum, MS_base_peak_intensity, MS_base_peak_m_z,
     MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum, MS_charge_state,
     MS_collision_energy, MS_collision_induced_dissociation, MS_constant_neutral_loss_spectrum,
@@ -449,6 +449,19 @@ fn mobility(c: &ParamContainer) -> Option<IonMobility> {
     })
 }
 
+/// The 1/K0 range of a combined timsTOF spectrum, which msconvert writes as two user params.
+fn mobility_range(c: &ParamContainer) -> Option<(f64, f64)> {
+    let limit = |name: &str| {
+        let p = c.user_params.iter().find(|p| p.name == name)?;
+        let value: f64 = p.value.trim().parse().ok()?;
+        (p.units == MS_Vs_cm_2 && value.is_finite()).then_some(value)
+    };
+    Some((
+        limit("ion mobility lower limit")?,
+        limit("ion mobility upper limit")?,
+    ))
+}
+
 /// Whether msconvert's selected ion m/z (of an ion without a charge) stands for no selected ion:
 ///
 /// - all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent All Ions, Mobilion, Bruker bbCID):
@@ -599,6 +612,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         intensity,
         ion_mobility,
         scan_ion_mobility: scan_params.and_then(mobility),
+        ion_mobility_range: mobility_range(p),
         faims_cv: from_scan_or_spectrum(MS_FAIMS_compensation_voltage),
         injection_time_ms: from_scan_or_spectrum(MS_ion_injection_time),
         tic: f64_of(p, MS_total_ion_current),
@@ -726,6 +740,24 @@ mod tests {
         p.selected_ions.push(ion);
         s.precursors.push(p);
         convert(&s).precursors[0].selected_mz
+    }
+
+    #[test]
+    fn mobility_range_needs_both_limits_as_one_over_k0() {
+        let range = |limits: &[(&str, &str, CVID)]| {
+            let mut s = model::Spectrum::default();
+            for &(name, value, unit) in limits {
+                let p = model::UserParam::new(name, value, "xsd:double", unit);
+                s.params.user_params.push(p);
+            }
+            convert(&s).ion_mobility_range
+        };
+        let lower = ("ion mobility lower limit", "0.85", MS_Vs_cm_2);
+        let upper = ("ion mobility upper limit", "0.91", MS_Vs_cm_2);
+        assert_eq!(range(&[upper, lower]), Some((0.85, 0.91)));
+        assert_eq!(range(&[lower]), None);
+        assert_eq!(range(&[lower, (upper.0, "", MS_Vs_cm_2)]), None);
+        assert_eq!(range(&[lower, (upper.0, "0.91", model::MS_m_z)]), None);
     }
 
     #[test]

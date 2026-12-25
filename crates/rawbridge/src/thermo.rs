@@ -483,6 +483,7 @@ fn from_metadata(m: &ScanMetadata, mode: Option<ScanMode>) -> Spectrum {
         intensity: Vec::new(),
         ion_mobility: None,
         scan_ion_mobility: None,
+        ion_mobility_range: None,
         faims_cv: m.faims_cv,
         injection_time_ms: m.ion_injection_time_ms,
         tic: Some(m.total_ion_current),

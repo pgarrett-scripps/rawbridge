@@ -78,6 +78,7 @@ Small lossless helpers on the values:
 | `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | wavelengths in nm for spectra of a diode array detector |
 | `ion_mobility` | `Option<IonMobilityArray>` | per-peak values with their unit: 1/K0 in V·s/cm², or drift time in ms |
 | `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility (one IMS scan) |
+| `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
 | `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
 | `mass_analyzer` | `Option<MassAnalyzer>` | the analyzer that recorded the spectrum, as msconvert reports it (below); `None` when the file does not say |

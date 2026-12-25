@@ -152,6 +152,8 @@ pub(crate) struct Isolation {
     pub charge: i32,
     /// ddaPASEF precursor apex as a fractional 0-based scan number.
     pub precursor_scan: Option<f64>,
+    /// prm-PASEF: `PrmTargets.OneOverK0`, the 1/K0 the method states for the target.
+    pub target_one_over_k0: Option<f64>,
 }
 
 /// One isolation window of a TDF frame over 0-based scans `[begin, end)`.
@@ -353,6 +355,7 @@ fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
                 intensity: 0.0,
                 charge,
                 precursor_scan: None,
+                target_one_over_k0: None,
             },
         );
     }
@@ -518,6 +521,7 @@ fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
                     intensity: 0.0,
                     charge: nullable_i64(target, "PrmTargets", "Charge")? as i32,
                     precursor_scan: Some(0.0),
+                    target_one_over_k0: row_f64(target, "OneOverK0").filter(|k| *k > 0.0),
                 },
             },
         ));
@@ -638,6 +642,7 @@ impl Tdf {
                 intensity: p.intensity,
                 charge: p.charge.unwrap_or(0) as i32,
                 precursor_scan: p.scan_number,
+                target_one_over_k0: None,
             };
             frames[pos as usize].windows.push(Window {
                 begin: row.scan_num_begin,
@@ -661,6 +666,7 @@ impl Tdf {
                     intensity: 0.0,
                     charge: 0,
                     precursor_scan: None,
+                    target_one_over_k0: None,
                 },
             };
             dia_windows.push((w.window_group, window.clone()));
@@ -781,6 +787,7 @@ impl Tdf {
                             intensity: 0.0,
                             charge: 0,
                             precursor_scan: None,
+                            target_one_over_k0: None,
                         },
                     }];
                 }
@@ -1599,6 +1606,7 @@ mod tests {
                 intensity: 0.0,
                 charge: 0,
                 precursor_scan: None,
+                target_one_over_k0: None,
             },
         }
     }

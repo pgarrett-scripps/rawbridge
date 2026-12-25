@@ -143,6 +143,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Library: mobility of timsTOF precursors.** `Precursor::ion_mobility` has the 1/K0 of the precursor's apex for
+  ddaPASEF, and the 1/K0 the method states for the target for prmPASEF; diaPASEF windows have none. New
+  `Spectrum::ion_mobility_range` is the 1/K0 range a combined spectrum covers, for PASEF MS2 the range of the
+  isolation; msconvert's mzML gives it too. Also in Python. `rawbridge convert` writes the same bytes as before.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
 - **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.

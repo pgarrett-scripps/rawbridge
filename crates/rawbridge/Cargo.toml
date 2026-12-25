@@ -123,6 +123,10 @@ name = "bruker_baf_reference"
 required-features = ["bruker"]
 
 [[test]]
+name = "tims_mobility"
+required-features = ["bruker", "bruker-frames"]
+
+[[test]]
 name = "bruker_public_slices"
 required-features = ["bruker"]
 
