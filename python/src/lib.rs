@@ -339,6 +339,11 @@ impl Spectrum {
     }
 
     #[getter]
+    fn ion_mobility_range(&self) -> Option<(f64, f64)> {
+        self.meta.ion_mobility_range
+    }
+
+    #[getter]
     fn faims_cv(&self) -> Option<f64> {
         self.meta.faims_cv
     }

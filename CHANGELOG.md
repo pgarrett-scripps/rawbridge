@@ -155,6 +155,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **Library: mobility of timsTOF precursors.** `Precursor::ion_mobility` has the 1/K0 of the precursor's apex for
+  ddaPASEF, and the 1/K0 the method states for the target for prmPASEF; diaPASEF windows have none. New
+  `Spectrum::ion_mobility_range` is the 1/K0 range a combined spectrum covers, for PASEF MS2 the range of the
+  isolation; msconvert's mzML gives it too. Also in Python. `rawbridge convert` writes the same bytes as before.
 - **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
   (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
   spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.

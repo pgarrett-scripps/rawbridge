@@ -546,8 +546,7 @@ fn bruker_tdf_equals_msconvert() {
         let im = s.ion_mobility.expect("combined timsTOF spectra carry 1/K0");
         assert_eq!(im.unit, rawbridge::IonMobilityUnit::InverseK0VsPerCm2);
         assert_eq!(im.values.len(), s.mz.len());
-        // msconvert's combined PASEF MS2 carries the precursor m/z, charge and intensity but no
-        // precursor 1/K0 (pwiz writes the CCS instead); the frame-level API has it.
+        // The precursor 1/K0 is checked in tims_mobility.rs.
         assert!(
             run.spectra().map(Result::unwrap).any(|s| {
                 s.ms_level == 2 && s.precursors.iter().any(|p| p.selected_mz.is_some())

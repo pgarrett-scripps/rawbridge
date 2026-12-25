@@ -5,7 +5,9 @@
 //! `MSSpectrum` for comes from [`VendorSpectrum`], built from the TDF/TSF tables.
 
 use crate::adapters::bruker::spectrum_list::SpectrumListBruker;
-use crate::adapters::bruker::tims::{Backend, Isolation, one_over_k0_to_ccs};
+use crate::adapters::bruker::tims::{
+    Backend, CompassData, Isolation, PasefKind, one_over_k0_to_ccs,
+};
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::model::*;
 
@@ -128,6 +130,13 @@ pub(crate) fn build(
                     one_over_k0_to_ccs(v.one_over_k0, iso.selected_mz, charge),
                     UO_square_angstrom,
                 );
+            }
+            if config.selected_ion_mobility
+                && let Some(k) = precursor_one_over_k0(data, index, iso)?
+            {
+                // all digits: `set` keeps the 12 that pwiz writes of a double
+                let k = lexical::lexical_cast_string(&k);
+                selected_ion.set(MS_inverse_reduced_ion_mobility, k, MS_Vs_cm_2);
             }
             precursor.activation.set_cv(MS_CID);
             if !is_pass_entire_dia_pasef_frame {
@@ -312,6 +321,29 @@ pub(crate) fn build(
         }
     }
     Ok(result)
+}
+
+/// 1/K0 of the precursor, where the file has one: that of the ddaPASEF precursor's apex
+/// (`Precursors.ScanNumber`, through the calibration of the spectrum's frame), or the one the method
+/// states for a prm-PASEF target. diaPASEF windows and MS/MS without PASEF have none.
+fn precursor_one_over_k0(data: &CompassData, index: usize, iso: &Isolation) -> Result<Option<f64>> {
+    let Backend::Tdf(t) = &data.backend else {
+        return Ok(None);
+    };
+    if t.kind == PasefKind::Prm {
+        return Ok(iso.target_one_over_k0);
+    }
+    let Some(scan) = iso.precursor_scan else {
+        return Ok(None);
+    };
+    let frame = if data.combine {
+        t.combined[index].frame
+    } else {
+        t.scan_window_at(index)
+            .ok_or_else(|| crate::adapters::bruker::tims::bad_index(index))?
+            .0
+    };
+    Ok(Some(t.one_over_k0(frame, scan)?).filter(|k| *k > 0.0))
 }
 
 fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpectrum> {

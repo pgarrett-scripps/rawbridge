@@ -65,6 +65,7 @@ def fields(s: rawbridge.Spectrum) -> dict[str, Any]:
         "intensity": [],
         "ion_mobility": None,
         "scan_ion_mobility": mobility(s.scan_ion_mobility),
+        "ion_mobility_range": s.ion_mobility_range and list(s.ion_mobility_range),
         "faims_cv": s.faims_cv,
         "injection_time_ms": s.injection_time_ms,
         "tic": s.tic,

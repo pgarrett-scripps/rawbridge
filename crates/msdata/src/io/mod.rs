@@ -187,6 +187,9 @@ pub struct ReaderConfig {
     pub sort_and_jitter: bool,
     pub global_chromatograms_are_ms1_only: bool,
     pub dda_processing: bool,
+    /// Not in pwiz: write the precursor's 1/K0 on the selected ion (Bruker TDF), for the library.
+    /// msconvert writes only the CCS there, and so does `rawbridge convert`, which never sets this.
+    pub selected_ion_mobility: bool,
 }
 
 impl Default for ReaderConfig {
@@ -208,6 +211,7 @@ impl Default for ReaderConfig {
             sort_and_jitter: false,
             global_chromatograms_are_ms1_only: false,
             dda_processing: false,
+            selected_ion_mobility: false,
         }
     }
 }

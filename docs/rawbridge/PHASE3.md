@@ -196,6 +196,4 @@ tests: 8 integration, 5 unit, 1 doctest). `rawbridge` all-features tests: 16 + 5
   compared against sage-plus-tdf (no miniTDF fixture here).
 - The Thermo pwiz precursor rules live only in the adapter; `precursors = "msconvert"` reuses them
   at the cost of a second open and the adapter's metadata pass.
-- Precursor 1/K0 in the Bruker spectra view: msconvert writes CCS, not 1/K0, on combined PASEF
-  MS2, so `Precursor::ion_mobility` is empty there; the frame API has it.
 - Not published; versions stay 0.1.0.
