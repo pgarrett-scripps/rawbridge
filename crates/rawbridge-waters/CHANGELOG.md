@@ -23,6 +23,8 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ### Added
 
+- `WatersRawDataset::left_out_references`: number and scan count of the lock-spray reference functions left out for
+  want of a known calibration.
 - `WatersRawDataset::raw_points(function, scan) -> Result<RawPoints>`: one scan's points in
   storage order (stored mass, calibrated m/z, intensity, 12-byte point flags), for callers that
   apply their own lock-mass correction. `WatersRawDataset` and `RawPoints` are now documented.

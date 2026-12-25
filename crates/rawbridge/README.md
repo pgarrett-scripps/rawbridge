@@ -110,7 +110,9 @@ failure kind and count, dropped peaks, spectra returned empty although the file 
 (`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
 and SIM ions read as chromatograms under msconvert's defaults; the other samples of a multi-sample
-WIFF), and notes on how the file was read. The notes also hold every warning the reader printed to
+WIFF; Waters lock mass scans with `ignore_calibration_scans = true`, and the scans of Waters functions
+that give no spectra: SRM/MRM, SIM, neutral loss and gain, unknown types, no `.DAT` file, a lock mass
+function without a known calibration), and notes on how the file was read. The notes also hold every warning the reader printed to
 stderr, once each, as `warning: ...` (for example UIMF drift times that are not physical, or a TIC that
 is not reproduced): those of opening the file at once, those of a spectrum after it is read.
 
@@ -176,7 +178,8 @@ detected vendor's section matters (`Format::vendor()`).
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
 | `bruker` | `combine_ion_mobility_spectra` | `true` | spectra view only: one spectrum per frame / PASEF precursor with a 1/K0 array (msconvert `--combineIonMobilitySpectra`). Frames are never affected. |
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
-| `waters` | `combine_ion_mobility_spectra`, `ignore_calibration_scans` | `false`, `false` | msconvert's defaults. |
+| `waters` | `combine_ion_mobility_spectra` | `false` | msconvert's default. |
+| `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |

@@ -151,6 +151,13 @@ impl MscBackend {
             let names = reader.read_ids(text, &head).map_err(reader_error)?;
             other_samples(&names, run, &mut excluded, &mut notes);
         }
+        #[cfg(feature = "waters")]
+        if let Some(waters) = unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::waters::SpectrumListWaters>()
+        {
+            excluded.extend(waters.left_out().iter().filter(|(_, n)| *n > 0).cloned());
+        }
         // The vendors with sim_as_spectra / srm_as_spectra settings.
         let srm_vendor = matches!(
             format,
