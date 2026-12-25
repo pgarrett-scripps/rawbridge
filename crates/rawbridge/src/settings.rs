@@ -40,6 +40,9 @@ pub struct Settings {
 /// reader exactly as `msconvert --filter` applies it. Spectra already centroided pass through
 /// unchanged, as do spectra whose MS level is not in [`PeakPickingSettings::ms_levels`].
 ///
+/// One difference: in combined ion mobility spectra the picked peaks keep their
+/// [`crate::Spectrum::ion_mobility`] (not with `cwt`), which msconvert drops.
+///
 /// This is pwiz's own (open) peak picking on every file. It never returns the centroids a file
 /// stores; `rawbridge convert --filter "peakPicking vendor"` does.
 ///

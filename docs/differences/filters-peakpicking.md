@@ -64,6 +64,23 @@ the instrument stored (nearest within 10 ppm):
 
 `snr=1` drops about 20% of the peaks this instrument stores.
 
+## Ion mobility of picked peaks (library only)
+
+pwiz removes every per-point array of a spectrum it picks, without a warning, so combined ion mobility
+spectra lose their drift times (measured with msconvert 3.0.26121 on Agilent, Waters and Mobilion files;
+combined Bruker TDF frames are centroided and never picked). `rawbridge convert` does the same. The library
+keeps them:
+
+- **`local_maximum`**: every nonzero peak is an unchanged point of the profile, so it has that point's ion mobility. A
+  zero the picker inserted has that of the point next to it.
+- **`gaussian`**: the ion mobility of the peak's highest point.
+- **`cwt`**: none. It sorts the points of all scans by m/z and adds up equal ones before it picks. One warning per run.
+- SONAR's scanning quadrupole positions are left out by every picker. One warning per run.
+
+m/z and intensities equal `rawbridge convert`'s. That includes Mobilion's: its combined arrays have no zeros between
+scans, so msconvert loses a peak where two scans meet (140 of 27,338 nonzero peaks of `ccs.mbi`, against picking
+each scan by itself). On the Agilent and Waters files both ways give the same nonzero peaks.
+
 ## Which picker to use (round 2 benchmark, 2026-12-24)
 
 Held-out runs, target PSMs at 1% FDR against local maximum, Bonferroni intervals; sage-plus branch

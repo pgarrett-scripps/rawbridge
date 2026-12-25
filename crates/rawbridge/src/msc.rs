@@ -268,18 +268,30 @@ impl PeakPicker {
     }
 }
 
-/// Wrap the spectrum list in the msconvert `--filter` `filter`, as msconvert does.
+/// Wrap the spectrum list in the msconvert `--filter` `filter`, as msconvert does, but keep the ion
+/// mobility of picked peaks.
 fn apply_filter(
     path: &Path,
     format: Format,
     msd: &mut rawbridge_msdata::model::MSData,
     filter: &str,
 ) -> Result<()> {
-    rawbridge_filters::wrap(msd, filter).map_err(|e| Error::Unsupported {
-        path: path.to_path_buf(),
-        format: Some(format),
-        reason: format!("--filter \"{filter}\": {e}"),
-    })
+    let Some(list) = msd.run.spectrum_list_ptr.clone() else {
+        return Ok(());
+    };
+    let context = rawbridge_filters::FilterContext {
+        keep_ion_mobility: true,
+        ..rawbridge_filters::FilterContext::new(msd)
+    };
+    let filtered =
+        rawbridge_filters::wrap_list(list, filter, &context).map_err(|e| Error::Unsupported {
+            path: path.to_path_buf(),
+            format: Some(format),
+            reason: format!("--filter \"{filter}\": {e}"),
+        })?;
+    msd.filter_applied();
+    msd.run.spectrum_list_ptr = Some(filtered);
+    Ok(())
 }
 
 /// The run of a multi-run file to read: the SCIEX sample, else the first (only) run.

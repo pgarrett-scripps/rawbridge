@@ -63,6 +63,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `Run::ms_level(0)` gives them, `Run::spectra` and `Run::get` still return them, and the read report says how many were
   read. msconvert writes them without an MS level; `rawbridge convert` is unchanged. A mass spectrum without a stated
   level is still 1.
+- **Library: picked ion mobility frames keep their ion mobility.** With `combine_ion_mobility_spectra` and
+  `peak_picking`, `Spectrum::ion_mobility` was dropped without a word (Agilent, Waters, Mobilion), as msconvert does.
+  Every picked peak has it now; m/z, intensities and their order are the same. The `cwt` picker adds up all scans
+  before it picks, so its peaks have none, and SONAR quadrupole positions are left out: one warning each, also in
+  `ReadReport.notes`. `rawbridge convert` is unchanged.
 - **Library: Shimadzu single quadrupole scans are MS1.** They came back with `ms_level` 0, which msconvert writes for
   them; they are full scans without a precursor. Level 0 now means only "not a mass spectrum". `rawbridge convert`
   still writes 0.
