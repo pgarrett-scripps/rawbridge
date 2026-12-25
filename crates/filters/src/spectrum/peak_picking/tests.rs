@@ -211,6 +211,124 @@ fn zero_sample_filler_reuses_output_buffers() {
 }
 
 #[test]
+fn detect_samples_gives_the_same_peaks_and_their_samples() {
+    let mut rng = Rng(29);
+    let gaussian = GaussianFitPeakDetector::default();
+    let detectors: [&dyn PeakDetector; 2] = [&LocalMaximumPeakDetector::new(3), &gaussian];
+    for _ in 0..300 {
+        // two scans one after the other: m/z starts again
+        let ((mut x, mut y), (x2, y2)) = (random_profile(&mut rng), random_profile(&mut rng));
+        x.extend(x2);
+        y.extend(y2);
+        for (which, d) in detectors.iter().enumerate() {
+            let (mut xp, mut yp) = (Vec::new(), Vec::new());
+            d.detect(&x, &y, &mut xp, &mut yp).unwrap();
+            let (mut xs, mut ys, mut samples) = (Vec::new(), Vec::new(), Vec::new());
+            d.detect_samples(&x, &y, &mut xs, &mut ys, &mut samples)
+                .unwrap()
+                .unwrap();
+            assert_eq!((&xp, &yp), (&xs, &ys));
+            assert_eq!(samples.len(), xs.len());
+            assert!(samples.is_sorted());
+            let mut last = None;
+            for (k, &i) in samples.iter().enumerate().filter(|&(k, _)| ys[k] > 0.0) {
+                assert_eq!(y[i], ys[k]);
+                assert!(which == 1 || x[i] == xs[k]);
+                assert!(last < Some(i), "a sample is one peak at most");
+                last = Some(i);
+            }
+        }
+    }
+    let cwt = CwtPeakDetector::new(1.0, 0, 0.1, false);
+    let none = cwt.detect_samples(&[], &[], &mut vec![], &mut vec![], &mut vec![]);
+    assert!(none.is_none());
+}
+
+/// Fails when asked which samples its peaks are.
+struct PeaksOnly;
+
+impl PeakDetector for PeaksOnly {
+    fn detect(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        xp: &mut Vec<f64>,
+        yp: &mut Vec<f64>,
+    ) -> std::result::Result<(), String> {
+        LocalMaximumPeakDetector::new(3).detect(x, y, xp, yp)
+    }
+
+    fn detect_samples(
+        &self,
+        _: &[f64],
+        _: &[f64],
+        _: &mut Vec<f64>,
+        _: &mut Vec<f64>,
+        _: &mut Vec<usize>,
+    ) -> Option<std::result::Result<(), String>> {
+        panic!("not needed for this spectrum")
+    }
+
+    fn name(&self) -> &'static str {
+        "peaks only"
+    }
+}
+
+/// A profile of two ion mobility scans.
+fn two_scans(mobility: bool) -> SpectrumListPtr {
+    let mut s = Spectrum::default();
+    s.params.set(MS_ms_level, 1, CVID_Unknown);
+    s.params.set_cv(MS_profile_spectrum);
+    s.set_mz_intensity_arrays(
+        &[1.0, 2.0, 3.0, 4.0, 5.0, 1.0, 2.0, 3.0],
+        &[0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 5.0, 0.0],
+        MS_number_of_detector_counts,
+    )
+    .unwrap();
+    if mobility {
+        let mut a = BinaryDataArray::default();
+        a.params.set_cv(MS_raw_ion_mobility_array);
+        a.data = vec![7.0, 7.0, 7.0, 7.0, 7.0, 8.0, 8.0, 8.0];
+        s.binary_data_array_ptrs.push(Arc::new(a));
+    }
+    Arc::new(SpectrumListSimple {
+        spectra: vec![Arc::new(s)],
+        ..Default::default()
+    })
+}
+
+#[test]
+fn ion_mobility_is_kept_on_request_only() {
+    let pick = |inner, detector: PeakDetectorPtr, keep| {
+        SpectrumListPeakPicker::new(inner, Some(detector), IntegerSet::parsed("1-").unwrap())
+            .keeping_ion_mobility(keep)
+            .spectrum(0, true)
+            .unwrap()
+    };
+    // no sample indices for a conversion, nor for a spectrum without ion mobility
+    let conversion = pick(two_scans(true), Arc::new(PeaksOnly), false);
+    assert_eq!(conversion.binary_data_array_ptrs.len(), 2);
+    let plain = pick(two_scans(false), Arc::new(PeaksOnly), true);
+    assert_eq!(plain.binary_data_array_ptrs.len(), 2);
+
+    let kept = pick(
+        two_scans(true),
+        Arc::new(LocalMaximumPeakDetector::new(3)),
+        true,
+    );
+    let [mz, intensity, mobility] = &kept.binary_data_array_ptrs[..] else {
+        panic!("three arrays");
+    };
+    assert!(mz.data.is_sorted());
+    let peaks: Vec<_> = (0..mz.data.len())
+        .filter(|&i| intensity.data[i] > 0.0)
+        .map(|i| (mz.data[i], intensity.data[i], mobility.data[i]))
+        .collect();
+    assert_eq!(peaks, [(2.0, 5.0, 8.0), (3.0, 2.0, 7.0)]);
+    assert_eq!(mobility.data.len(), mz.data.len());
+}
+
+#[test]
 fn cwt_peak_detector() {
     // CwtPeakDetectorTest.cpp; data copied verbatim to cwt_test_data.txt
     let lines: Vec<&str> = include_str!("cwt_test_data.txt")

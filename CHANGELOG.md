@@ -57,12 +57,21 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: Thermo runs whose master scan numbers cannot be right give one warning** with the count: a number outside
   the run, not earlier than the scan, or of a higher MS level. Precursors are unchanged: where the number is not an
   earlier scan, the master scan was and is derived from the scan events. No ordinary local run has such a number.
+- **Library: Waters scans that are not spectra of the run are counted in `ReadReport::excluded`,** with the reason:
+  lock mass scans under `waters.ignore_calibration_scans = true`, SRM/MRM and SIM scans (chromatograms), and the scans
+  of functions that give no spectra (neutral loss and gain, unknown types, no `.DAT` file, a lock mass function
+  without a known calibration). Spectra and defaults are unchanged.
 - **Library: ultraviolet spectra are no longer MS1.** Spectra of a diode array detector (Waters, Agilent, and mzML,
   mzMLb and mz5 written from such runs) came back with `ms_level` 1 and wavelengths in `mz`, so a search or a feature
   finder would have read nanometres as m/z. They have `ms_level` 0 now: `Run::ms_level(1)` leaves them out,
   `Run::ms_level(0)` gives them, `Run::spectra` and `Run::get` still return them, and the read report says how many were
   read. msconvert writes them without an MS level; `rawbridge convert` is unchanged. A mass spectrum without a stated
   level is still 1.
+- **Library: picked ion mobility frames keep their ion mobility.** With `combine_ion_mobility_spectra` and
+  `peak_picking`, `Spectrum::ion_mobility` was dropped without a word (Agilent, Waters, Mobilion), as msconvert does.
+  Every picked peak has it now; m/z, intensities and their order are the same. The `cwt` picker adds up all scans
+  before it picks, so its peaks have none, and SONAR quadrupole positions are left out: one warning each, also in
+  `ReadReport.notes`. `rawbridge convert` is unchanged.
 - **Library: Shimadzu single quadrupole scans are MS1.** They came back with `ms_level` 0, which msconvert writes for
   them; they are full scans without a precursor. Level 0 now means only "not a mass spectrum". `rawbridge convert`
   still writes 0.
@@ -147,6 +156,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   ddaPASEF, and the 1/K0 the method states for the target for prmPASEF; diaPASEF windows have none. New
   `Spectrum::ion_mobility_range` is the 1/K0 range a combined spectrum covers, for PASEF MS2 the range of the
   isolation; msconvert's mzML gives it too. Also in Python. `rawbridge convert` writes the same bytes as before.
+- **Bruker BAF: two more kinds of run are read.** timsTOF Pro runs without mobility written by `AIDA6.4.0.1`
+  (PXD044484), and micrOTOF-Q runs of micrOTOFcontrol 3.4 whose line data are 8-byte values (MSV000091217). All 15,344
+  spectra of the two runs equal pwiz's. See docs/differences/reader-bruker-baf.md.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
 - **Library helpers:** `Run::ms_level`, `Run::get_at_level`, `Run::headers`, `Run::find`, `Spectrum::drop_zero_intensity`,
   `Precursor::mz` and `Precursor::isolation_window`. Nothing existing changes. See crates/rawbridge/README.md.

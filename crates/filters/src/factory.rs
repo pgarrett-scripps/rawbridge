@@ -36,6 +36,9 @@ pub struct FilterContext<'a> {
     pub msd: &'a MSData,
     /// Progress listener (pwiz `ilr`; `None` = null pointer).
     pub progress: Option<Arc<dyn IterationListener>>,
+    /// `peakPicking` keeps the ion mobility of the peaks it picks, or warns that it cannot. pwiz
+    /// drops it without notice, so this is false for a conversion and set by the library only.
+    pub keep_ion_mobility: bool,
 }
 
 impl<'a> FilterContext<'a> {
@@ -44,12 +47,16 @@ impl<'a> FilterContext<'a> {
         FilterContext {
             msd,
             progress: None,
+            keep_ion_mobility: false,
         }
     }
 
     /// Context with an optional progress listener.
     pub fn with_progress(msd: &'a MSData, progress: Option<Arc<dyn IterationListener>>) -> Self {
-        FilterContext { msd, progress }
+        FilterContext {
+            progress,
+            ..Self::new(msd)
+        }
     }
 
     /// The listener as a borrowed trait object (pwiz passes `ilr` on).

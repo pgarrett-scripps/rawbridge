@@ -173,6 +173,40 @@ pub fn fill(
     Ok(())
 }
 
+/// For each sample of [`fill`]'s result, the input sample it is; for a zero that `fill` inserted, the
+/// input sample next to it, the closer in m/z of the two.
+///
+/// `fill` keeps every input sample in order and inserts only zeros, so the first match in order
+/// gives every nonzero sample its own index.
+pub(super) fn source_samples(
+    x: &[f64],
+    y: &[f64],
+    x_filled: &[f64],
+    y_filled: &[f64],
+) -> Vec<usize> {
+    let mut next = 0;
+    x_filled
+        .iter()
+        .zip(y_filled)
+        .map(|(&xf, &yf)| {
+            if next < x.len()
+                && x[next].to_bits() == xf.to_bits()
+                && y[next].to_bits() == yf.to_bits()
+            {
+                next += 1;
+                return next - 1;
+            }
+            if next == 0 {
+                return 0;
+            }
+            if next < x.len() && (x[next] - xf).abs() < (x[next - 1] - xf).abs() {
+                return next;
+            }
+            next - 1
+        })
+        .collect()
+}
+
 /// pwiz's form of [`fill`], with an insert into the middle of the arrays for
 /// each zero (quadratic time). Kept as the oracle that `fill` must match.
 #[cfg(test)]

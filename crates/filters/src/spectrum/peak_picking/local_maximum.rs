@@ -31,6 +31,45 @@ impl PeakDetector for LocalMaximumPeakDetector {
         x_peak_values: &mut Vec<f64>,
         y_peak_values: &mut Vec<f64>,
     ) -> Result<(), String> {
+        self.pick(x, y, |_, _, _, mz, intensity| {
+            x_peak_values.push(mz);
+            y_peak_values.push(intensity);
+        })
+    }
+
+    fn detect_samples(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        x_peak_values: &mut Vec<f64>,
+        y_peak_values: &mut Vec<f64>,
+        samples: &mut Vec<usize>,
+    ) -> Option<Result<(), String>> {
+        let mut source = None;
+        Some(self.pick(x, y, |x_filled, y_filled, i, mz, intensity| {
+            let source = source.get_or_insert_with(|| {
+                zero_sample_filler::source_samples(x, y, x_filled, y_filled)
+            });
+            x_peak_values.push(mz);
+            y_peak_values.push(intensity);
+            samples.push(source[i]);
+        }))
+    }
+
+    fn name(&self) -> &'static str {
+        "local maximum peak picker"
+    }
+}
+
+impl LocalMaximumPeakDetector {
+    /// Calls `peak(x_filled, y_filled, i, x_filled[i], y_filled[i])` for every peak `i` of the
+    /// signal with its missing zero samples filled in.
+    fn pick(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        mut peak: impl FnMut(&[f64], &[f64], usize, f64, f64),
+    ) -> Result<(), String> {
         if x.len() != y.len() {
             return Err(
                 "[LocalMaximumPeakDetector::detect()] x and y arrays must be the same size".into(),
@@ -55,14 +94,9 @@ impl PeakDetector for LocalMaximumPeakDetector {
             let is_peak =
                 (1..=flank).all(|j| !(y_copy[i] < y_copy[i - j] || y_copy[i] < y_copy[i + j]));
             if is_peak {
-                x_peak_values.push(x_copy[i]);
-                y_peak_values.push(y_copy[i]);
+                peak(&x_copy, &y_copy, i, x_copy[i], y_copy[i]);
             }
         }
         Ok(())
-    }
-
-    fn name(&self) -> &'static str {
-        "local maximum peak picker"
     }
 }

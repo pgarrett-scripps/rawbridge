@@ -240,6 +240,8 @@ pub struct WatersRawDataset {
     functions: Vec<WatersFunction>,
     /// What was left out at open, and why.
     warnings: Vec<String>,
+    /// Lock mass reference functions left out at open: number and scans.
+    left_out_references: Vec<(u32, usize)>,
     analog: Vec<AnalogChannel>,
     functions_inf_len: Option<u64>,
     /// Spectral scans merged by retention time: (function position, scan position).
@@ -598,6 +600,7 @@ impl WatersRawDataset {
             .map(|t| parse_header_txt(&t))
             .unwrap_or_default();
         let mut warnings = Vec::new();
+        let mut left_out_references = Vec::new();
         let extern_inf = find(&files, "_extern.inf").and_then(|n| {
             read_text(fs, &path.join(&n))
                 .map_err(|e| warnings.push(format!("{n} is not used: {e}")))
@@ -696,10 +699,13 @@ impl WatersRawDataset {
             check_function(&function, stats_file.as_deref())?;
             match check_calibration(&function, cal_line) {
                 // no spectrum of another function needs the lock-spray reference
-                Err(e) if function.is_reference() => warnings.push(format!(
-                    "function {n} (lock mass reference, {} scans) is left out: {e}",
-                    function.scans.len()
-                )),
+                Err(e) if function.is_reference() => {
+                    warnings.push(format!(
+                        "function {n} (lock mass reference, {} scans) is left out: {e}",
+                        function.scans.len()
+                    ));
+                    left_out_references.push((n, function.scans.len()));
+                }
                 r => {
                     r?;
                     functions.push(function);
@@ -785,6 +791,7 @@ impl WatersRawDataset {
             inlet_inf,
             functions,
             warnings,
+            left_out_references,
             analog,
             functions_inf_len,
             order,
@@ -795,6 +802,12 @@ impl WatersRawDataset {
     /// a known calibration, an unreadable `_extern.inf`.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The lock-spray reference functions left out for want of a known calibration (see
+    /// [`warnings`](Self::warnings)): function number and number of scans.
+    pub fn left_out_references(&self) -> &[(u32, usize)] {
+        &self.left_out_references
     }
 
     /// The functions, in number order.

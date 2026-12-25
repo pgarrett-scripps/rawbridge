@@ -151,6 +151,13 @@ impl MscBackend {
             let names = reader.read_ids(text, &head).map_err(reader_error)?;
             other_samples(&names, run, &mut excluded, &mut notes);
         }
+        #[cfg(feature = "waters")]
+        if let Some(waters) = unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::waters::SpectrumListWaters>()
+        {
+            excluded.extend(waters.left_out().iter().filter(|(_, n)| *n > 0).cloned());
+        }
         // The vendors with sim_as_spectra / srm_as_spectra settings.
         let srm_vendor = matches!(
             format,
@@ -268,18 +275,30 @@ impl PeakPicker {
     }
 }
 
-/// Wrap the spectrum list in the msconvert `--filter` `filter`, as msconvert does.
+/// Wrap the spectrum list in the msconvert `--filter` `filter`, as msconvert does, but keep the ion
+/// mobility of picked peaks.
 fn apply_filter(
     path: &Path,
     format: Format,
     msd: &mut rawbridge_msdata::model::MSData,
     filter: &str,
 ) -> Result<()> {
-    rawbridge_filters::wrap(msd, filter).map_err(|e| Error::Unsupported {
-        path: path.to_path_buf(),
-        format: Some(format),
-        reason: format!("--filter \"{filter}\": {e}"),
-    })
+    let Some(list) = msd.run.spectrum_list_ptr.clone() else {
+        return Ok(());
+    };
+    let context = rawbridge_filters::FilterContext {
+        keep_ion_mobility: true,
+        ..rawbridge_filters::FilterContext::new(msd)
+    };
+    let filtered =
+        rawbridge_filters::wrap_list(list, filter, &context).map_err(|e| Error::Unsupported {
+            path: path.to_path_buf(),
+            format: Some(format),
+            reason: format!("--filter \"{filter}\": {e}"),
+        })?;
+    msd.filter_applied();
+    msd.run.spectrum_list_ptr = Some(filtered);
+    Ok(())
 }
 
 /// The run of a multi-run file to read: the SCIEX sample, else the first (only) run.

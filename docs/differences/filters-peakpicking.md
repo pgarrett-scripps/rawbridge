@@ -13,6 +13,7 @@ Parity measured 2026-12-16 on the 12 pwiz-corpus mzML fixtures (`pwiz-mzml-*`) x
 - **Several profile terms on a centroid spectrum.** For a spectrum declared centroid, pwiz runs `remove_if` and then a single-element `erase`, which leaves stale elements behind if there is more than one profile term. Here only the first profile term is removed. Effect: none for real data, which has at most one such term.
 - **Vendor cells (`vendor-peakpicking` cell set).** Tiers per file are in [DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking) and [matrix-cells.md](matrix-cells.md). Waters HDMSe: pwiz falls back to the local maximum picker for ion mobility spectra (warning printed by both); the picked peaks differ on 150 of 400 spectra because the Waters reader's profile m/z values differ from pwiz's by up to 1e-7 relative (inside the 1e-5 Waters tolerance, so `default` is tier A), and the zero-sample filler in the local maximum picker depends on m/z spacing. Feeding pwiz's own profile output through the clone's local maximum picker reproduces the oracle's peaks on all 400 spectra, so the picker is exact; the fix belongs to the Waters reader.
 - **Vendor cells, rerun 2026-12-21 with stored centroids (68 cells: 15 B, 15 A, 38 fail).** For `peakPicking vendor`, `vendor msLevel=1-` and `vendor msLevel=2-`: tier B Thermo bsa-ft-hcd, bsa-ft-etd, ft-hcd-msx, isolation-offset, source-cid; tier A Bruker tsf-urine-neg, tsf-maldi, pasef-6frames, prm-pasef and Shimadzu qtof-neg. Bruker diapasef has the same spectra as pwiz and fails on one `WindowGroup` digit, as in its `default` cell. No stored centroids, so the open picker ran: Thermo it-hcd-sps and ltqvelos (ion trap), Bruker baf-csi, Waters mse-short, dda-isolationwindow, hdmse-short. The 17 `peakPicking true` cells stay below tier A by decision. Against the entry above: source-cid is new, no cell of a listed vendor is lost except the `true` cells and baf-csi `msLevel=2-` (nothing is picked there; only the picker name differs).
+- **CWT: a peak at the signal to noise limit can depend on the last bits of its m/z.** On `timsTOF_autoMSMS_Urine_50s_neg.d` (TSF, 50 spectra) `peakPicking cwt` gives one peak fewer than msconvert 3.0.26121: m/z 1090.0556, intensity 28, in frame 46. The reader's m/z differ from pwiz's by about 1e-15 relative, which decides whether a point at the edge of the wavelet's window counts: signal to noise 1.0115 with pwiz's m/z, 0.9723 with ours, at a limit of 1.0. On msconvert's own profile the picker gives msconvert's peaks in all 50 spectra.
 
 ## Gaussian fit picker (extension)
 
@@ -63,6 +64,23 @@ the instrument stored (nearest within 10 ppm):
 | gaussian `snr=1 valley=0.9` | 2 | 66968 | 53385 | 79.72% | 0.105 |
 
 `snr=1` drops about 20% of the peaks this instrument stores.
+
+## Ion mobility of picked peaks (library only)
+
+pwiz removes every per-point array of a spectrum it picks, without a warning, so combined ion mobility
+spectra lose their drift times (measured with msconvert 3.0.26121 on Agilent, Waters and Mobilion files;
+combined Bruker TDF frames are centroided and never picked). `rawbridge convert` does the same. The library
+keeps them:
+
+- **`local_maximum`**: every nonzero peak is an unchanged point of the profile, so it has that point's ion mobility. A
+  zero the picker inserted has that of the point next to it.
+- **`gaussian`**: the ion mobility of the peak's highest point.
+- **`cwt`**: none. It sorts the points of all scans by m/z and adds up equal ones before it picks. One warning per run.
+- SONAR's scanning quadrupole positions are left out by every picker. One warning per run.
+
+m/z and intensities equal `rawbridge convert`'s. That includes Mobilion's: its combined arrays have no zeros between
+scans, so msconvert loses a peak where two scans meet (140 of 27,338 nonzero peaks of `ccs.mbi`, against picking
+each scan by itself). On the Agilent and Waters files both ways give the same nonzero peaks.
 
 ## Which picker to use (round 2 benchmark, 2026-12-24)
 

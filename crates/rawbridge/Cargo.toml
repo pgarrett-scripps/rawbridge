@@ -99,6 +99,10 @@ name = "agilent_public_data"
 required-features = ["agilent"]
 
 [[test]]
+name = "waters_left_out"
+required-features = ["waters"]
+
+[[test]]
 name = "ion_mobility"
 required-features = ["agilent", "waters"]
 

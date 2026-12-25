@@ -210,10 +210,14 @@ static VERIFIED: &[Verified] = &[
     // (negative).
     qtof("AIDA6.4.1.0", &["impact"], BOTH, &[3]),
     qtof("AIDA6.4.3.0", &["compact"], NEGATIVE, &[3]),
-    // timsTOF Pro without mobility: MSV000092140, MSV000102015.
+    // timsTOF Pro without mobility: MSV000092140, PXD044484, MSV000102015.
     Verified {
         family: Family::Unknown,
         ..qtof("AIDA6.1.0.5", &["timstof"], POSITIVE, &[])
+    },
+    Verified {
+        family: Family::Unknown,
+        ..qtof("AIDA6.4.0.1", &["timstof"], POSITIVE, &[3])
     },
     Verified {
         family: Family::Unknown,
@@ -230,10 +234,11 @@ static VERIFIED: &[Verified] = &[
         markers: &[GOLOMB_MARKER],
         ..qtof(MICROTOF_Q_WRITER, &["microtof-q"], POSITIVE, &[1])
     },
-    // micrOTOFcontrol 3.4: micrOTOF-Q MSV000086335, micrOTOF-Q II MSV000092553 (negative).
+    // micrOTOFcontrol 3.4: micrOTOF-Q MSV000086335 and MSV000091217 (negative, lines of code 2),
+    // micrOTOF-Q II MSV000092553 (negative).
     Verified {
         family: Family::MicrOtofQ,
-        ..qtof("AIDA4.7.436.7", &["microtof-q"], BOTH, &[1])
+        ..qtof("AIDA4.7.436.7", &["microtof-q"], BOTH, &[1, 2])
     },
 ];
 

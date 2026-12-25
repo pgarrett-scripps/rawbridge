@@ -686,6 +686,10 @@ fn more_writers_match_pwiz() {
         "MSV000100513/00000000instrumentblank_1_1_13067",
         // otofControl 6, timsTOF Pro
         "MSV000102015/20240913_TTP_SILS110_HILIC_P_SILS15218_BA6_1_45226",
+        // The same, MS2, empty line blocks (PRIDE)
+        "PXD044484/61-52_Slot1-7_1_3838",
+        // micrOTOFcontrol 3.4, micrOTOF-Q, negative MS2, line blocks of 8-byte values (code 2)
+        "MSV000091217/PF5_ESI_MS2_R1A_E22-E25_1-26_01_4415",
     ] {
         let d = public(&format!("{name}.d"));
         let reference = public(&format!("{name}.{PWIZ}"));

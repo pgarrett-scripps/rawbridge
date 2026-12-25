@@ -290,13 +290,22 @@ pub struct Spectrum {
     /// 0.06 m/z) and msconvert writes them so; here they are sorted, with `intensity`.
     ///
     /// The exception is a spectrum with `ion_mobility`, a frame combined over its mobility scans:
-    /// its peaks keep msconvert's order, which is by m/z for Bruker but by mobility for others.
+    /// its peaks keep msconvert's order, in general not by m/z (by mobility for Agilent, Waters and
+    /// Mobilion). Once such a frame is centroided by
+    /// [`Settings::peak_picking`](crate::Settings::peak_picking) it is in m/z order too, peaks of
+    /// equal m/z in the order of their scans.
     ///
     /// For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
     pub mz: Vec<f64>,
     /// Intensities, parallel to `mz`.
     pub intensity: Vec<f32>,
     /// Per-peak ion mobility, when the spectrum carries one.
+    ///
+    /// In a combined frame centroided by [`Settings::peak_picking`](crate::Settings::peak_picking)
+    /// (which msconvert writes without ion mobility) a peak has that of its highest point; a
+    /// zero that the picker inserted has that of the point next to it. The `cwt` picker adds up all
+    /// scans before it picks, so its peaks have none: `None`, with a warning once per run, also in
+    /// [`ReadReport::notes`](crate::ReadReport::notes).
     pub ion_mobility: Option<IonMobilityArray>,
     /// Ion mobility of the whole scan (a single IMS scan), when known.
     pub scan_ion_mobility: Option<IonMobility>,
