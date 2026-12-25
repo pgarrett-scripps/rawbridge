@@ -141,10 +141,17 @@ fn scans_read_as_chromatograms_are_counted() {
 
 /// `change` on a copy of 091204_NFDM_008.raw (41 scans; function 3 has 4, the lock mass
 /// function 10 has 3), then `want`, with the setting on.
-fn changed(tag: &str, change: impl FnOnce(&Path), spectra: usize, want: &[(&str, usize)]) {
+///
+/// Returns the warnings in the notes of the read report, or `None` without the fixture.
+fn changed(
+    tag: &str,
+    change: impl FnOnce(&Path),
+    spectra: usize,
+    want: &[(&str, usize)],
+) -> Option<Vec<String>> {
     let source = fixture("091204_NFDM_008.raw");
     if !present(&source) {
-        return;
+        return None;
     }
     let dir = std::env::temp_dir().join(format!("rb-waters-lo-{}-{tag}.raw", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -158,7 +165,10 @@ fn changed(tag: &str, change: impl FnOnce(&Path), spectra: usize, want: &[(&str,
     change(&dir);
     let run = open(&dir, true);
     expect(&run, spectra, want, tag);
+    let notes = run.read_report().notes;
     std::fs::remove_dir_all(&dir).unwrap();
+    let warnings = notes.iter().filter_map(|n| n.strip_prefix("warning: "));
+    Some(warnings.map(String::from).collect())
 }
 
 /// The file of `dir` named `name` in any case.
@@ -184,6 +194,10 @@ fn set_type(dir: &Path, function: usize, code: u8) {
     std::fs::write(&path, b).unwrap();
 }
 
+fn remove(dir: &Path, name: &str) {
+    std::fs::remove_file(file(dir, name)).unwrap();
+}
+
 #[test]
 fn functions_without_spectra_are_counted() {
     changed("unchanged", |_| {}, 38, &[(LOCK_MASS, 3)]);
@@ -199,7 +213,7 @@ fn functions_without_spectra_are_counted() {
     changed("lock-type-27", |d| set_type(d, 10, 27), 38, &[(UNKNOWN, 3)]);
     changed(
         "no-dat",
-        |d| std::fs::remove_file(file(d, "_FUNC003.DAT")).unwrap(),
+        |d| remove(d, "_FUNC003.DAT"),
         34,
         &[(LOCK_MASS, 3), (NO_DAT, 4)],
     );
@@ -217,5 +231,83 @@ fn functions_without_spectra_are_counted() {
         },
         38,
         &[(NO_CALIBRATION, 3)],
+    );
+}
+
+/// Scans that are lost, not left out by a setting or read as chromatograms, give one warning per
+/// run that names the functions.
+#[test]
+fn lost_scans_give_one_warning() {
+    let check = |warnings: Option<Vec<String>>, want: &[&str]| {
+        if let Some(warnings) = warnings {
+            assert_eq!(warnings, want);
+        }
+    };
+    let lock = (LOCK_MASS, 3);
+    check(changed("w-unchanged", |_| {}, 38, &[lock]), &[]);
+    check(
+        changed(
+            "w-no-dat",
+            |d| {
+                remove(d, "_FUNC003.DAT");
+                remove(d, "_FUNC005.DAT");
+            },
+            32,
+            &[lock, (NO_DAT, 6)],
+        ),
+        &[
+            "[Reader_Waters] files are missing, and the scans that need them are left out: \
+           function 3 (4 scans, no _FUNC003.DAT), function 5 (2 scans, no _FUNC005.DAT)",
+        ],
+    );
+    // the scans are in the lost file, so there is no count to report
+    check(
+        changed("w-no-idx", |d| remove(d, "_FUNC003.IDX"), 34, &[lock]),
+        &[
+            "[Reader_Waters] files are missing, and the scans that need them are left out: \
+           function 3 (unknown number of scans, no _FUNC003.IDX)",
+        ],
+    );
+    // nothing is lost: an index without scans, and no data, each without the other file
+    check(
+        changed(
+            "w-empty",
+            |d| {
+                std::fs::write(file(d, "_FUNC003.IDX"), []).unwrap();
+                remove(d, "_FUNC003.DAT");
+                std::fs::write(file(d, "_FUNC005.DAT"), []).unwrap();
+                remove(d, "_FUNC005.IDX");
+            },
+            32,
+            &[lock],
+        ),
+        &[],
+    );
+    check(
+        changed(
+            "w-neutral",
+            |d| {
+                set_type(d, 3, 7);
+                set_type(d, 5, 8);
+            },
+            32,
+            &[lock, (NEUTRAL, 6)],
+        ),
+        &[
+            "[SpectrumList_Waters] neutral loss and neutral gain scans are left out, as in \
+           msconvert: function 3 (4 scans), function 5 (2 scans)",
+        ],
+    );
+    check(
+        changed(
+            "w-unknown",
+            |d| set_type(d, 3, 27),
+            34,
+            &[lock, (UNKNOWN, 4)],
+        ),
+        &[
+            "[Reader_Waters] Unable to translate function type \"ASP CNL\": function 3 (4 scans) \
+           is left out",
+        ],
     );
 }

@@ -28,6 +28,10 @@ fn correct_mz(mz: &mut [f64], factor: Option<f32>) {
     }
 }
 
+/// Why neutral loss and gain functions are left out (`left_out`).
+const NEUTRAL: &str =
+    "Waters neutral loss and neutral gain scans (msconvert writes no spectra for them)";
+
 /// pwiz `SpectrumList_Waters::IndexEntry`.
 #[derive(Clone, Debug)]
 struct IndexEntry {
@@ -119,6 +123,7 @@ impl SpectrumListWaters {
         // the order of pwiz's multimap.
         let mut by_time: Vec<(f32, i32, usize)> = Vec::new();
         let mut bins_of: HashMap<i32, usize> = HashMap::new();
+        let mut neutral = Vec::new();
         for f in &raw.functions {
             let function = f.number as i32 - 1;
             // A function without spectra under any setting is counted for that reason, not as lock mass.
@@ -134,9 +139,7 @@ impl SpectrumListWaters {
                     if t == MS_constant_neutral_loss_spectrum
                         || t == MS_constant_neutral_gain_spectrum =>
                 {
-                    Some(
-                        "Waters neutral loss and neutral gain scans (msconvert writes no spectra for them)",
-                    )
+                    Some(NEUTRAL)
                 }
                 Some(_)
                     if self.config.ignore_calibration_scans
@@ -147,8 +150,11 @@ impl SpectrumListWaters {
                 Some(_) => None,
             };
             if let Some(why) = left_out {
-                self.left_out
-                    .push((why.into(), raw.scans_in_function(function)?));
+                let scans = raw.scans_in_function(function)?;
+                if why == NEUTRAL && scans > 0 {
+                    neutral.push(format!("function {} ({scans} scans)", f.number));
+                }
+                self.left_out.push((why.into(), scans));
                 continue;
             }
             if f.drift_bins > 0 {
@@ -157,6 +163,13 @@ impl SpectrumListWaters {
             for i in 0..raw.scans_in_function(function)? {
                 by_time.push((raw.retention_time(function, i)?, function, i));
             }
+        }
+        if !neutral.is_empty() {
+            // neither spectra nor chromatograms, and msconvert says nothing
+            warn(&format!(
+                "[SpectrumList_Waters] neutral loss and neutral gain scans are left out, as in msconvert: {}",
+                neutral.join(", ")
+            ));
         }
         by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
 

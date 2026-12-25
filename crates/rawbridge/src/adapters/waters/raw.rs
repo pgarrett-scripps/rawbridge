@@ -331,6 +331,47 @@ pub(crate) struct RawData {
     pub(crate) left_out: Vec<(String, usize)>,
 }
 
+/// One warning that names the functions whose scans cannot be read because `_FUNCnnn.DAT` or
+/// `_FUNCnnn.IDX` is missing. A function without scans or data loses nothing. msconvert leaves
+/// out a function without its DAT file without a word, and fails without the IDX file.
+fn warn_missing_files(dir: &Path, ds: &WatersRawDataset) -> Result<()> {
+    let mut lost: BTreeMap<u32, String> = ds
+        .functions()
+        .iter()
+        .filter(|f| f.dat_len.is_none() && !f.scans.is_empty())
+        .map(|f| {
+            let (n, scans) = (f.number, f.scans.len());
+            (
+                n,
+                format!("function {n} ({scans} scans, no _FUNC{n:03}.DAT)"),
+            )
+        })
+        .collect();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_uppercase();
+        let number = name
+            .strip_prefix("_FUNC")
+            .and_then(|n| n.strip_suffix(".DAT"))
+            .and_then(|n| n.parse::<u32>().ok());
+        if let Some(n) = number
+            && find_file(dir, &format!("_FUNC{n:03}.IDX")).is_none()
+            && entry.metadata()?.len() > 0
+        {
+            let why = format!("function {n} (unknown number of scans, no _FUNC{n:03}.IDX)");
+            lost.insert(n, why);
+        }
+    }
+    if !lost.is_empty() {
+        let lost: Vec<String> = lost.into_values().collect();
+        warn(&format!(
+            "[Reader_Waters] files are missing, and the scans that need them are left out: {}",
+            lost.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
@@ -436,6 +477,7 @@ impl RawData {
                 (why.into(), scans)
             })
             .collect();
+        warn_missing_files(dir, &ds)?;
         let mut functions = Vec::new();
         let mut idx_tail = Vec::new();
         for (wf, f) in ds.functions().iter().enumerate() {

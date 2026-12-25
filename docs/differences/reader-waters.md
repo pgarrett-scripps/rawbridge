@@ -42,6 +42,9 @@ marked "own rule" (tests: `waters_reference.rs` `readable_runs`, `waters_silent_
 | `_CHROnnn.DAT` missing or cut | that channel without points |
 | NaN sample in a channel | written as it is |
 | function types pwiz does not translate (2, 3, 14, 25-27, 30) | the function is left out |
+| neutral loss and gain functions (7, 8) | the function is left out |
+| `_FUNCnnn.DAT` missing, with scans in the index | the function is left out; msconvert gives no message |
+| `_FUNCnnn.IDX` missing, with data in `_FUNCnnn.DAT` | the function is left out (own rule: msconvert fails on the whole run) |
 | MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, a changing number of channels) | its chromatograms are left out |
 | `_funcNNN.cdt` or `.ind` missing | the function's drift-summed scans, without drift times |
 | `_sonar.inf` missing or of another shape | the same spectra without quadrupole bounds (msconvert writes bounds from memory it never set, 0 or 1.17549e-38) |
