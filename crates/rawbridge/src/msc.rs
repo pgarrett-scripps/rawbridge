@@ -203,6 +203,70 @@ fn peak_picking_filter(
     Ok(settings.msconvert_filter())
 }
 
+/// The picker and MS levels of `settings` for spectra read without a msconvert spectrum list
+/// (Thermo), or `None` when picking is off. The detectors are those `--filter`
+/// [`crate::PeakPickingSettings::msconvert_filter`] builds.
+#[cfg(feature = "thermo")]
+pub(crate) fn peak_picker(
+    path: &Path,
+    format: Format,
+    settings: &crate::PeakPickingSettings,
+) -> Result<Option<PeakPicker>> {
+    use rawbridge_filters::spectrum::peak_picking::{
+        CwtPeakDetector, GaussianFitPeakDetector, LocalMaximumPeakDetector,
+    };
+    if peak_picking_filter(path, format, settings)?.is_none() {
+        return Ok(None);
+    }
+    let levels = rawbridge_filters::IntegerSet::parsed(settings.ms_levels.trim()).map_err(|e| {
+        Error::Unsupported {
+            path: path.to_path_buf(),
+            format: Some(format),
+            reason: e.to_string(),
+        }
+    })?;
+    Ok(Some(PeakPicker {
+        detector: match settings.algorithm {
+            crate::PeakPickingAlgorithm::LocalMaximum => Box::new(LocalMaximumPeakDetector::new(3)),
+            crate::PeakPickingAlgorithm::Cwt => Box::new(CwtPeakDetector::new(1.0, 0, 0.1, false)),
+            crate::PeakPickingAlgorithm::Gaussian => Box::new(GaussianFitPeakDetector::default()),
+        },
+        ms_levels: settings.ms_levels.trim().to_string(),
+        levels,
+    }))
+}
+
+/// See [`peak_picker`].
+#[cfg(feature = "thermo")]
+pub(crate) struct PeakPicker {
+    detector: Box<dyn rawbridge_filters::spectrum::peak_picking::PeakDetector>,
+    levels: rawbridge_filters::IntegerSet,
+    /// The setting `levels` was parsed from.
+    pub(crate) ms_levels: String,
+}
+
+#[cfg(feature = "thermo")]
+impl PeakPicker {
+    /// The peaks of a profile, or `None` for an MS level that is not picked.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn pick(
+        &self,
+        ms_level: u8,
+        mz: &[f64],
+        intensity: &[f64],
+    ) -> Option<std::result::Result<(Vec<f64>, Vec<f64>), String>> {
+        if !self.levels.contains(i32::from(ms_level)) {
+            return None;
+        }
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        Some(
+            self.detector
+                .detect(mz, intensity, &mut x, &mut y)
+                .map(|()| (x, y)),
+        )
+    }
+}
+
 /// Wrap the spectrum list in the msconvert `--filter` `filter`, as msconvert does.
 fn apply_filter(
     path: &Path,
@@ -307,7 +371,7 @@ impl Backend for MscBackend {
         report.notes.extend(self.notes.iter().cloned());
     }
 
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::LeftOut)> {
         let s = self
             .list
             .spectrum(index, peaks)
@@ -318,7 +382,7 @@ impl Backend for MscBackend {
             })?;
         let mut out = convert(&s);
         out.metadata_only = !peaks;
-        Ok((out, 0))
+        Ok((out, crate::LeftOut::default()))
     }
 
     fn ms_level(&self, index: usize) -> Option<u8> {

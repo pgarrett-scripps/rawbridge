@@ -454,6 +454,74 @@ fn decode_context(raw: &RawFileReader, idx: u32) -> crate::ErrorContext {
     context
 }
 
+/// MSn scans whose "Master Scan Number:" trailer cannot be the scan that triggered them; see
+/// [`check_master_scans`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MasterScanCheck {
+    /// The number is not a scan of this run.
+    pub missing: usize,
+    /// The number is the scan itself or a later one.
+    pub not_earlier: usize,
+    /// The scan it names has a higher MS level.
+    pub higher_level: usize,
+    /// The first such scan: its scan number and the master scan number it states.
+    pub first: Option<(u32, i32)>,
+}
+
+impl MasterScanCheck {
+    /// The number of scans found.
+    pub fn total(&self) -> usize {
+        self.missing + self.not_earlier + self.higher_level
+    }
+
+    /// `scans`: the MS level and the stated master scan number of each scan, from `first_scan` on.
+    fn of(first_scan: u32, scans: &[(u32, Option<i32>)]) -> Self {
+        let mut check = Self::default();
+        for (scan, &(level, master)) in (first_scan..).zip(scans) {
+            let Some(master) = master.filter(|&n| level > 1 && n > 0) else {
+                continue;
+            };
+            let named = (master as u32)
+                .checked_sub(first_scan)
+                .and_then(|i| scans.get(i as usize));
+            let count = match named {
+                None => &mut check.missing,
+                Some(_) if master as u32 >= scan => &mut check.not_earlier,
+                Some(&(master_level, _)) if master_level > level => &mut check.higher_level,
+                Some(_) => continue,
+            };
+            *count += 1;
+            check.first = check.first.or(Some((scan, master)));
+        }
+        check
+    }
+}
+
+/// Check the master scan number of every MSn scan against the scan events: a sign that the trailer
+/// records do not line up with the scans. [`scan_metadata`] does not return a number that is not an
+/// earlier scan of the run; it derives the master scan from the events then.
+///
+/// A number of 0 or below means no master scan. A master of the same MS level is right: an ETD scan
+/// triggered by an HCD scan of the same precursor names that HCD scan (PRIDE PXD007058, 6300 scans).
+/// Of 796 local files, only copies of three one-scan files cut out of longer runs have such a scan.
+pub fn check_master_scans(raw: &RawFileReader) -> MasterScanCheck {
+    if raw.scan_format.is_flat() {
+        return MasterScanCheck::default();
+    }
+    let first_scan = raw.run_header.sample_info.first_scan_number;
+    let scans: Vec<_> = (0..raw.num_scans)
+        .map(|idx| {
+            let level = raw.scan_event_at(idx as usize).map_or(1, event_level);
+            let trailer = first_scan
+                .checked_add(idx)
+                .and_then(|scan| raw.scan_trailer(scan));
+            (level, trailer.and_then(|t| t.master_scan_number))
+        })
+        .collect();
+    MasterScanCheck::of(first_scan, &scans)
+}
+
 /// Whether the scan at scan-index `idx` has a scan event this reader understands: a known MS level,
 /// and for flat-peak (TSQ) data an SRM scan. [`scan_metadata`] cannot report this: without it such
 /// a scan reads as MS1 (or as an SRM scan without a precursor). Decoding a spectrum checks it.
@@ -871,6 +939,45 @@ mod tests {
             coefficients: vec![],
             source_fragmentations: Vec::new(),
         }
+    }
+
+    #[test]
+    fn master_scans_that_cannot_be_are_counted() {
+        let check = |scans: &[(u32, Option<i32>)]| {
+            let c = MasterScanCheck::of(10, scans);
+            assert_eq!(c.total() > 0, c.first.is_some());
+            ((c.missing, c.not_earlier, c.higher_level), c.first)
+        };
+        let ms1 = (1, None);
+        // before and after the run
+        let scans = [ms1, (2, Some(9)), (2, Some(13))];
+        assert_eq!(check(&scans), ((2, 0, 0), Some((11, 9))));
+        // the scan itself, and a later one
+        let scans = [ms1, (2, Some(11)), (2, Some(13)), ms1];
+        assert_eq!(check(&scans), ((0, 2, 0), Some((11, 11))));
+        // an MS2 scan triggered by an MS3 scan
+        let scans = [ms1, (2, Some(10)), (3, Some(11)), (2, Some(12))];
+        assert_eq!(check(&scans), ((0, 0, 1), Some((13, 12))));
+    }
+
+    #[test]
+    fn right_and_absent_master_scans_are_not_counted() {
+        let scans = [
+            (1, None),
+            // HCD of the MS1 scan, then ETD triggered by that HCD (PRIDE PXD007058)
+            (2, Some(10)),
+            (2, Some(11)),
+            // MS3 of the HCD scan and of the MS1 scan
+            (3, Some(11)),
+            (3, Some(10)),
+            // no master scan: DIA, direct infusion, or no such trailer entry
+            (2, Some(0)),
+            (2, Some(-1)),
+            (2, None),
+            // the number of an MS1 scan is not used
+            (1, Some(9999)),
+        ];
+        assert_eq!(MasterScanCheck::of(10, &scans), MasterScanCheck::default());
     }
 
     #[test]

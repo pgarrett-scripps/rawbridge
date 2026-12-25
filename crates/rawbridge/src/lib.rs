@@ -92,11 +92,20 @@ pub fn spectrum_from_msconvert(s: &rawbridge_msdata::model::Spectrum) -> Spectru
     msc::convert(s)
 }
 
+/// What a backend left out of a spectrum it returned, for the read report.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LeftOut {
+    /// Peaks with an invalid m/z or intensity.
+    pub(crate) peaks: usize,
+    /// The file stores a profile signal and no centroids; the spectrum has no peaks.
+    pub(crate) profile: bool,
+}
+
 /// How a run reads its spectra.
 pub(crate) trait Backend: Send + Sync {
     fn len(&self) -> usize;
-    /// The spectrum at `index` and the number of peaks the reader dropped.
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)>;
+    /// The spectrum at `index` and what the reader left out of it.
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)>;
     /// The native id of the spectrum at `index`, without reading the spectrum. `None` when the
     /// file's index does not give it.
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>>;
@@ -106,6 +115,10 @@ pub(crate) trait Backend: Send + Sync {
     }
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
+    /// The warning for spectra returned with [`LeftOut::profile`], asked for at the first one.
+    fn empty_profile_only(&self) -> String {
+        "spectra stored as a profile only are returned without peaks".into()
+    }
 }
 
 /// An open acquisition.
@@ -155,7 +168,12 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
             settings.thermo.decode_ms1,
             settings.thermo.include_sim,
             settings.thermo.precursors
-        ),
+        ) + &match settings.peak_picking.msconvert_filter() {
+            Some(filter) if settings.thermo.centroid => {
+                format!("; scans without stored centroids: --filter \"{filter}\" (peak_picking)")
+            }
+            _ => String::new(),
+        },
         _ => match settings.peak_picking.msconvert_filter() {
             Some(filter) => format!(
                 "read through the msconvert-rs adapter (msconvert's conversion) with --filter \"{filter}\" (peak_picking)"
@@ -176,6 +194,14 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     })
 }
 
+/// Print a warning of the library itself, as the readers print theirs.
+pub(crate) fn print_warning(message: &str) {
+    #[cfg(feature = "msc")]
+    rawbridge_msdata::warning::warn(message);
+    #[cfg(not(feature = "msc"))]
+    eprintln!("{message}");
+}
+
 /// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
 fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[cfg(feature = "msc")]
@@ -189,10 +215,7 @@ fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
 fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn Backend>> {
     #[cfg(feature = "thermo")]
     if format == Format::Thermo {
-        return Ok(Box::new(thermo::ThermoBackend::open(
-            path,
-            &settings.thermo,
-        )?));
+        return Ok(Box::new(thermo::ThermoBackend::open(path, settings)?));
     }
     #[cfg(feature = "msc")]
     if msc::supports(format) {
@@ -247,19 +270,22 @@ impl Run {
         self.count(self.read(index, peaks))
     }
 
-    /// The spectrum at `index < len` and what the reader dropped, not counted in the read report.
-    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, usize)> {
+    /// The spectrum at `index < len` and what the reader left out of it, not counted in the read
+    /// report.
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
         let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
         self.recorder.warnings(warnings);
         spectrum
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
-    fn count(&self, spectrum: Result<(Spectrum, usize)>) -> Result<Spectrum> {
+    fn count(&self, spectrum: Result<(Spectrum, LeftOut)>) -> Result<Spectrum> {
         match spectrum {
-            Ok((mut s, dropped)) => {
+            Ok((mut s, left_out)) => {
                 s.sort_by_mz();
-                self.recorder.ok(&s, dropped);
+                if self.recorder.ok(&s, left_out) {
+                    self.warn(&self.backend.empty_profile_only());
+                }
                 Ok(s)
             }
             Err(e) => {
@@ -267,6 +293,12 @@ impl Run {
                 Err(e)
             }
         }
+    }
+
+    /// Print a warning of the library itself and add it to the read report.
+    fn warn(&self, message: &str) {
+        print_warning(message);
+        self.recorder.warnings(vec![message.to_string()]);
     }
 
     /// The spectrum at `index`, with peaks.
@@ -400,13 +432,13 @@ mod tests {
             fn len(&self) -> usize {
                 4
             }
-            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, usize)> {
+            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, LeftOut)> {
                 rawbridge_msdata::warning::warn("same for all");
                 if index == 3 {
                     rawbridge_msdata::warning::warn("before the error");
                     return Err(Error::IndexOutOfRange { index, len: 0 });
                 }
-                Ok((Spectrum::default(), 0))
+                Ok((Spectrum::default(), LeftOut::default()))
             }
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
@@ -449,7 +481,11 @@ mod tests {
         fn len(&self) -> usize {
             6
         }
-        fn get(&self, index: usize, peaks: bool) -> super::Result<(super::Spectrum, usize)> {
+        fn get(
+            &self,
+            index: usize,
+            peaks: bool,
+        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
             if peaks {
                 self.decoded.lock().unwrap().push(index);
             }
@@ -468,7 +504,11 @@ mod tests {
                 intensity: if peaks { vec![2.0, 1.0] } else { vec![] },
                 ..super::Spectrum::default()
             };
-            Ok((s, usize::from(peaks)))
+            let left_out = super::LeftOut {
+                peaks: usize::from(peaks),
+                profile: false,
+            };
+            Ok((s, left_out))
         }
         fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
             Some(["b", "a", "c", "a", "d", "e"][index].into())
@@ -510,6 +550,52 @@ mod tests {
         assert_eq!(report.by_ms_level, [(2, 2)].into());
         assert_eq!((report.failed, report.dropped_peaks), (2, 2));
         assert_eq!(report.failures["damaged #"], 2);
+    }
+
+    /// MS levels 1, 2, 2, 3; the file stores only a profile for all but the last.
+    struct ProfileOnly;
+
+    impl super::Backend for ProfileOnly {
+        fn len(&self) -> usize {
+            4
+        }
+        fn get(
+            &self,
+            index: usize,
+            peaks: bool,
+        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
+            let s = super::Spectrum {
+                index,
+                ms_level: [1, 2, 2, 3][index],
+                metadata_only: !peaks,
+                ..super::Spectrum::default()
+            };
+            let left_out = super::LeftOut {
+                peaks: 0,
+                profile: peaks && index < 3,
+            };
+            Ok((s, left_out))
+        }
+        fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
+            None
+        }
+    }
+
+    #[test]
+    fn empty_profile_only_spectra_of_one_ms_level_are_counted_and_warned_about_once() {
+        let run = run_of(ProfileOnly);
+        let state = |run: &super::Run| {
+            let report = run.read_report();
+            (report.empty_profile_only, report.notes.len())
+        };
+        assert_eq!(run.ms_level(3).count(), 1);
+        assert_eq!(run.headers().count(), 4);
+        assert_eq!(state(&run), (0, 0));
+        assert_eq!(run.ms_level(2).count(), 2);
+        assert_eq!(state(&run), (2, 1));
+        assert_eq!(run.ms_level(1).count(), 1);
+        assert_eq!(state(&run), (3, 1));
+        assert!(run.read_report().notes[0].contains("returned without peaks"));
     }
 
     #[test]
