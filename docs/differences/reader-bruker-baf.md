@@ -211,12 +211,17 @@ Every spectrum is checked before anything is written:
 | lines against the profile maximum next to them: median over the run, with 20 or more such spectra | 0.5 samples | at most 0.39 |
 
 The limits come from 39 public runs of 13 writers and were fixed before a run of any other writer was tried. A run that
-fails a check, or stores no scan range, is refused with the reason. Calibration kinds, layouts and codings the decoder
+fails a check, or stores no scan range, is refused with the reason. The checks can be wrong on a good file: timsTOF
+`AIDA5.6.2.11` (MSV000092410) stores line intensities 4.4 to 4.9 times its profile maxima, which none of the 39 runs do,
+and was refused although it was decoded correctly. The message asks for a report. Calibration kinds, layouts and codings the decoder
 does not know stay errors, as for listed writers. All polarities, profile and line codings it knows are read. An
 instrument name without a known series is written without one, as msconvert does for the timsTOF.
 
-What the checks do not see, and the warning says:
+What the checks do not see:
 
+- An m/z error below 2 ppm at the ends of the range: that is the limit of the first check. A smaller error passes
+  unseen, as one of 0.01 ppm did in 120 spectra of compact `AIDA5.5.0.7` (MSV000102129), found only by comparing with
+  msconvert and since corrected.
 - An error in the calibration's residual polynomial or mass shift, which acts between the two ends of the range: a few
   ppm. Leaving it out went unseen in 25 of the 39 runs.
 - A recalibration (`Calibrator.ami`, `calibration.sqlite`): the check uses the stored calibration.

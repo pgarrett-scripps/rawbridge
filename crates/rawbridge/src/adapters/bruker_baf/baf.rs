@@ -260,6 +260,13 @@ static UNLISTED_MAXIS: Verified = unlisted(Family::MaxisImpactCompact);
 static UNLISTED_MICROTOF_Q: Verified = unlisted(Family::MicrOtofQ);
 static UNLISTED_OTHER: Verified = unlisted(Family::Unknown);
 
+/// The refusal of a run that fails a check.
+fn unconfirmed(writer: &str, instrument: &str, e: &str) -> Error {
+    unsupported(format!(
+        "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: {e}. The check can be wrong on a good file: please report this writer version to rawbridge"
+    ))
+}
+
 const fn qtof(
     writer: &'static str,
     instruments: &'static [&'static str],
@@ -965,11 +972,8 @@ impl BafData {
                 ))
             })?;
             if let Some(check) = &mut self_check {
-                let failed = |e: String| {
-                    unsupported(format!(
-                        "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: spectrum {id}: {e}"
-                    ))
-                };
+                let failed =
+                    |e: String| unconfirmed(&writer, &instrument, &format!("spectrum {id}: {e}"));
                 let profile = profiles_at.get(&id);
                 let lines = lines_at.get(&id);
                 if profile.is_some() || lines.is_some() {
@@ -1045,11 +1049,9 @@ impl BafData {
         }
 
         if let Some(check) = self_check {
-            let unchecked = check.finish().map_err(|e| {
-                unsupported(format!(
-                    "no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert, and this one does not confirm its own decoding: {e}"
-                ))
-            })?;
+            let unchecked = check
+                .finish()
+                .map_err(|e| unconfirmed(&writer, &instrument, &e))?;
             let also = unchecked.map_or(String::new(), |u| format!(" Not checked: {u}."));
             warning::warn(&format!(
                 "Bruker BAF: no run of writer {writer:?} on instrument {instrument:?} was compared with msconvert. The scan ranges, base peaks and TICs stored in the file agree with what was read. Not proven: an m/z error of a few ppm in the middle of the range could go unseen.{also}"

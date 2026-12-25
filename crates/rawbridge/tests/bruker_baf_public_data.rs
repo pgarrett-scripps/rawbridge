@@ -888,6 +888,11 @@ fn unlisted_writers_that_do_not_confirm_their_decoding_are_refused() {
         e.contains("spectrum 1: its scan range is m/z 50 to 1300"),
         "{e}"
     );
+    // the writer, and that the check can be wrong
+    assert!(
+        e.contains("TEST") && e.contains("wrong on a good file") && e.contains("report"),
+        "{e}"
+    );
     // no scan range: m/z cannot be checked
     let no_range = |baf: &mut Vec<u8>| {
         assert!(replace(baf, b"Mode_ScanBegin", b"Mode_ScanBegix") > 0);
