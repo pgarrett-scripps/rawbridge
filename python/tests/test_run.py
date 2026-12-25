@@ -274,3 +274,9 @@ def test_reader_warnings_are_python_warnings_once(capfd: pytest.CaptureFixture[s
     # the suite turns warnings into errors, so without pytest.warns opening raises
     with pytest.raises(rawbridge.ReaderWarning):
         rawbridge.open(path)
+
+
+def test_licence_copies_are_current() -> None:
+    root = Path(__file__).parents[2]
+    for name in ("LICENSE", "NOTICE"):
+        assert (root / "python" / name).read_bytes() == (root / name).read_bytes(), name
