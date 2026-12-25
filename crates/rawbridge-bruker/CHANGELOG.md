@@ -5,6 +5,9 @@ histories follow, unchanged, below the merge.
 
 ## [Unreleased]
 
+- BAF: a spectrum whose segment has another delay than the first spectrum's is read (it was refused): its own delay, with
+  the other constants of its calibration or of `Calibrator.ami`, as msconvert has it (MSV000095122). Still refused for the
+  other polarity, and with a calibration per spectrum or a `calibration.sqlite`.
 - `tdf::MetadataDatabase` can visit a table row by row and read one row by its rowid (hidden from the docs, for
   rawbridge's UIMF reader). Existing functions are unchanged.
 - Merge `rawbridge-bruker-tdf` and `rawbridge-bruker-baf` into this crate, which until now only

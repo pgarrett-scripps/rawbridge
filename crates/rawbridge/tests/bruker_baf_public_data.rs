@@ -1,6 +1,6 @@
 // Oracle tests on public Bruker Q-TOF BAF acquisitions (maXis, impact II, compact), each compared
 // with msconvert 3.0.26121 (ed8dc8a) output of the same directory. The data are not committed
-// (hundreds of MB each); `bruker_baf_public/massive.sha256` has the files of three MassIVE runs and
+// (hundreds of MB each); `bruker_baf_public/massive.sha256` has the files of four MassIVE runs and
 // `crates/rawbridge/tests/bruker_baf_public/fixtures.json` names the
 // deposit, file, licence and SHA-256 of each, and `scripts/fetch_baf_public.py` fetches them.
 // A missing directory or oracle output skips its case (printed on stderr).
@@ -588,6 +588,8 @@ fn calibrator_ami_matches_pwiz() {
         "MSV000092553/Quinic acid ESI neg",
         // the last 135 spectra follow the last lock mass
         "MSV000102129/WT1_A_BC1_01_5413",
+        // another delay from segment 2 on (spectrum 31) than in Calibrator.ami and segment 1
+        "MSV000095122/depsideos_liviasoman",
     ] {
         let d = public(&format!("{name}.d"));
         let reference = public(&format!("{name}.{PWIZ}"));

@@ -631,17 +631,32 @@ impl BafDataset {
             };
         };
         // Polarity switching (other time constants within a run) is unverified. (Two
-        // spectra of MTBLS7727 differ from it in the last bit of the delay.)
+        // spectra of MTBLS7727 differ from it in the last bit of the delay.) Only the delay can
+        // differ: segments of one polarity can start their spectra at other times (MSV000095122).
         let first = self
             .first_tof()
             .ok_or_else(|| doubt("the first spectrum has another calibration".into()))?;
+        let same_delay = same(own.delay_ns, first.delay_ns);
+        let same_polarity = s.scan_type[0] == self.spectra[0].record.scan_type[0];
         if own.kind != first.kind
-            || !same(own.delay_ns, first.delay_ns)
+            || !(same_delay || same_polarity)
             || !same(own.timebase_ns, first.timebase_ns)
             || !same(own.t0_ns, first.t0_ns)
         {
             return Err(doubt(
-                "its calibration has another kind, delay, time base or t0 than the first spectrum's (a polarity-switching run?)".into(),
+                "its calibration has another kind, time base or t0 than the first spectrum's, or another delay and polarity (a polarity-switching run?)".into(),
+            ));
+        }
+        // Compared with msconvert for a recalibration per polarity and for none.
+        if !same_delay
+            && !matches!(
+                self.mz_source,
+                MzSource::PerPolarity(_) | MzSource::Acquisition
+            )
+        {
+            return Err(doubt(
+                "its delay is not the first spectrum's, in a run with a calibration per spectrum"
+                    .into(),
             ));
         }
         #[cfg(feature = "tdf")]
@@ -695,10 +710,19 @@ impl BafDataset {
             }
             MzSource::PerPolarity(list) => {
                 let (p, settings) = polarity_entry(list)?;
+                // Made on the first segment's samples; the delay is the spectrum's own.
                 let mut c = match p.constants {
-                    Calibration::Tof(c) if same_samples(&c) => c,
+                    Calibration::Tof(c)
+                        if same(c.delay_ns, first.delay_ns)
+                            && same(c.timebase_ns, own.timebase_ns) =>
+                    {
+                        c
+                    }
                     _ => return Err(other_samples()),
                 };
+                if !same_delay {
+                    c.delay_ns = own.delay_ns;
+                }
                 let f = factor(&settings, own.temperatures)?;
                 c.k *= f;
                 c.q /= f;

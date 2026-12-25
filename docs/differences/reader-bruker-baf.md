@@ -82,6 +82,12 @@ temperature), to 1e-13. The older form of
 the file (micrOTOFcontrol 3.0, MTBLS2) is not applied by pwiz, nor here. A `Calibrator.ami` that holds something else is
 refused.
 
+**Segments with another delay (2026-12-25).** In maXis MSV000095122 spectra 1 to 30 start 24064 ns after the pulse and the
+other 1,535 at 34848 ns. A spectrum's own delay applies, with the other constants of `Calibrator.ami`. m/z and
+intensities of all 1,565 spectra equal msconvert's, with `Calibrator.ami` and with it removed. One difference is on purpose: from
+spectrum 31 on msconvert writes the scan window 48-817, rawbridge 100-1000. The file stores 100-1000 for those segments
+and has lines up to m/z 1004; 48.43 and 816.92 are what 100 and 1000 become with the first segment's delay.
+
 **msconvert ignores `calibration.sqlite` when it cannot write to the `.d` folder**, without a message. Its output for
 a read-only folder therefore differs from ours; ours equals its output for a writable one. The reference conversions of
 the runs above without a `calibration.sqlite` are the same either way.
@@ -258,9 +264,10 @@ FT-ICR runs stay on the list: their stored range is only good to 5e-5, and one s
 - A `calibration.sqlite` that is present and cannot be used (see "Recalibrated runs"), or that has a state for an
   FT-ICR run.
 - Values that would otherwise be guessed (silent-default check, 2026-12-21): `TOF_SwitchTempCompensation`
-  missing, not 0 or 1, or different between segment lists; a TOF spectrum whose calibration kind, delay, time
+  missing, not 0 or 1, or different between segment lists; a TOF spectrum whose calibration kind, time
   base or t0 is not the first spectrum's (polarity switching: the temperature reference and the recalibration
-  are chosen for the first spectrum); a recalibration that cannot be brought to a spectrum's temperatures; a
+  are chosen for the first spectrum); another delay than the first spectrum's in the other polarity, or in a run with a
+  calibration per spectrum (lock mass, `calibration.sqlite`); a recalibration that cannot be brought to a spectrum's temperatures; a
   `Calibrator.ami` that is present but not read; a trailer index entry that leads nowhere, or an index that
   disagrees with the spectra's block flags or the summary table's count; Q-TOF scan modes other than full scan
   (0), MS/MS (2) and broad-band CID (5).

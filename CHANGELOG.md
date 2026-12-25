@@ -171,6 +171,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   yet compared for a known writer. FT-ICR runs are read for verified versions only, as before.
 - **Bruker BAF: three writer versions are verified:** compact `AIDA5.5.0.7` (negative), timsTOF `AIDA5.6.2.11` and
   `AIDA6.4.0.2`. All 26,656 spectra of one run of each equal pwiz's.
+- **Bruker BAF: runs whose segments start at different delays are read.** They were refused. m/z and intensities of all
+  1,565 spectra of maXis MSV000095122 equal pwiz's. The scan windows do not where the delay differs: pwiz converts them
+  with the first segment's delay (48-817), rawbridge writes the acquired range (100-1000).
 - **Bruker BAF: retention times have pwiz's last bit,** ms * 0.001 instead of ms / 1000. One in eight changes, by one
   unit in the last place.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.

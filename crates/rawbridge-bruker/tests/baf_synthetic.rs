@@ -246,13 +246,16 @@ fn spectrum_with_another_delay_has_its_own_samples() {
     let index = 11.25 + 1000.0;
     let f = drift(31.0, 28.5);
     for (ami, k, q) in [(true, 1.00002e8 * f, 0.01 / f), (false, 1.0e8 * f, 0.01)] {
-        let mut ds = BrukerBafReader
-            .open(&copy("delay", &baf, ami))
-            .unwrap();
+        let mut ds = BrukerBafReader.open(&copy("delay", &baf, ami)).unwrap();
         let s = ds.read_spectrum(0, 1).unwrap();
         assert!(close(s.mz[0], mz(index, k, q)), "ami {ami}: {}", s.mz[0]);
         assert_eq!(ds.read_spectrum(0, 0).unwrap().mz.len(), 40);
     }
+    // Negative, from the scan-type bytes 8 after the retention time (2250 ms).
+    let rt = all(&baf, &2250u32.to_le_bytes());
+    assert_eq!(rt.len(), 1);
+    baf[rt[0] + 8] = 1;
+    assert_eq!(read_code(&copy("delay-negative", &baf, false), 1), 6);
     let mut timebase = unchanged;
     timebase[cal + 20..cal + 28].copy_from_slice(&0.25f64.to_le_bytes());
     for ami in [true, false] {
