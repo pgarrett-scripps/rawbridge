@@ -179,38 +179,27 @@ fn prm_targets_have_the_stated_mobility_and_dia_windows_none() {
     assert!(counts.ms2 > 0 && counts.precursors == 0, "{counts:?}");
 }
 
-/// The mzML msconvert wrote of a ddaPASEF run (pwiz's own test reference) gives the same ranges, but
-/// no precursor 1/K0: it has only the CCS.
+/// mzML of pwiz msconvert 3.0.26121 gives the same ranges, but no precursor 1/K0: it has only the
+/// CCS. (msconvert of 2018 wrote no range either.)
 #[cfg(feature = "mzml")]
 #[test]
 fn msconvert_mzml_has_the_range_but_no_precursor_mobility() {
-    let dir = std::env::home_dir()
-        .unwrap()
-        .join(".cache/msconvert-rs/fixtures/Reader_Bruker_Test.data");
-    let name = "Hela_QC_PASEF_Slot1-first-6-frames";
-    let (raw, mzml) = (
-        dir.join(format!("{name}.d")),
-        dir.join(format!("{name}-combineIMS.mzML")),
-    );
-    if !raw.exists() || !mzml.exists() {
+    let name = "SCP_ddaPASEF_HeLa156pg_12033-12049";
+    let mzml = std::env::home_dir().unwrap().join(format!(
+        "Data/public/rawbridge/tdf/oracle/{name}/combined/{name}.mzML"
+    ));
+    if !mzml.exists() {
         require_fixtures::skip(mzml.display());
         return;
     }
-    let counts = check(&raw, None);
-    assert!(
-        counts.ms2 > 0 && counts.precursors == counts.ms2,
-        "{counts:?}"
-    );
-    let (raw, mzml) = (open(&raw, true), rawbridge::open(mzml).unwrap());
+    let raw = open(&slice("PXD039066_SCP_ddaPASEF_frames_12033-12049"), true);
+    let mzml = rawbridge::open(mzml).unwrap();
     assert_eq!(raw.len(), mzml.len());
     for i in 0..raw.len() {
         let (a, b) = (raw.get_metadata(i).unwrap(), mzml.get_metadata(i).unwrap());
-        let (x, y) = (a.ion_mobility_range.unwrap(), b.ion_mobility_range.unwrap());
-        assert!(
-            (x.0 - y.0).abs() < 1e-12 && (x.1 - y.1).abs() < 1e-12,
-            "{}: {x:?} {y:?}",
-            a.native_id
-        );
+        assert_eq!(a.native_id, b.native_id);
+        assert!(a.ion_mobility_range.is_some());
+        assert_eq!(a.ion_mobility_range, b.ion_mobility_range);
         assert_eq!(precursor_k0(&b), None);
     }
 }
