@@ -92,22 +92,22 @@ pub fn spectrum_from_msconvert(s: &rawbridge_msdata::model::Spectrum) -> Spectru
     msc::convert(s)
 }
 
-/// What a backend left out of a spectrum it returned, for the read report.
+/// What the read report should say about a spectrum a backend returned.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LeftOut {
-    /// Peaks with an invalid m/z or intensity.
+pub(crate) struct Remarks {
+    /// Peaks left out for an invalid m/z or intensity.
     pub(crate) peaks: usize,
     /// The file stores a profile signal and no centroids; the spectrum has no peaks.
     pub(crate) profile: bool,
-    /// Nothing is left out, but the m/z array holds wavelengths (a diode array detector).
+    /// The m/z array holds wavelengths (a diode array detector).
     pub(crate) wavelengths: bool,
 }
 
 /// How a run reads its spectra.
 pub(crate) trait Backend: Send + Sync {
     fn len(&self) -> usize;
-    /// The spectrum at `index` and what the reader left out of it.
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)>;
+    /// The spectrum at `index` and what to report about it.
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)>;
     /// The native id of the spectrum at `index`, without reading the spectrum. `None` when the
     /// file's index does not give it.
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>>;
@@ -117,7 +117,7 @@ pub(crate) trait Backend: Send + Sync {
     }
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
-    /// The warning for spectra returned with [`LeftOut::profile`], asked for at the first one.
+    /// The warning for spectra returned with [`Remarks::profile`], asked for at the first one.
     fn empty_profile_only(&self) -> String {
         "spectra stored as a profile only are returned without peaks".into()
     }
@@ -272,20 +272,20 @@ impl Run {
         self.count(self.read(index, peaks))
     }
 
-    /// The spectrum at `index < len` and what the reader left out of it, not counted in the read
+    /// The spectrum at `index < len` and what to report about it, not counted in the read
     /// report.
-    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, LeftOut)> {
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
         let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
         self.recorder.warnings(warnings);
         spectrum
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
-    fn count(&self, spectrum: Result<(Spectrum, LeftOut)>) -> Result<Spectrum> {
+    fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
-            Ok((mut s, left_out)) => {
+            Ok((mut s, remarks)) => {
                 s.sort_by_mz();
-                if self.recorder.ok(&s, left_out) {
+                if self.recorder.ok(&s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
                 }
                 Ok(s)
@@ -337,9 +337,8 @@ impl Run {
     /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
     ///
-    /// Level 0 holds the spectra that have no MS level: those of a diode array detector (Waters,
-    /// Agilent, mzML), with wavelengths in `mz`, and Shimadzu single quadrupole scans, which
-    /// msconvert writes as level 0.
+    /// Level 0 holds the spectra that are not mass spectra: those of a diode array detector (Waters,
+    /// Agilent, mzML), with wavelengths in `mz`.
     pub fn ms_level(&self, ms_level: u8) -> impl Iterator<Item = Result<Spectrum>> + '_ {
         (0..self.len()).filter_map(move |i| self.get_at_level(i, ms_level).transpose())
     }
@@ -438,13 +437,13 @@ mod tests {
             fn len(&self) -> usize {
                 4
             }
-            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, LeftOut)> {
+            fn get(&self, index: usize, _peaks: bool) -> Result<(Spectrum, Remarks)> {
                 rawbridge_msdata::warning::warn("same for all");
                 if index == 3 {
                     rawbridge_msdata::warning::warn("before the error");
                     return Err(Error::IndexOutOfRange { index, len: 0 });
                 }
-                Ok((Spectrum::default(), LeftOut::default()))
+                Ok((Spectrum::default(), Remarks::default()))
             }
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
@@ -491,7 +490,7 @@ mod tests {
             &self,
             index: usize,
             peaks: bool,
-        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
+        ) -> super::Result<(super::Spectrum, super::Remarks)> {
             if peaks {
                 self.decoded.lock().unwrap().push(index);
             }
@@ -510,11 +509,11 @@ mod tests {
                 intensity: if peaks { vec![2.0, 1.0] } else { vec![] },
                 ..super::Spectrum::default()
             };
-            let left_out = super::LeftOut {
+            let remarks = super::Remarks {
                 peaks: usize::from(peaks),
-                ..super::LeftOut::default()
+                ..super::Remarks::default()
             };
-            Ok((s, left_out))
+            Ok((s, remarks))
         }
         fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
             Some(["b", "a", "c", "a", "d", "e"][index].into())
@@ -569,19 +568,19 @@ mod tests {
             &self,
             index: usize,
             peaks: bool,
-        ) -> super::Result<(super::Spectrum, super::LeftOut)> {
+        ) -> super::Result<(super::Spectrum, super::Remarks)> {
             let s = super::Spectrum {
                 index,
                 ms_level: [1, 2, 2, 3][index],
                 metadata_only: !peaks,
                 ..super::Spectrum::default()
             };
-            let left_out = super::LeftOut {
+            let remarks = super::Remarks {
                 peaks: 0,
                 profile: peaks && index < 3,
-                ..super::LeftOut::default()
+                ..super::Remarks::default()
             };
-            Ok((s, left_out))
+            Ok((s, remarks))
         }
         fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
             None

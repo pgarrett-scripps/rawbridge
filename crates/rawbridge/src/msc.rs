@@ -372,7 +372,7 @@ impl Backend for MscBackend {
         report.notes.extend(self.notes.iter().cloned());
     }
 
-    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::LeftOut)> {
+    fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
         let s = self
             .list
             .spectrum(index, peaks)
@@ -383,9 +383,9 @@ impl Backend for MscBackend {
             })?;
         let mut out = convert(&s);
         out.metadata_only = !peaks;
-        let remarks = crate::LeftOut {
+        let remarks = crate::Remarks {
             wavelengths: has_wavelengths(&s),
-            ..crate::LeftOut::default()
+            ..crate::Remarks::default()
         };
         Ok((out, remarks))
     }
@@ -398,7 +398,7 @@ impl Backend for MscBackend {
             .unfiltered
             .spectrum_with_detail(index, DetailLevel::InstantMetadata)
             .ok()?;
-        written_ms_level(&s).or_else(|| has_wavelengths(&s).then_some(0))
+        stated_ms_level(&s)
     }
 
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -426,9 +426,14 @@ fn has_wavelengths(s: &rawbridge_msdata::model::Spectrum) -> bool {
     kinds.into_iter().any(|kind| s.params.has_cv_param(kind))
 }
 
-/// The MS level msconvert writes, when it writes one.
-fn written_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
-    value::<i32>(s.params.cv_param_ref(MS_ms_level)).and_then(|level| u8::try_from(level).ok())
+/// The MS level the terms of `s` give: 0 for a spectrum of light whatever it states, 1 for a mass
+/// spectrum that states 0, `None` when it states nothing.
+fn stated_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
+    if has_wavelengths(s) {
+        return Some(0);
+    }
+    let level = value::<i32>(s.params.cv_param_ref(MS_ms_level))?;
+    u8::try_from(level).ok().map(|level| level.max(1))
 }
 
 fn mobility(c: &ParamContainer) -> Option<IonMobility> {
@@ -586,7 +591,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
-        ms_level: written_ms_level(s).unwrap_or(u8::from(!has_wavelengths(s))),
+        ms_level: stated_ms_level(s).unwrap_or(1),
         rt,
         polarity,
         centroided: p.has_cv_param(MS_centroid_spectrum),
