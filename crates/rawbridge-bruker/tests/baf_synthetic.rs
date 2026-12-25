@@ -251,10 +251,10 @@ fn spectrum_with_another_delay_has_its_own_samples() {
         assert!(close(s.mz[0], mz(index, k, q)), "ami {ami}: {}", s.mz[0]);
         assert_eq!(ds.read_spectrum(0, 0).unwrap().mz.len(), 40);
     }
-    // Negative, from the scan-type bytes 8 after the retention time (2250 ms).
-    let rt = all(&baf, &2250u32.to_le_bytes());
-    assert_eq!(rt.len(), 1);
-    baf[rt[0] + 8] = 1;
+    // Negative: the scan-type bytes are 8 after the retention time (2250 ms) of the record.
+    let rt = all(&baf[..cal], &2250u32.to_le_bytes()).pop().unwrap();
+    assert_eq!(baf[rt + 8..rt + 12], [0, 2, 2, 0]);
+    baf[rt + 8] = 1;
     assert_eq!(read_code(&copy("delay-negative", &baf, false), 1), 6);
     let mut timebase = unchanged;
     timebase[cal + 20..cal + 28].copy_from_slice(&0.25f64.to_le_bytes());
