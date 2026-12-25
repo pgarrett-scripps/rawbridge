@@ -120,6 +120,7 @@ the runs above without a `calibration.sqlite` are the same either way.
 | instrument series, components (micrOTOF-Q II) | instrument name starts with micrOTOF-Q, writer `BCC4_4_4_8` | `Bruker Daltonics micrOTOF series` (vendor family OTOFQ); quadrupole, time-of-flight, microchannel plate detector, photomultiplier, as maXis |
 | serial number (micrOTOF-Q II) | record `0xBFA00024` | "<first>.<third>" as the Q-TOFs: "228888"/"micrOTOF-Q II"/"10224" -> `228888.10224` |
 | profile (micrOTOF-Q II) | packed coding with marker 0xBCA2 | exponential Golomb of order 5 over sign-in-the-lowest-bit deltas, first byte the first sample (decoder `decode_golomb`); seven zero bits are an escape to a 32-bit sample value; all samples equal the oracle's (MTBLS2, and 601 profiles of MSV000080312 as well). Marker 0xBCA2 is read for micrOTOF-Q `BCC4_4_4_8` and `BCC4_3_84_1`, 0xEE77 for every other Q-TOF entry; any other pairing fails closed when the file is opened |
+| line data, element code 2 (maXis of otofControl 3.2, micrOTOF-Q MSV000091217) | three arrays of 8-byte values: positions, intensities, widths | the decoder's values; the vendor API's intensities differ by at most one rounding step of a double (38.99999999999999 for a stored 39) |
 | line data (micrOTOF-Q II) | line block, element code 1 | positions and intensities as the decoder reads them; equal to the oracle |
 | instrument series, components (solariX) | instrument name starts with solariX, writer `AIDA4.7.436.6` | `Bruker Daltonics solarix series`; FT-ICR + inductive detector, as apex |
 | serial number (solariX) | record `0xBFA00024`: "1272500", "FTMS", "1272500.00192" | the third string, which must be the first plus "." and digits |
@@ -183,9 +184,10 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 | `AIDA6.4.3.0` (6) | compact | - | MSV000101737 |
 | | timsTOF | + | MSV000102015 |
 | `AIDA6.1.0.5` (6) | timsTOF | + | MSV000092140 |
+| `AIDA6.4.0.1` (6) | timsTOF | + | PXD044484 |
 | `BCC4_3_84_1` (micrOTOFcontrol 2.3) | micrOTOF-Q | + | MSV000080312 |
 | `BCC4_4_4_8` (3.0) | micrOTOF-Q | + | MTBLS2 |
-| `AIDA4.7.436.7` (3.4) | micrOTOF-Q | both | MSV000086335, MSV000092553 |
+| `AIDA4.7.436.7` (3.4) | micrOTOF-Q | both | MSV000086335, MSV000091217, MSV000092553 |
 
 All of them are in `tests/bruker_baf_public_data.rs` or `tests/bruker_baf_reference.rs`. Names are matched by their start, without case.
 
