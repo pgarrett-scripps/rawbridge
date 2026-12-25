@@ -180,12 +180,15 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 | `AIDA5.2.0.3` (4.0) | maXis, impact, compact | both | PXD078006, PXD073886, PXD071586, MTBLS7727, MSV000081681, MSV000083777 |
 | `AIDA5.5.0.7` (4.1) | impact | both | MSV000087224, MSV000089104 |
 | | maXis | + | MSV000102663 |
+| | compact | - | MSV000102129 |
+| `AIDA5.6.2.11` (5.0) | timsTOF | + | MSV000092410 |
 | `AIDA5.6.2.14` (5.2) | maXis, impact, compact | both | MSV000091278, MSV000093095, MSV000098901, MSV000092681, MSV000100513 |
 | `AIDA6.4.1.0` (6) | impact | both | MSV000093506, MSV000092408 |
 | `AIDA6.4.3.0` (6) | compact | - | MSV000101737 |
 | | timsTOF | + | MSV000102015 |
 | `AIDA6.1.0.5` (6) | timsTOF | + | MSV000092140 |
 | `AIDA6.4.0.1` (6) | timsTOF | + | PXD044484 |
+| `AIDA6.4.0.2` (6) | timsTOF | + | MSV000096502 |
 | `BCC4_3_84_1` (micrOTOFcontrol 2.3) | micrOTOF-Q | + | MSV000080312 |
 | `BCC4_4_4_8` (3.0) | micrOTOF-Q | + | MTBLS2 |
 | `AIDA4.7.436.7` (3.4) | micrOTOF-Q | both | MSV000086335, MSV000091217, MSV000092553 |
@@ -193,9 +196,10 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 All of them are in `tests/bruker_baf_public_data.rs` or `tests/bruker_baf_reference.rs`. Names are matched by their start, without case.
 
 Any other FT-ICR run fails closed naming its writer and instrument; for other Q-TOF and timsTOF runs see the next section. In a survey of one run from each of 415 public
-datasets (GNPS index, 79,655 runs), these pairs cover 396 datasets with 99% of the runs. The largest others:
-timsTOF `AIDA6.4.0.2` (156 runs), apex-Ultra `BCC4_4_4_7` (150), timsTOF Pro `AIDA6.1.0.0` (123), compact
-`AIDA5.5.0.7` (112), micrOTOF-Q and microTOF II `AIDA4.7.378.0` (about 200; msconvert could not read the runs tried).
+datasets (GNPS index, 79,655 runs), these pairs, without the three added on 2026-12-24
+(compact `AIDA5.5.0.7`, timsTOF `AIDA5.6.2.11` and `AIDA6.4.0.2`), cover 396 datasets with 99% of the runs. The largest
+others: apex-Ultra `BCC4_4_4_7` (150 runs), timsTOF Pro `AIDA6.1.0.0` (123; never compared with msconvert, so it gets
+the checks below), micrOTOF-Q and microTOF II `AIDA4.7.378.0` (about 200; msconvert could not read the runs tried).
 
 ## Writers that are not listed (2026-12-24)
 
@@ -210,10 +214,13 @@ Every spectrum is checked before anything is written:
 | lines against the profile around them (2 samples): median deviation in each third of a spectrum with 5 or more lines | 0.5 | no spectrum above it |
 | lines against the profile maximum next to them: median over the run, with 20 or more such spectra | 0.5 samples | at most 0.39 |
 
-The limits come from 39 public runs of 13 writers and were fixed before a run of any other writer was tried. A run that
-fails a check, or stores no scan range, is refused with the reason. The checks can be wrong on a good file: timsTOF
-`AIDA5.6.2.11` (MSV000092410) stores line intensities 4.4 to 4.9 times its profile maxima, which none of the 39 runs do,
-and was refused although it was decoded correctly. The message asks for a report. Calibration kinds, layouts and codings the decoder
+The limits come from 39 public runs of 13 writers and were fixed before a run of any other writer was tried. Then three
+other versions were compared with msconvert in every spectrum and chromatogram (compact `AIDA5.5.0.7`, 10,244 spectra;
+timsTOF `AIDA6.4.0.2`, 13,727; timsTOF `AIDA5.6.2.11`, 2,685). All are equal, after two corrections this comparison led
+to: the temperature after the last lock mass, and the last bit of the retention time. The checks accepted the first two
+runs and refused the third. A run that fails a check, or stores no scan range, is refused with the reason. The checks
+can be wrong on a good file: timsTOF `AIDA5.6.2.11` (MSV000092410) stores line intensities 4.4 to 4.9 times its profile
+maxima, which none of the 39 runs do. The message asks for a report. Calibration kinds, layouts and codings the decoder
 does not know stay errors, as for listed writers.
 
 The same holds for what the entry of a listed Q-TOF or timsTOF writer does not name: a polarity, a profile coding, line

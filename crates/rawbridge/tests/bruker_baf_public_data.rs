@@ -1,6 +1,7 @@
 // Oracle tests on public Bruker Q-TOF BAF acquisitions (maXis, impact II, compact), each compared
 // with msconvert 3.0.26121 (ed8dc8a) output of the same directory. The data are not committed
-// (hundreds of MB each); `crates/rawbridge/tests/bruker_baf_public/fixtures.json` names the
+// (hundreds of MB each); `bruker_baf_public/massive.sha256` has the files of three MassIVE runs and
+// `crates/rawbridge/tests/bruker_baf_public/fixtures.json` names the
 // deposit, file, licence and SHA-256 of each, and `scripts/fetch_baf_public.py` fetches them.
 // A missing directory or oracle output skips its case (printed on stderr).
 
@@ -585,6 +586,8 @@ fn calibrator_ami_matches_pwiz() {
         "MSV000087224/20190421 1167 3.18 PURE MSMS 1500 V _2998",
         "MSV000092141/HOV15 500ng F16 Zip_BC1_01_48405",
         "MSV000092553/Quinic acid ESI neg",
+        // the last 135 spectra follow the last lock mass
+        "MSV000102129/WT1_A_BC1_01_5413",
     ] {
         let d = public(&format!("{name}.d"));
         let reference = public(&format!("{name}.{PWIZ}"));
@@ -710,6 +713,12 @@ fn more_writers_match_pwiz() {
         "MSV000102015/20240913_TTP_SILS110_HILIC_P_SILS15218_BA6_1_45226",
         // The same, MS2, empty line blocks (PRIDE)
         "PXD044484/61-52_Slot1-7_1_3838",
+        // compact, otofControl 4.1, negative, the lock mass lost before the end
+        "MSV000102129/WT1_A_BC1_01_5413",
+        // timsTOF, otofControl 5.0, line intensities on another scale than the profiles
+        "MSV000092410/VAA_2_1_ProA_label_27_01_6836",
+        // timsTOF, otofControl 6
+        "MSV000096502/20230216_human_serum_QC5_76_1_2448",
         // micrOTOFcontrol 3.4, micrOTOF-Q, negative MS2, line blocks of 8-byte values (code 2)
         "MSV000091217/PF5_ESI_MS2_R1A_E22-E25_1-26_01_4415",
     ] {

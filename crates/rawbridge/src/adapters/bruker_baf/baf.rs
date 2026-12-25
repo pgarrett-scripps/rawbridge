@@ -201,8 +201,9 @@ static VERIFIED: &[Verified] = &[
         &[3],
     ),
     // otofControl 4.1: impact HD MSV000087224, impact II MSV000089104 (negative), maXis II
-    // MSV000102663.
+    // MSV000102663, compact MSV000102129 (negative).
     qtof("AIDA5.5.0.7", &["impact"], BOTH, &[3]),
+    qtof("AIDA5.5.0.7", &["compact"], NEGATIVE, &[]),
     qtof("AIDA5.5.0.7", &["maxis"], POSITIVE, &[]),
     // otofControl 5.2: compact MSV000093095 and MSV000098901 (negative), maXis plus
     // MSV000091278, impact II MSV000100513 and MSV000092681 (negative).
@@ -211,7 +212,16 @@ static VERIFIED: &[Verified] = &[
     // (negative).
     qtof("AIDA6.4.1.0", &["impact"], BOTH, &[3]),
     qtof("AIDA6.4.3.0", &["compact"], NEGATIVE, &[3]),
-    // timsTOF Pro without mobility: MSV000092140, PXD044484, MSV000102015.
+    // timsTOF without mobility: MSV000092410, MSV000096502; timsTOF Pro MSV000092140, PXD044484,
+    // MSV000102015.
+    Verified {
+        family: Family::Unknown,
+        ..qtof("AIDA5.6.2.11", &["timstof"], POSITIVE, &[])
+    },
+    Verified {
+        family: Family::Unknown,
+        ..qtof("AIDA6.4.0.2", &["timstof"], POSITIVE, &[])
+    },
     Verified {
         family: Family::Unknown,
         ..qtof("AIDA6.1.0.5", &["timstof"], POSITIVE, &[])
