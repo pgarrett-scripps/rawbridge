@@ -28,6 +28,10 @@ fn correct_mz(mz: &mut [f64], factor: Option<f32>) {
     }
 }
 
+/// Why neutral loss and gain functions are left out (`left_out`).
+const NEUTRAL: &str =
+    "Waters neutral loss and neutral gain scans (msconvert writes no spectra for them)";
+
 /// pwiz `SpectrumList_Waters::IndexEntry`.
 #[derive(Clone, Debug)]
 struct IndexEntry {
@@ -51,6 +55,8 @@ pub struct SpectrumListWaters {
     default_ic: Option<InstrumentConfigurationPtr>,
     index: Vec<IndexEntry>,
     id_to_index: HashMap<String, usize>,
+    /// See [`left_out`](Self::left_out).
+    left_out: Vec<(String, usize)>,
 }
 
 fn runtime(msg: impl Into<String>) -> Error {
@@ -66,8 +72,10 @@ impl SpectrumListWaters {
         raw: Arc<RawData>,
         config: &ReaderConfig,
     ) -> rawbridge_msdata::io::Result<Self> {
+        let left_out = raw.left_out.clone();
         let mut list = SpectrumListWaters {
             base: SpectrumListBase::default(),
+            left_out,
             raw,
             config: config.clone(),
             default_ic: None,
@@ -94,6 +102,12 @@ impl SpectrumListWaters {
         self.raw.lockmass_function == Some(function)
     }
 
+    /// Scans of the file that are not in this list, and why: one entry per function, several with
+    /// the same reason. Not filled with `--ddaProcessing`, which the library does not offer.
+    pub fn left_out(&self) -> &[(String, usize)] {
+        &self.left_out
+    }
+
     /// pwiz `hasSonarFunctions`.
     pub fn has_sonar_functions(&self) -> bool {
         self.raw.sonar
@@ -109,19 +123,38 @@ impl SpectrumListWaters {
         // the order of pwiz's multimap.
         let mut by_time: Vec<(f32, i32, usize)> = Vec::new();
         let mut bins_of: HashMap<i32, usize> = HashMap::new();
+        let mut neutral = Vec::new();
         for f in &raw.functions {
             let function = f.number as i32 - 1;
-            if self.config.ignore_calibration_scans && self.is_lock_mass_function(function) {
-                continue;
-            }
-            let Some((_, spectrum_type)) = translate_function_type(f.function_type()) else {
-                continue;
+            // A function without spectra under any setting is counted for that reason, not as lock mass.
+            let left_out = match translate_function_type(f.function_type()).map(|(_, t)| t) {
+                None => Some("Waters scans of a function type msconvert does not know"),
+                Some(t) if t == MS_SRM_spectrum && !self.config.srm_as_spectra => Some(
+                    "Waters SRM/MRM scans, read as chromatograms, not spectra (msconvert's default)",
+                ),
+                Some(t) if t == MS_SIM_spectrum => {
+                    Some("Waters SIM scans, read as chromatograms, not spectra (as msconvert does)")
+                }
+                Some(t)
+                    if t == MS_constant_neutral_loss_spectrum
+                        || t == MS_constant_neutral_gain_spectrum =>
+                {
+                    Some(NEUTRAL)
+                }
+                Some(_)
+                    if self.config.ignore_calibration_scans
+                        && self.is_lock_mass_function(function) =>
+                {
+                    Some("Waters lock mass scans (waters.ignore_calibration_scans = true)")
+                }
+                Some(_) => None,
             };
-            if (spectrum_type == MS_SRM_spectrum && !self.config.srm_as_spectra)
-                || spectrum_type == MS_SIM_spectrum
-                || spectrum_type == MS_constant_neutral_loss_spectrum
-                || spectrum_type == MS_constant_neutral_gain_spectrum
-            {
+            if let Some(why) = left_out {
+                let scans = raw.scans_in_function(function)?;
+                if why == NEUTRAL && scans > 0 {
+                    neutral.push(format!("function {} ({scans} scans)", f.number));
+                }
+                self.left_out.push((why.into(), scans));
                 continue;
             }
             if f.drift_bins > 0 {
@@ -130,6 +163,13 @@ impl SpectrumListWaters {
             for i in 0..raw.scans_in_function(function)? {
                 by_time.push((raw.retention_time(function, i)?, function, i));
             }
+        }
+        if !neutral.is_empty() {
+            // neither spectra nor chromatograms, and msconvert says nothing
+            warn(&format!(
+                "[SpectrumList_Waters] neutral loss and neutral gain scans are left out, as in msconvert: {}",
+                neutral.join(", ")
+            ));
         }
         by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
 

@@ -1305,13 +1305,18 @@ mod readable_runs {
     #[test]
     fn function_types() {
         let nfdm = data().join("091204_NFDM_008.raw");
-        for t in [0u16, 4, 5, 7, 8, 10, 12, 13, 20, 24] {
+        for t in [0u16, 4, 5, 10, 12, 13, 20, 24] {
             let quiet = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
                 function_type(d, 3, t);
             });
             no_warning(quiet, &format!("type {t}"));
         }
-        for (t, name) in [(14u16, "PSD"), (30, "ASP NRMS")] {
+        for (t, name) in [
+            (7u16, "neutral loss"),
+            (8, "neutral gain"),
+            (14, "PSD"),
+            (30, "ASP NRMS"),
+        ] {
             let w = check(&nfdm, &format!("f3_{t:02}"), None, |d| {
                 function_type(d, 3, t);
             });
@@ -1319,6 +1324,14 @@ mod readable_runs {
         }
         let w = check(&nfdm, "f3_31", None, |d| function_type(d, 3, 31));
         one_warning(&w, &["chromatograms of function 3 (4 scans)"]);
+    }
+
+    /// msconvert leaves the function out without a word; the warning is ours.
+    #[test]
+    fn function_without_its_dat_file() {
+        let nfdm = data().join("091204_NFDM_008.raw");
+        let w = check(&nfdm, "f3_nodat", None, |d| remove(d, &["_FUNC003.DAT"]));
+        one_warning(&w, &["function 3 (4 scans, no _FUNC003.DAT)"]);
     }
 
     #[test]

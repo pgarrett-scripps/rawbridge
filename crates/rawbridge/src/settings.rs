@@ -40,6 +40,9 @@ pub struct Settings {
 /// reader exactly as `msconvert --filter` applies it. Spectra already centroided pass through
 /// unchanged, as do spectra whose MS level is not in [`PeakPickingSettings::ms_levels`].
 ///
+/// One difference: in combined ion mobility spectra the picked peaks keep their
+/// [`crate::Spectrum::ion_mobility`] (not with `cwt`), which msconvert drops.
+///
 /// This is pwiz's own (open) peak picking on every file. It never returns the centroids a file
 /// stores; `rawbridge convert --filter "peakPicking vendor"` does.
 ///
@@ -193,7 +196,11 @@ pub struct WatersSettings {
     /// One spectrum per scan with a per-peak drift time array, instead of one per drift bin.
     /// Default `false` (msconvert's default).
     pub combine_ion_mobility_spectra: bool,
-    /// Leave out the lock-mass (calibration) function. Default `false`.
+    /// Leave out the lock-mass (calibration) function; the read report counts its scans under
+    /// `excluded`. Default `false`: its scans are spectra of the run, MS1 when it is a TOF MS
+    /// function, and nothing in a [`crate::Spectrum`] but the function number of its native id
+    /// tells them from the sample's. They hold the reference compound, not the sample, so
+    /// MS1 quantification (extracted ion chromatograms, TIC) should leave them out.
     pub ignore_calibration_scans: bool,
 }
 

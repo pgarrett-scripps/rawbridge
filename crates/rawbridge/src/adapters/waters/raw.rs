@@ -327,6 +327,49 @@ pub(crate) struct RawData {
     pusher_period: Mutex<BTreeMap<i32, Option<f32>>>,
     /// Warnings given while spectra are read, each once.
     warned: Mutex<BTreeSet<String>>,
+    /// Scans of functions that are not in `functions`, and why.
+    pub(crate) left_out: Vec<(String, usize)>,
+}
+
+/// One warning that names the functions whose scans cannot be read because `_FUNCnnn.DAT` or
+/// `_FUNCnnn.IDX` is missing. A function without scans or data loses nothing. msconvert leaves
+/// out a function without its DAT file without a word, and fails without the IDX file.
+fn warn_missing_files(dir: &Path, ds: &WatersRawDataset) -> Result<()> {
+    let mut lost: BTreeMap<u32, String> = ds
+        .functions()
+        .iter()
+        .filter(|f| f.dat_len.is_none() && !f.scans.is_empty())
+        .map(|f| {
+            let (n, scans) = (f.number, f.scans.len());
+            (
+                n,
+                format!("function {n} ({scans} scans, no _FUNC{n:03}.DAT)"),
+            )
+        })
+        .collect();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_uppercase();
+        let number = name
+            .strip_prefix("_FUNC")
+            .and_then(|n| n.strip_suffix(".DAT"))
+            .and_then(|n| n.parse::<u32>().ok());
+        if let Some(n) = number
+            && find_file(dir, &format!("_FUNC{n:03}.IDX")).is_none()
+            && entry.metadata()?.len() > 0
+        {
+            let why = format!("function {n} (unknown number of scans, no _FUNC{n:03}.IDX)");
+            lost.insert(n, why);
+        }
+    }
+    if !lost.is_empty() {
+        let lost: Vec<String> = lost.into_values().collect();
+        warn(&format!(
+            "[Reader_Waters] files are missing, and the scans that need them are left out: {}",
+            lost.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -426,10 +469,23 @@ impl RawData {
             .find(|&n| record(n).is_some_and(|r| u16::from_le_bytes([r[0], r[1]]) & 0x8000 != 0))
             .map(|n| n as i32 - 1);
 
+        let mut left_out: Vec<(String, usize)> = ds
+            .left_out_references()
+            .iter()
+            .map(|&(_, scans)| {
+                let why = "Waters lock mass scans of a function without a known calibration";
+                (why.into(), scans)
+            })
+            .collect();
+        warn_missing_files(dir, &ds)?;
         let mut functions = Vec::new();
         let mut idx_tail = Vec::new();
         for (wf, f) in ds.functions().iter().enumerate() {
             if f.dat_len.is_none() {
+                left_out.push((
+                    "Waters scans of a function without its _FUNCnnn.DAT file".into(),
+                    f.scans.len(),
+                ));
                 continue;
             }
             let Some(r) = record(f.number) else {
@@ -535,6 +591,7 @@ impl RawData {
             records,
             pusher_period: Mutex::new(BTreeMap::new()),
             warned: Mutex::new(BTreeSet::new()),
+            left_out,
         })
     }
 

@@ -57,12 +57,24 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: Thermo runs whose master scan numbers cannot be right give one warning** with the count: a number outside
   the run, not earlier than the scan, or of a higher MS level. Precursors are unchanged: where the number is not an
   earlier scan, the master scan was and is derived from the scan events. No ordinary local run has such a number.
+- **Waters: scans that are lost give one warning per run,** which names the functions: `_FUNCnnn.DAT` or `_FUNCnnn.IDX`
+  missing, and neutral loss and gain functions. They were left out without a word, as msconvert does except for
+  a missing `.IDX`, where it fails. Output and exit code are unchanged.
+- **Library: Waters scans that are not spectra of the run are counted in `ReadReport::excluded`,** with the reason:
+  lock mass scans under `waters.ignore_calibration_scans = true`, SRM/MRM and SIM scans (chromatograms), and the scans
+  of functions that give no spectra (neutral loss and gain, unknown types, no `.DAT` file, a lock mass function
+  without a known calibration). Spectra and defaults are unchanged.
 - **Library: ultraviolet spectra are no longer MS1.** Spectra of a diode array detector (Waters, Agilent, and mzML,
   mzMLb and mz5 written from such runs) came back with `ms_level` 1 and wavelengths in `mz`, so a search or a feature
   finder would have read nanometres as m/z. They have `ms_level` 0 now: `Run::ms_level(1)` leaves them out,
   `Run::ms_level(0)` gives them, `Run::spectra` and `Run::get` still return them, and the read report says how many were
   read. msconvert writes them without an MS level; `rawbridge convert` is unchanged. A mass spectrum without a stated
   level is still 1.
+- **Library: picked ion mobility frames keep their ion mobility.** With `combine_ion_mobility_spectra` and
+  `peak_picking`, `Spectrum::ion_mobility` was dropped without a word (Agilent, Waters, Mobilion), as msconvert does.
+  Every picked peak has it now; m/z, intensities and their order are the same. The `cwt` picker adds up all scans
+  before it picks, so its peaks have none, and SONAR quadrupole positions are left out: one warning each, also in
+  `ReadReport.notes`. `rawbridge convert` is unchanged.
 - **Library: Shimadzu single quadrupole scans are MS1.** They came back with `ms_level` 0, which msconvert writes for
   them; they are full scans without a precursor. Level 0 now means only "not a mass spectrum". `rawbridge convert`
   still writes 0.

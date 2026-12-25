@@ -81,7 +81,8 @@ impl GaussianFitPeakDetector {
     }
 
     /// Picks one stretch of strictly ascending m/z.
-    fn detect_ascending(&self, x: &[f64], y: &[f64], xp: &mut Vec<f64>, yp: &mut Vec<f64>) {
+    /// Calls `peak(m/z, intensity, index of its highest sample)` for each.
+    fn detect_ascending(&self, x: &[f64], y: &[f64], mut peak: impl FnMut(f64, f64, usize)) {
         let mut noise = (self.snr > 0.0).then(|| Noise::new(x, y));
         let mut peaks: Vec<Peak> = Vec::new();
         let mut start = 0;
@@ -103,11 +104,11 @@ impl GaussianFitPeakDetector {
                 {
                     continue;
                 }
-                xp.push(apex_mz(x, y, start, end, p));
-                yp.push(match self.intensity {
+                let intensity = match self.intensity {
                     PeakIntensity::Apex => apex,
                     PeakIntensity::Area => area(y, start, end, p),
-                });
+                };
+                peak(apex_mz(x, y, start, end, p), intensity, p.first);
             }
             start = end;
         }
@@ -307,26 +308,25 @@ impl PeakDetector for GaussianFitPeakDetector {
         x_peak_values: &mut Vec<f64>,
         y_peak_values: &mut Vec<f64>,
     ) -> Result<(), String> {
-        if x.len() != y.len() {
-            return Err(
-                "[GaussianFitPeakDetector::detect()] x and y arrays must be the same size".into(),
-            );
-        }
-        if x.iter().chain(y).any(|v| !v.is_finite()) {
-            return Err(
-                "[GaussianFitPeakDetector::detect()] m/z or intensity value is not a finite number"
-                    .into(),
-            );
-        }
-        // m/z starts again where several scans are combined into one spectrum (ion mobility)
-        let mut start = 0;
-        for end in 1..=x.len() {
-            if end == x.len() || x[end] <= x[end - 1] {
-                self.detect_ascending(&x[start..end], &y[start..end], x_peak_values, y_peak_values);
-                start = end;
-            }
-        }
-        Ok(())
+        self.pick(x, y, |mz, intensity, _| {
+            x_peak_values.push(mz);
+            y_peak_values.push(intensity);
+        })
+    }
+
+    fn detect_samples(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        x_peak_values: &mut Vec<f64>,
+        y_peak_values: &mut Vec<f64>,
+        samples: &mut Vec<usize>,
+    ) -> Option<Result<(), String>> {
+        Some(self.pick(x, y, |mz, intensity, sample| {
+            x_peak_values.push(mz);
+            y_peak_values.push(intensity);
+            samples.push(sample);
+        }))
     }
 
     fn name(&self) -> &'static str {
@@ -346,5 +346,38 @@ impl PeakDetector for GaussianFitPeakDetector {
                 .into(),
             ),
         ]
+    }
+}
+
+impl GaussianFitPeakDetector {
+    /// Calls `peak(m/z, intensity, index of its highest sample)` for every peak.
+    fn pick(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        mut peak: impl FnMut(f64, f64, usize),
+    ) -> Result<(), String> {
+        if x.len() != y.len() {
+            return Err(
+                "[GaussianFitPeakDetector::detect()] x and y arrays must be the same size".into(),
+            );
+        }
+        if x.iter().chain(y).any(|v| !v.is_finite()) {
+            return Err(
+                "[GaussianFitPeakDetector::detect()] m/z or intensity value is not a finite number"
+                    .into(),
+            );
+        }
+        // m/z starts again where several scans are combined into one spectrum (ion mobility)
+        let mut start = 0;
+        for end in 1..=x.len() {
+            if end == x.len() || x[end] <= x[end - 1] {
+                self.detect_ascending(&x[start..end], &y[start..end], |mz, intensity, sample| {
+                    peak(mz, intensity, start + sample);
+                });
+                start = end;
+            }
+        }
+        Ok(())
     }
 }
