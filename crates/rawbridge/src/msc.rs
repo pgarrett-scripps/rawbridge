@@ -11,11 +11,12 @@ use crate::spectrum::{
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
     CVID, CVParam, DetailLevel, MS_EMR_spectrum, MS_FAIMS_compensation_voltage,
-    MS_base_peak_intensity, MS_base_peak_m_z, MS_beam_type_collision_induced_dissociation,
-    MS_centroid_spectrum, MS_charge_state, MS_collision_energy, MS_collision_induced_dissociation,
-    MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
+    MS_absorption_spectrum, MS_base_peak_intensity, MS_base_peak_m_z,
+    MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum, MS_charge_state,
+    MS_collision_energy, MS_collision_induced_dissociation, MS_constant_neutral_loss_spectrum,
+    MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
-    MS_electron_transfer_dissociation, MS_filter_string, MS_intensity_array,
+    MS_electron_transfer_dissociation, MS_emission_spectrum, MS_filter_string, MS_intensity_array,
     MS_inverse_reduced_ion_mobility, MS_ion_injection_time, MS_ion_mobility_array,
     MS_ion_mobility_drift_time, MS_isolation_window_lower_offset, MS_isolation_window_target_m_z,
     MS_isolation_window_upper_offset, MS_mass_analyzer_type,
@@ -382,7 +383,11 @@ impl Backend for MscBackend {
             })?;
         let mut out = convert(&s);
         out.metadata_only = !peaks;
-        Ok((out, crate::LeftOut::default()))
+        let remarks = crate::LeftOut {
+            wavelengths: has_wavelengths(&s),
+            ..crate::LeftOut::default()
+        };
+        Ok((out, remarks))
     }
 
     fn ms_level(&self, index: usize) -> Option<u8> {
@@ -393,7 +398,7 @@ impl Backend for MscBackend {
             .unfiltered
             .spectrum_with_detail(index, DetailLevel::InstantMetadata)
             .ok()?;
-        written_ms_level(&s)
+        written_ms_level(&s).or_else(|| has_wavelengths(&s).then_some(0))
     }
 
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -408,6 +413,17 @@ fn value<T: rawbridge_msdata::model::LexicalCast>(p: Option<&CVParam>) -> Option
 
 fn f64_of(c: &ParamContainer, cvid: CVID) -> Option<f64> {
     value(c.cv_param_ref(cvid))
+}
+
+/// Whether `s` is a spectrum of light, from a diode array detector: its m/z array holds
+/// wavelengths. The CV's terms for the three kinds have no common parent.
+fn has_wavelengths(s: &rawbridge_msdata::model::Spectrum) -> bool {
+    let kinds = [
+        MS_EMR_spectrum,
+        MS_absorption_spectrum,
+        MS_emission_spectrum,
+    ];
+    kinds.into_iter().any(|kind| s.params.has_cv_param(kind))
 }
 
 /// The MS level msconvert writes, when it writes one.
@@ -570,7 +586,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
-        ms_level: written_ms_level(s).unwrap_or(1),
+        ms_level: written_ms_level(s).unwrap_or(u8::from(!has_wavelengths(s))),
         rt,
         polarity,
         centroided: p.has_cv_param(MS_centroid_spectrum),
@@ -587,9 +603,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         filter_string,
         // a diode-array (EMR) spectrum shares the MS run's configuration in pwiz but no mass
         // analyzer recorded it
-        mass_analyzer: if p.cv_param_child_ref(MS_EMR_spectrum).is_some()
-            || p.has_cv_param(MS_EMR_spectrum)
-        {
+        mass_analyzer: if has_wavelengths(s) {
             None
         } else {
             scan.and_then(mass_analyzer)

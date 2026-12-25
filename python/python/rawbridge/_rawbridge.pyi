@@ -58,7 +58,9 @@ class Run:
     def ms_level(self, ms_level: int) -> Spectra:
         """Iterate over the spectra of one MS level, with peaks.
 
-        The peaks of other levels are not decoded.
+        The peaks of other levels are not decoded. Level 0 holds the spectra that have no MS
+        level: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in `mz`,
+        and Shimadzu single quadrupole scans.
         """
     def headers(self) -> Spectra:
         """Iterate over the metadata of every spectrum, without peaks."""
@@ -95,7 +97,11 @@ class Spectrum:
         """The id msconvert writes, such as `controllerType=0 controllerNumber=1 scan=17`."""
     @property
     def ms_level(self) -> int:
-        """The MS level, 1 for a survey spectrum."""
+        """The MS level, 1 for a survey spectrum.
+
+        0 for a spectrum of a diode array detector, whose `mz` holds wavelengths, and for Shimadzu
+        single quadrupole scans, which msconvert writes as level 0.
+        """
     @property
     def rt(self) -> float:
         """Retention time in seconds."""
@@ -110,7 +116,10 @@ class Spectrum:
         """Whether the peaks are centroids; false for profile data."""
     @property
     def mz(self) -> NDArray[np.float64]:
-        """m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead."""
+        """m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead.
+
+        For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
+        """
     @property
     def intensity(self) -> NDArray[np.float32]:
         """Intensities, one per m/z value."""

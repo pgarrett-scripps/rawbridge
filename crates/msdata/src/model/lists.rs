@@ -222,8 +222,9 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
     }
 
     /// The MS level of the spectrum at `index` when the list knows it without reading the spectrum,
-    /// for a list whose `DetailLevel::InstantMetadata` does read it. `None` says nothing about the
-    /// level. Not in pwiz.
+    /// for a list whose `DetailLevel::InstantMetadata` does read it. 0 for a spectrum that is not a
+    /// mass spectrum (diode array), which pwiz writes without a level. `None` says nothing about
+    /// the level. Not in pwiz.
     fn known_ms_level(&self, _index: usize) -> Option<i32> {
         None
     }

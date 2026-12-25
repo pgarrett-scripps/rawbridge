@@ -38,6 +38,7 @@ def vendor_cases() -> Iterator[tuple[str, tuple[str, str], dict[str, Any]]]:
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), {}
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), PICKED
     yield "SCIEX WIFF", ("ABI", "Enolase_repeats_AQv1.4.2.wiff"), SRM
+    yield "Waters RAW", ("Waters", "QC_LCMS2-2_23_268-1-1.raw"), {}
     yield "Agilent MassHunter", ("Agilent", "RS080806_APCI_PIscan_CE35.d"), {}
     yield "Shimadzu LCD", ("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd"), {}
     yield "UIMF", ("UIMF", "BSA_10ugml_CID.UIMF"), {}

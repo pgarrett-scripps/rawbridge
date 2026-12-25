@@ -53,6 +53,11 @@ Metadata are cheap for Thermo and Bruker BAF only. For the other vendors they in
 from the peaks (base peak, total ion current, number of points), so `headers()` takes about as long as
 `spectra()`. To read one MS level use `ms_level`, not `headers()` and then `get()`.
 
+Waters and Agilent runs, and mzML written from any run, can hold spectra of a diode array detector:
+ultraviolet absorption, with wavelengths in nm in `mz`. They have `ms_level` 0, so no MS level filter
+picks them up; `ms_level(0)` gives them, `spectra()` and `get()` return them with the rest, and a note in the
+read report says how many were read. (Thermo diode array data are not returned as spectra.)
+
 Small lossless helpers on the values:
 
 - `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z and
@@ -66,11 +71,11 @@ Small lossless helpers on the values:
 | Field | Type | Notes |
 |---|---|---|
 | `index`, `native_id` | `usize`, `String` | native id as msconvert writes it |
-| `ms_level` | `u8` | |
+| `ms_level` | `u8` | 0 for spectra of a diode array detector (below) and for Shimadzu single quadrupole scans, which msconvert writes as level 0; 1 for a mass spectrum without a stated level |
 | `rt` | `f64` | retention time in **seconds** (`rt_minutes()` for minutes) |
 | `polarity` | `Polarity` | `Positive`, `Negative`, `Unknown` |
 | `centroided` | `bool` | false for profile data |
-| `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | |
+| `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | wavelengths in nm for spectra of a diode array detector |
 | `ion_mobility` | `Option<IonMobilityArray>` | per-peak values with their unit: 1/K0 in V·s/cm², or drift time in ms |
 | `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility (one IMS scan) |
 | `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |

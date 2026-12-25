@@ -4,6 +4,7 @@ use crate::Format;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// What a run has read so far. Counts cover the spectra requested through
 /// [`crate::Run::get`], [`crate::Run::spectra`] and [`crate::Run::par_spectra`].
@@ -59,16 +60,23 @@ pub(crate) fn add_warnings(report: &mut ReadReport, messages: Vec<String>) {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Recorder(Mutex<ReadReport>);
+pub(crate) struct Recorder {
+    report: Mutex<ReadReport>,
+    /// Spectra read whose m/z array holds wavelengths.
+    wavelengths: AtomicUsize,
+}
 
 impl Recorder {
     pub(crate) fn new(report: ReadReport) -> Self {
-        Recorder(Mutex::new(report))
+        Recorder {
+            report: Mutex::new(report),
+            wavelengths: AtomicUsize::new(0),
+        }
     }
 
     fn with(&self, f: impl FnOnce(&mut ReadReport)) {
         let mut guard = self
-            .0
+            .report
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&mut guard);
@@ -77,6 +85,9 @@ impl Recorder {
     /// Count a spectrum that was read. True for the first one whose profile was left out.
     pub(crate) fn ok(&self, s: &crate::Spectrum, left_out: crate::LeftOut) -> bool {
         let mut first = false;
+        if left_out.wavelengths {
+            self.wavelengths.fetch_add(1, Relaxed);
+        }
         self.with(|r| {
             if s.metadata_only {
                 r.metadata_only += 1;
@@ -111,9 +122,17 @@ impl Recorder {
     }
 
     pub(crate) fn snapshot(&self) -> ReadReport {
-        self.0
+        let mut report = self
+            .report
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .clone();
+        let wavelengths = self.wavelengths.load(Relaxed);
+        if wavelengths > 0 {
+            report.notes.push(format!(
+                "{wavelengths} of the spectra read are of a diode array detector (ms_level 0): mz holds wavelengths in nm"
+            ));
+        }
+        report
     }
 }

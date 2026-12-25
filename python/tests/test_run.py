@@ -288,6 +288,15 @@ def test_profile_only_scans_are_reported_or_picked() -> None:
     assert picked.read_report().empty_profile_only == 0
 
 
+def test_diode_array_spectra_are_level_0() -> None:
+    run = rawbridge.open(vendor_file("Waters", "QC_LCMS2-2_23_268-1-1.raw"))
+    light = list(run.ms_level(0))
+    assert (len(light), len(run)) == (1801, 2360)
+    assert run.read_report().by_ms_level == {0: 1801}
+    assert any("wavelengths in nm" in note for note in run.read_report().notes)
+    assert all(s.index not in {t.index for t in light} for s in run.ms_level(1))
+
+
 def test_licence_copies_are_current() -> None:
     root = Path(__file__).parents[2]
     for name in ("LICENSE", "NOTICE"):

@@ -823,6 +823,12 @@ impl SpectrumList for SpectrumListAgilent {
         self.spectrum_centroided(index, level, &|_| false)
     }
 
+    fn known_ms_level(&self, index: usize) -> Option<i32> {
+        let entry = self.index.get(index)?;
+        // a diode array spectrum; `spectrum_centroided` reads its data at every detail level
+        (entry.ims.is_none() && entry.scan_id < 0).then_some(0)
+    }
+
     fn spectrum_with_detail(&self, index: usize, detail_level: DetailLevel) -> Result<SpectrumPtr> {
         self.spectrum_centroided(index, detail_level, &|_| false)
     }

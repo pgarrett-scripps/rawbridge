@@ -36,6 +36,8 @@ opening the file.
   where the file has it, `rt` in **seconds**, `ms_level`, `polarity`, `centroided`, `precursors` and more.
   The arrays belong to the spectrum and stay valid after the run is closed. They are the reader's own
   memory, not a copy.
+- **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
+  in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
 - **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
   `charge`, `activation`, `collision_energy` and the stored fields.
 

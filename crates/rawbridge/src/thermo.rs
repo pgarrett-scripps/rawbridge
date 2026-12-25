@@ -453,7 +453,7 @@ impl ThermoBackend {
         s.intensity = intensity;
         let mut left_out = LeftOut {
             peaks: header.dropped_peaks,
-            profile: false,
+            ..LeftOut::default()
         };
         if self.settings.centroid && s.mz.is_empty() {
             left_out.profile = self.profile_only(index, &meta, &mut s)?;
