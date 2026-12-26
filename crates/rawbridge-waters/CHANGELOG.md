@@ -6,6 +6,9 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ### Fixed
 
+- `.STS` fields `SetMass` and `CollisionEnergy` (files of 2001) are the Set Mass and the Collision Energy; such a DDA
+  run was refused. New: `StatsLayout::collision_energy_field`, `StatsLayout::named_field`.
+- 8-byte values: the flag below the 24-bit mass is no longer part of the mass.
 - Values that decide m/z, intensity or precursor no longer fall back to a default when they are missing or
   unexpected; opening the directory (or reading the scan) is an unsupported-feature error: a calibration
   line that cannot be applied or is missing for a TOF function, mixed index flags, an index that does not

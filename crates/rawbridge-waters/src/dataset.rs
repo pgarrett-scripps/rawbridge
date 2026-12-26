@@ -177,11 +177,7 @@ impl WatersFunction {
     }
     fn stat(&self, scan: usize, name: &str) -> Option<f64> {
         let l = self.stats_layout.as_ref()?;
-        let f = if name == "Set Mass" {
-            l.set_mass_field()
-        } else {
-            l.field(name)
-        }?;
+        let f = l.named_field(name)?;
         l.value(&self.stats, scan, f).filter(|v| v.is_finite())
     }
     fn scan_window(&self) -> Option<[f64; 2]> {
@@ -499,7 +495,7 @@ fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
     if l.record_count(f.stats.len()) < f.scans.len() {
         return fail("fewer records than scans".into());
     }
-    for field in [l.set_mass_field(), l.field("Collision Energy")]
+    for field in [l.set_mass_field(), l.collision_energy_field()]
         .into_iter()
         .flatten()
     {

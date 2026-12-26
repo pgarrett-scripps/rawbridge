@@ -138,7 +138,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
   intensity gives no base peak.
 - **STS scan statistics** (Collision Energy, Set Mass, Pusher Frequency): `_FUNCnnn.STS` items by name;
-  Set Mass falls back to the unnamed item 77 of SDK-written files (DDA_IsolationWindow: 500). Values travel
+  Set Mass falls back to the unnamed item 77 of SDK-written files (DDA_IsolationWindow: 500). Files of 2001 (public
+  MSV000069968) name items 77 and 62 `SetMass` and `CollisionEnergy`; msconvert reads both, and so does this. Their
+  `PusherFrequency` and `SamplingConeVoltage` are on each other's items and are not used. Values travel
   as `%g` text (091204: set mass 1229.81).
 - **Daughters set mass**: where the scan's Set Mass is 0, the f32 at +0x18 of the function record
   (160109: 602.795). A non-zero scan value that differs from it fails closed.
@@ -183,7 +185,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
   drift-bin and combined ion-mobility spectra can differ from pwiz; on HDMSe only the zero-intensity
   points around the picked peaks do. It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
-  bit-identical to the oracle (MSe_Short: 0 of 129732 points differ).
+  bit-identical to the oracle (MSe_Short: 0 of 129732 points differ). In 8-byte values the mass has 24
+  bits; a bit further down (0x20000000) is a point flag and is ignored (PXD045994: with it, 98 of 1768 spectra
+  had a point one step too high).
 - **Drift time** (`GetDriftTime`): bin x 1000 / `Pusher Frequency` in single precision
   (HDMSe: 0.069252081215 ms per bin at 14440 Hz). `ADC Pushes Per IMS Increment` plays no part: msconvert gives
   the same times for HDMSe_Short with 1, 2, 3 or no such line.

@@ -240,10 +240,14 @@ pub fn decode_value6(b: &[u8]) -> Option<(f64, f64)> {
 /// An 8-byte value (rainbow documentation, "FUNC .DAT 8-byte"): 64 bits read little-endian;
 /// from the top, 5 bits `x` then a 31-bit fixed-point mass with `x` integer bits; then 6 bits
 /// `y`, one bit not interpreted, and a 21-bit intensity scaled by 2^(y − 21).
+///
+/// The mass has single precision, 24 bits. Of the 7 bits below only one is ever set (0x2000_0000 of
+/// the value), in a few points per scan: a flag, not part of the mass. Read as mass it moves about
+/// 1 in 64 of those points to the next single-precision m/z (public PXD045994: 98 of 1768 spectra).
 pub fn decode_value8(b: &[u8]) -> Option<(f64, f64)> {
     let v = le_u64(b, 0)?;
     let x = ((v >> 59) & 0x1F) as i32;
-    let mass_bits = (v >> 28) & 0x7FFF_FFFF;
+    let mass_bits = (v >> 28) & 0x7FFF_FF80;
     let y = ((v >> 22) & 0x3F) as i32;
     let val = v & 0x1F_FFFF;
     Some((
@@ -502,8 +506,26 @@ impl StatsLayout {
     pub fn set_mass_field(&self) -> Option<&StatField> {
         self.field("Set Mass").or_else(|| {
             self.field_by_id(STAT_SET_MASS)
-                .filter(|f| f.name.is_empty())
+                .filter(|f| f.name.is_empty() || f.name == "SetMass")
         })
+    }
+    /// The `Collision Energy` field. Like `Set Mass`, its name has no space in files of 2001 (public
+    /// MSV000069968). The other names of those files are not to be trusted: `PusherFrequency` and
+    /// `SamplingConeVoltage` are on each other's descriptor ids and values.
+    pub fn collision_energy_field(&self) -> Option<&StatField> {
+        self.field("Collision Energy").or_else(|| {
+            self.field_by_id(STAT_COLLISION_ENERGY)
+                .filter(|f| f.name == "CollisionEnergy")
+        })
+    }
+    /// The field a reader means by `name`: [`set_mass_field`](Self::set_mass_field) and
+    /// [`collision_energy_field`](Self::collision_energy_field) for those two, else by name.
+    pub fn named_field(&self, name: &str) -> Option<&StatField> {
+        match name {
+            "Set Mass" => self.set_mass_field(),
+            "Collision Energy" => self.collision_energy_field(),
+            _ => self.field(name),
+        }
     }
     /// Value of field `f` in record `scan` of the file bytes `b`.
     pub fn value(&self, b: &[u8], scan: usize, f: &StatField) -> Option<f64> {
@@ -523,6 +545,8 @@ impl StatsLayout {
 
 /// `.STS` field id of `Set Mass` (the MS/MS precursor).
 pub const STAT_SET_MASS: u16 = 77;
+/// `.STS` field id of `Collision Energy`.
+pub const STAT_COLLISION_ENERGY: u16 = 62;
 
 /// What `_extern.inf` says about one function.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -860,6 +884,39 @@ mod tests {
         assert_eq!(ext.functions[&2].data_format.as_deref(), Some("Centroid"));
         assert_eq!(ext.functions[&3].polarity.as_deref(), Some("positive"));
         assert_eq!(ext.lock_mass, Some(785.842_65));
+    }
+
+    /// The statistics of public MSV000069968 ssm_47_3.raw (Q-TOF, 2001): names without spaces, and two of
+    /// them on each other's ids.
+    #[test]
+    fn statistics_names_without_spaces() {
+        let field = |id, kind, offset, name: &str| StatField {
+            id,
+            kind,
+            offset,
+            name: name.into(),
+        };
+        let l = StatsLayout {
+            header_len: 224,
+            record_len: 12,
+            fields: vec![
+                field(76, 1, 0, "SamplingConeVoltage"),
+                field(52, 1, 2, "PusherFrequency"),
+                field(77, 3, 4, "SetMass"),
+                field(62, 3, 8, "CollisionEnergy"),
+            ],
+        };
+        let offset = |name| l.named_field(name).map(|f| f.offset);
+        assert_eq!(offset("Set Mass"), Some(4));
+        assert_eq!(offset("Collision Energy"), Some(8));
+        assert_eq!(offset("Pusher Frequency"), None);
+        // a name that is none of the known ones is not taken for its id
+        let other = StatsLayout {
+            fields: vec![field(77, 3, 0, "Other"), field(62, 3, 4, "")],
+            ..l
+        };
+        assert!(other.set_mass_field().is_none());
+        assert!(other.collision_energy_field().is_none());
     }
 
     /// `_CHROMS.INF` as in QC_LCMS2-2_23_268-1-1.raw (pwiz `Reader_Waters_Test.data`): a

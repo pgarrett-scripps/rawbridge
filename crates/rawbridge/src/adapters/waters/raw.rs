@@ -12,7 +12,7 @@ use crate::adapters::waters::detail;
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::warn;
 use rawbridge_waters::drift::{DriftBin, decode_drift_scan};
-use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, STAT_SET_MASS, parse_chroms};
+use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, parse_chroms};
 use rawbridge_waters::{
     Calibration, WatersFunction, WatersRawDataset, decode_packed16, decode_value6, parse_extern,
     parse_header_txt,
@@ -736,20 +736,15 @@ impl RawData {
 
     /// `GetScanStat` for a `_FUNCnnn.STS` item, `None` when the function has no such item
     /// (the vendor library returns an empty string). Set Mass falls back to the unnamed item
-    /// 77 of SDK-written files (DDA_IsolationWindow.raw). The value travels as `%g` text (six
+    /// 77 of SDK-written files (DDA_IsolationWindow.raw), and it and Collision Energy to the names
+    /// without a space of files of 2001 (MSV000069968). The value travels as `%g` text (six
     /// significant digits: set mass 1229.81 in 091204_NFDM_008.raw).
     pub(crate) fn sts_stat(&self, function: i32, scan: usize, name: &str) -> Result<Option<f64>> {
         let f = self.wf(function)?;
         let Some(l) = f.stats_layout.as_ref() else {
             return Ok(None);
         };
-        let field = l.field(name).or_else(|| {
-            (name == "Set Mass")
-                .then(|| l.field_by_id(STAT_SET_MASS))
-                .flatten()
-                .filter(|x| x.name.is_empty())
-        });
-        Ok(field
+        Ok(l.named_field(name)
             .and_then(|x| l.value(&f.stats, scan, x))
             .map(|v| sts_stat_value(v as f32)))
     }
@@ -762,10 +757,7 @@ impl RawData {
         let Some(l) = f.stats_layout.as_ref() else {
             return Ok(None);
         };
-        let field = l
-            .field("Set Mass")
-            .or_else(|| l.field_by_id(STAT_SET_MASS).filter(|x| x.name.is_empty()));
-        Ok(field
+        Ok(l.set_mass_field()
             .and_then(|x| l.value(&f.stats, scan, x))
             .map(|v| v as f32))
     }
