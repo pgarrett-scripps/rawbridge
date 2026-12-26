@@ -275,7 +275,10 @@ impl SpectrumListAgilent {
         }
 
         // MHDAC doesn't support centroiding of non-TOF spectra
-        let can_centroid = device_type != DeviceType::TandemQuadrupole;
+        let can_centroid = !matches!(
+            device_type,
+            DeviceType::Quadrupole | DeviceType::TandemQuadrupole
+        );
         let mut do_centroid = can_centroid && ms_levels_to_centroid(ms_level);
 
         let read_err = |e: Error| {

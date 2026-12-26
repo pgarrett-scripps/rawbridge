@@ -68,6 +68,18 @@ fn assert_matches_oracle_with(accession: &str, path: &str, subdir: &str, config:
         .unwrap_or_else(|e| panic!("{accession} {name}: {e}"));
     let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
 
+    let content = |msd: &MSData| {
+        let params = &msd.file_description.file_content.cv_params;
+        let mut terms: Vec<_> = params.iter().map(|p| format!("{:?}", p.cvid)).collect();
+        terms.sort_unstable();
+        terms
+    };
+    assert_eq!(
+        content(&ours),
+        content(&theirs),
+        "{accession} {name}: fileContent"
+    );
+
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
     diff_spectrum_list(
         ours.run.spectrum_list_ptr.as_ref().unwrap().as_ref(),
@@ -446,6 +458,88 @@ fn msv000090864_6560_recalibrated_combined() {
             ..ReaderConfig::default()
         },
     );
+}
+
+/// G6560C, multiplexed and demultiplexed by the PNNL PreProcessor (`ImsMuxProcessing` 3): the empty
+/// drift scans it stores are not listed. The oracle's drift scans (557 MB of mzML) were compared
+/// once, all 145654 equal; the combined frames hold the same points.
+#[test]
+fn msv000103159_6560_demultiplexed() {
+    let config = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..ReaderConfig::default()
+    };
+    let run = "S815172745.d.DeMP.d";
+    assert_matches_oracle_with("MSV000103159", run, "combine", &config);
+    let Some(d) = root().map(|r| r.join("MSV000103159").join(run)) else {
+        return;
+    };
+    if d.is_dir() {
+        let msd = ReaderAgilent
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .unwrap();
+        assert_eq!(msd.run.spectrum_list_ptr.as_ref().unwrap().size(), 145_654);
+    }
+}
+
+fn as_spectra() -> ReaderConfig {
+    ReaderConfig {
+        srm_as_spectra: true,
+        sim_as_spectra: true,
+        ..ReaderConfig::default()
+    }
+}
+
+/// Triple quadrupole MRM, 12 bytes per point (f64 m/z, then f32 intensities).
+#[test]
+fn pxd028510_qqq_mrm() {
+    assert_matches_oracle("PXD028510", "24.d");
+}
+
+/// As above; the same Q1 and Q3 in several retention time windows are separate transitions.
+#[test]
+fn pxd059148_qqq_mrm_retention_time_windows() {
+    assert_matches_oracle("PXD059148", "6383DG_0717_019_F1.d");
+}
+
+#[test]
+fn mtbls14924_qqq_dynamic_mrm() {
+    assert_matches_oracle("MTBLS14924", "IM-CDENs5.d");
+}
+
+/// Collision energies held by the acquisition method only (`IsCollisionEnergyDynamic`).
+#[test]
+fn mtbls13463_qqq_method_collision_energies() {
+    let run = "20240205_AV005-AV148 NUCS_176.d";
+    assert_matches_oracle("MTBLS13463", run);
+    assert_matches_oracle_with("MTBLS13463", run, "srm", &as_spectra());
+}
+
+/// 16 bytes per point (f64 m/z, then f64 intensities), transitions of both polarities.
+#[test]
+fn msv000102622_qqq_mrm_both_polarities() {
+    assert_matches_oracle("MSV000102622", "MP0015_20260616_Sample3_6.d");
+}
+
+/// GC single quadrupole, electron ionization, full scans.
+#[test]
+fn msv000090294_gc_single_quadrupole() {
+    assert_matches_oracle("MSV000090294", "ABF_Pp_KM436_FAMEs_r3_12.D");
+}
+
+/// SIM on a 6410 triple quadrupole: the pwiz fixture, and a copy whose scans alternate between two
+/// ions.
+#[test]
+fn sim_triple_quadrupole() {
+    assert_matches_oracle_with("sim", "reserpine-MS2sim-010.d", "", &as_spectra());
+    assert_matches_oracle_with("sim", "reserpine-two-ions.d", "", &as_spectra());
+}
+
+/// SIM and full scans in turn on a GC single quadrupole: MTBLS12618 N3.D without its empty second
+/// time segment, on which msconvert fails.
+#[test]
+fn sim_gc_single_quadrupole() {
+    assert_matches_oracle_with("sim", "N3-one-segment.D", "", &as_spectra());
 }
 
 /// Chip-cube acquisition (IonMode 512) without an MSPeak.bin: pwiz fails on it

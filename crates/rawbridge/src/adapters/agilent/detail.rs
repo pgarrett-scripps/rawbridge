@@ -13,6 +13,8 @@ use rawbridge_msdata::model::*;
 /// MassHunter `DeviceType` of the mass spectrometer (Devices.xml `<Type>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceType {
+    /// Code 2, observed on GC single quadrupoles (5977; MSV000090294).
+    Quadrupole,
     /// Code 4, observed on TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile.d (G6220A).
     TimeOfFlight,
     /// Code 5, observed on the seven 6410 triple-quadrupole fixtures.
@@ -25,6 +27,7 @@ impl DeviceType {
     /// The Devices.xml type code, when it is a verified mass-spectrometer code.
     pub fn from_code(code: i32) -> Option<Self> {
         match code {
+            2 => Some(DeviceType::Quadrupole),
             4 => Some(DeviceType::TimeOfFlight),
             5 => Some(DeviceType::TandemQuadrupole),
             6 => Some(DeviceType::QuadrupoleTimeOfFlight),
@@ -70,6 +73,8 @@ impl MSScanType {
 pub enum IonizationMode {
     /// 1: multimode (ESI + APCI) source, which pwiz's table does not translate.
     MultiMode,
+    /// 2: electron ionization (MSV000090294).
+    Ei,
     /// 32: atmospheric pressure chemical ionization.
     Apci,
     /// 64: electrospray.
@@ -83,6 +88,7 @@ impl IonizationMode {
     pub fn from_code(code: i32) -> Option<Self> {
         match code {
             1 => Some(IonizationMode::MultiMode),
+            2 => Some(IonizationMode::Ei),
             32 => Some(IonizationMode::Apci),
             64 => Some(IonizationMode::Esi),
             512 => Some(IonizationMode::NanoEsi),
@@ -142,6 +148,7 @@ pub fn create_instrument_configurations(
         let mut ic = InstrumentConfiguration::default();
         ic.component_list.push(source);
         let parts: &[(CVID, i32)] = match device_type {
+            DeviceType::Quadrupole => &[(MS_quadrupole, 2), (MS_electron_multiplier, 3)],
             DeviceType::TimeOfFlight => &[
                 (MS_time_of_flight, 2),
                 (MS_multichannel_plate, 3),
@@ -189,9 +196,9 @@ pub fn translate_as_spectrum_type(scan_type: MSScanType) -> CVID {
 /// `translateAsActivationType`.
 pub fn translate_as_activation_type(device_type: DeviceType) -> CVID {
     match device_type {
-        DeviceType::TandemQuadrupole | DeviceType::QuadrupoleTimeOfFlight => {
-            MS_beam_type_collision_induced_dissociation
-        }
+        DeviceType::Quadrupole
+        | DeviceType::TandemQuadrupole
+        | DeviceType::QuadrupoleTimeOfFlight => MS_beam_type_collision_induced_dissociation,
         // no collision cell, but this kind of activation is still possible
         DeviceType::TimeOfFlight => MS_in_source_collision_induced_dissociation,
     }
@@ -208,6 +215,7 @@ pub fn translate_as_polarity_type(polarity: IonPolarity) -> CVID {
 /// `translateAsIonizationType` (None = CVID_Unknown).
 pub fn translate_as_ionization_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
+        IonizationMode::Ei => Some(MS_electron_ionization),
         IonizationMode::Apci => Some(MS_atmospheric_pressure_chemical_ionization),
         IonizationMode::Esi => Some(MS_microelectrospray),
         IonizationMode::NanoEsi => Some(MS_nanoelectrospray),
@@ -218,7 +226,7 @@ pub fn translate_as_ionization_type(mode: IonizationMode) -> Option<CVID> {
 /// `translateAsInletType` (None = CVID_Unknown).
 pub fn translate_as_inlet_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
-        IonizationMode::Apci => Some(MS_direct_inlet),
+        IonizationMode::Ei | IonizationMode::Apci => Some(MS_direct_inlet),
         IonizationMode::Esi => Some(MS_electrospray_inlet),
         IonizationMode::NanoEsi => Some(MS_nanospray_inlet),
         IonizationMode::MultiMode => None,

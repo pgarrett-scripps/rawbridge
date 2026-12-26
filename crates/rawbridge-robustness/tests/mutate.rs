@@ -1030,6 +1030,70 @@ fn agilent_ims_recalibrated_d() {
     );
 }
 
+/// Agilent triple quadrupole MRM with 12 bytes per point and one of 16, collision energies in the
+/// acquisition method, transitions in retention time windows and of both polarities.
+#[test]
+fn agilent_mrm_d() {
+    mutate_public_agilent(
+        "PXD059148/6383DG_0717_019_F1.d",
+        &["AcqData/MSScan.bin", "AcqData/MSPeak.bin"],
+        64,
+    );
+    mutate_public_agilent(
+        "MTBLS13463/20240205_AV005-AV148 NUCS_176.d",
+        &[
+            "AcqData/MSScan.bin",
+            "AcqData/MRM NUCS new optim_long wash.m/192_1.xml",
+        ],
+        48,
+    );
+    mutate_public_agilent(
+        "MSV000102622/MP0015_20260616_Sample3_6.d",
+        &["AcqData/MSScan.bin", "AcqData/MSPeak.bin"],
+        24,
+    );
+}
+
+/// Agilent GC single quadrupole, full scans.
+#[test]
+fn agilent_single_quadrupole_d() {
+    mutate_public_agilent(
+        "MSV000090294/ABF_Pp_KM436_FAMEs_r3_12.D",
+        &["AcqData/MSScan.bin", "AcqData/MSPeak.bin"],
+        64,
+    );
+}
+
+/// Agilent SIM: triple quadrupole, and single quadrupole with full scans in between.
+#[test]
+fn agilent_sim_d() {
+    for run in ["sim/reserpine-two-ions.d", "sim/N3-one-segment.D"] {
+        mutate_public_agilent(
+            run,
+            &[
+                "AcqData/MSScan.bin",
+                "AcqData/MSPeak.bin",
+                "AcqData/Devices.xml",
+            ],
+            48,
+        );
+    }
+}
+
+/// A demultiplexed 6560 run, which stores its empty drift scans (MSV000103159).
+#[test]
+fn agilent_ims_demultiplexed_d() {
+    mutate_public_agilent(
+        "MSV000103159/S815172745.d.DeMP.d",
+        &[
+            "AcqData/IMSFrame.bin",
+            "AcqData/IMSFrameMeth.xml",
+            "AcqData/MSScan.bin",
+        ],
+        24,
+    );
+}
+
 /// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]

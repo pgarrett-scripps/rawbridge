@@ -40,7 +40,7 @@ converted by the ed8dc8a oracle with a scratch manifest (cells default, `--32 --
 | RS080906_MMI_PIscan_CE35_250ms.d | 6410 QQQ, product ion, multimode source | A | A | A | A | A (1) |
 | Thyrxox 5 TS Diff Scan B.d | 6410 QQQ, negative, scan + product ion + MRM | A | A | A | A | A (1) |
 | 3T3-L1_LD.d (4) | G6549A Q-TOF (layout 6), data-dependent MS/MS, profiles + centroids, LowflowPump signals | A (5) | | | | A (5) |
-| reserpine-MS2sim-010.d | 6410 QQQ, SIM | fails closed (2) | (2) | (2) | (2) | (2) |
+| reserpine-MS2sim-010.d | 6410 QQQ, SIM | A (2) | | A (2) | | |
 | ImsSynth*.d (6) | 6560 IM-QTOF: drift scans, all-ions frames | A (6) | | | | |
 
 The image's msdiff agrees with tier A on all 36 mzML outputs. The tarball's reference mzML files predate
@@ -57,7 +57,7 @@ one-point centroid block (12 bytes, the length of a one-bin quadrupole profile) 
 runs with a warning, as in the oracle, and is recorded as such. The QQQ cells of this column were
 measured with an earlier wiring of the same picker. The MRM Neg C5 cell is tier A because the picker
 reads no zero-intensity one-point spectra there (MRM scans stay chromatograms without `--srmAsSpectra`).
-(2): see "Modes that fail closed".
+(2) Compared by `sim_triple_quadrupole` in `crates/rawbridge/tests/agilent_public_data.rs`; see "SIM".
 (3) A spectrum of fewer than 10 points without a positive intensity: pwiz's lowest observed m/z loop reads indexes
 0 to 9 whatever the array size, so what it writes is undefined (MRM Neg C5.d `--srmAsSpectra`: 0.0 for 2482 spectra,
 nothing for 13, 2.2e-308 for 2). We write no lowest observed m/z. The same holds for DAD spectra.
@@ -78,7 +78,8 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | What pwiz writes | Source here | Rule (fixtures) |
 | --- | --- | --- |
 | identify | directory with `AcqData/mspeak.bin` or `msprofile.bin` | names matched case-insensitively (pwiz runs on Windows); a path containing `.d/AcqData/mspeak.bin` is identified too but `read` needs the directory |
-| device type, `instrument model` userParam | Devices.xml `<Type>` / `<Name>` of the MS device | 4 = TimeOfFlight "TOF" (TOF fixture), 5 = TandemQuadrupole (the 6410 fixtures), 6 = Q-TOF "QTOF" (3T3-L1_LD.d). Every other code is an LC module, see "Device signals" |
+| device type, `instrument model` userParam | Devices.xml `<Type>` / `<Name>` of the MS device | 2 = Quadrupole (single quadrupole, GC: MSV000090294, MTBLS12618), 4 = TimeOfFlight "TOF" (TOF fixture), 5 = TandemQuadrupole (the 6410 fixtures), 6 = Q-TOF "QTOF" (3T3-L1_LD.d). Every other code is an LC module, see "Device signals" |
+| single quadrupole instrument configuration | device type 2 | quadrupole, electron multiplier (MSV000090294) |
 | Q-TOF instrument configuration | device type 6 | quadrupole, quadrupole, time-of-flight, microchannel plate, photomultiplier (orders 2-6); activation beam-type CID (3T3-L1_LD.d) |
 | Q-TOF profile spectra | MSProfile.bin block (LZF, i32 counts on a flight-time grid), DefaultMassCal.xml calibration | MHDAC returns every bin of the block calibrated (`mz(first + k * step)`) plus one zero bin at k = n: the scan window is m/z(bin 0) to m/z(bin n) (equal to the block's MaxX) and spectra whose last stored bin is non-zero end with that zero; pwiz's zero-run trimming does the rest. m/z within 2e-11 relative |
 | Q-TOF centroids (`peakPicking vendor`) | MSPeak.bin block | as stored; a scan whose centroid block holds 0 points gives an empty centroid spectrum with scan window 0-0 and `centroided min/max` |
@@ -91,17 +92,19 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | VWD signal chromatograms | `VWD1.cd`/`.cg` | the detector signals (kind 1: `VWD1 A: Wavelength=214 nm`, `B: Wavelength=280 nm`) as absorption chromatograms, values as stored; its reference, lamp and temperature curves (kind 2) are not written (PXD073416) |
 | signal chromatogram order | Devices.xml | by device in Devices.xml order (the n-th device of a name owns `<Name><n>.cd`), signals in file order within a device: IsoPump before BinPump (PXD020215), BinPump before LowflowPump (PXD032664), VWD, BinPump 1, BinPump 2 (PXD073416) |
 | instrument serial number | Devices.xml `<SerialNumber>` of the MS device | "0" (TOF), "USxxxxxxxx"; written only when non-blank (Thyrxox has none) |
-| ionization source | MSScan `IonMode` | 64 -> ESI (microelectrospray + electrospray inlet), 512 -> nanoESI (nanoelectrospray + nanospray inlet, PXD032664), 32 -> APCI (+ direct inlet), 1 -> multimode: no source and so no componentList (RS080906_MMI) |
-| scan type | MSScan `ScanType` | 1 scan (MS1 spectrum), 256 MRM (SRM spectrum), 512 product ion (MSn spectrum), 2048 neutral loss (constant neutral loss spectrum), 2 SIM (fails closed) |
+| ionization source | MSScan `IonMode` | 2 -> electron ionization (+ direct inlet, MSV000090294), 64 -> ESI (microelectrospray + electrospray inlet), 512 -> nanoESI (nanoelectrospray + nanospray inlet, PXD032664), 32 -> APCI (+ direct inlet), 1 -> multimode: no source and so no componentList (RS080906_MMI) |
+| scan type | MSScan `ScanType` | 1 scan (MS1 spectrum), 256 MRM (SRM spectrum), 512 product ion (MSn spectrum), 2048 neutral loss (constant neutral loss spectrum), 2 SIM (SIM spectrum) |
 | polarity | MSScan `IonPolarity` | 0 positive, 1 negative |
 | spectra format (fileContent) | per scan: quadrupole profile = profile; point list / TOF centroids = peak; TOF scans declare both | Mixed (GFb, Thyrxox, TOF), Profile (APCI, NL, MMI) |
 | TIC, base peak intensity | MSScan `TIC`, `BasePeakValue` as f32 | pwiz writes floats (5 fractional digits) |
 | base peak m/z, scan start time | MSScan `BasePeakMZ`, `ScanTime` | doubles |
-| spectrum data | quadrupole profile: MSProfile.bin format 2 block, every bin, m/z = the f32 grid point `first + k * 0.1` written through its 7-significant-digit decimal form (150.1, not 150.10000610351562; all 2.1 million profile points of the fixtures); point lists: MSPeak.bin; TOF: MSPeak.bin centroids | when MSScan declares a TOF profile but MSProfile.bin is absent, MHDAC returns the centroids for the profile call (TOF fixture: "NoProfile") |
+| spectrum data | quadrupole profile: MSProfile.bin format 2 block, every bin, m/z = the f32 grid point `first + k * 0.1` written through its 7-significant-digit decimal form (150.1, not 150.10000610351562; all 2.1 million profile points of the fixtures); point lists: MSPeak.bin, see "Point lists"; TOF: MSPeak.bin centroids | when MSScan declares a TOF profile but MSProfile.bin is absent, MHDAC returns the centroids for the profile call (TOF fixture: "NoProfile") |
 | scan window (`getMeasuredMassRange`) | first and last x of the returned (untrimmed) spectrum | quadrupole profile 150-1600, 50-1600, 100-800 (equals MSScan MeasuredMassRangeMin/Max where the layout has them; Thyrxox's does not); point lists and TOF centroids: first/last point, with `centroided min/max` |
 | collision energy | abs(MSScan `CollisionEnergy`) | negative scans store -20, pwiz writes 20.0 (MRM Neg C5, Thyrxox) |
+| collision energy of MRM transitions with `IsCollisionEnergyDynamic` set | the acquisition method, `AcqData/<method>.m/192_1.xml` | that of the `scanElement` with the nearest `ms2LowMz` in the scan's time segment and scan segment (`TimeSegmentID`, `ScanMethodID` = their `index`), the first on ties, Q1 not used; 0 when the method has none for that segment, with a warning here (MTBLS13463, and copies with edited methods). With the flag at 0 the stored energy is used, also when the method says otherwise |
 | precursor peak intensity | MSScan `TIC` (double) | product ion and MRM scans: pwiz's precursor intensity equals the scan's TIC (GFb 1.339782e06, Thyrxox 71.0) |
 | MRM transitions | MRM rows grouped by time segment, scan method, Q1, collision energy, polarity | every product (point index) of a group gives one transition per distinct stored product m/z; Q3 = stored m/z - 0.004 (480.25 -> 480.246, 196.0 -> 195.996, 813.150024414 -> 813.146024414); start/end = first/last row time of the group; all transitions of an index share the group's chromatogram (Thyrxox Q3 126.795804687 and 126.796003052 are identical 96-point chromatograms) |
+| order of the transitions | the values above | positive before negative (MSV000102622, one change of polarity in 443), then Q1, Q3, start time. The same Q1 and Q3 in several retention time windows are separate transitions (23 of 23 in PXD059148, MTBLS14924 and MSV000102622) |
 | transition order | sorted by Q1, then Q3 | MRM Neg C5 (Q1 ascending while start times descend), Thyrxox, GFb |
 | SRM chromatogram | as pwiz: CID, collision energy without unit, product target Q3 | |
 | DAD signal chromatogram | `DAD1.cd`/`DAD1.cg` signal A | id `DAD1 A: Sig=272,16 Ref=360,100` (file stem, signal name, description), times `t0 + k * dt` in minutes, values as stored (no scale), absorbance unit; the TCC1 readings are not written |
@@ -110,6 +113,32 @@ centroids). A two-spectrum slice (`index 1292 1341`) settled precursor grouping 
 | startTimeStamp | Contents.xml `AcquiredTime` + "Z" | zone-less `YYYY-MM-DDTHH:MM:SS` on the pwiz fixtures; already ending in `Z`, written as is (PXD007772, PXD020215, PXD020434); with a fraction and offset (`2024-06-26T20:31:03.5335585+09:00`) converted to UTC with the fraction dropped (`2024-06-26T11:31:03Z`, 3T3-L1_LD.d) |
 | sourceFile list | every file of AcqData except .mzxml/.mzdata/.mgf/.ms2/.txt, NTFS order (upper-cased ordinal); default = last `.bin` | |
 | `globalChromatogramsAreMs1Only` | TIC of the rows with MS level 1 | pwiz reference GFb_4Scan_TimeSegs_1530_100ng-combineIMS-globalChromatogramsAreMs1Only.mzML (Reader::Config only; msconvert has no option for it) |
+
+### Point lists
+
+Quadrupole point lists in MSPeak.bin hold n m/z, then n intensities:
+
+| Bytes per point | Stored as | Seen in |
+| --- | --- | --- |
+| 8 | f32 m/z, i32 or f32 intensity | the 6410 fixtures |
+| 12 (format 3) | f64 m/z, f32 intensity | triple quadrupoles, B.07.00 to 10.1: PXD028510, PXD059148, MTBLS13463, MTBLS14924 |
+| 16 (format 1, no MSProfile.bin) | f64 m/z, f64 intensity | triple quadrupole 12.3 (MSV000102622); GC single quadrupoles (MSV000090294, MTBLS12618) |
+
+Single quadrupole m/z are single-precision numbers: msconvert writes the shortest decimal of each (74.1, not
+74.0999984741211; all 610718 points of MSV000090294). SIM m/z of a triple quadrupole are rounded to 0.01 (609.296875
+is 609.3, 500.09375 is 500.09).
+
+### SIM
+
+Each m/z monitored anywhere in the run is one transition, in m/z order. Its Q1 is that m/z less 0.05. Its
+intensity in every scan of the run, full scans included, is the sum of the points from 0.05 below to 0.05 above the
+m/z, and it starts and ends with the run. Scan methods make no difference. Equal to msconvert on
+reserpine-MS2sim-010.d, on MTBLS12618 N3.D (2102 SIM and 2100 full scans) and on four edited copies: ions that
+change halfway, with and without a new scan method, ions that alternate, and a run that starts and ends with full
+scans.
+
+msconvert fails on N3.D as deposited ("Validation failed for time segment - 2": a time segment without scans); this
+reader reads it. The comparison is with a copy without that segment.
 
 ## Ion mobility (6560)
 
@@ -120,17 +149,19 @@ ImsSynth*.d (pwiz fixtures) and MTBLS427 `20150813_1_pos_GC.d` (G6560A, 12480 dr
 | --- | --- | --- |
 | frames | `IMSFrame.bin` (through `IMSFrame.xsd`), `IMSFrameMeth.xml` | every frame in file order, named 1, 2, ... (frames without drift scans included) |
 | drift bins per frame | first frame's method `MaxMsPerFrame` | less one (the frame-summed spectrum): 355 gives 354 (ImsSynth*), 417 gives 416 (MTBLS427); `scanId` = frame index * that + drift bin - 1 |
-| drift scan | MSScan drift-bin records (`DriftBin` > 0) | listed when stored (non-empty) in drift order; drift time (bin - 1) * `FrameDtPeriod` |
+| drift scan | MSScan drift-bin records (`DriftBin` > 0) | listed when stored (non-empty) in drift order; demultiplexed files also store their empty ones, as a 20-byte block and a TIC of 0, and those are not listed (MSV000103159: 145654 of 331155 listed); drift time (bin - 1) * `FrameDtPeriod` |
 | drift-scan array | the stored bins of the MSProfile.bin block | bin 0 at zero intensity (not when the first stored bin is 0 or 1), every stored bin (stored zeros included), a zero before and after each run of non-zero bins where at least two bins are missing, nothing after the last stored bin; then pwiz's zero-run filter. A one-bin gap between non-zero bins gets no zero (MTBLS427) |
 | scan window | that array | its first and last m/z |
-| combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero at the bin after its last stored bin; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin`. The m/z of that closing zero differs from MIDAC's by up to 1.1e-9 relative and every other point is exact on ImsSynth*; on MTBLS427 all m/z agree within 1.2e-10 relative |
+| combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero as far after its last point as that is from the one before it; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin`. All m/z are equal on every ion mobility run compared (2e-16 relative at most) |
 | TIC, base peak, lowest and highest m/z | the written arrays | pwiz's `calculatePeakMetadata` (points of non-zero intensity) |
+| spectra format (fileContent) | method `TfsStorageMode` | 1: centroid and profile (MTBLS427, MSV000090864, MSV000103159); 2: profile (ImsSynth*) |
 | MS level, collision energy | frame `FragClass`, method `FragEnergySegments` | `FragClass` 2: MS2 all-ions, collision energy = the ramp's last (and largest) energy (ImsSynthAllIons: 20, 20, 30 eV gives 30), precursor CID with a window over the scan window; 0 or 1: MS1, no energy allowed |
 | TIC chromatogram | frame `FrameScanTime`, `FrameTic` | one point per frame; `FrameTic` as stored (NaN when unset, as pwiz writes it); ms level 1 for every frame; MS1-only keeps the low-energy frames (pwiz reference ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML) |
 | metadata | Contents.xml | instrument model `InstrumentName`, MassHunter version `AcqSoftwareVersion`, no serial number, no ionization mode (no componentList) |
 
 Refused, because the drift time, m/z, intensities or MS level are not known: frame methods other than sample frames
-with a single trap and no demultiplexing (`FrameType`, `ImsMuxProcessing`, `ImsTrapMode` 1; `ImsGateMode` 1 or 2);
+with a single trap (`FrameType`, `ImsTrapMode` 1; `ImsGateMode` 1 or 2; `ImsMuxProcessing` 1 none or 3 after the
+run, not 2 in real time);
 compressed drift-bin blocks; a drift scan whose first stored bin is a zero; frames out of order; drift-bin widths that
 change between methods; high-energy frames whose energy is fixed (msconvert writes them as MS1) or whose ramp does not end
 at its largest energy; low-energy frames with a collision energy; drift records with an m/z of interest;
@@ -170,6 +201,7 @@ compared: All Ions, Targeted MS/MS, profile-only Q-TOF data and 6560 ion mobilit
 |---|---|---|---|---|
 | 6560 ion mobility | G6560A, G6560sim | `6560 IM-QTOF B.06.00 (B6032)`, `6200 series TOF/6500 series Q-TOF B.06.00 (B6000)` | positive | MTBLS427, ImsSynth*.d |
 | 6560 multiplexed, not demultiplexed; recalibrated by IM-MS Reprocessor | G6560A | `6200 series TOF/6500 series Q-TOF B.09.00 (B9044.1 SP1)` | positive | MSV000090864 |
+| 6560 demultiplexed after the run (PNNL PreProcessor) | G6560C | `6200 series TOF/6500 series Q-TOF (11.0.203.0)` | negative | MSV000103159 |
 | Q-TOF All Ions | G6546A | `6200 series TOF/6500 series Q-TOF (11.0.221.1)` | positive | MTBLS8088 |
 | Targeted MS/MS (self-referencing product-ion scans) | G6545B | `6200 series TOF/6500 series Q-TOF B.08.00 (B8058.0)` | negative | MTBLS1334 |
 | Profiles only (no centroid block, no MSPeak.bin) | G6520B, G6538A | none named | positive | MSV000090781, PXD000479 |
@@ -185,10 +217,7 @@ cut-off `.sp`); a start time in a form other than the three above; an ion source
 
 **Refused:**
 
-- (2) SIM scans (`ScanType` 2): MHDAC's SIM transition Q1 is 609.25 where the record stores 609.3 and the
-  point 609.296875 (reserpine-MS2sim-010.d); the rule is not reproducible from one example, and no public
-  LC/MS SIM acquisition was found (PRIDE, MetaboLights, MassIVE, Zenodo, figshare; round 2, 2026-12-20). The whole file
-  fails because the chromatogram list always holds the SIM transitions.
+- SIM scans of both polarities, or together with MRM scans (no public file found; the order of the transitions is unknown).
 - Ion-mobility data outside the verified frame modes (see "Ion mobility (6560)").
 - Values the reader would have to guess: a scan whose `MassCalOffset` is not 0 but names no readable
   MSMassCal.bin record (0 means the default calibration); a calibration with other steps than Traditional and
@@ -198,7 +227,7 @@ cut-off `.sp`); a start time in a form other than the three above; an ion source
   (IMSFrame `IsolationMz` set).
 - A user calibration (see "User calibrations") in ion-mobility data, or whose index leaves out a scan, lists
   one twice, or points outside MSUserCal.bin.
-- Devices.xml type codes 1 to 3 (2 single quadrupole, 3 ion trap); several MS devices; MSScan layouts other than
+- Devices.xml type codes 1 and 3 (ion trap); several MS devices; MSScan layouts other than 2 (single quadrupole),
   4 (TOF), 5 (QQQ) and 6 (Q-TOF).
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
   MSProfile.bin. TOF profiles are verified on one G6230B acquisition (PXD073416) only.
@@ -217,9 +246,10 @@ cut-off `.sp`); a start time in a form other than the three above; an ion source
 - Quadrupole profiles sampled at a step other than 0.1 m/z (the m/z grid and its decimal conversion are
   verified at 0.1 only).
 - Triple-quadrupole records with other than one spectrum block, blocks other than the quadrupole profile
-  (format 2, 8 + 4n bytes) and point lists (format 3, or format 1 of 8n bytes), empty spectra.
-- MRM: two groups giving the same (Q1, Q3); transitions of both polarities; a group whose rows hold
-  different product counts (order and merging unverified).
+  (format 2, 8 + 4n bytes) and point lists (see "Point lists"), empty spectra. Single-quadrupole records other than
+  point lists of 16 bytes per point.
+- MRM: two transitions of the same polarity, Q1, Q3 and start time; a group whose rows hold different product
+  counts (order and merging unverified).
 - Directories without spectra: no MSPeak.bin, and MSProfile.bin missing or empty (PXD031927 SNT_Rat_1_2.d was
   deposited so: 0 bytes). pwiz fails on it too ("Could not find file ...MSPeak.bin").
 - A file path (`.d/AcqData/MSPeak.bin`) instead of the `.d` directory (pwiz's `fillInMetadata` fails on it too).
@@ -259,6 +289,23 @@ smallest `.d` is 7 MB unzipped.
 | MTBLS8088 | Me_27_UV_auto_POs_2.d.zip (1d33bef7...e1f63bf09) | G6546A Q-TOF, Auto MS/MS (DDA), DAD, HiP-ALS, IsoPump, BinPump, TCC | matches (4030 spectra incl. DAD, 6 chromatograms) |
 | MTBLS8088 | P_UV2_2_allions.d.zip (4763ea4f...38a333) | G6546A Q-TOF, All Ions (0, 10, 20, 40 eV), LC modules as above | matches (3510 spectra incl. DAD) |
 | MTBLS427 | 20150813_1_pos_GC.d.zip (23b0ac17...1ce52) | G6560A IM-QTOF, MS1 frames, single gate, MSMassCal-free two-step calibration | matches, drift scans (12480) and combined (30 frames) |
+
+Runs drawn at random from the public repositories (2026-12-26), each compared in full with msconvert, metadata
+included; the numbers are the first digits of the SHA-256 of `AcqData/MSScan.bin`:
+
+| Accession | Run | Instrument, mode | Result |
+| --- | --- | --- | --- |
+| PXD028510 | 24.d (57577f78) | triple quadrupole, B.07.00, MRM | matches (68 transitions; 19610 scans with `--srmAsSpectra`) |
+| PXD059148 | 6383DG_0717_019_F1.d (fbb5f428) | triple quadrupole, B.08.02, MRM in retention time windows | matches (15456 scans) |
+| MTBLS14924 | IM-CDENs5.d (eabdab73) | triple quadrupole, 10.1, dynamic MRM | matches (65674 scans) |
+| MTBLS13463 | 20240205_AV005-AV148 NUCS_176.d (20684c02) | 6495C, 10.1, MRM with the collision energies in the method | matches (11123 scans) |
+| MSV000102622 | MP0015_20260616_Sample3_6.d (0c8db7f8) | 6495D, 12.3, dynamic MRM, 437 positive and 6 negative transitions | matches (73066 scans, 11 of zero intensity as in (3)) |
+| MSV000090294 | ABF_Pp_KM436_FAMEs_r3_12.D (3c0f5391) | GC single quadrupole, electron ionization, full scans | matches (5017 spectra) |
+| MTBLS12618 | N3.D | GC single quadrupole, SIM and full scans | msconvert fails; matches without the empty time segment (4202 scans) |
+| MSV000103159 | S815172745.d.DeMP.d (d5455df6) | 6560C, demultiplexed, negative | matches, drift scans (145654) and combined (669 frames) |
+
+No public file shows, and so no comparison covers: chemical ionization, SIM of both polarities or next to MRM, MRM
+transitions with the same start time, demultiplexing in real time, ion traps.
 
 Download URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/` + `2019/11/PXD007772/`, `2021/09/PXD020215/`,
 `2020/09/PXD020434/`, `2023/01/PXD031927/`, `2023/11/PXD032664/`, `2026/09/PXD073416/` + the file name; MetaboLights:
