@@ -891,6 +891,29 @@ fn public_point_flags_below_the_mass() {
     }
 }
 
+/// The first scans of public MSV000094672 20240430_CUTplusDNA_40to1_HDX_15.raw (SYNAPT G2-Si, ion mobility):
+/// in scans 1, 7, 9 and 14 of function 1 a drift bin has ions at the first index or next to it. Such a
+/// bin has the zero-intensity points pwiz gives it, and there is no warning.
+#[test]
+fn public_ions_at_the_first_index() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MSV000094672");
+    let raw = root.join("excerpt/CUTplusDNA_excerpt.raw");
+    for (reference, combined) in [("bins", false), ("combined", true)] {
+        let cfg = ReaderConfig {
+            combine_ion_mobility_spectra: combined,
+            ..Default::default()
+        };
+        let reference = root.join(format!(
+            "pwiz-3.0.26121/{reference}/CUTplusDNA_excerpt.mzML"
+        ));
+        let ((), warnings) = rawbridge_msdata::warning::collect(|| {
+            assert_matches_at(&raw, &reference, &cfg, None, true);
+        });
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+}
+
 /// Windows at the start, middle and end of the whole SYNAPT XS run
 /// LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01.raw (PRIDE PXD028735, 6 GB) against pwiz
 /// 3.0.26121 run on it with `--filter "index [..]"`: each drift bin, `--combineIonMobilitySpectra`
