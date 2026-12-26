@@ -1,6 +1,6 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Agilent/ChromatogramList_Agilent.cpp and
 // ChromatogramList_Agilent.hpp at ed8dc8a (Apache-2.0). See NOTICE. The vendor-API calls are
-// answered by crate::adapters::agilent::data; SIM transitions and pump (pressure, flow) signals fail closed there.
+// answered by crate::adapters::agilent::data.
 
 //! `ChromatogramList_Agilent`.
 
@@ -77,7 +77,6 @@ impl ChromatogramListAgilent {
 
         let data = self.data.clone();
         for (k, t) in data.transitions.iter().enumerate() {
-            // MRM only: SIM transitions fail closed in MassHunterData::open
             let polarity = ChromatogramListBase::polarity_string_for_filter(
                 if t.polarity == IonPolarity::Negative {
                     MS_negative_scan
@@ -85,6 +84,16 @@ impl ChromatogramListAgilent {
                     MS_positive_scan
                 },
             );
+            if t.sim {
+                let id = format!(
+                    "{polarity}SIM SIC Q1={} start={} end={}",
+                    nosci9(t.q1),
+                    nosci9(t.start),
+                    nosci9(t.end)
+                );
+                self.push(id, MS_SIM_chromatogram, Source::Transition(k));
+                continue;
+            }
             let id = format!(
                 "{polarity}SRM SIC Q1={} Q3={} start={} end={}",
                 nosci9(t.q1),
@@ -213,15 +222,18 @@ impl ChromatogramList for ChromatogramListAgilent {
                     .precursor
                     .isolation_window
                     .set(MS_isolation_window_target_m_z, t.q1, MS_m_z);
-                result.precursor.activation.set_cv(MS_CID);
-                result
-                    .precursor
-                    .activation
-                    .set_value(MS_collision_energy, t.collision_energy);
-                result
-                    .product
-                    .isolation_window
-                    .set(MS_isolation_window_target_m_z, t.q3, MS_m_z);
+                if !t.sim {
+                    result.precursor.activation.set_cv(MS_CID);
+                    result
+                        .precursor
+                        .activation
+                        .set_value(MS_collision_energy, t.collision_energy);
+                    result.product.isolation_window.set(
+                        MS_isolation_window_target_m_z,
+                        t.q3,
+                        MS_m_z,
+                    );
+                }
                 if detail_level < DetailLevel::FullMetadata {
                     return Ok(Arc::new(result));
                 }

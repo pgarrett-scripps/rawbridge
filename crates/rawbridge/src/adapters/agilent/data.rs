@@ -47,9 +47,15 @@ fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
 /// read too, with a warning: msconvert's output does not depend on the three beyond the polarity
 /// term, on copies of these runs with another model, writer or polarity.
 type Compared = &'static [(&'static str, &'static str, IonPolarity)];
-/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures and MSV000090864
-/// `60- Compound 14_1.d` (multiplexed, not demultiplexed, recalibrated by IM-MS Reprocessor).
+/// 6560 ion mobility: MTBLS427, the pwiz `ImsSynth*.d` fixtures, MSV000090864
+/// `60- Compound 14_1.d` (multiplexed, not demultiplexed, recalibrated by IM-MS Reprocessor) and
+/// MSV000103159 (demultiplexed by the PNNL PreProcessor).
 const IMS_COMPARED: Compared = &[
+    (
+        "G6560C",
+        "6200 series TOF/6500 series Q-TOF (11.0.203.0)",
+        IonPolarity::Negative,
+    ),
     (
         "G6560A",
         "6560 IM-QTOF B.06.00 (B6032)",
@@ -120,6 +126,68 @@ fn read_text(acq: &Path, name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(b).into_owned())
 }
 
+/// The contents of the elements `name` (without attributes) of `xml`, in order.
+fn elements<'a>(xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+    let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+    let mut rest = xml;
+    std::iter::from_fn(move || {
+        let body = &rest[rest.find(&open)? + open.len()..];
+        let end = body.find(&close)?;
+        rest = &body[end + close.len()..];
+        Some(&body[..end])
+    })
+}
+
+/// Collision energies of an MRM method by time segment and scan segment (the scan records'
+/// `TimeSegmentID` and `ScanMethodID`): product m/z and energy of its transitions, in method order.
+type MethodEnergies = BTreeMap<(i32, i32), Vec<(f64, f64)>>;
+
+/// The energies in the triple quadrupole's acquisition method, `AcqData/<method>.m/192_1.xml`;
+/// empty when there is none.
+fn method_energies(acq: &Path) -> MethodEnergies {
+    let mut methods: Vec<PathBuf> = std::fs::read_dir(acq)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m")))
+        .collect();
+    methods.sort();
+    let xml = methods.iter().find_map(|m| read_text(m, "192_1.xml"));
+    parse_method_energies(xml.as_deref().unwrap_or_default())
+}
+
+fn parse_method_energies(xml: &str) -> MethodEnergies {
+    let number = |xml: &str, name: &str| -> Option<f64> {
+        let value = elements(xml, name).next()?.trim().parse::<f64>();
+        value.ok().filter(|v| v.is_finite())
+    };
+    let index = |xml: &str| elements(xml, "index").next()?.trim().parse::<i32>().ok();
+    let mut energies = MethodEnergies::new();
+    for time_segment in elements(xml, "timeSegment") {
+        for scan_segment in elements(time_segment, "scanSegment") {
+            let (Some(t), Some(s)) = (index(time_segment), index(scan_segment)) else {
+                continue;
+            };
+            let of_segment = elements(scan_segment, "scanElement")
+                .filter_map(|e| Some((number(e, "ms2LowMz")?, number(e, "collisionEnergy")?)));
+            energies.entry((t, s)).or_default().extend(of_segment);
+        }
+    }
+    energies
+}
+
+/// An m/z stored as an f32 widened to f64, as the decimal number it was: 50.970001220703125 is 50.97.
+/// Any other value is returned as it is.
+fn decimal_of_f32(v: f64) -> f64 {
+    let single = v as f32;
+    if f64::from(single) == v {
+        single.to_string().parse().unwrap_or(v)
+    } else {
+        v
+    }
+}
+
 /// How MHDAC returns a scan's spectrum (`getProfileSpectrumByRow` / `getPeakSpectrumByRow`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BlockKind {
@@ -156,15 +224,20 @@ pub(crate) struct Row {
     /// base peak intensity by it, in spectra and in the TIC chromatogram, but not the precursor
     /// intensity (3T3-L1_LD.d, factors 1.648, 5.363, 2.687).
     pub chrom_scale: f64,
+    /// MSScan `IsCollisionEnergyDynamic`: the record's collision energy is not the one used; the
+    /// acquisition method holds one for each product.
+    pub dynamic_energy: bool,
     /// The precursor m/z MHDAC reports (MS/MS rows): MSScan `MzOfInterest`, or for Q-TOF data the
     /// mean over the precursor's group (see [`group_precursors`]).
     pub precursor_mz: f64,
 }
 
-/// An SRM transition as MHDAC's `getTransitions()` reports it (MRM only; SIM fails closed).
+/// An SRM or SIM transition as MHDAC's `getTransitions()` reports it.
 #[derive(Clone, Debug)]
 pub(crate) struct Transition {
     pub q1: f64,
+    /// A SIM ion: no product, no collision energy.
+    pub sim: bool,
     pub q3: f64,
     pub polarity: IonPolarity,
     pub collision_energy: f64,
@@ -357,6 +430,10 @@ impl MassHunterData {
             .fields
             .iter()
             .position(|f| f.name == "ChromScaleFactor");
+        let dynamic_field = layout
+            .fields
+            .iter()
+            .position(|f| f.name == "IsCollisionEnergyDynamic");
 
         // Devices.xml: the mass spectrometer and the other modules
         let devices_xml = read_text(&acq, "Devices.xml")
@@ -367,11 +444,11 @@ impl MassHunterData {
             let code = d.device_type.unwrap_or(-1);
             if let Some(t) = DeviceType::from_code(code) {
                 ms_devices.push((t, d));
-            } else if matches!(code, 1..=3) {
-                // 2 = single quadrupole, 3 = ion trap; the other modules (LC, detectors) are
+            } else if matches!(code, 1 | 3) {
+                // 3 = ion trap; the other modules (LC, detectors) are
                 // sorted out by `signals`
                 return Err(unsupported(format!(
-                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 4 TOF, 5 triple quadrupole, 6 Q-TOF, and modules that are not mass spectrometers)",
+                    "Devices.xml device \"{}\" has type code {code}, which is not verified (verified: 2 single quadrupole, 4 TOF, 5 triple quadrupole, 6 Q-TOF, and modules that are not mass spectrometers)",
                     d.name
                 )));
             }
@@ -390,6 +467,7 @@ impl MassHunterData {
             .and_then(|c| tag_text(&c, "AcqSoftwareVersion"))
             .unwrap_or_default();
         let expected_layout = match device_type {
+            DeviceType::Quadrupole => 2,
             DeviceType::TimeOfFlight => 4,
             DeviceType::TandemQuadrupole => 5,
             DeviceType::QuadrupoleTimeOfFlight => 6,
@@ -434,11 +512,28 @@ impl MassHunterData {
                 }
                 row.chrom_scale = v;
             }
+            row.dynamic_energy = dynamic_field
+                .and_then(|k| r.values.get(k))
+                .is_some_and(|&v| v != 0.0);
             rows.push(row);
+        }
+        let lost = |row: &&Row| {
+            matches!(
+                row.block,
+                BlockKind::TofCentroidOnly | BlockKind::TofProfile
+            ) && row.rec.tic > 0.0
+                && row.rec.blocks.iter().all(|b| b.point_count == 0)
+        };
+        if let Some(first) = rows.iter().find(lost) {
+            warn(&format!(
+                "[Reader_Agilent] {} scans have a total ion current but no stored points (first: scan {}): their spectra are empty",
+                rows.iter().filter(lost).count(),
+                first.rec.scan_id
+            ));
         }
         if let Some((id, code)) = unknown_ion_mode {
             warn(&format!(
-                "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 32 APCI, 64 ESI, 512 nanoESI)"
+                "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 2 EI, 32 APCI, 64 ESI, 512 nanoESI)"
             ));
         }
         let warn_mode = |mode: &str, list: Compared, is_mode: &dyn Fn(&Row) -> bool| {
@@ -476,9 +571,10 @@ impl MassHunterData {
             (false, true) => MSStorageMode::PeakDetectedSpectrum,
             (false, false) => MSStorageMode::Unspecified,
         };
-        if scan_types & MSScanType::SelectedIon.bit() != 0 {
+        let sim = scan_types & MSScanType::SelectedIon.bit() != 0;
+        if sim && scan_types & MSScanType::MultipleReaction.bit() != 0 {
             return Err(unsupported(
-                "SIM scans: the Q1 of MassHunter's SIM transitions is not reproducible from the stored values (unverified)",
+                "SIM and MRM scans in one run: the order of their transitions is not verified",
             ));
         }
 
@@ -506,7 +602,11 @@ impl MassHunterData {
             ims: None,
             software_version: "8.0".into(),
         };
-        data.transitions = data.mrm_transitions()?;
+        data.transitions = if sim {
+            data.sim_transitions()?
+        } else {
+            data.mrm_transitions(&acq)?
+        };
         data.signals = signals(&acq, &devs);
         data.dad = optional("[Reader_Agilent] DAD spectra", dad_spectra(&acq)).flatten();
         Ok(data)
@@ -558,6 +658,12 @@ impl MassHunterData {
                     r.scan_id
                 )));
             }
+            // demultiplexed files (MSV000103159) store their empty drift scans, as a block of the
+            // grid alone; MIDAC does not return them, as if they were not stored
+            const GRID_BYTES: i64 = 20;
+            if r.tic == 0.0 && r.blocks.first().is_some_and(|b| b.byte_count == GRID_BYTES) {
+                continue;
+            }
             by_frame.entry(f).or_default().push((i64::from(b) - 1, k));
         }
         let first = frames
@@ -603,9 +709,9 @@ impl MassHunterData {
             checked_drift_bins_per_frame(m.max_ms_per_frame)
                 .map_err(|e| unsupported(format!("frame method {}: {e}", m.id)))?;
             let modes = (m.frame_type, m.gate_mode, m.mux_processing, m.trap_mode);
-            if !matches!(modes, (Some(1), Some(1 | 2), Some(1), Some(1))) {
+            if !matches!(modes, (Some(1), Some(1 | 2), Some(1 | 3), Some(1))) {
                 return Err(unsupported(format!(
-                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, no demultiplexing, single trap, and single gate or multiplexed)",
+                    "frame method {}: FrameType/ImsGateMode/ImsMuxProcessing/ImsTrapMode {modes:?} are not verified (verified: sample frames, single trap, single gate or multiplexed, and not demultiplexed or demultiplexed after the run)",
                     m.id
                 )));
             }
@@ -639,7 +745,9 @@ impl MassHunterData {
                     (1, 0.0)
                 }
                 // all-ions high-energy frames: MIDAC reports the ramp's last (and largest) energy
-                // (ImsSynthAllIons.d: ramp 20, 20, 30 eV over drift bins 0-280, every MS2 scan 30)
+                // (ImsSynthAllIons.d: ramp 20, 20, 30 eV over drift bins 0-280, every MS2 scan 30),
+                // or at a fixed energy the frame's own, not the method's (MSV000099489, and a copy
+                // where the two differ)
                 Some(2) => {
                     let last = m.frag_energy_ramp.last().map(|&(_, e)| e);
                     let max = m
@@ -649,9 +757,10 @@ impl MassHunterData {
                         .fold(f64::NEG_INFINITY, f64::max);
                     match last {
                         Some(e) if e == max && e > 0.0 && frame_energy == 0.0 => (2, e),
+                        None if frame_energy > 0.0 && frame_energy.is_finite() => (2, frame_energy),
                         _ => {
                             return Err(unsupported(format!(
-                                "frame {}: high-energy frame energy (ramp {:?}, fixed {:?}, frame {frame_energy}) is not verified (verified: a ramp ending at its largest energy)",
+                                "frame {}: high-energy frame energy (ramp {:?}, fixed {:?}, frame {frame_energy}) is not verified (verified: a ramp ending at its largest energy, or a fixed one in the frame record)",
                                 f.frame_id, m.frag_energy_ramp, m.frag_energy
                             )));
                         }
@@ -721,6 +830,15 @@ impl MassHunterData {
         let acquisition_time = acquisition_time(&contents);
         let device_name = tag_text(&contents, "InstrumentName").unwrap_or_default();
         let sample_name = sample_name(acq);
+        // TfsStorageMode, of the frame-summed spectra: 1 mixed (MTBLS427, MSV000090864, MSV000103159),
+        // 2 profile (the ImsSynth*.d fixtures)
+        let frame_methods = read_text(acq, "IMSFrameMeth.xml").unwrap_or_default();
+        let mixed = elements(&frame_methods, "TfsStorageMode").any(|mode| mode.trim() == "1");
+        let spectra_format = if mixed {
+            MSStorageMode::Mixed
+        } else {
+            MSStorageMode::ProfileSpectrum
+        };
         // pwiz writes no device signals and no DAD spectra next to ion-mobility data (MSV000090864
         // pumps; MTBLS427 with the DAD files of MTBLS8088)
         let profile_path = find_ci(acq, "MSProfile.bin");
@@ -735,7 +853,7 @@ impl MassHunterData {
             // MIDAC reports no ionization mode: the configuration has no componentList
             ion_modes: Vec::new(),
             scan_types: MSScanType::Scan.bit(),
-            spectra_format: MSStorageMode::ProfileSpectrum,
+            spectra_format,
             acquisition_time,
             sample_name,
             transitions: Vec::new(),
@@ -775,10 +893,35 @@ impl MassHunterData {
             .ok_or_else(|| err("no profile block".into()))?;
         let dt = r.drift_time_ms.ok_or_else(|| err("no drift time".into()))?;
         let bins = &p.bins;
+        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
+        // MIDAC's grid starts at the bin nearest to m/z 5 when the stored one starts below
+        // (MSV000099489 stores it from time 0; copies with other calibrations). It fails on points
+        // stored below that; they are kept here
+        const LOWEST_MZ: f64 = 5.0;
+        let mut start = 0;
+        if mz(0) < LOWEST_MZ {
+            let (mut below, mut above) = (0, p.point_count);
+            while below + 1 < above {
+                let middle = below + (above - below) / 2;
+                if mz(middle) < LOWEST_MZ {
+                    below = middle;
+                } else {
+                    above = middle;
+                }
+            }
+            start = if LOWEST_MZ - mz(below) < mz(above) - LOWEST_MZ {
+                below
+            } else {
+                above
+            };
+            if bins.first().is_some_and(|&(b, _)| b < start) {
+                start = 0;
+            }
+        }
         // a scan whose first stored bin is 0 or 1 has no grid-bin zero before it (MTBLS427 scans
         // 716 and 497); from bin 2 on, the grid's first bin and a zero before the run lead
         // (MTBLS427 scan 1579 from bin 2; both fixtures)
-        let first = bins.first().map(|&(b, v)| (b, v));
+        let first = bins.first().map(|&(b, v)| (b - start, v));
         let lead = match first {
             Some((0 | 1, v)) if v != 0 => false,
             Some((b, v)) if b >= 2 && v != 0 => true,
@@ -791,7 +934,7 @@ impl MassHunterData {
         if bins.windows(2).any(|w| w[0].0 >= w[1].0) {
             return Err(err("stored bins out of order".into()));
         }
-        let mut pts: Vec<(u32, i64)> = if lead { vec![(0, 0)] } else { Vec::new() };
+        let mut pts: Vec<(u32, i64)> = if lead { vec![(start, 0)] } else { Vec::new() };
         for (k, &(b, v)) in bins.iter().enumerate() {
             if v == 0 {
                 pts.push((b, 0));
@@ -806,24 +949,35 @@ impl MassHunterData {
                 pts.push((b + 1, 0));
             }
         }
-        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
         let last = bins.last().expect("checked above").0;
-        Ok((
-            pts.iter().map(|&(b, _)| mz(b)).collect(),
-            pts.iter().map(|&(_, v)| v as f32).collect(),
-            mz(last + 1),
-            dt,
-        ))
+        let x: Vec<f64> = pts.iter().map(|&(b, _)| mz(b)).collect();
+        // as far from the last point as that is from the one before it
+        let end = match x[..] {
+            [.., before, last] => last + (last - before),
+            _ => mz(last + 1),
+        };
+        Ok((x, pts.iter().map(|&(_, v)| v as f32).collect(), end, dt))
     }
 
     /// The MRM transitions: the MRM rows grouped by time segment, scan method, Q1, collision
     /// energy and polarity; every product (point index) of a group gives one transition per
     /// distinct stored m/z, all with the group's whole chromatogram.
-    fn mrm_transitions(&self) -> Result<Vec<Transition>> {
+    ///
+    /// Where the scans have a collision energy per product (`IsCollisionEnergyDynamic`), it is that
+    /// of the method's transition with the nearest product m/z in the same segment, or 0 when the
+    /// method has none (msconvert on MTBLS13463 and on copies with an edited method).
+    fn mrm_transitions(&self, acq: &Path) -> Result<Vec<Transition>> {
+        let mrm = |row: &Row| row.scan_type == MSScanType::MultipleReaction;
+        let energies = if self.rows.iter().any(|row| mrm(row) && row.dynamic_energy) {
+            method_energies(acq)
+        } else {
+            MethodEnergies::new()
+        };
+        let mut without_energy = None;
         type Key = (i32, i32, u64, u64, bool);
         let mut groups: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
         for (i, row) in self.rows.iter().enumerate() {
-            if row.scan_type != MSScanType::MultipleReaction {
+            if !mrm(row) {
                 continue;
             }
             let r = &row.rec;
@@ -858,11 +1012,26 @@ impl MassHunterData {
                 variants.sort_by(f64::total_cmp);
                 variants.dedup();
                 for mz in variants {
+                    let mut collision_energy = first.rec.collision_energy.unwrap_or(0.0).abs();
+                    if first.dynamic_energy {
+                        let segment = (
+                            first.rec.time_segment_id.unwrap_or(0),
+                            first.rec.scan_method_id.unwrap_or(0),
+                        );
+                        let of_method = energies.get(&segment).into_iter().flatten();
+                        let nearest =
+                            of_method.min_by(|a, b| (a.0 - mz).abs().total_cmp(&(b.0 - mz).abs()));
+                        if nearest.is_none() {
+                            without_energy = without_energy.or(Some(first.rec.scan_id));
+                        }
+                        collision_energy = nearest.map_or(0.0, |&(_, energy)| energy.abs());
+                    }
                     out.push(Transition {
                         q1: first.rec.mz_of_interest.unwrap_or(0.0),
+                        sim: false,
                         q3: mz - MRM_Q3_OFFSET,
                         polarity: first.polarity,
-                        collision_energy: first.rec.collision_energy.unwrap_or(0.0).abs(),
+                        collision_energy,
                         start,
                         end,
                         times: points.iter().map(|p| p.0).collect(),
@@ -871,20 +1040,99 @@ impl MassHunterData {
                 }
             }
         }
-        // std::set<Transition> order: Q1, then Q3 (observed); ties and mixed polarities are unverified
-        out.sort_by(|a, b| a.q1.total_cmp(&b.q1).then(a.q3.total_cmp(&b.q3)));
+        if let Some(id) = without_energy {
+            warn(&format!(
+                "[Reader_Agilent] scan {id}: MRM collision energies left out (0, as msconvert writes): they are in the acquisition method only, and it is missing or has none for this scan"
+            ));
+        }
+        // std::set<Transition> order: the positive ones first (MSV000102622), then Q1, Q3 and start
+        // time (a transition measured in several retention time windows is as many transitions:
+        // 23 of 23 in PXD059148, MTBLS14924 and MSV000102622)
+        out.sort_by(|a, b| {
+            let negative = |t: &Transition| t.polarity == IonPolarity::Negative;
+            negative(a)
+                .cmp(&negative(b))
+                .then(a.q1.total_cmp(&b.q1))
+                .then(a.q3.total_cmp(&b.q3))
+                .then(a.start.total_cmp(&b.start))
+        });
         for w in out.windows(2) {
-            if w[0].q1 == w[1].q1 && w[0].q3 == w[1].q3 {
+            if w[0].polarity == w[1].polarity
+                && (w[0].q1, w[0].q3, w[0].start) == (w[1].q1, w[1].q3, w[1].start)
+            {
                 return Err(unsupported(format!(
-                    "two MRM transitions Q1={} Q3={} in different scan methods or time segments: their order and merging are unverified",
+                    "two MRM transitions Q1={} Q3={} with the same start time: their order and merging are unverified",
                     w[0].q1, w[0].q3
                 )));
             }
         }
-        if out.windows(2).any(|w| w[0].polarity != w[1].polarity) {
-            return Err(unsupported(
-                "MRM transitions of both polarities: their order is unverified",
-            ));
+        Ok(out)
+    }
+
+    /// The SIM transitions: one for each m/z monitored anywhere in the run, whatever the scan
+    /// method, with the summed intensity within 0.05 of it in every scan of the run, full scans
+    /// included. Its Q1 is the lower end of that window. Equal to msconvert's on
+    /// reserpine-MS2sim-010.d and MTBLS12618, and on copies whose ions change during the run.
+    fn sim_transitions(&self) -> Result<Vec<Transition>> {
+        const HALF_WINDOW: f64 = 0.05;
+        // no point of those runs lies on the end of a window
+        const ROUNDING: f64 = 1e-6;
+        const MAX_IONS: usize = 1000;
+        const MAX_POINTS: usize = 20_000_000;
+        let read = |i: usize| self.peaks(i).map_err(|e| unsupported(e.to_string()));
+        let mut ions: Vec<f64> = Vec::new();
+        let mut polarity = None;
+        for (i, row) in self.rows.iter().enumerate() {
+            if row.scan_type != MSScanType::SelectedIon {
+                continue;
+            }
+            if polarity.is_some_and(|p| p != row.polarity) {
+                return Err(unsupported(
+                    "SIM scans of both polarities: their transitions are not verified",
+                ));
+            }
+            polarity = Some(row.polarity);
+            for mz in read(i)?.0 {
+                if let Err(at) = ions.binary_search_by(|ion| ion.total_cmp(&mz)) {
+                    ions.insert(at, mz);
+                }
+            }
+            if ions.len() > MAX_IONS || ions.len() * self.rows.len() > MAX_POINTS {
+                return Err(unsupported(format!(
+                    "SIM scans of more than {MAX_IONS} different m/z, or {MAX_POINTS} chromatogram points"
+                )));
+            }
+        }
+        let (Some(polarity), Some(first), Some(last)) =
+            (polarity, self.rows.first(), self.rows.last())
+        else {
+            return Ok(Vec::new());
+        };
+        let times: Vec<f64> = self.rows.iter().map(|row| row.rec.scan_time_min).collect();
+        let mut out: Vec<Transition> = ions
+            .iter()
+            .map(|mz| Transition {
+                q1: mz - HALF_WINDOW,
+                sim: true,
+                q3: 0.0,
+                polarity,
+                collision_energy: 0.0,
+                start: first.rec.scan_time_min,
+                end: last.rec.scan_time_min,
+                times: times.clone(),
+                intensities: Vec::with_capacity(times.len()),
+            })
+            .collect();
+        let half = HALF_WINDOW + ROUNDING;
+        for i in 0..self.rows.len() {
+            let (x, y) = read(i)?;
+            for (ion, transition) in ions.iter().zip(&mut out) {
+                let from = x.partition_point(|&v| v < ion - half);
+                let to = x.partition_point(|&v| v <= ion + half);
+                transition
+                    .intensities
+                    .push(y[from..to.max(from)].iter().sum());
+            }
         }
         Ok(out)
     }
@@ -901,7 +1149,18 @@ impl MassHunterData {
                 self.rows[i].rec.scan_id
             )));
         }
-        Ok((sp.mz, sp.intensity))
+        let mut mz = sp.mz;
+        let row = &self.rows[i];
+        if self.device_type == DeviceType::TandemQuadrupole
+            && row.scan_type == MSScanType::SelectedIon
+        {
+            // stored to 1/64 m/z: 609.296875 is 609.3, 500.09375 is 500.09
+            mz.iter_mut()
+                .for_each(|v| *v = (*v * 100.0).round() / 100.0);
+        } else if self.device_type == DeviceType::Quadrupole {
+            mz.iter_mut().for_each(|v| *v = decimal_of_f32(*v));
+        }
+        Ok((mz, sp.intensity))
     }
 
     /// The whole Q-TOF profile of row `i` as MHDAC's `getProfileSpectrumByRow` returns it: every
@@ -918,6 +1177,9 @@ impl MassHunterData {
             .iter()
             .find(|b| b.format_id == FORMAT_PROFILE)
             .ok_or_else(|| runtime("[Reader_Agilent] TOF profile block missing"))?;
+        if blk.point_count == 0 && blk.byte_count == 0 {
+            return Ok((XAxis::Values(Vec::new()), Vec::new()));
+        }
         let path = self
             .profile_path
             .as_ref()
@@ -1277,6 +1539,26 @@ fn classify(
         return Err(unsupported("ion-mobility scans are not supported"));
     }
     let block = match device_type {
+        // f64 m/z, then f64 intensities, in MSPeak.bin
+        DeviceType::Quadrupole => match r.blocks.as_slice() {
+            [b] if b.format_id == FORMAT_PROFILE
+                && b.point_count > 0
+                && b.point_count.checked_mul(16) == Some(b.byte_count)
+                && has_peak_file
+                && !has_profile_file =>
+            {
+                BlockKind::QuadPoints
+            }
+            _ => {
+                return Err(unsupported(format!(
+                    "scan {id}: single-quadrupole spectrum blocks {:?} are not verified",
+                    r.blocks
+                        .iter()
+                        .map(|b| (b.format_id, b.point_count, b.byte_count))
+                        .collect::<Vec<_>>()
+                )));
+            }
+        },
         DeviceType::TandemQuadrupole => {
             let [b] = r.blocks.as_slice() else {
                 return Err(unsupported(format!(
@@ -1295,8 +1577,14 @@ fn classify(
                 && n.checked_mul(4).and_then(|v| v.checked_add(8)) == Some(b.byte_count)
             {
                 BlockKind::QuadProfile
-            } else if (b.format_id == FORMAT_QUAD_PEAK && b.byte_count == 8 * n
-                || b.format_id == FORMAT_PROFILE && b.byte_count == 8 * n)
+            } else if (matches!(b.format_id, FORMAT_QUAD_PEAK | FORMAT_PROFILE)
+                && n.checked_mul(8) == Some(b.byte_count)
+                // f64 m/z, then f32 intensities
+                || b.format_id == FORMAT_QUAD_PEAK && n.checked_mul(12) == Some(b.byte_count)
+                // f64 m/z, then f64 intensities
+                || b.format_id == FORMAT_PROFILE
+                    && !has_profile_file
+                    && n.checked_mul(16) == Some(b.byte_count))
                 && has_peak_file
             {
                 BlockKind::QuadPoints
@@ -1328,13 +1616,31 @@ fn classify(
                         ));
                     }
                 }
+                // a scan without points, both blocks empty: msconvert writes an empty centroid
+                // spectrum where the profile block's offset is -1 (PXD001157, every second scan),
+                // else an empty profile spectrum (copies of MTBLS1334, in either block order)
+                (Some(p), Some(c))
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && r.blocks.len() == 2
+                        && [p, c]
+                            .iter()
+                            .all(|b| b.point_count == 0 && b.byte_count == 0)
+                        && has_peak_file
+                        && has_profile_file =>
+                {
+                    if p.offset == -1 {
+                        BlockKind::TofCentroidOnly
+                    } else {
+                        BlockKind::TofProfile
+                    }
+                }
                 // Q-TOF DDA acquired as centroids only: the record names no profile block. A scan
-                // may hold no points (PXD001507: 1531 MS1 scans, empty spectra in msconvert)
+                // may hold no points (PXD001507: 1531 MS1 scans, empty spectra in msconvert), even
+                // with a total ion current (MTBLS6933: 17 MS/MS scans; `open` warns)
                 (None, Some(c))
                     if device_type == DeviceType::QuadrupoleTimeOfFlight
                         && r.blocks.len() == 1
-                        && (c.point_count > 0
-                            || c.point_count == 0 && c.byte_count == 0 && r.tic == 0.0)
+                        && (c.point_count > 0 || c.point_count == 0 && c.byte_count == 0)
                         && has_peak_file =>
                 {
                     BlockKind::TofCentroidOnly
@@ -1363,6 +1669,7 @@ fn classify(
         polarity,
         block,
         chrom_scale: 1.0,
+        dynamic_energy: false,
         precursor_mz: r.mz_of_interest.unwrap_or(0.0),
     })
 }
@@ -1767,6 +2074,49 @@ fn dad_spectra(acq: &Path) -> Result<Option<DadSpectra>> {
 mod tests {
     use rawbridge_agilent::layout::{ScanRecord, SpectrumBlock};
     use rawbridge_msdata::warning::collect;
+
+    #[test]
+    fn method_energies_by_segment() {
+        let element = |mz: &str, energy: &str| {
+            format!(
+                "<scanElement><ms2LowMz>{mz}</ms2LowMz><collisionEnergy>{energy}</collisionEnergy></scanElement>"
+            )
+        };
+        let segment = |index: &str, elements: &str| {
+            format!(
+                "<scanSegment><index>{index}</index><scanElements>{elements}</scanElements></scanSegment>"
+            )
+        };
+        let xml = format!(
+            "<timeSegment><index>1</index>{}{}</timeSegment><timeSegment><index>2</index>{}</timeSegment>",
+            segment("1", &(element("97.1", "20") + &element("159", "8"))),
+            segment(
+                "2",
+                &(element("x", "1") + &element("80", "NaN") + &element("79", "36"))
+            ),
+            segment("1", &element("151", "12")),
+        );
+        let energies = super::parse_method_energies(&xml);
+        assert_eq!(energies[&(1, 1)], [(97.1, 20.0), (159.0, 8.0)]);
+        assert_eq!(energies[&(1, 2)], [(79.0, 36.0)]);
+        assert_eq!(energies[&(2, 1)], [(151.0, 12.0)]);
+        // cut off anywhere, or without an index
+        for end in 0..xml.len() {
+            super::parse_method_energies(&xml[..end]);
+        }
+        assert!(super::parse_method_energies(&xml.replace("index", "id")).is_empty());
+    }
+
+    #[test]
+    fn single_precision_mz_as_decimals() {
+        use super::decimal_of_f32;
+        assert_eq!(decimal_of_f32(50.970001220703125), 50.97);
+        assert_eq!(decimal_of_f32(74.0999984741211), 74.1);
+        assert_eq!(decimal_of_f32(55.0), 55.0);
+        assert_eq!(decimal_of_f32(280.299987792969), 280.299987792969);
+        assert!(decimal_of_f32(f64::NAN).is_nan());
+        assert_eq!(decimal_of_f32(f64::INFINITY), f64::INFINITY);
+    }
 
     #[test]
     fn ccs_calibration_needs_the_verified_layout() {

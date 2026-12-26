@@ -276,18 +276,6 @@ fn tof_dad_matches_oracle() {
     assert_chromatograms_match(&ours, &theirs, TOF);
 }
 
-#[test]
-fn sim_fails_closed() {
-    let d = tarball_data().join("reserpine-MS2sim-010.d");
-    if !present(&[&d]) {
-        return;
-    }
-    let err = ReaderAgilent
-        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-        .unwrap_err();
-    assert!(err.to_string().contains("SIM"), "{err}");
-}
-
 /// pwiz reads past the end of a one-point MRM spectrum whose intensity is 0 (the lowest observed
 /// m/z it writes is undefined); such spectra are read without that value.
 #[test]

@@ -275,7 +275,10 @@ impl SpectrumListAgilent {
         }
 
         // MHDAC doesn't support centroiding of non-TOF spectra
-        let can_centroid = device_type != DeviceType::TandemQuadrupole;
+        let can_centroid = !matches!(
+            device_type,
+            DeviceType::Quadrupole | DeviceType::TandemQuadrupole
+        );
         let mut do_centroid = can_centroid && ms_levels_to_centroid(ms_level);
 
         let read_err = |e: Error| {
@@ -311,12 +314,11 @@ impl SpectrumListAgilent {
             }
         };
         // getMeasuredMassRange(): the first and last x of the spectrum MHDAC returns; an empty
-        // Q-TOF peak spectrum has the range 0-0 (3T3-L1_LD.d, PXD001507)
+        // Q-TOF spectrum has the range 0-0 (3T3-L1_LD.d, PXD001507; profiles: see `classify`)
         let empty_peaks = matches!(
             row.block,
             BlockKind::TofProfile | BlockKind::TofCentroidOnly
-        ) && !has_profile
-            && x_array.len() == 0;
+        ) && x_array.len() == 0;
         let Some((min_mz, max_mz)) = x_array.ends().or(empty_peaks.then_some((0.0, 0.0))) else {
             return Err(runtime(format!(
                 "[SpectrumList_Agilent::spectrum] scan {}: empty spectrum is not verified",
