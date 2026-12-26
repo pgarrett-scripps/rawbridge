@@ -226,7 +226,7 @@ Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Wa
 Minimal_DDA, HDDDA_Short_noLM, DDA_IsolationWindow and Agilent RS080806_APCI_PIscan_CE35 (170
 MS2, all centroided); equal to pwiz 3.0.26121 itself on RS080806 (local maximum, 170 of 170) and
 MSe_Short (local maximum and CWT). One known difference from pwiz: Waters drift-bin (ion
-mobility) spectra, whose m/z the Waters reader reproduces within 2e-7 but not bit for bit, so the
+mobility) spectra, whose m/z the Waters reader reproduces within 2.4e-7 but not bit for bit, so the
 pickers can pick a few peaks differently (HDDDA_Short_noLM: 99 of 400 spectra with CWT); the read
 report says so for Waters runs.
 

@@ -180,15 +180,17 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
 - **Drift-bin m/z are not bit-identical.** MassLynx computes a drift point's m/z from its time-of-flight
   index, not from the summed DAT point. On HDMSe_Short_noLM.raw the DAT-derived value differs from the
   oracle for 35% of indices (function 1: 26174 of 74626, function 2 likewise) by 1 or 2 single-precision
-  ulps, at most 2.0e-7 relative; each index has one oracle value in every bin. The oracle values are not a
+  ulps (2 are less than 2.4e-7 relative); each index has one oracle value in every bin. The oracle values are not a
   smooth function of the index (the best polynomial fit of sqrt(stored mass) leaves 1.66 ulp residuals),
   and none of the tested precisions reproduces them (f32/f64 square root, coefficients, accumulation,
   Horner or power sum, square; a single-precision linear index-to-mass line). Arrays stay within the 1e-5
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
   drift-bin and combined ion-mobility spectra can differ from pwiz; on HDMSe only the zero-intensity
-  points around the picked peaks do. The largest difference known is 0.194 ppm (public MSV000094672, first 14
-  scans of function 1 and first of function 2: 492,112 of 1,765,978 points differ, no intensity; all 454,444 picked peaks
-  are equal, with 865,476 zero-intensity points beside them against 865,494). It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
+  points around the picked peaks do. No run compared differs by more than 2 steps (0.22 ppm the most, PXD028735): in all 11,836 combined
+  frames of public PXD023738 (229,236,757 points) 30% of the points differ by one step and 19,245 points by two, 0.195 ppm
+  at most, and no intensity or point count differs. The first 14 scans of function 1 and the first of function 2 of
+  public MSV000094672: 0.194 ppm at most, all 454,444 picked peaks equal, with 865,476 zero-intensity points beside
+  them against 865,494. It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ). In 8-byte values the mass has 24
   bits; a bit further down (0x20000000) is a point flag and is ignored (PXD045994: with it, 98 of 1768 spectra
   had a point one step too high).
@@ -259,7 +261,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   because no stored centroids exist and the MassLynx centroider is not reconstructed; `vendor` gives one warning
   ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). On ion mobility and SONAR drift bins, combined or not,
   pwiz uses its own local maximum picker for all three as well ("vendor centroiding requested but not available
-  for this file"). There the m/z differ from MassLynx by up to 2e-7 relative, so a
+  for this file"). There the m/z differ from MassLynx by up to 2 single-precision steps (less than 2.4e-7 relative), so a
   peak can be picked differently, and each of the three filters gives one warning saying so. On HDMSe_Short_noLM all
   115,975 peaks equal msconvert's for all three; only zero-intensity points around peaks differ, in 179 of 400
   spectra. Tests: `open_peak_picking_runs_on_drift_bins`,

@@ -79,7 +79,7 @@ Explained in [../DIFFERENCES.md#vendor-peak-picking](../DIFFERENCES.md#vendor-pe
 
 ## Waters HDMSe: peak picking on drift spectra differs from pwiz (reader-waters.md, 4 cells)
 
-pwiz falls back to the local maximum picker for ion mobility spectra; drift-bin m/z differ from MassLynx by up to 2e-7 relative, so picked spectra differ (in zero-intensity points; the peaks are the same) on 179 of 400 spectra. Since 2026-12-20 (one open picker for every vendor) `peakPicking` runs the open local maximum picker on these spectra and the output differs from pwiz; from 679cea5 until then it failed closed (exit code 1, no output).
+pwiz falls back to the local maximum picker for ion mobility spectra; drift-bin m/z differ from MassLynx by up to 2 single-precision steps (less than 2.4e-7 relative), so picked spectra differ (in zero-intensity points; the peaks are the same) on 179 of 400 spectra. Since 2026-12-20 (one open picker for every vendor) `peakPicking` runs the open local maximum picker on these spectra and the output differs from pwiz; from 679cea5 until then it failed closed (exit code 1, no output).
 
 Explained in [reader-waters.md](reader-waters.md).
 

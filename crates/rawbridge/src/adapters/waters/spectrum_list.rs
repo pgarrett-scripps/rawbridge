@@ -793,7 +793,7 @@ impl SpectrumList for SpectrumListWaters {
 
     fn peak_picking_note(&self) -> Option<String> {
         self.index.iter().any(|e| e.block.is_some()).then(|| {
-            "[SpectrumList_Waters] peak picking on ion-mobility (drift-bin) spectra: their m/z are within 2e-7 of pwiz's but not bit-identical, so a few peaks can be picked differently from pwiz; other Waters spectra pick as pwiz does".to_string()
+            "[SpectrumList_Waters] peak picking on ion-mobility (drift-bin) spectra: their m/z are within 2.4e-7 of pwiz's but not bit-identical, so a few peaks can be picked differently from pwiz; other Waters spectra pick as pwiz does".to_string()
         })
     }
 

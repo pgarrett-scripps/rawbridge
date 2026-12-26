@@ -388,7 +388,7 @@ fn with_filter(raw: &str, filter: &str, cfg: &ReaderConfig) -> (SpectrumListPtr,
 /// Every form of `peakPicking` runs the open local-maximum picker on every Waters file, drift-bin
 /// (ion-mobility) and SONAR-block profile spectra included, like every other vendor (decision
 /// 2026-12-20: one open picker). Drift bins give one warning: their m/z differ from MassLynx by up
-/// to 2e-7 relative, so picked peaks may differ from pwiz (docs/differences/reader-waters.md).
+/// to 2.4e-7 relative, so picked peaks may differ from pwiz (docs/differences/reader-waters.md).
 #[test]
 fn open_peak_picking_runs_on_drift_bins() {
     for (raw, drift) in [
@@ -891,26 +891,29 @@ fn public_point_flags_below_the_mass() {
     }
 }
 
-/// The first scans of public MSV000094672 20240430_CUTplusDNA_40to1_HDX_15.raw (SYNAPT G2-Si, ion mobility):
-/// in scans 1, 7, 9 and 14 of function 1 a drift bin has ions at the first index or next to it. Such a
-/// bin has the zero-intensity points pwiz gives it, and there is no warning.
+/// The first scans of two public ion mobility runs, MSV000094672 20240430_CUTplusDNA_40to1_HDX_15.raw
+/// (scans 1, 7, 9 and 14 of function 1) and PXD023738 S4_19_48_45.raw (scans 3, 4 and 7): a drift bin has
+/// ions at the first index or next to it. Such a bin has the zero-intensity points pwiz gives it,
+/// and there is no warning.
 #[test]
 fn public_ions_at_the_first_index() {
     let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
-        .join("Data/public/rawbridge/waters/MSV000094672");
-    let raw = root.join("excerpt/CUTplusDNA_excerpt.raw");
-    for (reference, combined) in [("bins", false), ("combined", true)] {
+        .join("Data/public/rawbridge/waters");
+    for (run, name, output) in [
+        ("MSV000094672", "CUTplusDNA_excerpt", "bins"),
+        ("MSV000094672", "CUTplusDNA_excerpt", "combined"),
+        ("PXD023738", "S4_19_48_45_excerpt", "combined"),
+    ] {
         let cfg = ReaderConfig {
-            combine_ion_mobility_spectra: combined,
+            combine_ion_mobility_spectra: output == "combined",
             ..Default::default()
         };
-        let reference = root.join(format!(
-            "pwiz-3.0.26121/{reference}/CUTplusDNA_excerpt.mzML"
-        ));
+        let raw = root.join(format!("{run}/excerpt/{name}.raw"));
+        let reference = root.join(format!("{run}/pwiz-3.0.26121/{output}/{name}.mzML"));
         let ((), warnings) = rawbridge_msdata::warning::collect(|| {
             assert_matches_at(&raw, &reference, &cfg, None, true);
         });
-        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(warnings, Vec::<String>::new(), "{run}");
     }
 }
 

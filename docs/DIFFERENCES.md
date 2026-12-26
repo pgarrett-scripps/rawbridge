@@ -24,7 +24,7 @@ Matrix of 2026-12-23 (candidate `614633d8a95f`: `msconvert` built from cc794958 
 | Oracle undefined behaviour | UB | 12 | The oracle crashes or writes uninitialised memory (turbocharger divide by zero, MS2Denoise on ion mobility data, zeroSamples `addMissing` heap reads, demux `overlap_only` on MSX). The candidate fails cleanly. | [fixtures.toml](../parity/fixtures.toml), [demux](differences/filters-demux.md) |
 | `peakPicking` on vendor input | fail | 31 | The open local maximum picker ran where pwiz used a vendor algorithm: `peakPicking true` (open by design) and `peakPicking vendor` on files without stored centroids (Thermo ion trap, Bruker BAF, Waters). | [Vendor peak picking](#vendor-peak-picking) |
 | Thermo profile chunk before the first bin | not a cell | - | rawbridge keeps the m/z of a profile chunk that starts before the scan's first bin; pwiz moves the chunk up to bin 1. MSV000092002 `IL22-Fc SA8 DIA-PTCR.raw`: scan 20 apex 2003.220 here, 2010.167 in pwiz, stored centroid 2003.302; scan 29 apex 2018.512 here, 2027.105 in pwiz, stored centroid 2018.511. | [thermo](differences/reader-thermo.md) |
-| Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2e-7 relative, so the local maximum picker, which both programs use here, gives other zero-intensity points around the peaks on some spectra; the peaks of HDMSe_Short are the same. | [waters](differences/reader-waters.md) |
+| Waters HDMSe: picking on drift spectra | fail | 4 | Drift-bin m/z differ by up to 2 single-precision steps (less than 2.4e-7 relative), so the local maximum picker, which both programs use here, gives other zero-intensity points around the peaks on some spectra; the peaks of HDMSe_Short are the same. | [waters](differences/reader-waters.md) |
 | Waters function without data | not a cell | - | Deliberate (2026-12-24): when a function has no scans, or only scans without points, rawbridge reads the rest of the run; a function without scans gives a warning. msconvert fails on the whole run ("Invalid Function Number", "Generic Error"). | [waters](differences/reader-waters.md#parts-the-spectra-do-not-need) |
 
 ## Vendor peak picking
@@ -65,7 +65,7 @@ centroids that the instrument software wrote to the file. An algorithm inside a 
 - **Lock mass.** `peakPicking vendor` after `lockmassRefiner` (pwiz's mode 8) runs the open picker.
 
 Waters drift-bin (ion mobility) and SONAR-block profile spectra run the open picker too (since
-2026-12-20; before, they failed closed): their m/z differ from MassLynx by up to 2e-7 relative, so
+2026-12-20; before, they failed closed): their m/z differ from MassLynx by up to 2 single-precision steps (less than 2.4e-7 relative), so
 picked spectra can differ from pwiz's, although pwiz uses its own local maximum picker there; one warning says so
 ([waters](differences/reader-waters.md)).
 

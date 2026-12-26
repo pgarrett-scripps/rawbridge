@@ -1189,7 +1189,7 @@ fn pwiz_output(relative: &str) -> Option<PathBuf> {
 /// picker). Waters: the oracle's `peakPicking false 1-` and `peakPicking cwt msLevel=1-` on
 /// pwiz's MSe_Short.mzML (its conversion of MSe_Short.raw): equal.
 ///
-/// Waters drift-bin (ion mobility) spectra are a known difference: their m/z are within 2e-7 of
+/// Waters drift-bin (ion mobility) spectra are a known difference: their m/z are within 2.4e-7 of
 /// pwiz's but not bit-identical (docs/differences/reader-waters.md), and both pickers depend on
 /// the exact spacing. Against pwiz's reference HDDDA_Short_noLM-centroid-cwt.mzML
 /// (Reader_Waters_Test: `peakPicking cwt msLevel=1-`) 99 of 400 spectra pick differently (a
