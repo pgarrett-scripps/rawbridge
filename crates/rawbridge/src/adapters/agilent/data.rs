@@ -517,6 +517,18 @@ impl MassHunterData {
                 .is_some_and(|&v| v != 0.0);
             rows.push(row);
         }
+        let lost = |row: &&Row| {
+            row.block == BlockKind::TofCentroidOnly
+                && row.rec.tic > 0.0
+                && row.rec.blocks.first().is_some_and(|b| b.point_count == 0)
+        };
+        if let Some(first) = rows.iter().find(lost) {
+            warn(&format!(
+                "[Reader_Agilent] {} scans have a total ion current but no stored points (first: scan {}): their spectra are empty",
+                rows.iter().filter(lost).count(),
+                first.rec.scan_id
+            ));
+        }
         if let Some((id, code)) = unknown_ion_mode {
             warn(&format!(
                 "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 2 EI, 32 APCI, 64 ESI, 512 nanoESI)"
@@ -731,7 +743,9 @@ impl MassHunterData {
                     (1, 0.0)
                 }
                 // all-ions high-energy frames: MIDAC reports the ramp's last (and largest) energy
-                // (ImsSynthAllIons.d: ramp 20, 20, 30 eV over drift bins 0-280, every MS2 scan 30)
+                // (ImsSynthAllIons.d: ramp 20, 20, 30 eV over drift bins 0-280, every MS2 scan 30),
+                // or at a fixed energy the frame's own, not the method's (MSV000099489, and a copy
+                // where the two differ)
                 Some(2) => {
                     let last = m.frag_energy_ramp.last().map(|&(_, e)| e);
                     let max = m
@@ -741,9 +755,10 @@ impl MassHunterData {
                         .fold(f64::NEG_INFINITY, f64::max);
                     match last {
                         Some(e) if e == max && e > 0.0 && frame_energy == 0.0 => (2, e),
+                        None if frame_energy > 0.0 && frame_energy.is_finite() => (2, frame_energy),
                         _ => {
                             return Err(unsupported(format!(
-                                "frame {}: high-energy frame energy (ramp {:?}, fixed {:?}, frame {frame_energy}) is not verified (verified: a ramp ending at its largest energy)",
+                                "frame {}: high-energy frame energy (ramp {:?}, fixed {:?}, frame {frame_energy}) is not verified (verified: a ramp ending at its largest energy, or a fixed one in the frame record)",
                                 f.frame_id, m.frag_energy_ramp, m.frag_energy
                             )));
                         }
@@ -876,10 +891,35 @@ impl MassHunterData {
             .ok_or_else(|| err("no profile block".into()))?;
         let dt = r.drift_time_ms.ok_or_else(|| err("no drift time".into()))?;
         let bins = &p.bins;
+        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
+        // MIDAC's grid starts at the bin nearest to m/z 5 when the stored one starts below
+        // (MSV000099489 stores it from time 0; copies with other calibrations). It fails on points
+        // stored below that; they are kept here
+        const LOWEST_MZ: f64 = 5.0;
+        let mut start = 0;
+        if mz(0) < LOWEST_MZ {
+            let (mut below, mut above) = (0, p.point_count);
+            while below + 1 < above {
+                let middle = below + (above - below) / 2;
+                if mz(middle) < LOWEST_MZ {
+                    below = middle;
+                } else {
+                    above = middle;
+                }
+            }
+            start = if LOWEST_MZ - mz(below) < mz(above) - LOWEST_MZ {
+                below
+            } else {
+                above
+            };
+            if bins.first().is_some_and(|&(b, _)| b < start) {
+                start = 0;
+            }
+        }
         // a scan whose first stored bin is 0 or 1 has no grid-bin zero before it (MTBLS427 scans
         // 716 and 497); from bin 2 on, the grid's first bin and a zero before the run lead
         // (MTBLS427 scan 1579 from bin 2; both fixtures)
-        let first = bins.first().map(|&(b, v)| (b, v));
+        let first = bins.first().map(|&(b, v)| (b - start, v));
         let lead = match first {
             Some((0 | 1, v)) if v != 0 => false,
             Some((b, v)) if b >= 2 && v != 0 => true,
@@ -892,7 +932,7 @@ impl MassHunterData {
         if bins.windows(2).any(|w| w[0].0 >= w[1].0) {
             return Err(err("stored bins out of order".into()));
         }
-        let mut pts: Vec<(u32, i64)> = if lead { vec![(0, 0)] } else { Vec::new() };
+        let mut pts: Vec<(u32, i64)> = if lead { vec![(start, 0)] } else { Vec::new() };
         for (k, &(b, v)) in bins.iter().enumerate() {
             if v == 0 {
                 pts.push((b, 0));
@@ -907,7 +947,6 @@ impl MassHunterData {
                 pts.push((b + 1, 0));
             }
         }
-        let mz = |bin: u32| cal.profile_mz(p.step_x.mul_add(f64::from(bin), p.first_x));
         let last = bins.last().expect("checked above").0;
         let x: Vec<f64> = pts.iter().map(|&(b, _)| mz(b)).collect();
         // as far from the last point as that is from the one before it
@@ -1573,12 +1612,12 @@ fn classify(
                     }
                 }
                 // Q-TOF DDA acquired as centroids only: the record names no profile block. A scan
-                // may hold no points (PXD001507: 1531 MS1 scans, empty spectra in msconvert)
+                // may hold no points (PXD001507: 1531 MS1 scans, empty spectra in msconvert), even
+                // with a total ion current (MTBLS6933: 17 MS/MS scans; `open` warns)
                 (None, Some(c))
                     if device_type == DeviceType::QuadrupoleTimeOfFlight
                         && r.blocks.len() == 1
-                        && (c.point_count > 0
-                            || c.point_count == 0 && c.byte_count == 0 && r.tic == 0.0)
+                        && (c.point_count > 0 || c.point_count == 0 && c.byte_count == 0)
                         && has_peak_file =>
                 {
                     BlockKind::TofCentroidOnly

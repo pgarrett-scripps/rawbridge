@@ -1094,6 +1094,23 @@ fn agilent_ims_demultiplexed_d() {
     );
 }
 
+/// 6560 grids that start below m/z 5, and all-ions frames at a fixed energy (edited copies).
+#[test]
+fn agilent_ims_edited_d() {
+    for run in ["edited/low-mz.d", "edited/fixed-energy.d"] {
+        mutate_public_agilent(
+            run,
+            &[
+                "AcqData/IMSFrame.bin",
+                "AcqData/IMSFrameMeth.xml",
+                "AcqData/DefaultMassCal.xml",
+                "AcqData/MSProfile.bin",
+            ],
+            64,
+        );
+    }
+}
+
 /// Agilent Q-TOF profiles only, recalibrated (G6520B, MSV000090781). 589 MB: in release only.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "589 MB run; run with --release")]

@@ -150,12 +150,12 @@ ImsSynth*.d (pwiz fixtures) and MTBLS427 `20150813_1_pos_GC.d` (G6560A, 12480 dr
 | frames | `IMSFrame.bin` (through `IMSFrame.xsd`), `IMSFrameMeth.xml` | every frame in file order, named 1, 2, ... (frames without drift scans included) |
 | drift bins per frame | first frame's method `MaxMsPerFrame` | less one (the frame-summed spectrum): 355 gives 354 (ImsSynth*), 417 gives 416 (MTBLS427); `scanId` = frame index * that + drift bin - 1 |
 | drift scan | MSScan drift-bin records (`DriftBin` > 0) | listed when stored (non-empty) in drift order; demultiplexed files also store their empty ones, as a 20-byte block and a TIC of 0, and those are not listed (MSV000103159: 145654 of 331155 listed); drift time (bin - 1) * `FrameDtPeriod` |
-| drift-scan array | the stored bins of the MSProfile.bin block | bin 0 at zero intensity (not when the first stored bin is 0 or 1), every stored bin (stored zeros included), a zero before and after each run of non-zero bins where at least two bins are missing, nothing after the last stored bin; then pwiz's zero-run filter. A one-bin gap between non-zero bins gets no zero (MTBLS427) |
+| drift-scan array | the stored bins of the MSProfile.bin block | bin 0 at zero intensity (not when the first stored bin is 0 or 1; where the grid starts below m/z 5, the bin nearest to m/z 5 takes the place of bin 0: MSV000099489 and copies with other calibrations; msconvert fails on points stored below it, which are kept here), every stored bin (stored zeros included), a zero before and after each run of non-zero bins where at least two bins are missing, nothing after the last stored bin; then pwiz's zero-run filter. A one-bin gap between non-zero bins gets no zero (MTBLS427) |
 | scan window | that array | its first and last m/z |
 | combined frame (`--combineIonMobilitySpectra`) | the drift-scan arrays | each drift scan's array unfiltered, closed by a zero as far after its last point as that is from the one before it; `raw ion mobility array` = its drift time; spectrum id `merged=N frame=N`; drift time (`MaxMsPerFrame` - 2) * `FrameDtPeriod` / 2 of the frame's own method; scan window the m/z of the method's `MinMsBin` and `MaxMsBin`. All m/z are equal on every ion mobility run compared (2e-16 relative at most) |
 | TIC, base peak, lowest and highest m/z | the written arrays | pwiz's `calculatePeakMetadata` (points of non-zero intensity) |
 | spectra format (fileContent) | method `TfsStorageMode` | 1: centroid and profile (MTBLS427, MSV000090864, MSV000103159); 2: profile (ImsSynth*) |
-| MS level, collision energy | frame `FragClass`, method `FragEnergySegments` | `FragClass` 2: MS2 all-ions, collision energy = the ramp's last (and largest) energy (ImsSynthAllIons: 20, 20, 30 eV gives 30), precursor CID with a window over the scan window; 0 or 1: MS1, no energy allowed |
+| MS level, collision energy | frame `FragClass`, method `FragEnergySegments` | `FragClass` 2: MS2 all-ions, collision energy = the ramp's last (and largest) energy (ImsSynthAllIons: 20, 20, 30 eV gives 30), or without a ramp the frame record's `FragEnergy`, not the method's (MSV000099489, 21 eV; a copy of ImsSynthAllIons with 30 in the method and 25 in the frames gives 25), precursor CID with a window over the scan window; 0 or 1: MS1, no energy allowed |
 | TIC chromatogram | frame `FrameScanTime`, `FrameTic` | one point per frame; `FrameTic` as stored (NaN when unset, as pwiz writes it); ms level 1 for every frame; MS1-only keeps the low-energy frames (pwiz reference ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML) |
 | metadata | Contents.xml | instrument model `InstrumentName`, MassHunter version `AcqSoftwareVersion`, no serial number, no ionization mode (no componentList) |
 
@@ -163,8 +163,8 @@ Refused, because the drift time, m/z, intensities or MS level are not known: fra
 with a single trap (`FrameType`, `ImsTrapMode` 1; `ImsGateMode` 1 or 2; `ImsMuxProcessing` 1 none or 3 after the
 run, not 2 in real time);
 compressed drift-bin blocks; a drift scan whose first stored bin is a zero; frames out of order; drift-bin widths that
-change between methods; high-energy frames whose energy is fixed (msconvert writes them as MS1) or whose ramp does not end
-at its largest energy; low-energy frames with a collision energy; drift records with an m/z of interest;
+change between methods; high-energy frames without a ramp or an energy of their own (msconvert writes them as MS1) or
+whose ramp does not end at its largest energy; low-energy frames with a collision energy; drift records with an m/z of interest;
 `--acceptZeroLengthSpectra` and `ignoreZeroIntensityPoints` (MIDAC's empty bins and zero-free frames).
 Device signals and DAD spectra are not written next to ion-mobility data, as in msconvert (MSV000090864; MTBLS427 with
 the DAD files of MTBLS8088).
@@ -215,6 +215,9 @@ or scale not known: see "Device signals"); DAD spectra (more than one `.sd` file
 cut-off `.sp`); a start time in a form other than the three above; an ion source of unknown `IonMode`. The
 "Sample ID" of sample_info.xml is not written, as in pwiz.
 
+**Empty with a warning:** Q-TOF scans with a total ion current but no stored points (17 of 9731 in MTBLS6933). msconvert
+writes them as empty spectra too, without a warning.
+
 **Refused:**
 
 - SIM scans of both polarities, or together with MRM scans (no public file found; the order of the transitions is unknown).
@@ -232,7 +235,7 @@ cut-off `.sp`); a start time in a form other than the three above; an ion source
 - TOF (device type 4): scan types other than 1; profile records whose centroid block is empty without an
   MSProfile.bin. TOF profiles are verified on one G6230B acquisition (PXD073416) only.
 - Q-TOF (device type 6): records with a profile block but no MSProfile.bin; centroid-only records with more
-  than one block, or without points but with a TIC; scan types other than 1 and 512;
+  than one block; scan types other than 1 and 512;
   `ChromScaleFactor` not positive. Q-TOF All Ions (MS1 scans at a positive collision energy, reported as MS2
   with a window over the scan window; MTBLS8088) and Targeted MS/MS (product-ion scans naming themselves as
   survey scan: no precursor spectrumRef; MTBLS1334) are read. Profiles, TOF and Q-TOF alike, end with one zero
@@ -303,6 +306,10 @@ included; the numbers are the first digits of the SHA-256 of `AcqData/MSScan.bin
 | MSV000090294 | ABF_Pp_KM436_FAMEs_r3_12.D (3c0f5391) | GC single quadrupole, electron ionization, full scans | matches (5017 spectra) |
 | MTBLS12618 | N3.D | GC single quadrupole, SIM and full scans | msconvert fails; matches without the empty time segment (4202 scans) |
 | MSV000103159 | S815172745.d.DeMP.d (d5455df6) | 6560C, demultiplexed, negative | matches, drift scans (145654) and combined (669 frames) |
+| MTBLS6933 | 20220221-TS22C004-TPSHH-W-neg.d | Q-TOF DDA, centroids only, DAD; 17 MS/MS scans without their points | matches, both modes |
+| MSV000099489 | 2025-03-26 22.59.58-C250-0004-updated.d | 6560, all-ions frames at a fixed energy | matches, combined (830 frames) and the first 20001 drift scans |
+
+The tests use small edited copies for the last two (and for SIM), made by `scripts/agilent_edited_copies.py`.
 
 No public file shows, and so no comparison covers: chemical ionization, SIM of both polarities or next to MRM, MRM
 transitions with the same start time, demultiplexing in real time, ion traps.

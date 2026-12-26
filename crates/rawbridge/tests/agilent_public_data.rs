@@ -482,6 +482,41 @@ fn msv000103159_6560_demultiplexed() {
     }
 }
 
+/// All-ions frames at a fixed energy (MSV000099489, 214 MB): the pwiz fixture edited so by
+/// scripts/agilent_edited_copies.py, with the same energy in method and frames, and another.
+#[test]
+fn ims_all_ions_at_a_fixed_energy() {
+    let config = ReaderConfig {
+        combine_ion_mobility_spectra: true,
+        ..ReaderConfig::default()
+    };
+    assert_matches_oracle_with("edited", "fixed-energy.d", "", &config);
+    assert_matches_oracle_with("edited", "fixed-energy-25.d", "", &config);
+}
+
+/// A flight-time grid that starts below m/z 5: MIDAC's starts at the bin nearest to it
+/// (MSV000099489, and the pwiz fixture with another calibration).
+#[test]
+fn ims_grid_below_mz_5() {
+    assert_matches_oracle("edited", "low-mz.d");
+}
+
+/// MS/MS scans with a total ion current but no stored points (MTBLS6933): PXD007772 edited so.
+#[test]
+fn qtof_scans_without_their_points() {
+    let ((), warnings) = rawbridge_msdata::warning::collect(|| {
+        assert_matches_oracle("edited", "no-points.d");
+    });
+    if root().is_some_and(|r| r.join("edited/no-points.d").is_dir()) {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("58 scans have a total ion current")),
+            "{warnings:?}"
+        );
+    }
+}
+
 fn as_spectra() -> ReaderConfig {
     ReaderConfig {
         srm_as_spectra: true,
