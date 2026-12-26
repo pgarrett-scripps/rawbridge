@@ -162,8 +162,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   (index + 40195) in all 17 functions, where function 1 scan 1 holds two neighbouring points. Non-zero
   points never depend on the line: they take the m/z stored for them. A scan without non-zero points has
   only empty bins, as in pwiz. The closing frame point's m/z is computed on that line, so it matches within the 1e-5
-  tolerance, not bit for bit. Where the zero points cannot be placed (a run
-  touching the first frame point is unverified), the bins hold their non-zero points only.
+  tolerance, not bit for bit. The DAT's first point has index 0: a run that starts there has no zero point
+  before it, and one from index 1 shares that point as its zero (public MSV000094672, 4 of the first 14 scans of
+  function 1). Where the zero points cannot be placed, the bins hold their non-zero points only, with a warning.
 - **Long-intensity records** (`_funcNNN.ind`, second per-bin array): bytes of 8-byte (u32 point within the
   bin, i32 intensity difference) records stored between a scan's intensity and flag sections, for
   differences that do not fit the i16 of the intensity section; the record's value replaces it. Like the

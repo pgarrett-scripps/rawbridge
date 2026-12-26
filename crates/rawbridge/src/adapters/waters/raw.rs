@@ -210,8 +210,10 @@ impl DriftScanData {
 
     /// The line through the scan's first and last non-zero points, whose indices the bins give,
     /// and how far it must be extended to reach every stored point, in spans of those two points.
+    /// The first stored point frames the bins and is not used, as when it has no intensity.
     fn own_grid(&self) -> Option<(IndexGrid, f64)> {
-        let (&(kl, tl), &(kh, th)) = (self.nonzero.first()?, self.nonzero.last()?);
+        let on_grid = self.nonzero.iter().find(|p| p.0 > 0);
+        let (&(kl, tl), &(kh, th)) = (on_grid?, self.nonzero.last()?);
         let root = |k: usize| self.summed[k].0.sqrt();
         let (lo, hi) = (root(kl), root(kh));
         if th <= tl || hi <= lo {
@@ -228,11 +230,16 @@ impl DriftScanData {
 
     /// The time-of-flight index of every summed point: the square root of the stored mass is
     /// linear in the index, and a point must lie within 0.05 of one (SONAR_Short.raw needs more
-    /// than 0.01). The first point frames the bins and sits off the index grid (the start of the
-    /// acquisition range); it gets `i64::MIN`.
+    /// than 0.01). The first point is the start of the acquisition range: it has index 0
+    /// (within 0.01 on the grid in 545 scans of every local ion mobility run).
     fn place(&self, grid: &IndexGrid) -> std::result::Result<Vec<i64>, String> {
-        let mut tof_of: Vec<i64> = vec![i64::MIN; self.summed.len()];
+        let mut tof_of: Vec<i64> = vec![0; self.summed.len()];
         let mut nonzero = self.nonzero.iter().peekable();
+        if let Some(&(_, index)) = nonzero.next_if(|p| p.0 == 0)
+            && index != 0
+        {
+            return Err(format!("the first stored point has index {index}, not 0"));
+        }
         for (k, point) in self.summed.iter().enumerate().skip(1) {
             let x = grid.index_of(point.0);
             let t = x.round();
@@ -250,7 +257,7 @@ impl DriftScanData {
                     "the non-zero point at index {index} does not fit between its neighbours"
                 ));
             }
-            if k > 1 && tof_of[k - 1] >= t {
+            if tof_of[k - 1] >= t {
                 return Err(format!("summed point {k} does not follow index {t}"));
             }
             tof_of[k] = t;
@@ -971,8 +978,9 @@ impl RawData {
     /// point (HDMSe_Short_noLM.raw: 353 of 400 bins non-empty, all framed by 49.979782 and
     /// 2000.115967; also HDDDA_Short_noLM, HDMRM_Short_noLM and SONAR_Short). Zero points come
     /// from the summed spectrum; the closing frame point's m/z comes from the fitted index
-    /// line (within the 1e-5 tolerance, not bit for bit). Where the zero points cannot be placed
-    /// (runs that touch the first frame point are unverified), the scan's bins hold their non-zero
+    /// line (within the 1e-5 tolerance, not bit for bit). The first point has index 0: a run that
+    /// starts there has no zero point before it, and one from index 1 shares it (public
+    /// MSV000094672). Where the zero points cannot be placed, the scan's bins hold their non-zero
     /// points only, with a warning.
     pub(crate) fn drift_block(&self, function: i32, block: usize) -> Result<DriftBlock> {
         let p = self.pos(function)?;
@@ -1052,9 +1060,6 @@ impl RawData {
             let Ok(scan) = self.drift_scan(function, block) else {
                 continue;
             };
-            if scan.summed.first().is_none_or(|p| p.2 != 0.0) {
-                continue;
-            }
             let Some((grid, reach)) = scan.own_grid() else {
                 continue;
             };
@@ -1177,11 +1182,6 @@ impl RawData {
         function: i32,
         scan: &DriftScanData,
     ) -> std::result::Result<Vec<Points>, String> {
-        if scan.summed.first().is_none_or(|p| p.2 != 0.0) {
-            return Err(
-                "the drift-summed spectrum does not start with a zero-intensity point".into(),
-            );
-        }
         let own = scan
             .own_grid()
             .filter(|&(_, reach)| reach <= MAX_GRID_REACH)
@@ -1198,10 +1198,9 @@ impl RawData {
         };
         let DriftScanData { bins, summed, .. } = scan;
         let n = summed.len();
-        let x_first = grid.index_of(summed[0].0);
         let cal = Self::calibration(self.wf(function).map_err(|e| e.to_string())?);
         let mut mz_of: BTreeMap<i64, f64> = BTreeMap::new();
-        for k in 1..n {
+        for k in 0..n {
             mz_of.insert(tof_of[k], summed[k].1);
         }
         let t_last = tof_of[n - 1];
@@ -1216,8 +1215,13 @@ impl RawData {
                 out.push((Vec::new(), Vec::new()));
                 continue;
             }
-            let mut mz = vec![first_mz as f32];
-            let mut it = vec![0.0f32];
+            let (mut mz, mut it) = (Vec::new(), Vec::new());
+            // The bin starts with the point at index 0: an ion there, else a zero point, which
+            // is also the zero point before a run from index 1 (public MSV000094672).
+            if b.tof[0] > 0 {
+                mz.push(first_mz as f32);
+                it.push(0.0);
+            }
             let mut prev: Option<i64> = None;
             let flank = |t: i64| -> std::result::Result<f32, String> {
                 mz_of
@@ -1237,12 +1241,8 @@ impl RawData {
                             it.push(0.0);
                         }
                     }
+                    None if t <= 1 => {}
                     None => {
-                        if (t - 1) as f64 <= x_first + 0.5 {
-                            return Err(format!(
-                                "a run starts next to the first frame point (index {t})"
-                            ));
-                        }
                         mz.push(flank(t - 1)?);
                         it.push(0.0);
                     }

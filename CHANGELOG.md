@@ -16,6 +16,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Waters: Q-TOF DDA runs of 2001 are read.** Their scan statistics are named `SetMass` and `CollisionEnergy`, without
   a space, and the run was refused for want of a Set Mass (MSV000069968). Precursors and collision energies are
   msconvert's.
+- **Waters: ion mobility scans with ions at the start of the mass range keep their zero-intensity points.** They were left
+  out of the whole scan, with a warning, because it was not known how msconvert writes such a scan (MSV000094672).
 - **Waters: a few profile m/z were one single-precision step too high** (at most 0.12 ppm, 1 to 3 points in about 5% of the
   spectra of PXD045994). A flag stored below the mass was read as part of it.
 - **Thermo: the isolation window center includes the scan's isolation offset** where msconvert adds it: MSn scans whose
