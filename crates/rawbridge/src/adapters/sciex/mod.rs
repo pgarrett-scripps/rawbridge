@@ -30,7 +30,7 @@ use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wiff::{GridScan, Instrument, WiffFile};
+use wiff::{GridScan, Instrument, ScanData, WiffFile};
 
 fn iends_with(path: &str, ext: &str) -> bool {
     path.len() >= ext.len()
@@ -275,21 +275,23 @@ fn fill_in_metadata(
 
     // A SourceFile for the .scan file (pwiz: if `wiffpath + ".scan"` exists, which on Windows
     // matches case-insensitively).
-    let scan_name = format!("{file_name}.scan");
-    let mut scan_sf = SourceFile::new("WIFFSCAN", scan_name.clone(), location);
-    scan_sf.set_cv(MS_WIFF_nativeID_format);
-    scan_sf.set_cv(MS_ABI_WIFF_format);
-    if wiff
-        .scan_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        != Some(scan_name)
-    {
-        scan_sf.set_value(MS_SHA_1, sha1_of(&wiff.scan_path)?);
+    // None where the scans are in the `.wiff` itself (MTBLS664).
+    if let ScanData::File(scan_path) = &wiff.scan_data {
+        let scan_name = format!("{file_name}.scan");
+        let mut scan_sf = SourceFile::new("WIFFSCAN", scan_name.clone(), location);
+        scan_sf.set_cv(MS_WIFF_nativeID_format);
+        scan_sf.set_cv(MS_ABI_WIFF_format);
+        if scan_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            != Some(scan_name)
+        {
+            scan_sf.set_value(MS_SHA_1, sha1_of(scan_path)?);
+        }
+        msd.file_description
+            .source_file_ptrs
+            .push(Arc::new(scan_sf));
     }
-    msd.file_description
-        .source_file_ptrs
-        .push(Arc::new(scan_sf));
 
     // bfs::basename: the file name without its extension.
     msd.id = p

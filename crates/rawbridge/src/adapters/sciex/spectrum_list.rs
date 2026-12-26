@@ -421,10 +421,14 @@ impl SpectrumListABI {
             MS_m_z,
         ));
 
-        if ms_level == 2 && swath.data_dependent {
-            // Data-dependent: the precursor of this cycle's slot, isolation by the Q1 resolution, beam-type
-            // CID and the method collision energy when it is not rolling (IDA oracle slices).
-            let target = swath.dependent_precursor(sample, ie.record)?;
+        if ms_level == 2 && (swath.data_dependent || exp.fixed_precursor.is_some()) {
+            // The precursor of this cycle's slot (data-dependent) or of the experiment
+            // (PXD002537), isolation by the Q1 resolution, beam-type CID and the method collision
+            // energy when it is not rolling (IDA oracle slices).
+            let target = match exp.fixed_precursor {
+                Some(mz) => mz,
+                None => swath.dependent_precursor(sample, ie.record)?,
+            };
             let mut precursor = Precursor::default();
             precursor
                 .isolation_window

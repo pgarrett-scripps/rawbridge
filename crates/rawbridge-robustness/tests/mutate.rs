@@ -1396,6 +1396,44 @@ fn sciex_wiff_swath_rolling_ce() {
     sciex_public("PXD066161", "SWATH_mFPE_no_15.wiff", 16, 0);
 }
 
+/// Fixed precursors (TripleTOF 6600): stream headers only, the scan file is 196 MB.
+#[test]
+fn sciex_wiff_fixed_precursors() {
+    let wiff = "20150520_MRM_HIS_AS_13_S6_240min_prop_try.wiff";
+    let Some(p) = public_sciex("PXD002537", wiff) else {
+        return;
+    };
+    let dir = "/MethodSubtree/Method1/DeviceMethod0/";
+    mutate_streams_source(
+        "ABI",
+        &format!("{wiff} (PXD002537)"),
+        &p,
+        &[
+            &format!("{dir}SWATHMethod"),
+            &format!("{dir}Period0/Experiment1/"),
+        ],
+        16,
+    );
+}
+
+/// Data-dependent QSTAR Elite, the mass spectrometer in the method's second device.
+#[test]
+fn sciex_wiff_qstar_elite() {
+    sciex_public("PXD001561", "110606_phosbabu_c2.wiff", 16, 16);
+}
+
+/// The scans in the `.wiff` itself, without a `.wiff.scan`.
+#[test]
+fn sciex_wiff_scans_inside() {
+    let wiff = "KIT3-0-5504_1020804084_71_1_1_1_00_1020803910.wiff";
+    let Some(p) = public_sciex("MTBLS664", wiff) else {
+        return;
+    };
+    let name = format!("{wiff} (MTBLS664)");
+    mutate_source("ABI", &name, &p, &[""], 64);
+    mutate_streams_source("ABI", &name, &p, &["/"], 64);
+}
+
 /// Negative-polarity SWATH (TripleTOF 5600).
 #[test]
 fn sciex_wiff_negative_swath() {

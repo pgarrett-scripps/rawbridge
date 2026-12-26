@@ -51,7 +51,12 @@ fn oracle_in(dir: &Path) -> Option<PathBuf> {
 fn input(accession: &str, wiff: &str) -> Option<PathBuf> {
     let w = root()?.join(accession).join(wiff);
     let scan = PathBuf::from(format!("{}.scan", w.display()));
-    present(&[&w, &scan]).then_some(w)
+    // MTBLS664's scans are in the .wiff.
+    let ok = match accession {
+        "MTBLS664" => present(&[&w]),
+        _ => present(&[&w, &scan]),
+    };
+    ok.then_some(w)
 }
 
 /// Run metadata and every chromatogram of `ours` against `theirs`.
@@ -250,6 +255,67 @@ fn negative_swath_middle() {
 #[test]
 fn negative_swath_end() {
     slice_case("MTBLS851", "fresh_Mar1_neg.wiff", 59164, 59463, true);
+}
+
+// Fixed precursors: PXD002537 `20150520_MRM_HIS_AS_13_S6_240min_prop_try.wiff` (TripleTOF 6600,
+// Analyst TF 1.7, 1 TOF MS + 50 product-ion experiments of one precursor each, neither SWATH nor
+// data-dependent).
+const PXD002537: &str = "20150520_MRM_HIS_AS_13_S6_240min_prop_try.wiff";
+
+#[test]
+fn fixed_precursors_start() {
+    slice_case("PXD002537", PXD002537, 0, 299, false);
+}
+
+#[test]
+fn fixed_precursors_middle() {
+    slice_case("PXD002537", PXD002537, 45000, 45299, false);
+}
+
+#[test]
+fn fixed_precursors_end() {
+    slice_case("PXD002537", PXD002537, 91719, 92018, true);
+}
+
+// Data-dependent QSTAR Elite: PXD001561 `110606_phosbabu_c2.wiff` (Analyst QS 2.0, the mass
+// spectrometer in the method's second device, no `SWATHMethod` table).
+#[test]
+fn qstar_elite_ida_start() {
+    slice_case("PXD001561", "110606_phosbabu_c2.wiff", 0, 299, false);
+}
+
+#[test]
+fn qstar_elite_ida_middle() {
+    slice_case("PXD001561", "110606_phosbabu_c2.wiff", 9000, 9299, false);
+}
+
+#[test]
+fn qstar_elite_ida_end() {
+    slice_case("PXD001561", "110606_phosbabu_c2.wiff", 13853, 14152, true);
+}
+
+// The BPC at records without data depends on the experiment's first record: MSV000079132
+// `130204_0004_D689_OC_rep2.wiff` (TripleTOF 5600, Analyst TF, IDA of 30).
+#[test]
+fn bpc_of_records_without_data() {
+    slice_case(
+        "MSV000079132",
+        "130204_0004_D689_OC_rep2.wiff",
+        0,
+        299,
+        false,
+    );
+}
+
+// The scans in the `.wiff` itself, no `.wiff.scan`: MTBLS664 (QTRAP 5500, negative MRM).
+#[test]
+fn scans_inside_the_wiff() {
+    let compared = whole_case(
+        "MTBLS664",
+        "KIT3-0-5504_1020804084_71_1_1_1_00_1020803910.wiff",
+        &ReaderConfig::default(),
+    );
+    assert!(compared <= 1);
 }
 
 // Negative MRM, unscheduled: ZEN22807392 `Data_1_4-HNE_SWY_CRFD_20.wiff` (QTRAP 5500, 20
@@ -529,6 +595,9 @@ fn edited_files_match_msconvert() {
 fn edited_tof_files_match_msconvert() {
     slice_case("edited", "swathCE.wiff", 0, 60, false);
     slice_case("edited", "tofSoftware.wiff", 0, 299, false);
+    // PXD001561 with a collision energy: 35 in the first mass range of experiment 2, 20 in its
+    // second, -30 in the first of experiment 3.
+    slice_case("edited", "qstarCE.wiff", 9000, 9299, false);
 }
 
 /// Edited files that are read here although msconvert fails on them or writes something wrong:

@@ -27,10 +27,10 @@ use crate::layout::{
     SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER, SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION,
     SCAN_TYPE_ENHANCED_RESOLUTION, SCAN_TYPE_MRM, SCAN_TYPE_NEUTRAL_LOSS, SCAN_TYPE_PRECURSOR_ION,
     SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan,
-    decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields,
+    decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_mass_ranges, parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
-    tdc_step, tof_calibration, tof_mz, utf16_runs,
+    parse_mass_ranges, parse_parameter, parse_smrm_window_s, parse_windows, precursor_slot,
+    sample_strings, tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
 use crate::{FORMAT_ID, SciexWiffReader};
 
@@ -211,6 +211,37 @@ pub struct SciexDataset {
     mrm_cache: Mutex<Option<MrmCache>>,
 }
 
+/// The mass ranges of the experiment in `dir` kept as `MassRangeN` storages, with their
+/// parameters only (`MassRangeN/CompoundDepParams/ParameterK/ParameterData`); at most `expected`.
+fn range_storages<R: Read + Seek>(
+    cfb: &Cfb,
+    f: &mut R,
+    path: &Path,
+    dir: &str,
+    expected: usize,
+) -> Vec<MassRange> {
+    let mut out = Vec::new();
+    for n in 0..expected.min(64) {
+        let base = format!("{dir}/MassRange{n}");
+        if cfb.stream(&format!("{base}/MassRange")).is_none() {
+            break;
+        }
+        let parameters = (0..64)
+            .map_while(|k| {
+                let name = format!("{base}/CompoundDepParams/Parameter{k}/ParameterData");
+                read_stream(cfb, f, path, &name)
+            })
+            .filter_map(|b| parse_parameter(&b))
+            .collect();
+        out.push(MassRange {
+            expected_rt_min: f32::NAN,
+            parameters,
+            ..MassRange::default()
+        });
+    }
+    out
+}
+
 /// Move a range's 4th value from `expected_rt_min` to the `dwell_ms` parameter.
 fn value_is_dwell(r: &mut MassRange) {
     r.parameters.push(("dwell_ms".into(), r.expected_rt_min));
@@ -351,7 +382,7 @@ impl SciexDataset {
             .map(|p| format!("compound file: {p}"))
             .collect();
         // Method: experiments of period 0.
-        let base = format!("MethodSubtree/Method{method}/DeviceMethod0");
+        let base = method_dir(&cfb, method);
         let base = base.as_str();
         let periods = cfb
             .entries
@@ -393,6 +424,11 @@ impl SciexDataset {
                     })
                     .unwrap_or_default(),
             };
+            // Analyst QS (PXD001561, QSTAR Elite): a storage per range. Its masses are not used:
+            // the scan window is in `ExperimentHeaderEx`.
+            if ranges.is_empty() {
+                ranges = range_storages(&cfb, &mut f, &path, &dir, expected);
+            }
             if let Some(h) = header
                 && ranges.len() != h.range_count as usize
             {

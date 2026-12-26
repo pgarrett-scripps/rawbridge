@@ -4,6 +4,24 @@
 //! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
 use rawbridge_core::bytes::{Endian, le_f32, le_f64, le_u16, le_u32, utf16_units, utf16le};
+use rawbridge_core::cfb::Cfb;
+
+/// The storage of the mass spectrometer's part of acquisition method `method` (1-based): the
+/// first `DeviceMethodN` with a `Period0`. It is `DeviceMethod0`, unless another device comes
+/// before it (PXD001561, QSTAR Elite: an LC in `DeviceMethod0`).
+pub fn method_dir(cfb: &Cfb, method: u32) -> String {
+    let dir = |k: u32| format!("MethodSubtree/Method{method}/DeviceMethod{k}");
+    let has = |path: &str| {
+        cfb.entries
+            .iter()
+            .any(|e| e.path.eq_ignore_ascii_case(path))
+    };
+    (0..64)
+        .map(dir)
+        .take_while(|d| has(d))
+        .find(|d| has(&format!("{d}/Period0")))
+        .unwrap_or_else(|| dir(0))
+}
 
 /// Bytes of the preamble every decoded stream starts with (u32 0, u32 version, 24 zero bytes).
 pub const STREAM_PREAMBLE: usize = 32;
@@ -314,6 +332,17 @@ pub fn parse_mass_ranges(b: &[u8], expected: usize) -> Vec<MassRange> {
         });
     }
     out
+}
+
+/// Parse the `ParameterData` stream of one parameter of a mass range (Analyst QS methods, which
+/// keep each range in a `MassRangeN` storage and each parameter in one of its own): after the
+/// preamble, u16 (1), a u16-length UTF-16 name, then its value twice as f32. The name and the
+/// first value, as [`parse_mass_ranges`] gives them.
+pub fn parse_parameter(b: &[u8]) -> Option<(String, f32)> {
+    let at = STREAM_PREAMBLE + 2;
+    let len = usize::from(le_u16(b, at)?);
+    let name = utf16_at(b, at + 2, len)?;
+    Some((name, le_f32(b, at + 2 + len)?))
 }
 
 /// One channel of an LC device recorded with the sample (`Devices/Device_K/Channel`).

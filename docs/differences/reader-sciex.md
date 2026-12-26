@@ -132,6 +132,18 @@ before its last period has one whole cycle is refused.
 it is identified as "Sciex WIFF2" and refused with that reason. Convert such runs from their `.wiff` +
 `.wiff.scan` when the instrument wrote both, or with the vendor's own software.
 
+TOF product ion scans of fixed precursors, positive: one period, experiment 1 TOF MS, experiments 2..n TOF
+product ion, neither SWATH windows nor a `DDE` storage. Each experiment has one precursor, the f64 at 0x2A of
+its `ExperimentHeader`. Output as for IDA, with that m/z on every spectrum. **F6** = PXD002537
+`20150520_MRM_HIS_AS_13_S6_240min_prop_try.wiff` (+ scan, 209 MB; Analyst TF 1.7, TripleTOF 6600, 1 + 50
+experiments).
+
+IDA on the QSTAR Elite: **Q1** = PXD001561 `110606_phosbabu_c2.wiff` (+ scan, 34 MB; Analyst QS 2.0, positive,
+1 + 2 experiments). Its method has no `SWATHMethod` table, and an LC is its first device.
+
+MRM with the scans in the `.wiff` itself: **I5** = MTBLS664
+`KIT3-0-5504_1020804084_71_1_1_1_00_1020803910.wiff` (0.3 MB; QTRAP 5500, negative, 2 transitions).
+
 ## Reconstructed SDK behaviour (evidence)
 
 Fixtures: **E** = pwiz-sciex-enolase-srm (`Enolase_repeats_AQv1.4.2.wiff`, Analyst 1.4.2, 4000 QTRAP,
@@ -187,6 +199,16 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   the record's TIC / stored base peak intensity and the experiment's MS level.
 - **Instrument (T).** Log line `Component Id: ZenoTOF 7600 System` (SCIEX OS spells `Id`) -> ZenoTOF 7600,
   serial from the same line.
+- **Mass spectrometer's device (Q1).** The method's experiments are in the first `DeviceMethodN` that has a
+  `Period0`: `DeviceMethod0` in every other fixture, `DeviceMethod1` in Q1, whose `DeviceMethod0` holds an LC.
+- **Mass ranges of Analyst QS (Q1).** One `MassRangeN` storage per range, with each parameter in
+  `CompoundDepParams/ParameterK/ParameterData`. Only `CE` of the first range is used (0 in Q1, so none is
+  reported; Q1 edited to 35 in the first range and 20 in the second gives 35, as pwiz).
+- **Fixed precursors (F6).** pwiz: isolation window target = selected ion m/z = the header's value, offsets by
+  the Q1 resolution (0.5), beam-type CID, the method's `CE` as the f32 widened (22.39999961853).
+- **Scans in the `.wiff` (I5).** Without a `.wiff.scan`, `SampleSubtree/SampleN/Scan` holds the sample's scans; the
+  index's offsets count from the end of its 32-byte preamble. pwiz lists one source file then. TOF data in such a
+  stream are read the same way, which no fixture shows.
 - **IDA method (D5, D6, D7).** `DeviceMethod0/DDE` storage present; `SWATHMethod` has no windows (38 bytes
   ending before the count on D5 and D6, 40 bytes with count 0 at 0x26 on D7). Product-ion experiments may hold
   several mass ranges (two on D5 and D6), all with the same `CE`; the collision energy spread (`CES` 5 on D5,
@@ -220,9 +242,11 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   30-byte record per transition (the method's window was used), and an `sMRM`, `DynaMRM`, `MassRangeExEx` or
   `DDERealTimeDataEx` stream that is present but unreadable (it was taken as absent).
 - **TOF BPC of empty records.** Index records without data store base peak intensity 1 (all 75341 of D5,
-  5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). pwiz's BPC is 0 at every such record
-  of the Analyst TF files (D5, D6) and the stored value under SCIEX OS (D7: 1; T). The rule follows the
-  writing software, IDA or SWATH (Analyst TF SWATH: W5, W6). pwiz does not
+  5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). In Analyst files pwiz's BPC at such a
+  record is 0 if the first index record of its experiment has no data either (D5, D6, D8, D9, D10), and the
+  stored value if it has: **B5** = MSV000079132 `130204_0004_D689_OC_rep2.wiff` (+ scan, 497 MB; TripleTOF 5600,
+  1 + 30 experiments) has 1 at 9184 records of experiments 2 and 3 and 0 at 155482 records of the others. Until
+  2026-12-26 it was 0 at all of them. Under SCIEX OS it is always the stored value (D7: 1; T). pwiz does not
   go by the name itself (D6 with another name converts the same); any other software gets the Analyst rule.
 - **Negative polarity (D6).** `negative scan` on every spectrum; the TIC and BPC carry no polarity, as for
   positive files.
@@ -324,10 +348,10 @@ a public file and converting the copy with msconvert 3.0.26121; the copies and i
 | Input or mode | Message names |
 | --- | --- |
 | `.wiff2` (identified as "Sciex WIFF2") | encrypted, not read |
-| `.wiff` without `.wiff.scan` (single-file Analyst QS layout) | missing companion |
+| `.wiff` without `.wiff.scan` and without a `Scan` stream | missing companion |
 | more than one period, except of precursor ion and neutral loss scans; a run without a whole cycle of the last period | period count / scan type / sample |
 | a file of several acquisition methods whose `SampleTable` counts other methods than there are | SampleTable |
-| more than one experiment without a `SWATHMethod` table, not all MRM (mixed methods, e.g. MRM + EPI) | SWATH table missing / scan type |
+| TOF product ion scans that are neither SWATH nor data-dependent and have no precursor m/z in their header | the experiment |
 | a single experiment other than MRM, Q1 or product ion scan, or a multi-experiment method other than TOF MS + TOF product ion, all MRM, MRM then EPI, precursor ion and neutral loss scans alone, or EMS, ER, then EPI (Q3, SIM; other methods with EMS or ER) | scan type code |
 | precursor ion or neutral loss scans mixed with other scan types | method shape |
 | EPI after a scheduled MRM survey; more than one EPI experiment after an MRM survey; more than one MRM experiment unless all are scheduled; `srmAsSpectra` on negative-polarity MRM | method shape / setting |

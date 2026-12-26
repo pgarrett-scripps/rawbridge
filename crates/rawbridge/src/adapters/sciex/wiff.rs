@@ -21,9 +21,9 @@ use rawbridge_sciex::layout::{
     IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
     SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_ENHANCED_RESOLUTION,
     SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
-    decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, parse_device_channels,
-    parse_device_data, parse_experiment_header, parse_index, parse_smrm_window_s, parse_windows,
-    precursor_slot, sample_strings, utf16_runs,
+    decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
+    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
+    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings, utf16_runs,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,11 +33,6 @@ use std::sync::{Mutex, OnceLock};
 
 const FORMAT: &str = "sciex-wiff";
 const MAX_STREAM: u64 = 1 << 30;
-/// The storage of acquisition method `method` (1-based).
-fn method_dir(method: u32) -> String {
-    format!("MethodSubtree/Method{method}/DeviceMethod0")
-}
-
 fn unsupported(what: impl Into<String>) -> Error {
     Error::Unsupported(format!("[Reader_ABI] {}", what.into()))
 }
@@ -330,7 +325,11 @@ pub(crate) struct SwathExperiment {
     /// The isolation window (start, end) of a SWATH product-ion experiment (`SWATHMethod`);
     /// `None` for a data-dependent one, whose precursor changes every cycle.
     pub isolation: Option<(f64, f64)>,
-    /// Isolation window offset of a data-dependent precursor, if there is one and it is known.
+    /// The precursor m/z the method fixes for every scan of a product-ion experiment that is
+    /// neither SWATH nor data-dependent (`ExperimentHeader` f64 at 0x2A).
+    pub fixed_precursor: Option<f64>,
+    /// Isolation window offset of a data-dependent or fixed precursor, if there is one and it is
+    /// known.
     pub isolation_offset: Option<f64>,
     /// The method collision energy of a product-ion experiment; `None` when the method's is 0
     /// (rolling collision energy, not stored per scan).
@@ -338,17 +337,20 @@ pub(crate) struct SwathExperiment {
 }
 
 /// A TOF method read through the open decoder: one TOF MS experiment then TOF product-ion
-/// experiments, either SWATH windows (`SWATHMethod`) or data-dependent (IDA) scans whose
-/// precursors are in each sample's `DDERealTimeData`.
+/// experiments: SWATH windows (`SWATHMethod`), data-dependent (IDA) scans whose precursors are in
+/// each sample's `DDERealTimeData`, or scans of one precursor each that the method fixes.
 #[derive(Debug)]
 pub(crate) struct Swath {
     pub experiments: Vec<SwathExperiment>,
     /// Data-dependent (IDA): the product-ion experiments' precursors come from
     /// `DDERealTimeData`.
     pub data_dependent: bool,
-    /// Written by Analyst TF (not SCIEX OS): pwiz's BPC is 0 at index records without data,
-    /// whatever base peak intensity they store (1 on every such record of the 5600+ and 6600
-    /// IDA files). Under SCIEX OS it is the stored value (the ZenoTOF 7600 IDA file's last
+    /// Written by Analyst TF (not SCIEX OS): of an experiment whose first index record has no
+    /// data, pwiz's BPC is 0 at every record without data, whatever base peak intensity they
+    /// store (1 on every such record of the 5600+ and 6600 IDA files). Of an experiment whose
+    /// first record has data it is the stored value: MSV000079132 (TripleTOF 5600, IDA of 30)
+    /// has 1 at 9184 records of its first two product-ion experiments and 0 at 155482 of the
+    /// others. Under SCIEX OS it is always the stored value (the ZenoTOF 7600 IDA file's last
     /// cycle stores 1 and pwiz reports 1; T24_WT_1_cj.wiff).
     pub empty_records_bpc_zero: bool,
     decoder: Mutex<SciexDataset>,
@@ -446,7 +448,7 @@ fn open_swath(
     method: u32,
     experiments: usize,
 ) -> Result<(Swath, Vec<Option<String>>)> {
-    let mdir = method_dir(method);
+    let mdir = method_dir(cfb, method);
     let ds = SciexDataset::open_method(path, method).map_err(decoder_err)?;
     let meta = ds.vendor_metadata().map_err(decoder_err)?;
     let exps = meta["experiments"].as_array().cloned().unwrap_or_default();
@@ -456,22 +458,22 @@ fn open_swath(
             exps.len()
         )));
     }
-    let table = read_stream(cfb, f, path, &format!("{mdir}/SWATHMethod")).ok_or_else(|| {
-        unsupported(format!(
-            "methods with {experiments} experiments are supported only as SWATH or data-dependent TOF (one TOF MS experiment then TOF product-ion experiments, with a SWATHMethod table); this method has no SWATHMethod table"
-        ))
-    })?;
+    // Analyst QS methods have no table (PXD001561, QSTAR Elite).
+    let table = read_stream(cfb, f, path, &format!("{mdir}/SWATHMethod")).unwrap_or_default();
     // Data-dependent (IDA): a `DDE` method storage and a SWATHMethod table with no windows:
     // 38 bytes ending before the count (TripleTOF 5600+ and 6600, Analyst TF) or 40 with count
     // 0 at 0x26 (ZenoTOF 7600, SCIEX OS 3.4).
     let no_windows = table.len() <= 0x28 && table.get(0x26..0x28).is_none_or(|c| c == [0, 0]);
     let data_dependent = has_entry(cfb, &format!("{mdir}/DDE")) && no_windows;
-    let windows = if data_dependent {
+    // Neither: each product-ion experiment has its own precursor in its header (PXD002537,
+    // TripleTOF 6600, Analyst TF 1.7: 50 precursors).
+    let fixed_precursors = !data_dependent && no_windows;
+    let windows = if data_dependent || fixed_precursors {
         Vec::new()
     } else {
         parse_swath_windows(&table)?
     };
-    if !data_dependent && windows.len() + 1 != experiments {
+    if !data_dependent && !fixed_precursors && windows.len() + 1 != experiments {
         return Err(unsupported(format!(
             "the SWATH table lists {} windows for {} product-ion experiments",
             windows.len(),
@@ -568,6 +570,9 @@ fn open_swath(
             // a method CE of 0 is a rolling collision energy, of which pwiz reports none
             // (ZenoTOF 7600, PXD070374).
             (None, stored_ce.map(|ce| shortest(ce.abs() as f32)))
+        } else if fixed_precursors {
+            // The f32 widened (PXD002537 experiment 3: 22.39999961853).
+            (None, stored_ce.map(|ce| f64::from(ce.abs() as f32)))
         } else {
             // The window's collision energy as an absolute value: fixed, or the per-window value
             // that rolling collision energy stores (PXD066161: 22.079 on window 1, as pwiz); the
@@ -579,7 +584,7 @@ fn open_swath(
                 stored_ce.map(|ce| f64::from(ce.abs() as f32)),
             )
         };
-        let offset = if i > 0 && data_dependent {
+        let (offset, fixed_precursor) = if i > 0 && (data_dependent || fixed_precursors) {
             let header = read_stream(
                 cfb,
                 f,
@@ -587,11 +592,25 @@ fn open_swath(
                 &format!("{mdir}/Period0/Experiment{i}/ExperimentHeader"),
             )
             .ok_or_else(|| malformed(format!("experiment {} has no ExperimentHeader", i + 1)))?;
-            isolation_offset(&header, Q1_RESOLUTION, i + 1)
+            let fixed = if fixed_precursors {
+                let mz = parse_experiment_header(&header)
+                    .and_then(|h| h.fixed_mz)
+                    .filter(|&mz| mz > 0.0);
+                Some(mz.ok_or_else(|| {
+                    unsupported(format!(
+                        "experiment {}: neither SWATH windows nor data-dependent, and its header holds no precursor m/z",
+                        i + 1
+                    ))
+                })?)
+            } else {
+                None
+            };
+            (isolation_offset(&header, Q1_RESOLUTION, i + 1), fixed)
         } else {
-            None
+            (None, None)
         };
         out.push(SwathExperiment {
+            fixed_precursor,
             isolation_offset: offset,
             number: i as i32 + 1,
             ms_level: if i == 0 { 1 } else { 2 },
@@ -677,10 +696,112 @@ fn sample_starts(meta: &Value) -> Vec<Option<String>> {
         .unwrap_or_default()
 }
 
-/// An open `.wiff` with its `.wiff.scan`.
+/// Where a run's scans are read from.
+#[derive(Debug)]
+pub(crate) enum ScanData {
+    /// The `.wiff.scan` beside the `.wiff`.
+    File(PathBuf),
+    /// The sample's `Scan` stream in the `.wiff` itself, which has no `.wiff.scan` then
+    /// (MTBLS664, QTRAP 5500); offsets count from the start of the stream.
+    Stream {
+        path: PathBuf,
+        cfb: Box<Cfb>,
+        name: String,
+    },
+}
+
+/// [`ScanData`] opened for reading.
+struct ScanReader<'a> {
+    file: std::fs::File,
+    len: u64,
+    /// The compound file, its path and the stream's sectors.
+    stream: Option<(&'a Cfb, &'a Path, Vec<u32>)>,
+    /// A stream too short to have sectors of its own, whole.
+    short: Option<Vec<u8>>,
+}
+
+impl ScanData {
+    fn open(&self) -> Result<ScanReader<'_>> {
+        match self {
+            ScanData::File(path) => {
+                let file = std::fs::File::open(path)?;
+                let len = file.metadata()?.len();
+                Ok(ScanReader {
+                    file,
+                    len,
+                    stream: None,
+                    short: None,
+                })
+            }
+            ScanData::Stream { path, cfb, name } => {
+                let mut file = std::fs::File::open(path)?;
+                let e = cfb
+                    .stream(name)
+                    .ok_or_else(|| malformed(format!("no {name} stream")))?;
+                let sectors = cfb.sectors(e).map_err(decoder_err)?;
+                let short = match sectors {
+                    Some(_) => None,
+                    None => Some(
+                        cfb.read(&mut file, path, e, MAX_STREAM)
+                            .map_err(decoder_err)?,
+                    ),
+                };
+                Ok(ScanReader {
+                    file,
+                    len: e.size,
+                    stream: sectors.map(|s| (&**cfb, path.as_path(), s)),
+                    short,
+                })
+            }
+        }
+    }
+
+    fn display(&self) -> String {
+        match self {
+            ScanData::File(path) => path.display().to_string(),
+            ScanData::Stream { path, name, .. } => format!("{name} in {}", path.display()),
+        }
+    }
+}
+
+impl ScanReader<'_> {
+    fn read(&mut self, start: u64, len: u32) -> Result<Vec<u8>> {
+        let end = start.saturating_add(u64::from(len));
+        if end > self.len {
+            return Err(malformed(format!(
+                "scan data of {len} bytes at {start} run past the end ({} bytes; truncated)",
+                self.len
+            )));
+        }
+        if let Some(all) = &self.short {
+            return Ok(all
+                .get(start as usize..end as usize)
+                .unwrap_or_default()
+                .to_vec());
+        }
+        if let Some((cfb, path, sectors)) = &self.stream {
+            return cfb
+                .read_range(
+                    &mut self.file,
+                    path,
+                    sectors,
+                    self.len,
+                    start,
+                    u64::from(len),
+                )
+                .map_err(decoder_err);
+        }
+        self.file.seek(SeekFrom::Start(start))?;
+        let mut buf = vec![0u8; len as usize];
+        self.file.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+}
+
+/// An open `.wiff` with its scans.
 #[derive(Debug)]
 pub(crate) struct WiffFile {
-    pub scan_path: PathBuf,
+    pub scan_data: ScanData,
     pub layout: Layout,
     /// The MRM experiments, one record each per cycle; empty in a TOF file.
     pub experiments: Vec<Experiment>,
@@ -873,6 +994,7 @@ const SAMPLE_CHILDREN: &[&str] = &[
     "RealTimeSettings",
     "Rsrc",
     "SampleDABE",
+    "Scan",
     "SampleDAM",
     "SampleDAMEx",
     "TDCInfo",
@@ -886,13 +1008,16 @@ impl WiffFile {
     /// A file may hold several methods, each sample naming its own in `SampleTable`
     /// (MTBLS15115: 7 samples over 7 single-experiment methods).
     pub(crate) fn open_run(path: &Path, run: usize) -> Result<WiffFile> {
-        let scan_path = find_scan_file(path).ok_or_else(|| {
-            unsupported(format!(
-                "{} has no .wiff.scan companion beside it; WIFF files whose scans live inside the .wiff are not supported",
-                path.display()
-            ))
-        })?;
         let (cfb, mut f) = open_compound(path)?;
+        let scan_stream = format!("SampleSubtree/Sample{}/Scan", run + 1);
+        let scan_path = find_scan_file(path);
+        if scan_path.is_none() && cfb.stream(&scan_stream).is_none() {
+            return Err(unsupported(format!(
+                "{} has no .wiff.scan companion beside it, and sample {} holds no scans itself",
+                path.display(),
+                run + 1
+            )));
+        }
 
         // Acquisition methods: one per group of samples, each sample naming its own in
         // `SampleTable`.
@@ -921,7 +1046,7 @@ impl WiffFile {
                     run + 1
                 ))
             })?;
-        let mdir = method_dir(method);
+        let mdir = method_dir(&cfb, method);
         // Method: one period, or several of precursor ion and neutral loss scans.
         let period_count = cfb
             .entries
@@ -1085,6 +1210,33 @@ impl WiffFile {
             ));
         }
 
+        let Some(scan_path) = scan_path else {
+            // The stream's preamble, then the scans the index points to.
+            let scan_data = ScanData::Stream {
+                path: path.to_path_buf(),
+                cfb: Box::new(cfb),
+                name: scan_stream,
+            };
+            let len = scan_data.open()?.len;
+            sample.scan_base = STREAM_PREAMBLE as u64;
+            let data_end = sample.scan_base.saturating_add(sample.data_len);
+            if data_end > len {
+                return Err(malformed(format!(
+                    "the scan index points to data of sample {number} past the end of {} ({len} bytes; truncated)",
+                    scan_data.display()
+                )));
+            }
+            return Ok(WiffFile {
+                scan_data,
+                layout,
+                experiments: mrm,
+                periods,
+                swath,
+                sample,
+                sample_count: names.len(),
+            });
+        };
+
         // `.wiff.scan`: one block per sample, a 24-byte header (u32 0x11111111, u32, u32 sample
         // number, 12 zero bytes) then the scans its index points to. `SampleIdxTable` holds where
         // each block starts.
@@ -1135,7 +1287,7 @@ impl WiffFile {
         }
 
         Ok(WiffFile {
-            scan_path,
+            scan_data: ScanData::File(scan_path),
             layout,
             experiments: mrm,
             periods,
@@ -1162,7 +1314,7 @@ impl WiffFile {
     }
 
     fn read_rows(&self, sample: &Sample) -> Result<Vec<Vec<f32>>> {
-        let mut f = std::fs::File::open(&self.scan_path)?;
+        let mut f = self.scan_data.open()?;
         let mut out = Vec::with_capacity(sample.index.len());
         for (i, r) in sample.index.iter().enumerate() {
             let exp = self.experiments.get(self.place(i).1);
@@ -1172,9 +1324,7 @@ impl WiffFile {
                 out.push(vec![0.0; n]);
                 continue;
             }
-            f.seek(SeekFrom::Start(sample.scan_base + u64::from(r.offset)))?;
-            let mut buf = vec![0u8; r.byte_len as usize];
-            f.read_exact(&mut buf)?;
+            let buf = f.read(sample.scan_base + u64::from(r.offset), r.byte_len)?;
             let row = expand_zero_runs(&buf, 2 * n)
                 .map_err(|e| malformed(format!("sample {} cycle {}: {e}", sample.number, i + 1)))?;
             let values = match (self.layout, row.len()) {
@@ -1211,10 +1361,10 @@ impl WiffFile {
             .index
             .get(record)
             .ok_or_else(|| malformed(format!("no index record {record}")))?;
-        let mut f = std::fs::File::open(&self.scan_path)?;
-        f.seek(SeekFrom::Start(sample.scan_base + u64::from(r.offset)))?;
-        let mut buf = vec![0u8; r.byte_len as usize];
-        f.read_exact(&mut buf)?;
+        let buf = self
+            .scan_data
+            .open()?
+            .read(sample.scan_base + u64::from(r.offset), r.byte_len)?;
         grid_spectrum(&buf).map_err(|e| {
             malformed(format!(
                 "sample {} record {}: {e}",

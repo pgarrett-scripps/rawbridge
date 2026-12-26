@@ -8,6 +8,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **SCIEX: three kinds of run are read that were refused:** TOF product ion scans of fixed precursors (PXD002537,
+  TripleTOF 6600), methods whose first device is not the mass spectrometer (PXD001561, QSTAR Elite), and `.wiff` files
+  that hold their scans themselves, without a `.wiff.scan` (MTBLS664, QTRAP 5500).
+- **SCIEX: the base peak chromatogram of data-dependent TOF runs** is 1, as in msconvert, and not 0 at empty scans of an
+  experiment whose first scan has data: 9184 of 182249 points of MSV000079132. Spectra were not affected.
 - **Thermo: the isolation window center includes the scan's isolation offset** where msconvert adds it: MSn scans whose
   monoisotopic m/z is further from the reported m/z than the isolation width plus the offset. It was too low by the
   offset, 0.3 m/z in 218 of 31697 MS2 scans of PRIDE PXD003558, and so was the selected ion m/z that falls back to it.
