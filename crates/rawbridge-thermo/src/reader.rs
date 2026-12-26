@@ -334,7 +334,7 @@ fn srm_windows(event: &ScanEvent) -> Vec<(f32, f32)> {
 /// `(String, GenericValue)` pairs, 10 million allocations and about 550 MiB
 /// resident for as long as the file is open. Decoding spectra does not need
 /// them: the values it reads are taken out while the file is opened and kept
-/// in [`RawFileReader::scan_trailers`], 136 bytes a scan.
+/// in [`RawFileReader::scan_trailers`], 160 bytes a scan.
 ///
 /// A caller that wants the records asks for them with
 /// [`OpenOptions::with_records`] (or one of the two narrower builders). The

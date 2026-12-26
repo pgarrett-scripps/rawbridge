@@ -299,6 +299,23 @@ impl RawFile {
             .unwrap_or(0.0)
     }
 
+    /// pwiz `calculateIsolationMzWithOffset(scan, reported)`: the center of the isolation window.
+    /// Of a scan with a description pwiz takes the offset from the instrument method, which is not
+    /// ported (no such file at hand): a warning says so when the scan has an offset.
+    pub fn isolation_center_mz(&self, scan: u32, reported_mz: f64) -> f64 {
+        let Some(trailer) = self.raw.scan_trailer(scan) else {
+            return reported_mz;
+        };
+        if trailer.has_scan_description && trailer.isolation_offset_mz.is_some_and(|o| o != 0.0) {
+            self.warn_first("isolation offset", || {
+                format!(
+                    "[SpectrumList_Thermo] isolation window center without the scan's isolation offset, first in scan {scan}: the scan has a description, and the method that says whether the reported m/z includes the offset is not read"
+                )
+            });
+        }
+        trailer.isolation_center_mz(reported_mz)
+    }
+
     /// Whether the file has instrument method text.
     pub fn has_method_text(&self) -> bool {
         self.instrument_method_text().is_some()

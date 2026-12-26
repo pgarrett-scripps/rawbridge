@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `PrecursorInfo::target_mz` includes the "MS2 Isolation Offset:" of the scan trailer where msconvert adds it: MS2 scans whose monoisotopic m/z is further from the reported m/z than the isolation width plus the offset (218 of 31697 MS2 scans of PRIDE PXD003558, 0.3 m/z too low before). New `ScanTrailer::isolation_center_mz`, `isolation_offset_mz` and `has_scan_description`.
 - New `check_master_scans` and `MasterScanCheck`: MSn scans whose "Master Scan Number:" is not in the run, not earlier than the scan, or a scan of a higher MS level. `scan_metadata` derives the master scan for the first two, as before.
 - SRM (TSQ) scans: the precursor m/z, collision energy, polarity and filter string come from the scan event each scan names. They came from a byte search for the Q3 mass, which found another transition's Q1 on 7630 of 35098 scans of PRIDE PXD020246 (TSQ Quantum) and 418 of 11056 of PXD064022 (TSQ Altis), with no error. Every scan of both, and of PXD072595, now equals the values msconvert's reader gives.
 - A file is flat-peak (TSQ) data only when it has no scan event trailer. A first scan under 100 bytes, such as an empty Orbitrap scan, made the whole file read as flat peaks, with wrong peaks and no error.

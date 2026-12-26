@@ -153,7 +153,14 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   takes "Model" from the tune data), since tune data is not read. No match is pwiz's unknown
   instrument ("Thermo Electron instrument model" plus an "instrument model" userParam; an error
   with `unknownInstrumentIsError`).
-- **Reimplemented from observation, not ported** (vendor_api is not opened):
+- **Isolation offset: ported** from RawFile.cpp `calculateIsolationMzWithOffset` (ed8dc8a, Apache-2.0, pwiz-authored).
+  "MS2 Isolation Offset:" is added to the reported m/z when that is further from "Monoisotopic M/Z:" than the isolation
+  width plus the offset. Equal to the oracle in all 31697 MSn scans of PXD003558 (offset 0.3 in every scan, added in 218)
+  and all 2247 of PXD066444 (0.3, added in none). It is pwiz's guess: in PXD003558 the reported m/z equals the
+  monoisotopic m/z in most scans that have one, so the offset is probably missing from the other centers too.
+  Not ported: a scan with a "Scan Description:" takes its offset from the instrument method; no local file has both, and
+  a scan that does is read without the offset, with a warning from `convert`.
+- **Reimplemented from observation, not ported** (the rest of vendor_api is not opened):
   - Filter strings: tokens for analyzer, polarity, data type, ionization, `t`, `r`, `cv=`, `d`,
     `w`, `sa`, scan type, `lock`, `msx`, MS order, precursors with activation and energy (chained
     `@etd..@hcd..` for flagged supplemental steps), and scan ranges. Tokens whose source

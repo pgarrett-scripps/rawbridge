@@ -11,6 +11,7 @@
 //! | --- | --- | --- | --- |
 //! | PXD016766 | dq_00096_11cell_90min_sps_A3.raw | 203822033 | 7b24441bf351bd92ccdcd1f051071bd13d61370f85702327c26bf25f6c8cda59 |
 //! | PXD070496 | 02309a_GB9-TUM_mod_pY_21_01_01-ETD-1h-R1.raw | 319831298 | c036a80bd93ff34780dae0c31a1d25675f10b88112baf7696835ab4c14fe2802 |
+//! | PXD003558 | SILAC_1.raw | 250154388 | d4de8117e5c86bdaf13bc1dcd72d991683f2fe95cd5a080b3f69f8b454b14382 |
 //! | PXD066444 | NB_Q_06_tSIM1.raw | 70977980 | e8282429df7fe6ade5b4e7c8bc6736cd3b31a353b5f7b29160f69f235fe96d4d |
 //! | PXD066683 | 240612_HA_64.raw | 275086761 | 1d6274ccd018fe4404792a7f2eac1aee0a969af3d482c84f3d59c92f7353bb42 |
 //! | PXD021708 | PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw | 627493928 | 851730f22b8bf412efe419f1bafde3b8f7456eed57f1b32b07e880101a549680 |
@@ -1487,6 +1488,78 @@ fn tsq_vantage_and_quantum_srm_match_oracle() {
         assert_eq!(sl.size(), spectra, "{name}");
         sl.spectrum(spectra - 1, true).unwrap();
     }
+}
+
+/// PXD003558 (Q Exactive): every MS2 scan has "MS2 Isolation Offset:" 0.3. The oracle adds it to the
+/// window center in 218 of 31697 scans, those whose monoisotopic m/z is further from the reported
+/// m/z than the isolation width plus the offset. `convert` and the library do the same.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pxd003558_isolation_offset_matches_oracle() {
+    let path = public("PXD003558", "SILAC_1.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let list = msd.run.spectrum_list_ptr.clone().unwrap();
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!((list.size(), run.len()), (41650, 41650));
+    // scan, window center and selected ion of msconvert 3.0.26121
+    for (scan, center, selected) in [
+        (1991, 507.764483630657, 507.764473561248),
+        (1992, 1051.427050769329, 1051.427050769329),
+        (2001, 486.529998779297, 486.529998779297),
+        (6079, 460.001281738281, 457.885626935416),
+        (7433, 708.174621582031, 708.174621582031),
+        (20070, 846.670166015625, 844.367192034798),
+        (23351, 632.821704089642, 631.253966254170),
+    ] {
+        let s = list
+            .spectrum_with_detail(scan - 1, DetailLevel::FullMetadata)
+            .unwrap();
+        let p = &s.precursors[0];
+        let value = |v: f64, want: f64, what: &str| {
+            assert!(
+                (v - want).abs() < 1e-9,
+                "scan {scan} {what}: {v}, not {want}"
+            );
+        };
+        value(
+            p.isolation_window
+                .cv_param(MS_isolation_window_target_m_z)
+                .value_as()
+                .unwrap(),
+            center,
+            "center",
+        );
+        value(
+            p.selected_ions[0]
+                .cv_param(MS_selected_ion_m_z)
+                .value_as()
+                .unwrap(),
+            selected,
+            "selected ion",
+        );
+        let ours = run.get_metadata(scan - 1).unwrap();
+        value(
+            ours.precursors[0].isolation_target_mz.unwrap(),
+            center,
+            "library center",
+        );
+    }
+    let reported = rawbridge_thermo::RawFileReader::open_path(&path).unwrap();
+    let moved = (0..run.len())
+        .filter(|&i| {
+            run.get_metadata(i)
+                .unwrap()
+                .precursors
+                .first()
+                .is_some_and(|p| {
+                    let event = reported.scan_event_at(i).unwrap();
+                    p.isolation_target_mz != Some(event.reactions[0].precursor_mz)
+                })
+        })
+        .count();
+    assert_eq!(moved, 218);
 }
 
 /// RAW formats 57 to 63 through `convert`: spectra, and for the last MS2 scan (with a charge state,

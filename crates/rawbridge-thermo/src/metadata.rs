@@ -402,7 +402,7 @@ impl<'a> ScanParams<'a> {
 /// every field of the stream's schema together with that field's label: on a
 /// 136k-scan Orbitrap file, 8.6 million `(String, GenericValue)` pairs and
 /// about 550 MiB resident while the file is read. This is the part the
-/// decoders use, 136 bytes a scan, so a reader keeps only this by default
+/// decoders use, 160 bytes a scan, so a reader keeps only this by default
 /// ([`crate::OpenOptions`]) and still decodes byte-identical spectra and
 /// filter strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -414,6 +414,10 @@ pub struct ScanTrailer {
     pub monoisotopic_mz: Option<f64>,
     /// [`ScanParams::isolation_width_mz`].
     pub isolation_width_mz: Option<f64>,
+    /// [`ScanParams::isolation_offset_mz`].
+    pub isolation_offset_mz: Option<f64>,
+    /// Whether [`ScanParams::scan_description`] holds text.
+    pub has_scan_description: bool,
     /// [`ScanParams::charge_state`].
     pub charge_state: Option<i32>,
     /// [`ScanParams::activation_energy`].
@@ -450,6 +454,10 @@ impl ScanTrailer {
             isolation_target_mz: params.isolation_target_mz(),
             monoisotopic_mz: params.monoisotopic_mz(),
             isolation_width_mz: params.isolation_width_mz(),
+            isolation_offset_mz: params.isolation_offset_mz(),
+            has_scan_description: params
+                .scan_description()
+                .is_some_and(|text| !text.trim().is_empty()),
             charge_state: params.charge_state(),
             activation_energy: params.activation_energy(),
             activation_energy_is_nce: params.activation_energy_is_nce(),
@@ -463,6 +471,35 @@ impl ScanTrailer {
                 || record.get("API Source CID Energy:").is_some(),
             method_scan_segment: crate::instrument_method::trailer_id(record, "Scan Segment:"),
             method_scan_event: crate::instrument_method::trailer_id(record, "Scan Event:"),
+        }
+    }
+
+    /// Center of the isolation window, from the precursor m/z the scan event
+    /// reports for the scan's own fragmentation stage.
+    ///
+    /// The method can set an isolation offset, and the event then reports
+    /// either the ion's m/z or the m/z with the offset added; the trailer does
+    /// not say which. This follows ProteoWizard (RawFile.cpp,
+    /// `calculateIsolationMzWithOffset`, Apache-2.0): the offset is added when
+    /// the reported m/z is further from the monoisotopic m/z than the
+    /// isolation width plus the offset. Without a monoisotopic m/z the
+    /// reported m/z is returned. Checked on every MSn scan of PRIDE PXD003558
+    /// (31697, offset added in 218) and PXD066444 (2247, in none).
+    ///
+    /// A scan with a description is returned as reported: ProteoWizard looks
+    /// its offset up in the instrument method, and no file at hand shows it.
+    pub fn isolation_center_mz(&self, reported_mz: f64) -> f64 {
+        let (Some(mono), Some(offset)) = (
+            self.monoisotopic_mz.filter(|&mz| mz > 0.0),
+            self.isolation_offset_mz.filter(|offset| offset.is_finite()),
+        ) else {
+            return reported_mz;
+        };
+        let width = self.isolation_width_mz.unwrap_or(0.0);
+        if !self.has_scan_description && width - (mono - reported_mz).abs() < -offset.abs() {
+            reported_mz + offset
+        } else {
+            reported_mz
         }
     }
 }
@@ -892,6 +929,91 @@ mod tests {
             ScanParams(&string).supplemental_activation_energy(),
             Some(15.0)
         );
+    }
+
+    #[test]
+    fn isolation_offset_is_added_where_the_reported_mz_does_not_include_it() {
+        let center = |reported, mono, width, offset, description: &str| {
+            let mut values = vec![
+                ("MS2 Isolation Width:".into(), GenericValue::Float64(width)),
+                (
+                    "MS2 Isolation Offset:".into(),
+                    GenericValue::Float64(offset),
+                ),
+                (
+                    "Scan Description:".into(),
+                    GenericValue::String(description.into()),
+                ),
+            ];
+            if let Some(mono) = mono {
+                values.push(("Monoisotopic M/Z:".into(), GenericValue::Float64(mono)));
+            }
+            let record = GenericRecord { values };
+            ScanTrailer::from_params(&ScanParams(&record)).isolation_center_mz(reported)
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} is not {b}");
+        // PRIDE PXD003558 SILAC_1.raw, scans 2001, 20070 and 6079, and
+        // msconvert 3.0.26121's window centers
+        let offset = 0.300_000_011_920_929;
+        near(
+            center(
+                486.2299987673759,
+                Some(483.2507586481879),
+                1.5,
+                offset,
+                "  ",
+            ),
+            486.529998779297,
+        );
+        near(
+            center(846.370166003704, Some(844.367192034798), 1.5, offset, ""),
+            846.670166015625,
+        );
+        near(
+            center(459.7012817263603, Some(457.8856269354157), 1.5, offset, ""),
+            460.001281738281,
+        );
+        // scans 23351 (1.57 from the monoisotopic m/z), 1991 and 1992 (none): as reported
+        near(
+            center(632.8217040896416, Some(631.2539662541695), 1.5, offset, ""),
+            632.8217040896416,
+        );
+        near(
+            center(507.764483630657, Some(507.764473561248), 1.5, offset, ""),
+            507.764483630657,
+        );
+        near(
+            center(1051.427050769329, None, 1.5, offset, ""),
+            1051.427050769329,
+        );
+        near(
+            center(1051.427050769329, Some(0.0), 1.5, offset, ""),
+            1051.427050769329,
+        );
+        // ProteoWizard's IsolationMzOffset-ReportedMassOffset.raw: the
+        // reported m/z includes the offset
+        near(
+            center(
+                379.7113342285156,
+                Some(384.7153374006682),
+                1.0,
+                -5.004000186920166,
+                "",
+            ),
+            379.7113342285156,
+        );
+        // a described scan needs the method's "Reported Mass"
+        near(
+            center(
+                486.2299987673759,
+                Some(483.2507586481879),
+                1.5,
+                offset,
+                "dda",
+            ),
+            486.2299987673759,
+        );
+        near(ScanTrailer::default().isolation_center_mz(500.0), 500.0);
     }
 
     #[test]

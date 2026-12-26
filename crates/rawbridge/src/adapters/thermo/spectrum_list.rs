@@ -205,7 +205,7 @@ impl SpectrumListThermo {
                 info.precursors
                     .get(ms_order as usize - 2)
                     .or(info.precursors.last())
-                    .map(|p| p.isolation_mz)
+                    .map(|p| self.raw.isolation_center_mz(scan, p.isolation_mz))
                     .unwrap_or(0.0)
             } else {
                 0.0

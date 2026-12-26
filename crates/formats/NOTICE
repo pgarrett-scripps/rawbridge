@@ -71,6 +71,9 @@ repository, commit and SPDX licence.
   - crates/rawbridge/src/adapters/thermo: instrument model tables from
     pwiz_aux/msrc/utility/vendor_api/thermo/RawFileTypes.h (`nameToModelMapping`, `parseInstrumentModelType`)
     and RawFile.cpp's "LTQ Velos"/"LTQ" disambiguation, at ed8dc8a (docs/differences/reader-thermo.md).
+  - crates/rawbridge-thermo/src/metadata.rs `isolation_center_mz`: the isolation offset rule of
+    `calculateIsolationMzWithOffset` in pwiz_aux/msrc/utility/vendor_api/thermo/RawFile.cpp at ed8dc8a
+    (Copyright 2005 Louis Warschaw Prostate Cancer Center, Cedars Sinai Medical Center, Apache-2.0).
   - crates/rawbridge/src/adapters/bruker: spectrum and chromatogram enumeration (per-scan and whole-frame
     diaPASEF window groups, PASEF isolation table choice, TIC/BPC) from the TimsDataImpl constructor in
     pwiz_aux/msrc/utility/vendor_api/Bruker/TimsData.cpp and TimsData.hpp at ed8dc8a (Copyright 2017

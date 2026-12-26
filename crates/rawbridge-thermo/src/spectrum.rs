@@ -119,6 +119,18 @@ fn precursor_masses(
     (target, selected)
 }
 
+/// Whether the event isolates one precursor: a single reaction, or a further
+/// one for the supplemental activation of the same ion. A multiplexed scan
+/// has one reaction per window.
+fn one_precursor(event: &ScanEvent) -> bool {
+    event.reactions.first().is_some_and(|first| {
+        event
+            .reactions
+            .iter()
+            .all(|r| r.precursor_mz <= 0.0 || r.precursor_mz == first.precursor_mz)
+    })
+}
+
 /// How far back [`derived_master`] looks for the triggering scan.
 const MASTER_SEARCH_SCANS: u32 = 5000;
 
@@ -218,7 +230,12 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
             let (tm, sm) = precursor_masses(
                 trailer.and_then(|t| t.isolation_target_mz),
                 trailer.and_then(|t| t.monoisotopic_mz),
-                reaction.map(|r| r.precursor_mz),
+                reaction.map(|r| match trailer {
+                    Some(t) if level == 2 && event.is_some_and(one_precursor) => {
+                        t.isolation_center_mz(r.precursor_mz)
+                    }
+                    _ => r.precursor_mz,
+                }),
             );
             let iw = trailer.and_then(|t| t.isolation_width_mz);
             let ch = trailer.and_then(|t| t.charge_state).filter(|&z| z > 0);

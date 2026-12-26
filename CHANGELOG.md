@@ -8,6 +8,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Thermo: the isolation window center includes the scan's isolation offset** where msconvert adds it: MSn scans whose
+  monoisotopic m/z is further from the reported m/z than the isolation width plus the offset. It was too low by the
+  offset, 0.3 m/z in 218 of 31697 MS2 scans of PRIDE PXD003558, and so was the selected ion m/z that falls back to it.
 - **A run is not refused for something its spectra do not need.** An unknown pump, detector, trace unit, ion source,
   serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a
   part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Agilent,

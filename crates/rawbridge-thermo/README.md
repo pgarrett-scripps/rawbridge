@@ -54,7 +54,7 @@ cargo run --locked -p sage-plus-raw --example strict_read -- acquisition.raw
 - Scan events are decoded from their self-describing layout (counted reactions, mass ranges, calibrators, source fragmentation lists and, in v66, a label string). The layout is accepted only when the stream ends exactly. Otherwise the file is refused; event sizes are never guessed.
 - Every scan above MS1 has a precursor. For multiplexed (MSX) and multi-stage (EThcD, SPS-MS3) events it describes the first reaction; every reaction stays in `raw.scan_events`.
 - `master_scan_number` comes from the "Master Scan Number" trailer, or else the nearest earlier scan one MS level lower. "Master Index" is a 0/1 flag and is never used.
-- The isolation target comes from "Target M/Z" or the first reaction. "MS2 Isolation Offset" is an offset, exposed by `ScanParams::isolation_offset_mz`.
+- The isolation target comes from "Target M/Z" or the first reaction. "MS2 Isolation Offset" is added where the first reaction does not include it (`ScanTrailer::isolation_center_mz`, ProteoWizard's rule); `ScanParams::isolation_offset_mz` gives the offset itself.
 - A peak with a non-finite or non-positive m/z, or an intensity that is not finite or overflows `f32`, is dropped and counted in `dropped_peaks`. It does not fail the scan.
 - The instrument status log is a time series: `RawFileReader::status_log_record` gives the last record written at or before a scan's start time, and `status_log_error` says why a log did not decode. Its records need `OpenOptions::with_records`.
 - Unreadable scans return errors with operation, scan and byte-offset context (`Error::kind`, `Error::context`, `Error::root_cause`).
