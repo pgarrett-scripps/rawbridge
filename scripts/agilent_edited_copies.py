@@ -15,6 +15,9 @@ low-mz           ImsSynthAllIons.d: calibrated so that its flight-time grid star
                  MSV000099489, whose grid starts at 0)
 no-points        PXD007772 160915KatESPsample11.d: every tenth MS/MS scan loses its point list but
                  keeps its total ion current (as MTBLS6933)
+empty-blocks     MTBLS1334 STD_neg_MSMS_1min0069.d: every tenth scan has an empty profile and an empty
+                 centroid block, and no total ion current (as PXD001157); by turns
+                 with the centroid block first and with -1 as the profile block's offset
 """
 
 import re
@@ -73,7 +76,7 @@ def fixed_energy(acq: Path, of_frame: float) -> None:
     (acq / "IMSFrame.bin").write_bytes(frames)
 
 
-def no_points(acq: Path) -> None:
+def no_points(acq: Path, both_blocks: bool) -> None:
     scans = bytearray((acq / "MSScan.bin").read_bytes())
     start = struct.unpack_from("<i", scans, 0x58)[0]
     schema = (acq / "MSScan.xsd").read_text(encoding="utf-8")
@@ -98,15 +101,30 @@ def no_points(acq: Path) -> None:
         return at
 
     size = walk("ScanRecordType", 0)
-    msms = [
-        at
-        for at in records(scans, size, start)
-        if struct.unpack_from("<i", scans, at + offsets["MSLevel"])[0] == 2
-    ]
-    for at in msms[::10]:
-        struct.pack_into("<q", scans, at + offsets["SpectrumOffset"], 0)
-        for field in ("ByteCount", "PointCount", "UncompressedByteCount"):
-            struct.pack_into("<i", scans, at + offsets[field], 0)
+    block = size - offsets["SpectrumFormatID"]
+    if both_blocks:
+        size += block
+        chosen = list(records(scans, size, start))[::10]
+    else:
+        chosen = [
+            at
+            for at in records(scans, size, start)
+            if struct.unpack_from("<i", scans, at + offsets["MSLevel"])[0] == 2
+        ][::10]
+    for k, at in enumerate(chosen):
+        if both_blocks:
+            for field in ("TIC", "BasePeakMZ", "BasePeakValue"):
+                struct.pack_into("<d", scans, at + offsets[field], 0.0)
+        for shift in (0, block) if both_blocks else (0,):
+            struct.pack_into("<q", scans, at + shift + offsets["SpectrumOffset"], 0)
+            for field in ("ByteCount", "PointCount", "UncompressedByteCount"):
+                struct.pack_into("<i", scans, at + shift + offsets[field], 0)
+        if both_blocks and k % 4 > 1:
+            struct.pack_into("<q", scans, at + offsets["SpectrumOffset"], -1)
+        if both_blocks and k % 2:
+            first = at + offsets["SpectrumFormatID"]
+            blocks = scans[first : first + 2 * block]
+            scans[first : first + 2 * block] = blocks[block:] + blocks[:block]
     (acq / "MSScan.bin").write_bytes(scans)
 
 
@@ -125,7 +143,9 @@ def main() -> None:
         for a in set(re.findall(r'<Value Number="1">(0\.000\d+)<', text)):
             edit_text(acq / "DefaultMassCal.xml", re.escape(a), repr(float(a) * 0.22))
     elif kind == "no-points":
-        no_points(acq)
+        no_points(acq, both_blocks=False)
+    elif kind == "empty-blocks":
+        no_points(acq, both_blocks=True)
     else:
         sys.exit(f"unknown kind {kind}")
 

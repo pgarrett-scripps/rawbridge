@@ -11,8 +11,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and
-  all-ions frames at a fixed energy; Q-TOF scans whose points are not stored. Nine of the first 21 public Agilent runs
-  drawn at random were refused for these.
+  all-ions frames at a fixed energy; Q-TOF scans whose points are not stored. Eleven of 25 public Agilent runs
+  drawn at random were refused for these. msconvert reads 24 of the 25; no spectrum compared differs in m/z or intensity.
 - **Agilent ion mobility:** the zero that closes each drift scan in a combined frame has msconvert's m/z. It was off by
   up to 1e-9 relative, and by 2e-5 after two points that are not neighbours. `fileContent` lists centroid spectra too when the
   method stores both.

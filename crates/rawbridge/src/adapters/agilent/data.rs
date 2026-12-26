@@ -518,9 +518,11 @@ impl MassHunterData {
             rows.push(row);
         }
         let lost = |row: &&Row| {
-            row.block == BlockKind::TofCentroidOnly
-                && row.rec.tic > 0.0
-                && row.rec.blocks.first().is_some_and(|b| b.point_count == 0)
+            matches!(
+                row.block,
+                BlockKind::TofCentroidOnly | BlockKind::TofProfile
+            ) && row.rec.tic > 0.0
+                && row.rec.blocks.iter().all(|b| b.point_count == 0)
         };
         if let Some(first) = rows.iter().find(lost) {
             warn(&format!(
@@ -1175,6 +1177,9 @@ impl MassHunterData {
             .iter()
             .find(|b| b.format_id == FORMAT_PROFILE)
             .ok_or_else(|| runtime("[Reader_Agilent] TOF profile block missing"))?;
+        if blk.point_count == 0 && blk.byte_count == 0 {
+            return Ok((XAxis::Values(Vec::new()), Vec::new()));
+        }
         let path = self
             .profile_path
             .as_ref()
@@ -1609,6 +1614,24 @@ fn classify(
                         return Err(unsupported(
                             "Q-TOF data without its MSProfile.bin is not verified",
                         ));
+                    }
+                }
+                // a scan without points, both blocks empty: msconvert writes an empty centroid
+                // spectrum where the profile block's offset is -1 (PXD001157, every second scan),
+                // else an empty profile spectrum (copies of MTBLS1334, in either block order)
+                (Some(p), Some(c))
+                    if device_type == DeviceType::QuadrupoleTimeOfFlight
+                        && r.blocks.len() == 2
+                        && [p, c]
+                            .iter()
+                            .all(|b| b.point_count == 0 && b.byte_count == 0)
+                        && has_peak_file
+                        && has_profile_file =>
+                {
+                    if p.offset == -1 {
+                        BlockKind::TofCentroidOnly
+                    } else {
+                        BlockKind::TofProfile
                     }
                 }
                 // Q-TOF DDA acquired as centroids only: the record names no profile block. A scan

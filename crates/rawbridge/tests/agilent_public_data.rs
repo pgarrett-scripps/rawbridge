@@ -517,6 +517,14 @@ fn qtof_scans_without_their_points() {
     }
 }
 
+/// Scans whose profile and centroid blocks are both empty (PXD001157, every second scan):
+/// MTBLS1334 edited so, with the blocks in both orders and the two profile offsets that decide
+/// between an empty centroid and an empty profile spectrum.
+#[test]
+fn qtof_scans_with_empty_blocks() {
+    assert_matches_oracle("edited", "empty-blocks.d");
+}
+
 fn as_spectra() -> ReaderConfig {
     ReaderConfig {
         srm_as_spectra: true,

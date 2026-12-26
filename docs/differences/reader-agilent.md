@@ -215,7 +215,11 @@ or scale not known: see "Device signals"); DAD spectra (more than one `.sd` file
 cut-off `.sp`); a start time in a form other than the three above; an ion source of unknown `IonMode`. The
 "Sample ID" of sample_info.xml is not written, as in pwiz.
 
-**Empty with a warning:** Q-TOF scans with a total ion current but no stored points (17 of 9731 in MTBLS6933). msconvert
+**Empty without a warning:** scans that store no points and no total ion current. A Q-TOF scan whose profile and centroid
+blocks are both empty is a centroid spectrum where the profile block's offset is -1 (PXD001157), else a profile
+spectrum (edited copies of MTBLS1334), as in msconvert.
+
+**Empty with a warning:** Q-TOF scans with a total ion current but no stored points (17 of 9731 in MTBLS6933, 503 of 17168 in PXD041903). msconvert
 writes them as empty spectra too, without a warning.
 
 **Refused:**
@@ -307,9 +311,11 @@ included; the numbers are the first digits of the SHA-256 of `AcqData/MSScan.bin
 | MTBLS12618 | N3.D | GC single quadrupole, SIM and full scans | msconvert fails; matches without the empty time segment (4202 scans) |
 | MSV000103159 | S815172745.d.DeMP.d (d5455df6) | 6560C, demultiplexed, negative | matches, drift scans (145654) and combined (669 frames) |
 | MTBLS6933 | 20220221-TS22C004-TPSHH-W-neg.d | Q-TOF DDA, centroids only, DAD; 17 MS/MS scans without their points | matches, both modes |
+| PXD041903 | 20190423_Alex7.d | 6550 Q-TOF DDA, centroids only; 503 scans without their points | matches (17168 spectra), both modes |
+| PXD001157 | 20110907_06.d | Q-TOF MS1, profiles and centroids; 1807 of 3617 scans empty | matches (3617 spectra), both modes |
 | MSV000099489 | 2025-03-26 22.59.58-C250-0004-updated.d | 6560, all-ions frames at a fixed energy | matches, combined (830 frames) and the first 20001 drift scans |
 
-The tests use small edited copies for the last two (and for SIM), made by `scripts/agilent_edited_copies.py`.
+The tests use small edited copies for the last four (and for SIM), made by `scripts/agilent_edited_copies.py`.
 
 No public file shows, and so no comparison covers: chemical ionization, SIM of both polarities or next to MRM, MRM
 transitions with the same start time, demultiplexing in real time, ion traps.
