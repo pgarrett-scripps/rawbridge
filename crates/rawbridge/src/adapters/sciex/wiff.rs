@@ -345,14 +345,6 @@ pub(crate) struct Swath {
     /// Data-dependent (IDA): the product-ion experiments' precursors come from
     /// `DDERealTimeData`.
     pub data_dependent: bool,
-    /// Written by Analyst TF (not SCIEX OS): of an experiment whose first index record has no
-    /// data, pwiz's BPC is 0 at every record without data, whatever base peak intensity they
-    /// store (1 on every such record of the 5600+ and 6600 IDA files). Of an experiment whose
-    /// first record has data it is the stored value: MSV000079132 (TripleTOF 5600, IDA of 30)
-    /// has 1 at 9184 records of its first two product-ion experiments and 0 at 155482 of the
-    /// others. Under SCIEX OS it is always the stored value (the ZenoTOF 7600 IDA file's last
-    /// cycle stores 1 and pwiz reports 1; T24_WT_1_cj.wiff).
-    pub empty_records_bpc_zero: bool,
     decoder: Mutex<SciexDataset>,
 }
 
@@ -366,6 +358,18 @@ pub(crate) struct TofScan {
 }
 
 impl Swath {
+    /// Whether pwiz takes the base peaks of the experiment of index record `record` from the
+    /// spectra and not from the index: its first record stores an intensity without a position.
+    /// A record without data then has a BPC of 0 (else the stored intensity, which can be 1), and
+    /// a record with data and no stored position gets the m/z of its first point (else that of
+    /// TDC bin 0). Every such record of twelve TOF files; docs/differences/reader-sciex.md.
+    pub(crate) fn base_peak_from_data(&self, sample: &Sample, record: usize) -> bool {
+        sample
+            .index
+            .get(record % self.experiments.len())
+            .is_some_and(|first| first.base_peak_x <= 0.0 && first.base_peak_intensity > 0.0)
+    }
+
     /// The precursor m/z of index record `record` of a data-dependent `sample`: slot
     /// (cycle - 1) x products + (product position - 1) of `DDERealTimeData` (the decoder's
     /// rule, which gives pwiz's selected ion on every MS2 spectrum of the IDA oracle slices).
@@ -426,18 +430,6 @@ impl Swath {
             bin_0_mz: sp.extra.get("tdc_bin_0_mz").and_then(Value::as_f64),
         })
     }
-}
-
-/// Whether pwiz's BPC is 0 at TOF index records without data, from the software that wrote
-/// the file: Analyst TF gives 0, SCIEX OS the stored value (see
-/// [`Swath::empty_records_bpc_zero`]). Verified from both for data-dependent files (TripleTOF
-/// 5600+ and 6600 under Analyst TF, ZenoTOF 7600 under SCIEX OS) and for SWATH (TripleTOF 6600
-/// and 5600 under Analyst TF, PXD066161 and MTBLS851; ZenoTOF 7600 under SCIEX OS,
-/// T24_WT_1_cj.wiff).
-/// pwiz does not go by the name itself (MTBLS11360 with another name in it converts the same), so
-/// any other software gets the Analyst rule.
-fn empty_records_bpc_zero(software: &str) -> bool {
-    !software.starts_with("SCIEX OS")
 }
 
 /// The open-decoder view of a SWATH file, or why it is refused.
@@ -620,13 +612,11 @@ fn open_swath(
             collision_energy,
         });
     }
-    let empty_records_bpc_zero = empty_records_bpc_zero(meta["software"].as_str().unwrap_or(""));
     let starts = sample_starts(&meta);
     Ok((
         Swath {
             experiments: out,
             data_dependent,
-            empty_records_bpc_zero,
             decoder: Mutex::new(ds),
         },
         starts,
@@ -2258,13 +2248,6 @@ mod tests {
         );
         b.push(0);
         assert!(parse_swath_windows(&b).is_err());
-    }
-
-    #[test]
-    fn tof_software_rule() {
-        assert!(empty_records_bpc_zero("Analyst TF 1.8.1"));
-        assert!(!empty_records_bpc_zero("SCIEX OS 3.4.5"));
-        assert!(empty_records_bpc_zero(""));
     }
 
     #[test]

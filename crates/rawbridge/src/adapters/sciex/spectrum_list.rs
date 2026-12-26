@@ -486,11 +486,8 @@ impl SpectrumListABI {
         let tof = swath.scan(self.sample, ie.decoder_index, ie.record)?;
         // getBasePeakY / getBasePeakX / getTIC: the index record's values (the base peak's m/z
         // calibrated from its stored TDC bin). A record that stores bin 0 has its largest count
-        // at the first point. pwiz reports that point's m/z only if the experiment's first
-        // record stores bin 0 too, else the m/z of bin 0 itself (every such spectrum of seven
-        // oracle slices: PXD066161, MTBLS851, PXD028735 TripleTOF 5600).
-        let first_of_experiment = &sample.index[ie.record % swath.experiments.len()];
-        let bp_mz = if rec.base_peak_x <= 0.0 && first_of_experiment.base_peak_x > 0.0 {
+        // at the first point, whose m/z pwiz does not always report.
+        let bp_mz = if rec.base_peak_x <= 0.0 && !swath.base_peak_from_data(sample, ie.record) {
             tof.bin_0_mz
         } else {
             tof.base_peak_mz

@@ -137,7 +137,7 @@ impl ChromatogramListABI {
             }
             // Every index record, with or without data (T24_WT_1_cj.wiff: 92598 points); the
             // BPC is the record's stored base peak intensity (records without data: see
-            // `Swath::empty_records_bpc_zero`).
+            // `Swath::base_peak_from_data`).
             let n_exp = swath.experiments.len();
             let mut order: Vec<usize> = (0..s.index.len()).collect();
             order.sort_by(|&a, &b| s.index[a].time_ms.total_cmp(&s.index[b].time_ms));
@@ -152,10 +152,7 @@ impl ChromatogramListABI {
                         let r = &s.index[i];
                         if !bpc {
                             r.tic
-                        } else if r.byte_len == 0
-                            && s.index[i % n_exp].byte_len == 0
-                            && swath.empty_records_bpc_zero
-                        {
+                        } else if r.byte_len == 0 && swath.base_peak_from_data(s, i) {
                             0.0
                         } else {
                             r.base_peak_intensity

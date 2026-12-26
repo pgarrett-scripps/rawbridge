@@ -241,13 +241,19 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   the eight TOF files on disk, 362662 scans, and the two differ), a `MassRangeExEx` of a scheduled experiment that is not one
   30-byte record per transition (the method's window was used), and an `sMRM`, `DynaMRM`, `MassRangeExEx` or
   `DDERealTimeDataEx` stream that is present but unreadable (it was taken as absent).
-- **TOF BPC of empty records.** Index records without data store base peak intensity 1 (all 75341 of D5,
-  5277 of D6; on D7 only the 45 of the last cycle, the rest store 0). In Analyst files pwiz's BPC at such a
-  record is 0 if the first index record of its experiment has no data either (D5, D6, D8, D9, D10), and the
-  stored value if it has: **B5** = MSV000079132 `130204_0004_D689_OC_rep2.wiff` (+ scan, 497 MB; TripleTOF 5600,
-  1 + 30 experiments) has 1 at 9184 records of experiments 2 and 3 and 0 at 155482 records of the others. Until
-  2026-12-26 it was 0 at all of them. Under SCIEX OS it is always the stored value (D7: 1; T). pwiz does not
-  go by the name itself (D6 with another name converts the same); any other software gets the Analyst rule.
+- **TOF base peaks, from the index or from the data.** Each index record stores a base peak intensity and
+  position (TDC bin). If the first record of an experiment stores an intensity above 0 with position 0, pwiz takes the
+  base peaks of that experiment from the spectra, otherwise from the index. It shows in two places.
+  - *BPC of records without data.* Many files store intensity 1 there. From the spectra it is 0 (D5, D6, D8, D9,
+    D10, whose first records are such records), from the index it is the stored value (D7: 1 in the last cycle; T).
+    **B5** = MSV000079132 `130204_0004_D689_OC_rep2.wiff` (+ scan, 497 MB; TripleTOF 5600, 1 + 30 experiments) has
+    both: 1 at 9184 records of experiments 2 and 3, 0 at 155482 of the others.
+  - *Base peak m/z of records with data and position 0*, which have their largest count at the first point. From
+    the spectra it is that point's m/z (W5, W6, D5, D6, D10, F6: 22936 spectra), from the index it is (a * t0)^2, the m/z
+    of TDC bin 0 under the scan's calibration (W6: 1.03101711142e-04; W5, D8, F6, Q1: 33358 spectra).
+
+  Until 2026-12-26 the reader went by the writing software and by the first record's position alone, which gave B5's
+  BPC and three of Q1's base peak m/z wrong.
 - **Negative polarity (D6).** `negative scan` on every spectrum; the TIC and BPC carry no polarity, as for
   positive files.
 - **Negative MRM (N5, N6, P).** Ids start `- SRM SIC`, chromatograms carry `negative scan`, and the
@@ -272,11 +278,6 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **Q1, Q3 and expected times (all MRM).** pwiz reports the stored f32 to floor(log10(2^24 / x)) decimals, rounded
   half up one decimal at a time from two further. Exact on all 4100 Q1/Q3 and 1872 windows of six files; the
   shortest decimal used until 2026-12-21 was up to one unit off in the 4th or 5th decimal.
-- **TOF base peak m/z of records that store bin 0 (W5, W6, D5-D8).** Such a record has its largest count
-  at the first point. pwiz reports that point's m/z if the experiment's first index record stores bin 0
-  too; otherwise it reports (a * t0)^2, the m/z of TDC bin 0 under the scan's calibration (W6:
-  1.03101711142e-04; W5: 6.26146300253e-08; D8: 2.65e-07 to 3.24e-07 on 47 nearly empty spectra of its last
-  286). The reader does the same, so nothing is left out of any TOF diff.
 - **Scheduled MRM Pro windows (P).** Each transition's own detection window (s) is an f64 at offset 2 of
   its 30-byte `MassRangeExEx` record (P: 60 to 1200 s; pwiz "start=0.6 end=1.6" for RT 1.1 and 60 s,
   "start=-0.05 end=1.95" for 0.95 and 120 s). 0 there (S) means the experiment's `sMRM` window.

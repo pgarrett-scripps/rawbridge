@@ -286,7 +286,8 @@ fn qstar_elite_ida_start() {
 
 #[test]
 fn qstar_elite_ida_middle() {
-    slice_case("PXD001561", "110606_phosbabu_c2.wiff", 9000, 9299, false);
+    // Spectrum 7401 has the m/z of TDC bin 0 as its base peak m/z.
+    slice_case("PXD001561", "110606_phosbabu_c2.wiff", 7400, 7699, false);
 }
 
 #[test]
