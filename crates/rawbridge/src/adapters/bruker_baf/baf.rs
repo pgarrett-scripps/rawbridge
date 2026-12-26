@@ -14,8 +14,9 @@ use super::self_check::SelfCheck;
 use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker::baf::baf::dataset::BafDataset;
 use rawbridge_bruker::baf::baf::records::{
-    AcquisitionHeader, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM, TAG_SUMMARY,
-    TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary, parse_trailer,
+    AcquisitionHeader, SummaryEntry, TAG_ACQUISITION, TAG_LINES, TAG_PROFILE, TAG_SPECTRUM,
+    TAG_SUMMARY, TAG_TRAILER, TAG_WRITER, cstr, parse_acquisition, parse_pointers, parse_summary,
+    parse_trailer,
 };
 use rawbridge_bruker::baf::baf::spectrum::{
     GOLOMB_MARKER, PACKED_MARKER, parse_lines, parse_profile, parse_spectrum, variable,
@@ -56,6 +57,9 @@ pub(crate) const U2_MAGIC: &[u8] = b"#BFALCCHROM#";
 
 /// Scan mode (scan-type byte 2) of broad-band CID on Q-TOFs.
 const BROAD_BAND_CID: u8 = 5;
+
+/// Each summary statistic of a spectrum without data (PXD013039, MSV000089596, PXD010741).
+const NO_DATA: f32 = -1.0;
 
 /// Largest record read whole.
 const MAX_RECORD: u64 = 1 << 30;
@@ -158,9 +162,6 @@ pub(crate) struct Verified {
     markers: &'static [u32],
     /// Element codes of line blocks read without a profile.
     lines: &'static [u32],
-    /// Whether a spectrum with neither a profile nor a line block was seen: the vendor API then
-    /// reports an empty line spectrum, no scan range, TIC and base peak 0.
-    pub(crate) empty: bool,
 }
 
 const POSITIVE: &[u8] = &[0];
@@ -178,22 +179,16 @@ static VERIFIED: &[Verified] = &[
     ft(SOLARIX_WRITER, &["solarix"], Family::SolariX, BOTH),
     // otofControl 3.2: maXis 4G PXD013039 (with empty spectra); maXis impact MSV000092141,
     // MSV000096835 and MSV000102267 (negative).
-    Verified {
-        empty: true,
-        ..qtof(MAXIS_4G_WRITER, &["maxis"], POSITIVE, &[3])
-    },
+    qtof(MAXIS_4G_WRITER, &["maxis"], POSITIVE, &[3]),
     qtof("AIDA4.7.378.0", &["maxis"], BOTH, &[2]),
     // otofControl 3.3: maXis impact MSV000078567.
     qtof("AIDA4.7.428.0", &["maxis"], POSITIVE, &[]),
     // otofControl 3.4: maXis impact MSV000081080, maXis MSV000080036, negative MSV000080382 and
     // MSV000089596 (with empty spectra), impact HD MSV000095821 (both polarities).
-    Verified {
-        empty: true,
-        ..qtof("AIDA4.7.436.7", &["maxis"], BOTH, &[3])
-    },
+    qtof("AIDA4.7.436.7", &["maxis"], BOTH, &[3]),
     qtof("AIDA4.7.436.7", &["impact"], BOTH, &[3]),
     // otofControl 4.0: maXis plus PXD078006, compact PXD073886, impact II PXD071586, maXis
-    // MTBLS7727 (negative).
+    // MTBLS7727 (negative), maXis II PXD010741 (with empty spectra).
     qtof(
         VERIFIED_QTOF_WRITER,
         &["maxis", "impact", "compact"],
@@ -263,7 +258,6 @@ const fn unlisted(family: Family) -> Verified {
         polarities: BOTH,
         markers: &[PACKED_MARKER, GOLOMB_MARKER],
         lines: &[1, 2, 3],
-        empty: true,
     }
 }
 static UNLISTED_MAXIS: Verified = unlisted(Family::MaxisImpactCompact);
@@ -290,7 +284,6 @@ const fn qtof(
         polarities,
         markers: &[PACKED_MARKER],
         lines,
-        empty: false,
     }
 }
 
@@ -307,7 +300,6 @@ const fn ft(
         polarities,
         markers: &[],
         lines: &[],
-        empty: false,
     }
 }
 
@@ -339,13 +331,7 @@ impl Verified {
 
     /// What of a spectrum this entry does not name but [`Self::unlisted`] does: such runs are read
     /// when they confirm their own decoding. `marker` and `code` are those of the spectrum's data.
-    fn not_named(
-        &self,
-        polarity: u8,
-        marker: Option<u32>,
-        code: Option<u32>,
-        empty: bool,
-    ) -> Vec<String> {
+    fn not_named(&self, polarity: u8, marker: Option<u32>, code: Option<u32>) -> Vec<String> {
         let mut out = Vec::new();
         let all = &UNLISTED_OTHER;
         if self.positive(polarity).is_none()
@@ -359,9 +345,6 @@ impl Verified {
         }
         if let Some(c) = code.filter(|c| !self.lines.contains(c) && all.lines.contains(c)) {
             out.push(format!("line blocks of code {c}"));
-        }
-        if empty && !self.empty {
-            out.push("spectra without data".into());
         }
         out
     }
@@ -790,8 +773,7 @@ impl BafData {
                 } else if let Some(&at) = lines {
                     code = le_u32(&read_at(&mut file, &baf, at, 24)?, 20);
                 }
-                let empty = profile.is_none() && lines.is_none();
-                beyond.extend(verified.not_named(polarity, marker, code, empty));
+                beyond.extend(verified.not_named(polarity, marker, code));
             }
             if !beyond.is_empty() {
                 let beyond: Vec<String> = beyond.into_iter().collect();
@@ -1030,18 +1012,26 @@ impl BafData {
                     )));
                 }
                 (le_u32(&h, 24).unwrap_or(0) as usize, true)
-            } else if !lines_at.contains_key(&id) && verified.empty {
-                // Neither block (the first 135 spectra of the maXis 4G PXD013039): the vendor
-                // API reports an empty line spectrum with no scan range.
-                (0, true)
             } else if lines_at.contains_key(&id) {
                 return Err(unsupported(format!(
                     "spectrum {id} has no profile block; line-only spectra are verified only for Q-TOF acquisitions"
                 )));
-            } else {
+            } else if family.is_ft() {
                 return Err(unsupported(format!(
-                    "spectrum {id} has neither a profile nor a line block; such spectra are verified only for maXis 4G acquisitions written by {MAXIS_4G_WRITER} (PXD013039)"
+                    "spectrum {id} has neither a profile nor a line block; such spectra are verified only for Q-TOF acquisitions"
                 )));
+            } else {
+                // Neither block, as the record's block flags say (above): the vendor API reports
+                // an empty line spectrum with no scan range. The summary table must say so too, or
+                // the data were lost.
+                let blank = |e: &SummaryEntry| e.flags == 0 && e.stats == [NO_DATA; 5];
+                if let Some(e) = summary.get(&id).filter(|e| !blank(e)) {
+                    return Err(malformed(format!(
+                        "spectrum {id} has neither a profile nor a line block, but the summary table holds block flags {}, base peak {} and TIC {} for it: its data are missing",
+                        e.flags, e.stats[3], e.stats[4]
+                    )));
+                }
+                (0, true)
             };
             let sm = summary.get(&id).ok_or_else(|| {
                 unsupported(format!(
@@ -1320,7 +1310,7 @@ mod tests {
         }
     }
 
-    /// Polarities, profile codings and empty spectra are admitted per entry.
+    /// Polarities and profile codings are admitted per entry.
     #[test]
     fn verified_features_follow_their_fixtures() {
         let v = |w, i| Verified::find(w, i).unwrap();
@@ -1329,21 +1319,20 @@ mod tests {
         assert_eq!(maxis.positive(1), Some(false));
         assert_eq!(maxis.positive(2), None);
         assert!(maxis.marker(PACKED_MARKER) && !maxis.marker(GOLOMB_MARKER));
-        assert!(!maxis.marker(0x1234) && !maxis.empty);
+        assert!(!maxis.marker(0x1234));
         let maxis_4g = v(MAXIS_4G_WRITER, "maXis 4G");
-        assert_eq!((maxis_4g.positive(1), maxis_4g.empty), (None, true));
+        assert_eq!(maxis_4g.positive(1), None);
         let otof_q = v(MICROTOF_Q_WRITER, "micrOTOF-Q II");
         assert_eq!(otof_q.positive(1), None);
         assert!(otof_q.marker(GOLOMB_MARKER) && !otof_q.marker(PACKED_MARKER));
         // what an entry does not name and the checks cover
         let packed = Some(PACKED_MARKER);
-        assert!(maxis.not_named(1, packed, None, false).is_empty());
-        assert_eq!(maxis_4g.not_named(1, packed, None, false).len(), 1);
-        assert_eq!(otof_q.not_named(1, packed, None, false).len(), 2);
-        assert_eq!(otof_q.not_named(0, None, Some(3), false).len(), 1);
-        assert_eq!(otof_q.not_named(0, None, None, true).len(), 1);
+        assert!(maxis.not_named(1, packed, None).is_empty());
+        assert_eq!(maxis_4g.not_named(1, packed, None).len(), 1);
+        assert_eq!(otof_q.not_named(1, packed, None).len(), 2);
+        assert_eq!(otof_q.not_named(0, None, Some(3)).len(), 1);
         // unknown codes stay errors
-        assert!(otof_q.not_named(2, Some(0x1234), Some(9), false).is_empty());
+        assert!(otof_q.not_named(2, Some(0x1234), Some(9)).is_empty());
         assert_eq!(v(SOLARIX_WRITER, "solariX 2xR").positive(0), None);
         assert_eq!(v(SOLARIX_WRITER, "solariX 2xR").positive(1), Some(false));
         assert_eq!(v(SOLARIX_WRITER, "solariX XR").positive(0), Some(true));

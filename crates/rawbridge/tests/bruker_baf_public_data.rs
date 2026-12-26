@@ -393,6 +393,83 @@ fn index_that_disagrees_with_the_spectra_is_refused() {
     }
 }
 
+/// Turns spectrum `id` into one without data, as the writers store it: no data block in the
+/// trailer index, block flags 0 in its record and in the summary table, and -1 for the five
+/// summary statistics. `kept` leaves the summary's "flags" or "statistics" as they were.
+fn without_data(b: &mut [u8], id: usize, kept: &str) {
+    let trailer = u32_at(b, 28);
+    let segment = trailer_entry(b, 0xBFA0_2001, 0);
+    let segment: [u8; 8] = b[segment + 4..segment + 12].try_into().unwrap();
+    let entries = trailer + u32_at(b, trailer + 12)..trailer + u32_at(b, trailer) - 11;
+    for p in entries.step_by(12) {
+        if u32_at(b, p) != id {
+            continue;
+        }
+        let at = u32_at(b, p + 4);
+        match u32_at(b, at + 4) {
+            0xBFA0_1001 | 0xBFA0_1002 => b[p + 4..p + 12].copy_from_slice(&segment),
+            0xBFA0_2002 => b[at + 20..at + 24].fill(0),
+            _ => {}
+        }
+    }
+    let summary = u32_at(b, 20);
+    let u16_at = |b: &[u8], at: usize| usize::from(u16::from_le_bytes([b[at], b[at + 1]]));
+    let mut p = summary + u16_at(b, summary + 8);
+    while u32_at(b, p + 20) != id {
+        p += u16_at(b, p);
+    }
+    if kept != "flags" {
+        b[p + 24..p + 28].fill(0);
+    }
+    if kept != "statistics" {
+        for k in 0..5 {
+            b[p + 28 + 4 * k..p + 32 + 4 * k].copy_from_slice(&(-1f32).to_le_bytes());
+        }
+    }
+}
+
+/// The file says which spectra hold no data (PXD010741: 1921 of 27974, of a writer whose other
+/// runs have none). They are read as empty whatever wrote the file, and do not make a listed
+/// writer's run one that must confirm its decoding.
+#[test]
+fn spectra_without_data_are_empty_whatever_wrote_them() {
+    let Some(d) = edited_maxis_plus("no-data", |b| without_data(b, 4, "")) else {
+        return;
+    };
+    let ((points, tic), warnings) = rawbridge_msdata::warning::collect(|| {
+        let msd = read(&d);
+        let list = msd.run.spectrum_list_ptr.as_deref().unwrap();
+        let points: Vec<usize> = (0..list.size())
+            .map(|i| list.spectrum(i, true).unwrap().default_array_length)
+            .collect();
+        let chromatograms = msd.run.chromatogram_list_ptr.as_deref().unwrap();
+        let tic = chromatograms.chromatogram(0, true).unwrap();
+        (points, tic.get_intensity_array().unwrap().data[3])
+    });
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    let empty: Vec<usize> = (0..points.len()).filter(|&i| points[i] == 0).collect();
+    assert_eq!((empty, tic), (vec![3], 0.0));
+    let checked = warnings.iter().any(|w| w.contains("compared with"));
+    assert!(!checked, "{warnings:?}");
+}
+
+/// A spectrum whose data block is lost is not taken for one without data: the summary table still
+/// holds its block flags or its statistics.
+#[test]
+fn lost_data_is_not_an_empty_spectrum() {
+    for kept in ["flags", "statistics"] {
+        let Some(d) = edited_maxis_plus(&format!("lost-{kept}"), |b| without_data(b, 4, kept))
+        else {
+            return;
+        };
+        let r = refusal(&d);
+        assert!(
+            r.contains("spectrum 4") && r.contains("summary table"),
+            "{kept}: {r}"
+        );
+    }
+}
+
 /// Only full scans (mode 0, no precursor) and MS/MS (mode 2, one precursor) were verified on
 /// Q-TOFs. Another mode (broad-band CID) came out with the MS level its precursor count gives.
 #[test]

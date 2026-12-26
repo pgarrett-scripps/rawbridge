@@ -113,7 +113,7 @@ the runs above without a `calibration.sqlite` are the same either way.
 | ion source | `Source_Type` of the segment variable lists | 1 and 10 (impact II MSV000100513) -> ESI + electrospray inlet; 9 (maXis 4G) and 11 (compact) -> nanoelectrospray + nanospray inlet; other values or lists that disagree fail closed |
 | instrument serial number | record `0xBFA00024` (after the compressor record): three strings | "<first>.<third>": "1822843"/"maXis plus"/"20208" -> `1822843.20208`; also `8255754.20128`, `1825265.10020`. The middle string must equal the instrument name |
 | `instrument model` userParam | none | not written (empty instrument description) |
-| spectrum without a data block | neither profile nor line block (first 135 spectra of the maXis 4G); only for `AIDA4.7.374.0` maXis and `AIDA4.7.436.7` maXis (MSV000089596), other writers fail closed | centroid spectrum, 0 points with empty arrays, no scan window, TIC and base peak 0 (also in the chromatograms, whatever the summary entry holds); precursor written as usual. An empty line block keeps its scan window (14 compact spectra) |
+| spectrum without a data block | neither profile nor line block, and the file says so: block flags 0 in the spectrum record and the summary table, and -1 for all five summary statistics (first 135 spectra of the maXis 4G PXD013039, 949 of maXis MSV000089596, 1,921 of maXis II PXD010741). Q-TOF and timsTOF runs of any writer; a spectrum without a block that the summary table describes as one with data is refused, and so is any on FT-ICR (none seen) | centroid spectrum, 0 points with empty arrays, no scan window, TIC and base peak 0 (also in the chromatograms); precursor written as usual. An empty line block keeps its scan window (14 compact spectra) |
 | acquisition software | header strings 4 and 5 | "otofControl" -> micrOTOFcontrol, version as stored |
 | startTimeStamp | header date block | the same local-time rule as the apex fixture (UTC + offset, truncated, marked Z) |
 | `.u2` contents | none | msconvert writes no spectrum or chromatogram from the `.u2`, empty (7168 bytes) or a 14 MB UV trace (MTBLS2); any `.u2` starting `#BFALCCHROM#` is admitted, others fail closed. Deliberately only the 12-byte header is checked, not the trace: pwiz reads the spectra from the BAF alone, so the `.u2`'s contents cannot change its output (a `.u2` with traces pwiz would report is not known) |
@@ -183,7 +183,7 @@ msconvert 3.0.26121 output of the runs named (all metadata, all chromatograms, c
 | `AIDA4.7.378.0` (3.2) | maXis | both | MSV000092141, MSV000096835, MSV000102267 |
 | `AIDA4.7.428.0` (3.3) | maXis | + | MSV000078567 |
 | `AIDA4.7.436.7` (3.4) | maXis, impact | both | MSV000081080, MSV000080036, MSV000080382, MSV000089596, MSV000095821 |
-| `AIDA5.2.0.3` (4.0) | maXis, impact, compact | both | PXD078006, PXD073886, PXD071586, MTBLS7727, MSV000081681, MSV000083777 |
+| `AIDA5.2.0.3` (4.0) | maXis, impact, compact | both | PXD078006, PXD073886, PXD071586, MTBLS7727, MSV000081681, MSV000083777, PXD010741 |
 | `AIDA5.5.0.7` (4.1) | impact | both | MSV000087224, MSV000089104 |
 | | maXis | + | MSV000102663 |
 | | compact | - | MSV000102129 |
@@ -229,8 +229,8 @@ can be wrong on a good file: timsTOF `AIDA5.6.2.11` (MSV000092410) stores line i
 maxima, which none of the 39 runs do. The message asks for a report. Calibration kinds, layouts and codings the decoder
 does not know stay errors, as for listed writers.
 
-The same holds for what the entry of a listed Q-TOF or timsTOF writer does not name: a polarity, a profile coding, line
-data of another code, or spectra without data. Such a run gets the checks from its first spectrum on, and its warning
+The same holds for what the entry of a listed Q-TOF or timsTOF writer does not name: a polarity, a profile coding, or
+line data of another code. Such a run gets the checks from its first spectrum on, and its warning
 says that runs of this writer were compared with msconvert, but none with that. What the entry names is read as before. All polarities, profile and line codings it knows are read. An
 instrument name without a known series is written without one, as msconvert does for the timsTOF.
 
@@ -244,6 +244,9 @@ What the checks do not see:
 - A recalibration (`Calibrator.ami`, `calibration.sqlite`): the check uses the stored calibration.
 - A profile shifted by one sample, in runs with fewer than 20 spectra to compare, and anything in profiles with too few
   lines. The warning then names it as not checked. A large step lost where few lines follow it is not seen at all.
+
+The second check can also be wrong: the maXis II run PXD010741 (`AIDA5.2.0.3`, a listed writer, so not checked) stores a
+TIC of 46,279,364 for spectrum 8,678, whose lines add up to 46,279,910 (1.2e-5), and pwiz returns the same lines.
 
 FT-ICR runs stay on the list: their stored range is only good to 5e-5, and one solariX writer has been seen.
 
@@ -269,7 +272,7 @@ FT-ICR runs stay on the list: their stored range is only good to 5e-5, and one s
   are chosen for the first spectrum); another delay than the first spectrum's in the other polarity, or in a run with a
   calibration per spectrum (lock mass, `calibration.sqlite`); a recalibration that cannot be brought to a spectrum's temperatures; a
   `Calibrator.ami` that is present but not read; a trailer index entry that leads nowhere, or an index that
-  disagrees with the spectra's block flags or the summary table's count; Q-TOF scan modes other than full scan
+  disagrees with the spectra's block flags or the summary table; Q-TOF scan modes other than full scan
   (0), MS/MS (2) and broad-band CID (5).
 - `preferOnlyMsLevel` other than 0 and `globalChromatogramsAreMs1Only` (passed to BAF2SQL; unverified).
 - `peakPicking vendor` (pwiz `spectrum(index, detail, msLevelsToCentroid)` reads BAF2SQL line spectra):

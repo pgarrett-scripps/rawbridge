@@ -177,6 +177,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Bruker BAF: runs whose segments start at different delays are read.** They were refused. m/z and intensities of all
   1,565 spectra of maXis MSV000095122 equal pwiz's. The scan windows do not where the delay differs: pwiz converts them
   with the first segment's delay (48-817), rawbridge writes the acquired range (100-1000).
+- **Bruker BAF: spectra without data are read whatever wrote them.** The file marks them, so the writer no longer
+  decides, and they no longer make a run of a verified writer one that must confirm its decoding: that check refused
+  maXis II PXD010741 for a stored TIC that is off by 1.2e-5. All 27,974 spectra of it equal pwiz's, 1,921 of them
+  empty. A spectrum whose data block is missing while the summary table describes its data is refused; it could be
+  written as an empty one before.
 - **Bruker BAF: retention times have pwiz's last bit,** ms * 0.001 instead of ms / 1000. One in eight changes, by one
   unit in the last place.
 - **Python package** in `python/`: the library over numpy arrays, for Python 3.12 and later. Not published yet.
