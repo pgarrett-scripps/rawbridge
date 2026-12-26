@@ -1167,7 +1167,7 @@ impl RawData {
         }
         self.padded_bins(function, &scan).or_else(|why| {
             self.warn_once(format!(
-                "[Reader_Waters] function {}: the zero-intensity points of some drift bins cannot be placed and are left out (first at scan {}: {why})",
+                "[Reader_Waters] function {}: the zero-intensity points of some drift bins cannot be placed and are left out, so peak picking misses peaks there (first at scan {}: {why})",
                 function + 1,
                 block + 1
             ));

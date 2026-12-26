@@ -164,7 +164,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   only empty bins, as in pwiz. The closing frame point's m/z is computed on that line, so it matches within the 1e-5
   tolerance, not bit for bit. The DAT's first point has index 0: a run that starts there has no zero point
   before it, and one from index 1 shares that point as its zero (public MSV000094672, 4 of the first 14 scans of
-  function 1). Where the zero points cannot be placed, the bins hold their non-zero points only, with a warning.
+  function 1). Where the zero points cannot be placed, the bins hold their non-zero points only, with a
+  warning; `peakPicking` then misses peaks.
 - **Long-intensity records** (`_funcNNN.ind`, second per-bin array): bytes of 8-byte (u32 point within the
   bin, i32 intensity difference) records stored between a scan's intensity and flag sections, for
   differences that do not fit the i16 of the intensity section; the record's value replaces it. Like the
@@ -185,7 +186,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   Horner or power sum, square; a single-precision linear index-to-mass line). Arrays stay within the 1e-5
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
   drift-bin and combined ion-mobility spectra can differ from pwiz; on HDMSe only the zero-intensity
-  points around the picked peaks do. It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
+  points around the picked peaks do. The largest difference known is 0.194 ppm (public MSV000094672, first 14
+  scans of function 1 and first of function 2: 492,112 of 1,765,978 points differ, no intensity; all 454,444 picked peaks
+  are equal, with 865,476 zero-intensity points beside them against 865,494). It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ). In 8-byte values the mass has 24
   bits; a bit further down (0x20000000) is a point flag and is ignored (PXD045994: with it, 98 of 1768 spectra
   had a point one step too high).
