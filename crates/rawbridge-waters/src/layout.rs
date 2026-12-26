@@ -759,6 +759,8 @@ mod tests {
         let mass_bits: u64 = (163u64 << 23) + 3_078_619; // 0.367 × 2^23 ≈ 3078619
         let val: u64 = 1_140_227; // 142528.375 × 2^3
         let v: u64 = (8u64 << 59) + (mass_bits << 28) + (18 << 22) + val;
+        let flagged = decode_value8(&(v | 0x2000_0000).to_le_bytes());
+        assert_eq!(flagged, decode_value8(&v.to_le_bytes()));
         let (m, i) = decode_value8(&v.to_le_bytes()).unwrap();
         assert!((m - 163.367).abs() < 1e-4);
         assert_eq!(i, 142_528.375);

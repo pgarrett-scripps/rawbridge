@@ -849,6 +849,48 @@ fn ion_mobility_scans_with_few_points() {
     assert_eq!(s.default_array_length, 6);
 }
 
+/// Public MSV000069968 ssm_47_3.raw, a Q-TOF DDA run of 2001 whose scan statistics have other names
+/// (`SetMass`, `CollisionEnergy`), against pwiz 3.0.26121 run on it without options.
+#[test]
+fn public_qtof_dda_of_2001_matches_pwiz() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MSV000069968");
+    assert_matches_at(
+        &root.join("raw/ssm_47_3.raw"),
+        &root.join("pwiz-3.0.26121/ssm_47_3.mzML"),
+        &ReaderConfig::default(),
+        None,
+        true,
+    );
+}
+
+/// The first scans of public PXD045994 170412_257_Ptx.raw (SYNAPT G2-S), bit for bit: some points of
+/// function 3 have a flag right below the mass, which must not reach the m/z.
+#[test]
+fn public_point_flags_below_the_mass() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/PXD045994");
+    let raw = root.join("excerpt/170412_257_Ptx_excerpt.raw");
+    let reference = root.join("pwiz-3.0.26121/170412_257_Ptx_excerpt.mzML");
+    assert_matches_at(&raw, &reference, &ReaderConfig::default(), None, true);
+    if !present(&[&raw, &reference]) {
+        return;
+    }
+    let ours = read_list(&raw, &ReaderConfig::default());
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
+    let theirs = theirs.run.spectrum_list_ptr.unwrap();
+    assert_eq!(ours.size(), 7);
+    for i in 0..ours.size() {
+        let mz = |l: &dyn SpectrumList| {
+            let s = l.spectrum(i, true).unwrap();
+            s.get_mz_array().unwrap().data.clone()
+        };
+        let (a, b) = (mz(ours.as_ref()), mz(theirs.as_ref()));
+        let differing = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+        assert_eq!((a.len(), differing), (b.len(), 0), "spectrum {i}");
+    }
+}
+
 /// Windows at the start, middle and end of the whole SYNAPT XS run
 /// LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01.raw (PRIDE PXD028735, 6 GB) against pwiz
 /// 3.0.26121 run on it with `--filter "index [..]"`: each drift bin, `--combineIonMobilitySpectra`
