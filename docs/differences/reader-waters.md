@@ -152,7 +152,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   `_FUNC001.IDX`), as the oracle lists them.
 - **Ion-mobility drift bins** (`GetDriftScanCount`, `ReadScan(function, block, bin)`): `_funcNNN.cdt` holds
   each bin's non-zero points as time-of-flight indices; their m/z is that of the drift-summed DAT point with
-  the same index (the bins must sum to the DAT point for point, else fail closed). The library pads every run
+  the same index (the bins must sum to the DAT point for point, else fail closed).
+  A drift point stored with intensity 0 is no point, and a sum above 2^21 is stored in the DAT rounded to its 21
+  significant bits (public MSV000102379: all 30,914,941 points of 468 combined spectra as in pwiz, m/z within 0.23 ppm). The library pads every run
   of indices with a zero point on each side (one shared zero when two runs are two indices apart; none after
   a run ending at the last index) and frames a non-empty bin with the DAT's first point and the index after
   its last point; empty bins have no points (HDMSe: 353 of 400 bins, framed by 49.979782 and 2000.115967;

@@ -6,6 +6,7 @@
 //! Vocabulary and derivation: `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
 
 use rawbridge_core::bytes::{le_f32, le_u32};
+use std::collections::BTreeMap;
 
 /// Bytes of the `_funcNNN.ind` header before the per-scan blocks.
 pub const DRIFT_INDEX_HEADER: usize = 36;
@@ -190,7 +191,7 @@ fn hash_pending(buf: &[u8], table: &mut [usize], pending: &mut Vec<usize>) {
     });
 }
 
-/// One drift bin of a scan: time-of-flight indices (ascending) and their intensities.
+/// One drift bin of a scan: time-of-flight indices (ascending) and their non-zero intensities.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DriftBin {
     /// Time-of-flight index of each point.
@@ -203,7 +204,9 @@ pub struct DriftBin {
 /// [`DriftScan::offset`]): positions are u16 steps from the previous point of the bin (the
 /// first from 0), with 8-byte (u32 point, u32 step) records for steps that do not fit;
 /// intensities are i16 differences from the previous point of the bin, with 8-byte (u32 point,
-/// i32 difference) records after the intensity section for differences that do not fit.
+/// i32 difference) records after the intensity section for differences that do not fit. A point
+/// stored with intensity 0 (public MSV000102379) is left out, as the vendor library does: the
+/// drift-summed spectrum has no point for it.
 pub fn decode_drift_scan(data: &[u8], scan: &DriftScan) -> Result<Vec<DriftBin>, String> {
     if scan.unknown_nonzero {
         return Err("a drift-index array whose meaning is unknown holds non-zero values".into());
@@ -302,6 +305,11 @@ pub fn decode_drift_scan(data: &[u8], scan: &DriftScan) -> Result<Vec<DriftBin>,
             return Err(format!("bin {bin}: time-of-flight indices do not increase"));
         }
         i += count;
+        let (tof, intensity) = tof
+            .into_iter()
+            .zip(intensity)
+            .filter(|&(_, v)| v != 0)
+            .unzip();
         bins.push(DriftBin { tof, intensity });
     }
     if xi != long_records.len() {
@@ -311,6 +319,26 @@ pub fn decode_drift_scan(data: &[u8], scan: &DriftScan) -> Result<Vec<DriftBin>,
         return Err("long-intensity records left over".into());
     }
     Ok(bins)
+}
+
+/// The summed intensity of each time-of-flight index over all bins, in index order.
+pub fn sum_bins(bins: &[DriftBin]) -> BTreeMap<u64, i64> {
+    let mut sums = BTreeMap::new();
+    for b in bins {
+        for (&t, &v) in b.tof.iter().zip(&b.intensity) {
+            *sums.entry(t).or_default() += v;
+        }
+    }
+    sums
+}
+
+/// Does the drift-summed spectrum store `sum` as `stored`? Its intensities have 21 significant bits
+/// ([`crate::decode_value8`]), so a sum above 2^21 is stored rounded (public MSV000102379: 2220297 as
+/// 2220298).
+pub fn is_stored_sum(sum: i64, stored: f64) -> bool {
+    let bits = 64 - sum.unsigned_abs().leading_zeros() as i32;
+    let step = 2f64.powi((bits - 21).max(0));
+    (sum as f64 - stored).abs() < step
 }
 
 #[cfg(test)]
@@ -401,6 +429,45 @@ mod tests {
         assert_eq!(bins[1].intensity, [2, 10, 4]);
         // truncated data is an error, not a panic
         assert!(decode_drift_scan(&data[..data.len() - 3], &scan).is_err());
+    }
+
+    #[test]
+    fn summed_intensities_have_21_significant_bits() {
+        assert!(is_stored_sum(2_097_151, 2_097_151.0));
+        assert!(!is_stored_sum(2_097_151, 2_097_152.0));
+        assert!(is_stored_sum(2_220_297, 2_220_298.0));
+        assert!(!is_stored_sum(2_220_297, 2_220_299.0));
+        assert!(is_stored_sum(4_194_306, 4_194_308.0));
+        assert!(!is_stored_sum(4_194_306, 4_194_310.0));
+    }
+
+    #[test]
+    fn points_of_no_intensity_are_left_out() {
+        // One bin [10, 11, 13, 14] with intensities [5, 0, 0, 7].
+        let bytes = |v: [i16; 4]| -> Vec<u8> { v.iter().flat_map(|v| v.to_le_bytes()).collect() };
+        let sections = [
+            literals(&bytes([10, 1, 2, 1])),
+            literals(&bytes([5, -5, 0, 7])),
+            literals(&[0; 4]),
+        ];
+        let scan = DriftScan {
+            offset: 0,
+            sections: [0, 1, 2].map(|k: usize| sections[k].len() as u32),
+            long_steps: vec![0],
+            long_values: vec![0],
+            points: vec![4],
+            rt_s: None,
+            unknown_nonzero: false,
+        };
+        let bins = decode_drift_scan(&sections.concat(), &scan).unwrap();
+        assert_eq!(
+            (&bins[0].tof[..], &bins[0].intensity[..]),
+            (&[10, 14][..], &[5, 7][..])
+        );
+        assert_eq!(
+            sum_bins(&bins).into_iter().collect::<Vec<_>>(),
+            [(10, 5), (14, 7)]
+        );
     }
 
     #[test]

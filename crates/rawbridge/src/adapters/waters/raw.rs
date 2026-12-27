@@ -11,7 +11,7 @@
 use crate::adapters::waters::detail;
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::warn;
-use rawbridge_waters::drift::{DriftBin, decode_drift_scan};
+use rawbridge_waters::drift::{DriftBin, decode_drift_scan, is_stored_sum, sum_bins};
 use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, parse_chroms};
 use rawbridge_waters::{
     Calibration, FUNCTION_MRM, WatersFunction, WatersRawDataset, decode_packed16, decode_packed32,
@@ -1011,18 +1011,13 @@ impl RawData {
 
         // Map time-of-flight index -> m/z from the drift-summed spectrum.
         let summed = self.decode_points(function, block)?;
-        let mut sums: BTreeMap<u64, i64> = BTreeMap::new();
-        for b in &bins {
-            for (&t, &v) in b.tof.iter().zip(&b.intensity) {
-                *sums.entry(t).or_default() += v;
-            }
-        }
+        let sums = sum_bins(&bins);
         let nonzero: Vec<usize> = (0..summed.len()).filter(|&k| summed[k].2 != 0.0).collect();
         if nonzero.len() != sums.len()
             || nonzero
                 .iter()
                 .zip(sums.values())
-                .any(|(&k, &s)| (s as f32).to_bits() != (summed[k].2 as f32).to_bits())
+                .any(|(&k, &s)| !is_stored_sum(s, summed[k].2))
         {
             return Err(fail(format!(
                 "the bins ({} points) do not sum to the drift-summed spectrum ({} points)",

@@ -19,7 +19,7 @@ use rawbridge_core::source::{Fs, Input};
 use rawbridge_core::{Error, Plane, Result};
 use serde_json::{Value, json};
 
-use crate::drift::{DriftIndex, decode_drift_scan, parse_drift_index};
+use crate::drift::{DriftIndex, decode_drift_scan, is_stored_sum, parse_drift_index, sum_bins};
 use crate::layout::{
     CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_BLOCK, FUNCTION_DAUGHTER,
     FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS, FUNCTION_TOF_MSMS,
@@ -1641,17 +1641,12 @@ impl WatersRawDataset {
             .filter(|(_, i)| **i != 0.0)
             .map(|(&m, &i)| (m, i))
             .collect();
-        let mut sums: BTreeMap<u64, i64> = BTreeMap::new();
-        for b in &bins {
-            for (&t, &v) in b.tof.iter().zip(&b.intensity) {
-                *sums.entry(t).or_default() += v;
-            }
-        }
+        let sums = sum_bins(&bins);
         if sums.len() != stored.len()
             || sums
                 .values()
                 .zip(&stored)
-                .any(|(&s, &(_, i))| (s as f32).to_bits() != i.to_bits())
+                .any(|(&s, &(_, i))| !is_stored_sum(s, f64::from(i)))
         {
             return Err(Error::unsupported(
                 WATERS_ID,

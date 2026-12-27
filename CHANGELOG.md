@@ -13,6 +13,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   as do the spectra of `--srmAsSpectra`.
 - **Waters: a run that gives no spectra and none of its MRM or SIR chromatograms is refused** with the cause. It was
   written with the TIC alone and exit code 0.
+- **Waters: ion mobility runs with drift points of intensity 0, or summed intensities above 2^21, are read.** Such a run
+  was refused at the first scan that had one: "the bins do not sum to the drift-summed spectrum" (62 of 459 scans of
+  MSV000102379).
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and

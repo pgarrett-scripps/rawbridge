@@ -6,6 +6,8 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ### Fixed
 
+- Drift bins: points stored with intensity 0 are left out, and a drift-summed intensity above 2^21 may be rounded to 21
+  significant bits; such scans were refused. New: `drift::sum_bins`, `drift::is_stored_sum`.
 - `.STS` fields `SetMass` and `CollisionEnergy` (files of 2001) are the Set Mass and the Collision Energy; such a DDA
   run was refused. New: `StatsLayout::collision_energy_field`, `StatsLayout::named_field`.
 - 8-byte values: the flag below the 24-bit mass is no longer part of the mass.
