@@ -510,6 +510,85 @@ fn public_xevo_tq_sir_mrm_ms2_pda() {
     );
 }
 
+/// Public PRIDE PXD045304 A_1043.raw (Xevo TQ-XS): 80 MRM functions, 212 transitions, stored as
+/// 4-byte values, against pwiz 3.0.26121 run on it (default and `--srmAsSpectra`), kept beside the
+/// input under `~/Data/public/rawbridge/waters/PXD045304/`.
+#[test]
+fn public_xevo_tqxs_mrm_of_4_byte_values() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/PXD045304");
+    let raw = root.join("raw/A_1043.raw");
+    for (name, srm_as_spectra) in [("default", false), ("srmAsSpectra", true)] {
+        let cfg = ReaderConfig {
+            srm_as_spectra,
+            ..Default::default()
+        };
+        let reference = root.join(format!("pwiz-3.0.26121/{name}/A_1043.mzML"));
+        assert_matches_at(&raw, &reference, &cfg, None, true);
+    }
+}
+
+/// `ReaderWaters` on a copy of public PXD045304 A_1043.raw whose first `n` functions are typed SIR,
+/// with its warnings; `None` (skipped) when the run is absent.
+#[allow(clippy::type_complexity)]
+fn read_with_sir_of_4_bytes(
+    n: usize,
+) -> Option<(std::result::Result<MSData, String>, Vec<String>)> {
+    let src = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/PXD045304/raw/A_1043.raw");
+    if !present(&[&src]) {
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("rb-waters-sir4-{n}-{}.raw", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+    }
+    let mut records = std::fs::read(dir.join("_FUNCTNS.INF")).unwrap();
+    for record in records.chunks_mut(416).take(n) {
+        assert_eq!(record[0] & 0x1F, 9);
+        record[0] = (record[0] & !0x1F) | 1;
+    }
+    std::fs::write(dir.join("_FUNCTNS.INF"), records).unwrap();
+    let out = rawbridge_msdata::warning::collect(|| {
+        ReaderWaters
+            .read(dir.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .map_err(|e| e.to_string())
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    Some(out)
+}
+
+/// 4-byte values are verified for MRM only: a SIR function with them is left out with a warning
+/// and the rest is read.
+#[test]
+fn sir_of_4_byte_values_is_left_out() {
+    let Some((msd, warnings)) = read_with_sir_of_4_bytes(1) else {
+        return;
+    };
+    let n = msd.unwrap().run.chromatogram_list_ptr.unwrap().size();
+    // TIC, 210 of the 212 transitions, one analog channel
+    assert_eq!(n, 212);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("function 1 "), "{warnings:?}");
+}
+
+/// A run without spectra whose functions are all unreadable has only its TIC and analog channel
+/// left: it is refused with the cause.
+#[test]
+fn a_run_with_no_readable_function_is_refused() {
+    let Some((msd, _)) = read_with_sir_of_4_bytes(80) else {
+        return;
+    };
+    let e = msd.err().expect("the run is refused");
+    assert!(
+        e.contains("no spectra") && e.contains("function 1 ") && e.contains("4 bytes"),
+        "{e}"
+    );
+}
+
 /// `--srmAsSpectra` on pwiz's two MRM fixtures, against pwiz 3.0.26121 run on them (the pwiz
 /// test suite has no such reference), kept under
 /// `~/Data/public/rawbridge/waters/pwiz-fixtures/pwiz-3.0.26121/srmAsSpectra/`.
