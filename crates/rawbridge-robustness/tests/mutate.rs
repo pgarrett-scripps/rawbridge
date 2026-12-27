@@ -1314,6 +1314,31 @@ fn shimadzu_srm_stream_headers() {
     mutate_streams("Shimadzu", SHIMADZU_SRM, &["/TLM Raw Data"], 48);
 }
 
+/// An SRM file of an older LabSolutions, with uncompressed blocks and its parameters in the method,
+/// and a Q-TOF file with centroids only and longer scan headers: public MSV000079642 and
+/// MSV000100201 under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
+#[test]
+fn shimadzu_public_layouts_lcd() {
+    for (name, file) in [
+        ("MSV000079642", "control_laboratory_MG_S6_strain_2.lcd"),
+        ("MSV000100201", "20240904_ED875.lcd"),
+    ] {
+        let Some(p) = home().map(|h| {
+            h.join("Data/public/rawbridge/shimadzu")
+                .join(name)
+                .join(file)
+        }) else {
+            require_fixtures::skip(format!("Shimadzu {name}: no HOME or USERPROFILE"));
+            return;
+        };
+        if !p.exists() {
+            require_fixtures::skip(format!("{} is missing", p.display()));
+            continue;
+        }
+        mutate_source("Shimadzu", &format!("{file} ({name})"), &p, &[""], 8);
+    }
+}
+
 /// A single-quadrupole LCMS-2020 file (`Mass Raw Data`): public MetaboLights MTBLS1960
 /// `st.lcd` under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
 #[test]

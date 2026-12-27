@@ -9,12 +9,12 @@
 //!   LCMS-8060 scheduled MRM.
 //! - MTBLS16604, MSV000100356, MTBLS14423 and MTBLS2376: SRM with other smoothing settings, and
 //!   `smoothing-synthetic`: edited copies of the MTBLS14423 file.
+//! - the files of `srm_random_files`, drawn at random, and MSV000087242 (triple-quadrupole scans).
 //!
 //! Known differences, asserted here (docs/differences/reader-shimadzu.md):
 //! - single quadrupole: no TIC chromatogram (the vendor's smoothing is not reproduced);
-//! - SRM: segment numbers are rawbridge's own, so chromatogram ids and order differ; the
-//!   transitions are matched by event and channel. Intensities and TIC values are equal. pwiz
-//!   writes a TIC for only some files; rawbridge always writes one.
+//! - SRM: pwiz writes a TIC for only some files; rawbridge always writes one. Everything else is
+//!   equal: ids, order, times, intensities and the TIC where pwiz has one.
 
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
@@ -356,6 +356,56 @@ fn srm_smoothing_rules() {
     ] {
         if let Some(r) = public_srm("smoothing-synthetic", name) {
             assert_eq!(r, (6, 2912, 2912), "{name}");
+        }
+    }
+}
+
+/// Full scans with triggered product ion scans (MSV000087242): refused, as the SDK's peak picking,
+/// which gives their base peak and TIC, is not reproduced.
+#[test]
+fn triple_quadrupole_scans_fail_closed() {
+    let lcd = root().join("MSV000087242/FE86.lcd");
+    if !present(&[&lcd]) {
+        return;
+    }
+    let e = ReaderShimadzu
+        .read(lcd.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .err()
+        .expect("refused");
+    assert!(e.to_string().contains("is not SRM"), "{e}");
+}
+
+/// Smoothing settings that cannot be applied give the stored counts and one warning.
+#[test]
+fn srm_with_unusable_smoothing_settings_is_read() {
+    const SETTINGS: &str = "/Mass Data Processing/Peak Picking Parameter";
+    let source = root().join("MTBLS14423/100-w1.lcd");
+    if !present(&[&source]) {
+        return;
+    }
+    let stored = rawbridge_shimadzu::SrmFile::open(&source).unwrap();
+    // an unknown mode, and a stream too short for the settings
+    for (mode, len) in [(2, None), (1, Some(50))] {
+        let (edited, warnings) = read_edited(&source, |c| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut c.open_stream(SETTINGS).unwrap(), &mut b).unwrap();
+            b[48] = mode;
+            b.truncate(len.unwrap_or(b.len()));
+            let mut s = c.create_stream(SETTINGS).unwrap();
+            std::io::Write::write_all(&mut s, &b).unwrap();
+        });
+        let about: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.contains("hold the stored counts"))
+            .collect();
+        assert_eq!(about.len(), 1, "{warnings:?}");
+        let list = edited.run.chromatogram_list_ptr.unwrap();
+        for i in 0..stored.transitions().len() {
+            let c = list.chromatogram(i + 1, true).unwrap();
+            assert_eq!(
+                &c.get_intensity_array().unwrap().data[..],
+                stored.chromatogram(i).unwrap().1
+            );
         }
     }
 }

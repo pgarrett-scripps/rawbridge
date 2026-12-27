@@ -8,13 +8,11 @@
 // Every rule below is recorded with the file it was observed on in docs/differences.md; anything
 // not observed there fails closed with Error::Unsupported.
 
-//! Triple-quadrupole SRM (MRM) data (LCMS-8050, LCMS-8060) in the `TLM Raw Data` storage.
+//! Triple-quadrupole SRM (MRM) data (LCMS-8040, LCMS-8050, LCMS-8060) in the `TLM Raw Data` storage.
 //!
-//! Observed on the pwiz fixture `20140312_六mix_column_1 (scheduled) 一个试.lcd` (LCMS-8050,
-//! 143 transitions) and PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd` and PXD080393
-//! `PRT_G495F-1F22.lcd` (LCMS-8060; 113, 336 and 1887 transitions), against pwiz msconvert
-//! 3.0.26121. Q1, Q3, collision energy, channel, event, every time and every smoothed intensity
-//! match. Segment numbers are this reader's own.
+//! Compared with pwiz msconvert 3.0.26121 on the pwiz fixture `20140312_六mix_column_1 (scheduled)
+//! 一个试.lcd` (LCMS-8050) and 15 public files: Q1, Q3, collision energy, channel, event, segment,
+//! polarity, every time and every smoothed intensity match.
 
 use crate::Result;
 use crate::lcd::{
