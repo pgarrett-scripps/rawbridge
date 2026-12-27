@@ -370,8 +370,7 @@ fn triple_quadrupole_scans_fail_closed() {
     }
     let e = ReaderShimadzu
         .read(lcd.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(e.to_string().contains("is not SRM"), "{e}");
 }
 
