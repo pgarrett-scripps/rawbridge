@@ -33,6 +33,8 @@ pub(crate) fn malformed(msg: impl std::fmt::Display) -> Error {
 
 /// Post-acquisition mass corrections.
 const MASS_CORRECTIONS: &str = "/Mass Data Load Format/Mass Correction Cache";
+/// The settings the coefficients are calculated from.
+const CORRECTION_SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
 /// Tuning results; the instrument serial number in them picks the calibration table.
 const TUNING_RESULTS: &str = "/LCMSQTOF Tuning/Tuning Results";
 /// Size of a `Profile Index` / `Centroid Index` record.
@@ -408,13 +410,6 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
         if intensity_divisor == 0 {
             return Err(malformed("scan event intensity divisor is 0"));
         }
-        if intensity_divisor % 8 == 0 {
-            // raw * 100 / divisor can end in exactly .5 only when 8 divides the divisor; the
-            // vendor's tie rule is unknown
-            return Err(unsupported(format!(
-                "intensity divisor {intensity_divisor} is a multiple of 8, so rounding ties can occur; their rule was not observed"
-            )));
-        }
         let window = (one(80, "window start")?, one(90, "window end")?);
         events.push(ScanEvent {
             number,
@@ -489,8 +484,9 @@ fn parse_calibrations(
 /// `Mass Data Load Format/Mass Correction Cache`: field 30 holds the correction of each
 /// polarity (field 10 positive, 20 negative), whose field 10 is {10: c0, 20: c1} as doubles,
 /// applied to raw times as c0 + c1 * t. An empty polarity entry means no correction (the pwiz
-/// fixture and MTBLS14820). Every file checked against the oracle has the stream and both
-/// entries, so a missing one is refused rather than read as no correction.
+/// fixture and MTBLS14820). A zero c0 is left out (MSV000100201, corrected with one reference
+/// ion). Every file with the stream that was checked against the oracle has both entries, so a
+/// missing one is refused rather than read as no correction.
 fn parse_mass_corrections(b: &[u8]) -> Result<Corrections> {
     let bad = || malformed("Mass Data Load Format/Mass Correction Cache is not a parameter record");
     let top = pb_fields(b).ok_or_else(bad)?;
@@ -530,11 +526,30 @@ fn parse_mass_corrections(b: &[u8]) -> Result<Corrections> {
             }
         }
         match c {
-            [Some(c0), Some(c1)] if c0.is_finite() && c1.is_finite() => Ok(Some((c0, c1))),
+            [c0, Some(c1)] if c1.is_finite() && c0.unwrap_or(0.0).is_finite() => {
+                Ok(Some((c0.unwrap_or(0.0), c1)))
+            }
             _ => Err(bad()),
         }
     };
     Ok((one(10)?, one(20)?))
+}
+
+/// Whether `Mass Data Processing/Mass Correction Parameter` names reference ions, that is, asks
+/// for a correction: field 20 of the entry of a polarity (field 10 or 20) is not empty.
+fn wants_mass_correction(b: &[u8]) -> Result<bool> {
+    let bad =
+        || malformed("Mass Data Processing/Mass Correction Parameter is not a parameter record");
+    let top = pb_fields(b).ok_or_else(bad)?;
+    for polarity in [10, 20] {
+        for entry in pb_messages(&top, polarity) {
+            let entry = pb_fields(entry).ok_or_else(bad)?;
+            if pb_messages(&entry, 20).iter().any(|ions| !ions.is_empty()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// One dependent scan of `QTFL RawData/DDA`: field 10 holds one message per survey, each
@@ -652,10 +667,16 @@ struct ScanEntry {
     event: usize,
     /// For a dependent scan: its `QTFL RawData/DDA` record and the survey scan (1-based).
     dda: Option<(DdaRecord, usize)>,
-    profile_offset: u64,
+    /// `None` in a file without profile data.
+    profile: Option<ProfileEntry>,
     centroid_offset: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProfileEntry {
+    offset: u64,
     /// `Profile TIC`: sum of the raw profile intensities (checked on decode).
-    profile_tic: u64,
+    tic: u64,
 }
 
 /// A decoded scan in pwiz `Shimadzu::Spectrum` terms.
@@ -760,15 +781,26 @@ impl LcdFile {
             )));
         }
         let events = parse_mass_parameters(&read_stream(&mut c, "/QTFL RawData/Mass Parameters")?)?;
-        for stream in [MASS_CORRECTIONS, TUNING_RESULTS] {
-            if !c.is_stream(stream) {
-                return Err(unsupported(format!(
-                    "no {} stream; every verified file has it and the m/z calibration depends on it",
-                    &stream[1..]
-                )));
-            }
+        if !c.is_stream(TUNING_RESULTS) {
+            return Err(unsupported(format!(
+                "no {} stream; every verified file has it and the m/z calibration depends on it",
+                &TUNING_RESULTS[1..]
+            )));
         }
-        let corrections = parse_mass_corrections(&read_stream(&mut c, MASS_CORRECTIONS)?)?;
+        let corrections = if c.is_stream(MASS_CORRECTIONS) {
+            parse_mass_corrections(&read_stream(&mut c, MASS_CORRECTIONS)?)?
+        } else if c.is_stream(CORRECTION_SETTINGS)
+            && !wants_mass_correction(&read_stream(&mut c, CORRECTION_SETTINGS)?)?
+        {
+            // a file whose masses were never corrected
+            (None, None)
+        } else {
+            return Err(unsupported(format!(
+                "no {} stream, and {} does not say that m/z values are not corrected",
+                &MASS_CORRECTIONS[1..],
+                &CORRECTION_SETTINGS[1..]
+            )));
+        };
         let table = calibration_table(&read_stream(&mut c, TUNING_RESULTS)?)?;
         let calibrations = parse_calibrations(
             &read_stream(&mut c, "/LCMSQTOF Tuning/TOF Calibration Table")?,
@@ -798,22 +830,28 @@ impl LcdFile {
         let rt = read_stream(&mut c, "/QTFL RawData/Retention Time")?;
         let ptic = read_stream(&mut c, "/QTFL RawData/Profile TIC")?;
         let sumtic = read_stream(&mut c, "/QTFL RawData/Centroid SumTIC");
-        let n = records(&pidx, INDEX_RECORD_SIZE, "QTFL RawData/Profile Index")?;
+        let n = records(&cidx, INDEX_RECORD_SIZE, "QTFL RawData/Centroid Index")?;
         let counts = [
-            records(&cidx, INDEX_RECORD_SIZE, "QTFL RawData/Centroid Index")?,
+            records(&pidx, INDEX_RECORD_SIZE, "QTFL RawData/Profile Index")?,
             records(&rt, RT_RECORD_SIZE, "QTFL RawData/Retention Time")?,
             records(&ptic, 8, "QTFL RawData/Profile TIC")?,
         ];
-        if counts.iter().any(|&k| k != n) {
+        // runs that stored centroids only have empty profile streams
+        let has_profile = !(pidx.is_empty() && ptic.is_empty());
+        if counts[1] != n || has_profile && (counts[0] != n || counts[2] != n) {
             return Err(malformed(format!(
-                "scan counts disagree: profile index {n}, centroid index {}, retention time {}, profile TIC {}",
+                "scan counts disagree: centroid index {n}, profile index {}, retention time {}, profile TIC {}",
                 counts[0], counts[1], counts[2]
             )));
         }
         let mut scans = Vec::with_capacity(n);
         for i in 0..n {
-            let p = &pidx[i * INDEX_RECORD_SIZE..];
             let q = &cidx[i * INDEX_RECORD_SIZE..];
+            let p = if has_profile {
+                &pidx[i * INDEX_RECORD_SIZE..]
+            } else {
+                q
+            };
             let r = &rt[i * RT_RECORD_SIZE..];
             let scan = i as u32 + 1;
             // index records: offset, cycle index, ..., scan index, event number
@@ -846,9 +884,11 @@ impl LcdFile {
                 cycle: u32_at(p, 8),
                 event,
                 dda: None,
-                profile_offset: u64_at(p, 0),
+                profile: has_profile.then(|| ProfileEntry {
+                    offset: u64_at(p, 0),
+                    tic: u64_at(&ptic, i * 8),
+                }),
                 centroid_offset: u64_at(q, 0),
-                profile_tic: u64_at(&ptic, i * 8),
             });
         }
 
@@ -1041,13 +1081,17 @@ impl LcdFile {
         )?))
     }
 
-    /// Profile and centroid headers of `scan` (1-based), checked against the verified layout.
-    fn headers(&self, scan: usize) -> Result<(ScanHeader, ScanHeader)> {
+    /// Profile (if any) and centroid headers of `scan` (1-based), checked against the verified
+    /// layout.
+    fn headers(&self, scan: usize) -> Result<(Option<ScanHeader>, ScanHeader)> {
         let e = &self.scans[scan - 1];
         let ev = &self.events[e.event];
-        let p = self.header("/QTFL RawData/Profile Data", e.profile_offset)?;
+        let p = e
+            .profile
+            .map(|p| self.header("/QTFL RawData/Profile Data", p.offset))
+            .transpose()?;
         let c = self.header("/QTFL RawData/Centroid Data", e.centroid_offset)?;
-        for (h, profile) in [(&p, true), (&c, false)] {
+        for (h, profile) in p.iter().map(|p| (p, true)).chain([(&c, false)]) {
             let what = if profile { "profile" } else { "centroid" };
             if h.cycle_number != e.cycle + 1 || h.scan_index as usize != scan - 1 {
                 return Err(malformed(format!(
@@ -1080,7 +1124,7 @@ impl LcdFile {
                 )));
             }
         }
-        if p.window_bins != c.window_bins {
+        if p.as_ref().is_some_and(|p| p.window_bins != c.window_bins) {
             return Err(malformed(format!(
                 "scan {scan}: profile and centroid windows differ"
             )));
@@ -1089,7 +1133,7 @@ impl LcdFile {
     }
 
     fn scale(ev: &ScanEvent, raw: u64) -> u64 {
-        // round half up of raw * 100 / divisor (no ties: see the differences file)
+        // round half up of raw * 100 / divisor (ties occur when 8 divides the divisor)
         let d = ev.intensity_divisor;
         (raw * 2 * INTENSITY_NUMERATOR + d) / (2 * d)
     }
@@ -1148,54 +1192,25 @@ impl LcdFile {
         })
     }
 
-    /// pwiz `getSpectrum(scan)` with both data kinds decoded.
-    pub fn spectrum(&self, scan: usize) -> Result<QtofSpectrum> {
-        if scan == 0 || scan > self.scans.len() {
-            return Err(malformed(format!("scan {scan} out of range")));
-        }
-        let e = self.scans[scan - 1];
-        let ev = self.events[e.event];
-        let (ph, ch) = self.headers(scan)?;
-        let cal = &self.calibration_for(&ev);
-        let min_x = ev.window.0 as f64 / MZ_SCALE;
-        let max_x = ev.window.1 as f64 / MZ_SCALE;
+    /// The profile points of `scan`, between the ends of its m/z window. `empty`: the scan has no
+    /// centroids.
+    fn profile(
+        &self,
+        scan: usize,
+        ph: &ScanHeader,
+        entry: ProfileEntry,
+        (min_x, max_x): (f64, f64),
+        empty: bool,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let ev = self.event(scan);
+        let cal = self.calibration_for(ev);
         let (lo_bin, hi_bin) = (u64::from(ph.window_bins.0), u64::from(ph.window_bins.1));
-
-        let raw = self.centroid_raw(scan, &ch)?;
-        let n = raw.len();
-        let mut c_mz = Vec::with_capacity(n);
-        let mut c_int = Vec::with_capacity(n);
-        let mut raw_max = 0u32;
-        let mut base_peak_found = false;
-        let mut sum_y = 0u64;
-        for (x, y) in raw {
-            raw_max = raw_max.max(y);
-            base_peak_found |= x == ch.base_peak_x && y == ch.base_peak_y;
-            let yi = Self::scale(&ev, u64::from(y));
-            sum_y += yi;
-            c_mz.push(cal.time_mz(x));
-            c_int.push(yi as f64);
-        }
-        // an empty scan (seen on the DDA runs) has a zero base peak in its header; the vendor
-        // reports base peak m/z 0 and no profile points but the window ends
-        let empty = n == 0;
-        if empty && (ch.base_peak_x != 0 || ch.base_peak_y != 0) {
-            return Err(malformed(format!(
-                "scan {scan} has no centroid peaks but a base peak in its header"
-            )));
-        }
-        if !empty && (raw_max != ch.base_peak_y || !base_peak_found) {
-            return Err(malformed(format!(
-                "scan {scan}: centroid base peak in the header is not the most intense peak"
-            )));
-        }
-
         // profile: prefix, then 24-bit tokens from bin block_lo * 512 to block_hi * 512.
         // A token with bit 23 set skips (value & 0x7FFFFF) + 1 empty bins; any other token
         // v is followed by v + 1 intensities for consecutive bins.
         let pp = self.read_at(
             "/QTFL RawData/Profile Data",
-            e.profile_offset + SCAN_HEADER_SIZE as u64,
+            entry.offset + SCAN_HEADER_SIZE as u64,
             ph.payload_size as usize,
         )?;
         if ph.block_range.1 < ph.block_range.0 {
@@ -1294,10 +1309,10 @@ impl LcdFile {
             }
         }
         let runs = kept;
-        if raw_sum != e.profile_tic {
+        if raw_sum != entry.tic {
             return Err(malformed(format!(
                 "scan {scan}: decoded profile intensities sum to {raw_sum}, Profile TIC says {}",
-                e.profile_tic
+                entry.tic
             )));
         }
         // a scan with profile data but no centroids was observed (the vendor reports base peak
@@ -1331,7 +1346,7 @@ impl LcdFile {
                 if !shown {
                     continue;
                 }
-                let yi = Self::scale(&ev, u64::from(y));
+                let yi = Self::scale(ev, u64::from(y));
                 if yi == 0 && y != 0 {
                     return Err(unsupported(format!(
                         "scan {scan}: raw profile intensity {y} rounds to 0; not observed"
@@ -1354,6 +1369,54 @@ impl LcdFile {
         }
         p_mz.push(max_x);
         p_int.push(0.0);
+        Ok((p_mz, p_int))
+    }
+
+    /// pwiz `getSpectrum(scan)` with both data kinds decoded.
+    pub fn spectrum(&self, scan: usize) -> Result<QtofSpectrum> {
+        if scan == 0 || scan > self.scans.len() {
+            return Err(malformed(format!("scan {scan} out of range")));
+        }
+        let e = self.scans[scan - 1];
+        let ev = self.events[e.event];
+        let (ph, ch) = self.headers(scan)?;
+        let cal = &self.calibration_for(&ev);
+        let min_x = ev.window.0 as f64 / MZ_SCALE;
+        let max_x = ev.window.1 as f64 / MZ_SCALE;
+
+        let raw = self.centroid_raw(scan, &ch)?;
+        let n = raw.len();
+        let mut c_mz = Vec::with_capacity(n);
+        let mut c_int = Vec::with_capacity(n);
+        let mut raw_max = 0u32;
+        let mut base_peak_found = false;
+        let mut sum_y = 0u64;
+        for (x, y) in raw {
+            raw_max = raw_max.max(y);
+            base_peak_found |= x == ch.base_peak_x && y == ch.base_peak_y;
+            let yi = Self::scale(&ev, u64::from(y));
+            sum_y += yi;
+            c_mz.push(cal.time_mz(x));
+            c_int.push(yi as f64);
+        }
+        // an empty scan (seen on the DDA runs) has a zero base peak in its header; the vendor
+        // reports base peak m/z 0 and no profile points but the window ends
+        let empty = n == 0;
+        if empty && (ch.base_peak_x != 0 || ch.base_peak_y != 0) {
+            return Err(malformed(format!(
+                "scan {scan} has no centroid peaks but a base peak in its header"
+            )));
+        }
+        if !empty && (raw_max != ch.base_peak_y || !base_peak_found) {
+            return Err(malformed(format!(
+                "scan {scan}: centroid base peak in the header is not the most intense peak"
+            )));
+        }
+
+        let profile = match (&ph, e.profile) {
+            (Some(ph), Some(entry)) => self.profile(scan, ph, entry, (min_x, max_x), empty)?,
+            _ => Default::default(),
+        };
 
         Ok(QtofSpectrum {
             scan_time_ms: f64::from(e.rt_ms),
@@ -1369,7 +1432,7 @@ impl LcdFile {
             },
             base_peak_y: Self::scale(&ev, u64::from(ch.base_peak_y)) as f64,
             sum_y: sum_y as f64,
-            profile: (p_mz, p_int),
+            profile,
             centroid: (c_mz, c_int),
             precursor_mz: e
                 .dda

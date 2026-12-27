@@ -341,17 +341,21 @@ fn fill_in_metadata(
 ) -> IoResult<()> {
     msd.cvs = default_cv_list();
 
-    // The oracle writes only "MS1 spectrum" for the DDA runs, which also hold MS2 scans: the
-    // SDK's getMSLevels reports the survey level alone there. MSn is written only for a file
-    // with no MS1 scans, which was never observed. srmAsSpectra is refused in read_lcd.
+    // The oracle writes "MSn spectrum" for a DDA run only when its last scan is MS2 (4 of 9
+    // runs): the SDK's getMSLevels does not report level 2 otherwise. srmAsSpectra is refused in
+    // read_lcd.
     let ms_levels = rawfile.ms_levels();
+    let last_is_ms2 = rawfile.ms_level(rawfile.scan_count()) == 2;
     let fc = &mut msd.file_description.file_content;
     if !rawfile.transitions().is_empty() {
         fc.set_cv(MS_SRM_chromatogram);
-    } else if ms_levels.contains(&1) {
-        fc.set_cv(MS_MS1_spectrum);
-    } else if ms_levels.contains(&2) {
-        fc.set_cv(MS_MSn_spectrum);
+    } else {
+        if ms_levels.contains(&1) {
+            fc.set_cv(MS_MS1_spectrum);
+        }
+        if last_is_ms2 {
+            fc.set_cv(MS_MSn_spectrum);
+        }
     }
     if fc.empty() {
         return Err(IoError::Malformed(

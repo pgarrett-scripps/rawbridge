@@ -121,13 +121,6 @@ fn event_channel(id: &str) -> (u32, u32) {
     (field("Event="), field("Channel="))
 }
 
-fn without_segment(id: &str) -> String {
-    id.split(' ')
-        .filter(|w| !w.starts_with("Segment="))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Checks an SRM file; returns (transitions, points, points whose intensity equals pwiz's).
 /// `f32_times`: the reference stores 32-bit time arrays (pwiz's own fixture).
 fn check_srm(lcd: &Path, reference: &Path, f32_times: bool) -> Option<(usize, usize, usize)> {
@@ -183,10 +176,10 @@ fn check_srm(lcd: &Path, reference: &Path, f32_times: bool) -> Option<(usize, us
     for i in 1..ocl.size() {
         let o = ocl.chromatogram(i, true).unwrap();
         let t = &theirs_by_key[&event_channel(&o.identity.id)];
-        assert_eq!(
-            without_segment(&o.identity.id),
-            without_segment(&t.identity.id)
-        );
+        // msconvert leaves the TIC out of some files; the transitions keep its order
+        let index = i - usize::from(theirs_tic.is_none());
+        assert_eq!(o.identity.id, t.identity.id);
+        assert_eq!(index, t.identity.index);
         let (ot, oy) = (
             o.get_time_array().unwrap().data.clone(),
             o.get_intensity_array().unwrap().data.clone(),
@@ -210,9 +203,15 @@ fn check_srm(lcd: &Path, reference: &Path, f32_times: bool) -> Option<(usize, us
             ours_tic.get_time_array().unwrap().data.clone(),
             t.get_time_array().unwrap().data.clone(),
         );
-        assert!(times_match(&ot, &tt), "TIC times differ");
-        // the edited copies keep the original's stored TIC, which pwiz reads
-        if !lcd.to_str().unwrap().contains("smoothing-synthetic") {
+        if lcd.to_str().unwrap().contains("smoothing-synthetic") {
+            // the edited copies keep the original's stored TIC, which pwiz reads, and blocks of
+            // different events can overlap in time
+            let mut ot = ot.to_vec();
+            ot.sort_by(f64::total_cmp);
+            ot.dedup();
+            assert!(times_match(&ot, &tt), "TIC times differ");
+        } else {
+            assert!(times_match(&ot, &tt), "TIC times differ");
             assert_eq!(
                 ours_tic.get_intensity_array().unwrap().data,
                 t.get_intensity_array().unwrap().data,
@@ -290,6 +289,42 @@ fn srm_pxd080393() {
     }
 }
 
+/// Random public files. Negative polarity (all but MTBLS15755), both polarities, scheduled
+/// windows with one start time, record version 22 (MTBLS14566), a last gap of 4 ms that limits
+/// the smoothing (MTBLS15755), an instrument name pwiz does not know (MSV000085811) and an
+/// LCMS-8040 file of an older LabSolutions, with uncompressed blocks and no parameters stream
+/// (MSV000079642).
+#[test]
+fn srm_random_files() {
+    for (accession, name, counts) in [
+        ("MTBLS700", "nd17", (16, 7924)),
+        ("MTBLS15755", "CE_OP1_02", (319, 225475)),
+        (
+            "MSV000085811",
+            "14.07.2017_1035_NPGE_rabbit_pyr_64_013",
+            (27, 77883),
+        ),
+        ("MSV000080304", "Fragilis_22.07.15_B+_neg", (166, 140130)),
+        (
+            "MSV000099582",
+            "08.04.2025_2102_Oxilipine_Sample_PEX_2__401_2",
+            (194, 119023),
+        ),
+        ("MTBLS12691", "20210325_055", (257, 116338)),
+        ("MTBLS14566", "exercise6_rep2", (263, 148940)),
+        (
+            "MSV000079642",
+            "control_laboratory_MG_S6_strain_2",
+            (100, 18765),
+        ),
+    ] {
+        if let Some((transitions, points, exact)) = public_srm(accession, name) {
+            assert_eq!((transitions, points), counts, "{accession}");
+            assert_eq!(exact, points, "{accession}");
+        }
+    }
+}
+
 /// Files smoothed over more than the default 1 s and one pass, and record version 7
 /// (MTBLS14423, MTBLS2376). MTBLS16604 also has three saturated points, stored with the top bit
 /// set.
@@ -310,12 +345,14 @@ fn srm_smoothing_settings() {
 
 /// Copies of MTBLS14423 with chosen times, intensities and smoothing settings, made to show each
 /// rule: spikes and random counts at uneven times, spacings at and around half the width, almost
-/// even spacing, several passes, smoothing off (`s2j`) and no settings at all (`s4del`).
-/// `syn.py` and `s1.py` to `s4.py` beside the files make them.
+/// even spacing, several passes, smoothing off (`s2j`), no settings at all (`s4del`), one very short
+/// gap (`s5`, `s6`), a last gap that changes the next pass (`s7`) and dense points (`s8`).
+/// `syn.py` and `s1.py` to `s8.py` beside the files make them.
 #[test]
 fn srm_smoothing_rules() {
     for name in [
-        "s1b", "s1d", "s2e", "s2g", "s2h", "s2i", "s2j", "s2k", "s4del",
+        "s1b", "s1d", "s2e", "s2g", "s2h", "s2i", "s2j", "s2k", "s4del", "s5b", "s5d", "s6head4",
+        "s6mid4", "s6g4u100", "s7a", "s7c", "s7e", "s8a", "s8c", "s8d", "s8e",
     ] {
         if let Some(r) = public_srm("smoothing-synthetic", name) {
             assert_eq!(r, (6, 2912, 2912), "{name}");
@@ -445,7 +482,7 @@ fn an_srm_file_of_another_model_is_read() {
             .unwrap();
     });
     assert!(
-        warnings.iter().any(|w| w.contains("not an LCMS-8050")),
+        warnings.iter().any(|w| w.contains("not an LCMS-8040")),
         "{warnings:?}"
     );
     let edited = edited.run.chromatogram_list_ptr.unwrap();

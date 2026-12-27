@@ -34,6 +34,19 @@ const NEG: &str = "QC_2_1_DDA_P2_neg_095";
 /// `~/Data/public/rawbridge/shimadzu/MTBLS14820`.
 const S3: &str = "Sibisi_Tugela_0hpi_S3";
 
+/// Random public LCMS-9030 DDA runs, in directories beside those two.
+/// The first four were never mass corrected and have no `Mass Correction Cache`. The last two
+/// stored centroids only; in MSV000084197 raw intensities round at exactly .5 (divisor 376), and
+/// MSV000100201 is corrected without an offset.
+const RANDOM: [(&str, &str); 6] = [
+    ("MTBLS5861", "STDMixB_500n_run5_1214"),
+    ("MSV000093343", "30min_15event_QC_Crude_20uL_20230913_004"),
+    ("MSV000093475", "30min_15event_Samples_2uL_20230912_001"),
+    ("MSV000093477", "30min_15event_Samples_2uL_20230912_009"),
+    ("MSV000084197", "20190607_NM16"),
+    ("MSV000100201", "20240904_ED875"),
+];
+
 fn data() -> PathBuf {
     std::env::var_os("RAWBRIDGE_SHIMADZU_DATA")
         .map(PathBuf::from)
@@ -44,6 +57,9 @@ fn data() -> PathBuf {
 }
 
 fn data_of(name: &str) -> PathBuf {
+    if let Some((accession, _)) = RANDOM.iter().find(|(_, n)| *n == name) {
+        return data().with_file_name(accession);
+    }
     if name != S3 {
         return data();
     }
@@ -137,9 +153,11 @@ fn profile(name: &str) {
     let want = match name {
         POS => 330,
         NEG => 484,
-        _ => 3645,
+        S3 => 3645,
+        _ => ms2,
     };
     assert_eq!(ms2, want);
+    assert!(ms2 > 0);
 
     assert_eq!(
         ours.file_description.file_content.cv_params,
@@ -205,4 +223,11 @@ fn dda_positive_vendor_centroid() {
 #[test]
 fn dda_negative_vendor_centroid() {
     vendor_centroid(NEG);
+}
+
+#[test]
+fn dda_random_files() {
+    for (_, name) in RANDOM {
+        profile(name);
+    }
 }

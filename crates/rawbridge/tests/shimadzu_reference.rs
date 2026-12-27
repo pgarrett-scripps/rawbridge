@@ -434,6 +434,7 @@ fn calibration_inputs_have_no_silent_default() {
     }
     const TUNING: &str = "/LCMSQTOF Tuning/Tuning Results";
     const CACHE: &str = "/Mass Data Load Format/Mass Correction Cache";
+    const SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
     const TABLE: &str = "/LCMSQTOF Tuning/TOF Calibration Table";
     // the edit itself does not break the file
     open_edited("same", |_| ()).unwrap();
@@ -459,7 +460,6 @@ fn calibration_inputs_have_no_silent_default() {
     case("tuning-no-serial", TUNING, Some(&[0x52, 0]));
     case("tuning-empty-serial", TUNING, Some(&[0x2A, 0]));
     // the mass correction
-    case("cache-missing", CACHE, None);
     case("cache-empty", CACHE, Some(&[]));
     case("cache-no-negative", CACHE, Some(&[0xF2, 0x01, 2, 0x52, 0]));
     // {30: {10: {}, 20: {20: {}}}}: a polarity entry without coefficients
@@ -482,6 +482,26 @@ fn calibration_inputs_have_no_silent_default() {
     table[at] = 0xAA; // field 21
     case("table-other-field", TABLE, Some(&table));
     assert!(accepted.is_empty(), "accepted: {accepted:?}");
+
+    // without the cache, the settings must say that nothing is corrected (as in MTBLS5861)
+    let without_cache = |name: &str, settings: Option<&[u8]>| {
+        open_edited(name, |c| {
+            c.remove_stream(CACHE).unwrap();
+            match settings {
+                Some(b) => write_stream(c, SETTINGS, b),
+                None => c.remove_stream(SETTINGS).unwrap(),
+            }
+        })
+        .is_ok()
+    };
+    // {10: {20: {}}, 20: {20: {}}}: no reference ions
+    let none = [0x52, 3, 0xA2, 0x01, 0, 0xA2, 0x01, 3, 0xA2, 0x01, 0];
+    assert!(without_cache("cache-missing-none", Some(&none)));
+    // {10: {20: {10: {}}}}: one
+    let one = [0x52, 5, 0xA2, 0x01, 2, 0x52, 0];
+    assert!(!without_cache("cache-missing-one", Some(&one)));
+    assert!(!without_cache("cache-missing-unknown", None));
+    assert!(!without_cache("cache-missing-unreadable", Some(&[0xFF; 8])));
 }
 
 /// The numbers of a spectrum's or chromatogram's arrays.
