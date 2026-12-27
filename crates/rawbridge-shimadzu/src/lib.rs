@@ -34,6 +34,7 @@
 mod error;
 pub mod lcd;
 pub mod quad;
+mod smooth;
 pub mod srm;
 
 pub use error::{Error, Result};

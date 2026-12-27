@@ -8,6 +8,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Shimadzu SRM: saturated points were read 100 times too high, and intensities are now smoothed as msconvert's.** A
+  stored intensity with its top bit set was read as 2,167,483,648 and not 20,000,000 (three points of MTBLS16604), and the TIC
+  with it. msconvert returns SRM chromatograms smoothed by settings in the file; rawbridge wrote the stored counts. With
+  the default settings that changed 0 to 19% of the points a little; with stronger ones nearly all
+  (MTBLS16604: peak intensities up to 2.4 times msconvert's). All 184,708 points of eight files are equal now, and so is every TIC msconvert writes. The TIC of Q-TOF runs
+  follows the same settings; other than the default ones were ignored without a warning. SRM files of older LabSolutions
+  versions (MTBLS14423, MTBLS2376) were refused and are read. See docs/differences/reader-shimadzu.md.
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and

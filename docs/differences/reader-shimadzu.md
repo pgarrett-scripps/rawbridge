@@ -103,7 +103,7 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - TIC = the sum of the scaled centroid intensities.
   - These values are the same in profile and centroid mode.
   - The reader checks that the header base peak is the most intense centroid.
-- **TIC chromatogram.** `Centroid SumTIC` (u64 100, then 16-byte records: rt ms, scan, u64 TIC) is smoothed
+- **TIC chromatogram** (with the fixture's settings; see "Chromatogram smoothing"). `Centroid SumTIC` (u64 100, then 16-byte records: rt ms, scan, u64 TIC) is smoothed
   with weights (1 2 3 2 1)/9. The ends are repeated, the sum is accumulated in f64 from the earliest point, and
   the result is floored. The f64 rounding matters: 8 of the 9 sums that are exact multiples of 9 floor to one
   less, as the oracle's do. Times are in seconds. All 150 points match.
@@ -198,19 +198,43 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   ms · 0.001 s. Ids, activation, polarity and the instrument configuration (three quadrupoles, conversion dynode
   electron multiplier) as pwiz writes them.
 - Equal to pwiz: every transition's Q1, Q3, CE, channel, event, polarity and time array (2479 transitions).
-- **Intensities are the stored counts.** pwiz's Shimadzu SDK reports some points differently once the cycle time
-  changes (for example from 579 to 419 ms when fewer windows overlap; a few counts up or down, rule unknown). Points
-  equal to pwiz: fixture 14839/16377 (90.6%), PXD041820 20432/21041 (97.1%), PXD080316 75127/92288 (81.4%),
-  PXD080393 129902/130089 (99.9%). A note on stderr says so once per file.
+- **Intensities are smoothed as msconvert's** (next section). Every point of the eight files compared is equal
+  (184,708 points). In the library, `SrmFile::chromatogram` gives the stored counts and `smoothed_chromatogram` msconvert's.
+- The top bit of a stored intensity is a flag: three points of MTBLS16604 hold 0x81312D00, and msconvert's values follow
+  from the 20,000,000 below it (probably the detector's limit). `TLM Raw Data/TIC Data` marks the same blocks with its
+  own top bit, and otherwise equals the blocks' sums in all eight files. It was read as part of the count before 2026-12-27.
+- `Mass Parameters` records of version 7 (MTBLS14423, MTBLS2376) have the layout of versions 9 and 11.
 - **Segment numbers are rawbridge's own**: events acquired over the same cycles form a segment, ordered by first
   time, then last time descending, then event. pwiz's SDK groups the same events but orders tied segments
   differently on some files (the fixture and PXD041820), so those chromatogram ids and their order differ.
-- **TIC**: always written, the per-block sum of the stored intensities at the block's time. pwiz writes one only
-  for some files (the fixture and PXD080393: same times, values equal except at the changed points) and none for
-  PXD041820 and PXD080316 (its SDK call fails there; why is unknown).
+- **TIC**: always written: each event's sums over its channels, smoothed like a transition, at the block's time. Equal to
+  pwiz's on every point of the six files where pwiz writes one. It writes none for PXD041820 and PXD080316 (its SDK call
+  fails there; why is unknown).
 - Polarity: every verified block has u16 0x0D18 or 0xCD18 at 0x20. Any other value (bit 2 probably
   means negative, by analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
   disagrees with the method.
+
+## Chromatogram smoothing (2026-12-27)
+
+Shimadzu's SDK smooths SRM chromatograms and the TIC with the settings of the file's data processing method, so msconvert
+does too, and nothing in its output says so. This reader does the same.
+
+- Settings: `Mass Data Processing/Peak Picking Parameter`, three u16 at 48: on (1) or off (0), width in 10 ms, passes.
+  Without the stream, or when it is empty: 1 s, one pass. That is also what most files hold, and it only changes points less
+  than 0.5 s apart. MTBLS16604 has 10 s and 10 passes, which lowers its peak intensities up to 2.4 times.
+- Each pass replaces a point by a weighted mean, rounded down. H is half the width.
+- Even spacing d over the whole chromatogram: weights k + 1 - |i| for the k = floor(H / d) points on each side.
+- Otherwise, over the points up to H away: weight (1 - |m - t| / H) times s, never below 0, with s half the time between the point's two
+  neighbours and m the middle between those neighbours. Where the window has as many points on each side and all
+  its spacings (and the one before it) are equal: (1 - distance / H), the same for all points. With fewer than two
+  other points in reach the point stays as stored.
+- Before the first and after the last point their values are repeated, at the first and the last spacing.
+- Exact ties depend on the order of the f64 operations; `crates/rawbridge-shimadzu/src/smooth.rs` has msconvert's.
+
+Evidence: every point of the eight SRM files, and of copies of MTBLS14423 with chosen times, spikes, random counts and
+settings, converted with pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, `srm_smoothing_*`); the TIC of the
+Q-TOF fixture with three other settings (`shimadzu_reference.rs`, `tic_follows_the_smoothing_settings`). A mode other
+than 0 or 1 is refused: with 2, msconvert's values follow neither rule.
 
 ## Read with a warning (2026-12-24)
 
@@ -218,7 +242,7 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
 (stderr, and `ReadReport.notes` in the library):
 
 - The TIC chromatogram of Q-TOF runs, when `Centroid SumTIC` is missing or has another layout, or when the
-  display settings that decide its smoothing are not the verified ones.
+  smoothing settings have an unknown mode.
 - The scan windows of single-quadrupole spectra, when the method is not stored as an LCMS-2020 stores it (probably
   every other model). Polarity, time and peaks are in the scans, whose size and intensity sum are checked.
 - SRM events that were never acquired (a run stopped early). SRM files without the LCMS-8050/8060 method storage
@@ -244,8 +268,7 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
   - a profile run touching the window edge;
   - two runs separated by exactly one empty bin;
   - a raw intensity that rounds to 0.
-- (The TIC chromatogram only, left out with a warning:) when `Mass Data Load Format/Profile Load Parameter` differs from the fixture's bytes. It probably holds
-  the chromatogram smoothing settings, so the smoothing would be unknown.
+- A chromatogram smoothing mode other than on and off (Q-TOF: only the TIC is left out, with a warning).
 - TIC with `globalChromatogramsAreMs1Only`. msconvert cannot set this option (it is API-only), so the oracle
   cannot run it. pwiz's reference for it was written by 3.0.25282 and has a different time axis: minutes, 0.02
   per 200 ms scan.

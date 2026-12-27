@@ -13,6 +13,7 @@
 //! `QC_2_1_DDA_pos_P2_pos_047.lcd` / `QC_2_1_DDA_P2_neg_095.lcd` (11 events: MS1 plus 10
 //! dependent MS2 events), called "the DDA runs".
 
+use crate::smooth::{SETTINGS_STREAM, Smoothing};
 use crate::{Error, Result};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -62,15 +63,6 @@ const MZ_SCALE: f64 = 1e9;
 /// Numerator of the intensity scale `raw * 100 / divisor` (also the first u64 of
 /// `Centroid SumTIC`, which is checked to equal it).
 const INTENSITY_NUMERATOR: u64 = 100;
-/// `Mass Data Load Format/Profile Load Parameter` of the fixture. The TIC chromatogram rule
-/// (5-point triangular smoothing) was observed with these settings only.
-const PROFILE_LOAD_PARAMETER: [u8; 56] = [
-    0x02, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x05, 0x00, 0x50, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
-
 /// Scan polarity (pwiz `Shimadzu::Polarity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {
@@ -699,7 +691,8 @@ pub struct LcdFile {
     /// `Centroid SumTIC`: (rt ms, TIC) per scan.
     /// Why it cannot be read, else (rt ms, TIC) of each MS1 scan. Only the TIC chromatogram uses it.
     sum_tic: std::result::Result<Vec<(u32, u64)>, String>,
-    tic_verified: bool,
+    /// The TIC's smoothing settings, or why they cannot be used.
+    smoothing: std::result::Result<Smoothing, String>,
     /// Calibrations of the positive and negative polarity, when the file has them.
     calibrations: (Option<Calibration>, Option<Calibration>),
     events: Vec<ScanEvent>,
@@ -914,11 +907,13 @@ impl LcdFile {
             )));
         }
 
-        let profile_load = c
-            .exists("/Mass Data Load Format/Profile Load Parameter")
-            .then(|| read_stream(&mut c, "/Mass Data Load Format/Profile Load Parameter"))
-            .transpose()?;
-        let tic_verified = profile_load.as_deref() == Some(&PROFILE_LOAD_PARAMETER[..]);
+        // only the TIC needs them
+        let smoothing = c
+            .is_stream(SETTINGS_STREAM)
+            .then(|| read_stream(&mut c, SETTINGS_STREAM))
+            .transpose()
+            .and_then(|b| Smoothing::parse(b.as_deref()))
+            .map_err(|e| e.to_string());
 
         let system_name = if c.exists("/GUMM_Information/GUMMSubStg/SystemInformation") {
             parse_system_name(&read_stream(
@@ -942,7 +937,7 @@ impl LcdFile {
             analysis_date,
             scans,
             sum_tic,
-            tic_verified,
+            smoothing,
             calibrations,
             events,
         };
@@ -1400,29 +1395,12 @@ impl LcdFile {
                 "TIC chromatogram of a file with MS2 scans: the vendor's point count differs from the scan count (13283 points for 13073 scans on a DDA run) and the rule is not known",
             ));
         }
-        if !self.tic_verified {
-            return Err(unsupported(
-                "TIC chromatogram: Mass Data Load Format/Profile Load Parameter differs from the verified settings, so the vendor's chromatogram smoothing is unknown",
-            ));
-        }
-        // 5-point triangular smoothing of Centroid SumTIC with weights (1 2 3 2 1) / 9, ends
-        // repeated, accumulated in f64 from the earliest point, then floored. The f64
-        // rounding matters: 8 of the fixture's 9 sums that are exact multiples of 9 come out
-        // just below the integer and floor to one less, as the oracle's do.
-        const WEIGHTS: [f64; 5] = [1.0 / 9.0, 2.0 / 9.0, 3.0 / 9.0, 2.0 / 9.0, 1.0 / 9.0];
+        let smoothing = self.smoothing.as_ref().map_err(unsupported)?;
         let sum_tic = self.sum_tic.as_deref().map_err(unsupported)?;
-        let n = sum_tic.len();
-        let mut t = Vec::with_capacity(n);
-        let mut v = Vec::with_capacity(n);
-        for (k, &(rt, _)) in sum_tic.iter().enumerate() {
-            let mut acc = 0.0f64;
-            for (j, w) in WEIGHTS.iter().enumerate() {
-                let i = (k + j).saturating_sub(2).min(n - 1);
-                acc += sum_tic[i].1 as f64 * w;
-            }
-            t.push(f64::from(rt) / 1000.0);
-            v.push(acc.floor());
-        }
+        let ms: Vec<u32> = sum_tic.iter().map(|&(rt, _)| rt).collect();
+        let sums: Vec<f64> = sum_tic.iter().map(|&(_, sum)| sum as f64).collect();
+        let v = smoothing.apply(&ms, &sums, &mut 0)?;
+        let t = ms.iter().map(|&rt| f64::from(rt) * 0.001).collect();
         Ok((t, v))
     }
 }
@@ -1447,7 +1425,7 @@ mod tests {
             analysis_date: None,
             scans: Vec::new(),
             sum_tic: Ok(Vec::new()),
-            tic_verified: false,
+            smoothing: Err(String::new()),
             calibrations: (None, None),
             events: Vec::new(),
         };

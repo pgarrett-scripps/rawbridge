@@ -176,8 +176,7 @@ in addition to the ones above:
   - two runs separated by exactly one empty bin;
   - a raw intensity that rounds to 0.
 - TIC of a file with MS2 scans.
-- TIC when `Mass Data Load Format/Profile Load Parameter` differs from the fixture's bytes. It probably holds
-  the chromatogram smoothing settings, so the smoothing would be unknown.
+- A chromatogram smoothing mode other than on and off.
 - TIC with `globalChromatogramsAreMs1Only`. msconvert cannot set this option (it is API-only), so the oracle
   cannot run it. pwiz's reference for it was written by 3.0.25282 and has a different time axis: minutes, 0.02
   per 200 ms scan.

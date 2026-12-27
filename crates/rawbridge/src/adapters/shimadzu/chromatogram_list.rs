@@ -75,7 +75,7 @@ impl ChromatogramListShimadzu {
             }
             RawFile::Srm(f) => {
                 warn(
-                    "[ChromatogramList_Shimadzu] SRM chromatograms hold the stored intensities; after a cycle-time change the Shimadzu SDK (and so pwiz) reports a few points differently, and segment numbers are rawbridge's own",
+                    "[ChromatogramList_Shimadzu] segment numbers of SRM chromatograms are rawbridge's own; msconvert numbers some files differently",
                 );
                 let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
                     let index = self.index.len();
@@ -90,7 +90,7 @@ impl ChromatogramListShimadzu {
                         transition,
                     });
                 };
-                // the TIC: per block, the sum of its stored intensities
+                // the TIC: per block, the sum of its intensities
                 push("TIC".into(), MS_TIC_chromatogram, 0);
                 for (i, t) in f.transitions().iter().enumerate() {
                     // pwiz polarityStringForFilter: "" for positive (negative is refused)
@@ -215,9 +215,9 @@ impl ChromatogramList for ChromatogramListShimadzu {
                 ));
             }
             let (times, values) = if ci.chromatogram_type == MS_TIC_chromatogram {
-                f.tic()
+                f.smoothed_tic()
             } else {
-                f.chromatogram(ci.transition)
+                f.smoothed_chromatogram(ci.transition)
                     .ok_or_else(|| runtime("[ChromatogramList_Shimadzu] bad transition"))?
             };
             if get_binary_data {

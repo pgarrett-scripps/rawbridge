@@ -7,14 +7,14 @@
 //! - MetaboLights MTBLS1960 `st.lcd`: LCMS-2020 single quadrupole, 2400 scans.
 //! - PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd`, PXD080393 `PRT_G495F-1F22.lcd`:
 //!   LCMS-8060 scheduled MRM.
+//! - MTBLS16604, MSV000100356, MTBLS14423 and MTBLS2376: SRM with other smoothing settings, and
+//!   `smoothing-synthetic`: edited copies of the MTBLS14423 file.
 //!
 //! Known differences, asserted here (docs/differences/reader-shimadzu.md):
 //! - single quadrupole: no TIC chromatogram (the vendor's smoothing is not reproduced);
 //! - SRM: segment numbers are rawbridge's own, so chromatogram ids and order differ; the
-//!   transitions are matched by event and channel. Intensities are the stored counts; pwiz's
-//!   SDK reports some points differently after a cycle-time change, and the exact share is
-//!   pinned per file. pwiz writes a TIC for only some files; rawbridge always writes one (the
-//!   per-block sum of stored intensities).
+//!   transitions are matched by event and channel. Intensities and TIC values are equal. pwiz
+//!   writes a TIC for only some files; rawbridge always writes one.
 
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
@@ -205,12 +205,20 @@ fn check_srm(lcd: &Path, reference: &Path, f32_times: bool) -> Option<(usize, us
         normalized[theirs_index[&t.identity.id]] = Some(Arc::new(c));
     }
     if let Some(t) = &theirs_tic {
-        // the TIC: the same times; values are the stored sums
+        // the TIC: the same times and values
         let (ot, tt) = (
             ours_tic.get_time_array().unwrap().data.clone(),
             t.get_time_array().unwrap().data.clone(),
         );
         assert!(times_match(&ot, &tt), "TIC times differ");
+        // the edited copies keep the original's stored TIC, which pwiz reads
+        if !lcd.to_str().unwrap().contains("smoothing-synthetic") {
+            assert_eq!(
+                ours_tic.get_intensity_array().unwrap().data,
+                t.get_intensity_array().unwrap().data,
+                "TIC values differ"
+            );
+        }
         let mut c = (*ours_tic).clone();
         c.set_time_intensity_arrays(
             &tt,
@@ -248,7 +256,7 @@ fn srm_pwiz_fixture() {
         &d.join(format!("{name}.mzML")),
         true,
     ) {
-        assert_eq!(r, (143, 16377, 14839));
+        assert_eq!(r, (143, 16377, 16377));
     }
 }
 
@@ -264,21 +272,54 @@ fn public_srm(accession: &str, name: &str) -> Option<(usize, usize, usize)> {
 #[test]
 fn srm_pxd041820() {
     if let Some(r) = public_srm("PXD041820", "6") {
-        assert_eq!(r, (113, 21041, 20432));
+        assert_eq!(r, (113, 21041, 21041));
     }
 }
 
 #[test]
 fn srm_pxd080316() {
     if let Some(r) = public_srm("PXD080316", "Jurkat-cont") {
-        assert_eq!(r, (336, 92288, 75127));
+        assert_eq!(r, (336, 92288, 92288));
     }
 }
 
 #[test]
 fn srm_pxd080393() {
     if let Some(r) = public_srm("PXD080393", "PRT_G495F-1F22") {
-        assert_eq!(r, (1887, 130089, 129902));
+        assert_eq!(r, (1887, 130089, 130089));
+    }
+}
+
+/// Files smoothed over more than the default 1 s and one pass, and record version 7
+/// (MTBLS14423, MTBLS2376). MTBLS16604 also has three saturated points, stored with the top bit
+/// set.
+#[test]
+fn srm_smoothing_settings() {
+    for (accession, name, counts) in [
+        ("MTBLS16604", "20231020-JanSampleD_10222023_069", (21, 5825)),
+        ("MSV000100356", "Std-DiD-LCMS-ESIpos", (1, 2330)),
+        ("MTBLS14423", "100-w1", (6, 2912)),
+        ("MTBLS2376", "75182484", (59, 13846)),
+    ] {
+        if let Some((transitions, points, exact)) = public_srm(accession, name) {
+            assert_eq!((transitions, points), counts, "{accession}");
+            assert_eq!(exact, points, "{accession}");
+        }
+    }
+}
+
+/// Copies of MTBLS14423 with chosen times, intensities and smoothing settings, made to show each
+/// rule: spikes and random counts at uneven times, spacings at and around half the width, almost
+/// even spacing, several passes, smoothing off (`s2j`) and no settings at all (`s4del`).
+/// `syn.py` and `s1.py` to `s4.py` beside the files make them.
+#[test]
+fn srm_smoothing_rules() {
+    for name in [
+        "s1b", "s1d", "s2e", "s2g", "s2h", "s2i", "s2j", "s2k", "s4del",
+    ] {
+        if let Some(r) = public_srm("smoothing-synthetic", name) {
+            assert_eq!(r, (6, 2912, 2912), "{name}");
+        }
     }
 }
 

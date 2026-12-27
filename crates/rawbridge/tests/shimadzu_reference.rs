@@ -346,6 +346,45 @@ fn write_stream(c: &mut cfb::CompoundFile<std::fs::File>, stream: &str, bytes: &
     std::io::Write::write_all(&mut c.create_stream(stream).unwrap(), bytes).unwrap();
 }
 
+/// The TIC is smoothed by the file's settings: msconvert's output for copies of the fixture with
+/// other widths and passes, and with smoothing off.
+#[test]
+fn tic_follows_the_smoothing_settings() {
+    const SETTINGS: &str = "/Mass Data Processing/Peak Picking Parameter";
+    let lcd = data().join(format!("{QTOF}.lcd"));
+    let expected = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/shimadzu/smoothing-synthetic");
+    for (name, on, width, passes) in [
+        ("s3q1", 1, 300, 2),
+        ("s3q2", 0, 100, 1),
+        ("s3q3", 1, 155, 3),
+    ] {
+        let expected = expected.join(format!("{name}.pwiz-3.0.26121.mzML"));
+        if !present(&[&lcd, &expected]) {
+            continue;
+        }
+        let ours = open_edited(name, |c| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut c.open_stream(SETTINGS).unwrap(), &mut b).unwrap();
+            for (at, v) in [(48, on), (50, width), (52, passes)] {
+                b[at..at + 2].copy_from_slice(&u16::to_le_bytes(v));
+            }
+            write_stream(c, SETTINGS, &b);
+        })
+        .unwrap();
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&expected).unwrap();
+        let tic = |m: &MSData| {
+            let list = m.run.chromatogram_list_ptr.clone().unwrap();
+            let tic = list.chromatogram(0, true).unwrap();
+            let [t, y] = arrays(&tic.binary_data_array_ptrs)[..] else {
+                panic!("TIC without two arrays");
+            };
+            (t.to_vec(), y.to_vec())
+        };
+        assert_eq!(tic(&ours), tic(&theirs), "{name}");
+    }
+}
+
 /// The TIC chromatogram needs streams that no spectrum needs: it is left out with one warning.
 #[test]
 fn a_run_without_a_readable_tic_is_read() {
@@ -353,14 +392,14 @@ fn a_run_without_a_readable_tic_is_read() {
         return;
     }
     const SUM_TIC: &str = "/QTFL RawData/Centroid SumTIC";
-    const LOAD: &str = "/Mass Data Load Format/Profile Load Parameter";
+    const SMOOTHING: &str = "/Mass Data Processing/Peak Picking Parameter";
     let plain = open_edited("tic-plain", |_| ()).unwrap();
     assert_eq!(plain.run.chromatogram_list_ptr.unwrap().size(), 1);
     let plain = plain.run.spectrum_list_ptr.unwrap();
     for (name, stream, bytes) in [
         ("sumtic-missing", SUM_TIC, None),
         ("sumtic-short", SUM_TIC, Some(&[0u8; 24][..])),
-        ("load-other", LOAD, Some(&[1u8; 56][..])),
+        ("smoothing-other", SMOOTHING, Some(&[2u8; 56][..])),
     ] {
         let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
             open_edited(name, |c| match bytes {

@@ -5,6 +5,10 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
+- SRM: the top bit of a stored intensity is a flag and no longer part of the count. New
+  `SrmFile::smoothed_chromatogram` and `smoothed_tic`: the values Shimadzu's SDK returns, smoothed by the
+  file's settings; `chromatogram` and `tic` stay the stored counts. `LcdFile::tic` follows the same settings.
+  `Mass Parameters` records of version 7 are read.
 - Files are refused where a missing or unexpected value was read as a default: no usable
   `Tuning Results` serial (was: first calibration table), no `Mass Correction Cache` or no entry
   for a polarity (was: no correction), an unknown field in a calibration table (was: point left

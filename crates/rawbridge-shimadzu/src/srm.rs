@@ -4,8 +4,7 @@
 // pwiz/data/vendor_readers/Shimadzu/ShimadzuRawData.cs (pwiz master as of 2026-12-20,
 // Apache-2.0, see NOTICE): two constants and how they are applied, MASS_MULTIPLIER
 // (1/10000, multiplied) and TIME_MULTIPLIER (0.001, multiplied), and three facts: collision
-// energy is reported as its absolute value, chromatogram intensities are unsmoothed stored
-// counts, and the TIC is a per-time sum. The byte layout was derived from the data alone.
+// energy is reported as its absolute value, chromatogram intensities are integers, and the TIC is a per-time sum. The byte layout was derived from the data alone.
 // Every rule below is recorded with the file it was observed on in docs/differences.md; anything
 // not observed there fails closed with Error::Unsupported.
 
@@ -14,15 +13,15 @@
 //! Observed on the pwiz fixture `20140312_六mix_column_1 (scheduled) 一个试.lcd` (LCMS-8050,
 //! 143 transitions) and PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd` and PXD080393
 //! `PRT_G495F-1F22.lcd` (LCMS-8060; 113, 336 and 1887 transitions), against pwiz msconvert
-//! 3.0.26121. Q1, Q3, collision energy, channel, event and every time match; intensities are
-//! the stored counts, which pwiz's Shimadzu SDK changes slightly on some points after the cycle
-//! time changes (docs/differences.md). Segment numbers are this reader's own.
+//! 3.0.26121. Q1, Q3, collision energy, channel, event, every time and every smoothed intensity
+//! match. Segment numbers are this reader's own.
 
 use crate::Result;
 use crate::lcd::{
     Polarity, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at, u32_at,
     u64_at, unsupported,
 };
+use crate::smooth::{SETTINGS_STREAM, Smoothing};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,8 +29,9 @@ use std::path::Path;
 const MASS_PARAMETERS_MAGIC: &[u8] = b"CTLM3030Parameters\0";
 /// Method storage present in every verified file (the pwiz fixture and the three LCMS-8060 runs).
 const METHOD_STORAGE: &str = "/GUMM_Information/ShimadzuLCMS3030.1";
-/// Record versions of the parameter records seen: 9 (2014 fixture) and 11 (2018-2026 files).
-const RECORD_VERSIONS: [u16; 2] = [9, 11];
+/// Record versions of the parameter records seen: 7 (MTBLS2376, MTBLS14423), 9 (2014 fixture) and
+/// 11 (2018-2026 files).
+const RECORD_VERSIONS: [u16; 3] = [7, 9, 11];
 /// Sizes of an event record and of a channel record in the parameters.
 const EVENT_RECORD: u32 = 0x9C;
 const CHANNEL_RECORD: u32 = 0x6E;
@@ -45,6 +45,10 @@ const INDEX_RECORD: usize = 24;
 /// Header of a decompressed data block, then one (Q1, Q3, intensity) u32 triple per channel.
 const BLOCK_HEADER: usize = 44;
 const BLOCK_CHANNEL: usize = 12;
+/// The top bit of a stored intensity is a flag, not part of the count: set in MTBLS16604 on three
+/// points of 20,000,000, where msconvert's values follow from 20,000,000 (probably the detector's
+/// limit).
+const INTENSITY: u32 = u32::MAX >> 1;
 /// Offset of the block header's scan mode (u16) and its values on the verified files, all
 /// positive: 0xCD18 on the pwiz fixture, 0x0D18 on the three LCMS-8060 runs. By analogy with the
 /// single-quadrupole scan mode, bit 2 probably marks negative scans; that was not observed, and
@@ -90,6 +94,9 @@ pub struct SrmFile {
     /// Per transition: (times in seconds, stored intensities).
     chromatograms: Vec<(Vec<f64>, Vec<f64>)>,
     tic: (Vec<f64>, Vec<f64>),
+    /// The same intensities, smoothed as the SDK does.
+    smoothed: Vec<Vec<f64>>,
+    smoothed_tic: Vec<f64>,
 }
 
 /// Channel records of the method's events: event -> [(Q1, Q3, CE)] in 1e-4 m/z and 1e-3 V.
@@ -212,6 +219,8 @@ impl SrmFile {
         let mut series: BTreeMap<u32, Vec<Series>> = BTreeMap::new();
         let mut span: BTreeMap<u32, Span> = BTreeMap::new();
         let mut tic: (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+        // per event: its blocks' positions in the TIC and times (ms)
+        let mut event_blocks: BTreeMap<u32, Vec<(usize, u32)>> = BTreeMap::new();
         for k in 0..idx.len() / INDEX_RECORD {
             let r = &idx[k * INDEX_RECORD..];
             let size = u32_at(r, 0) as usize;
@@ -258,7 +267,11 @@ impl SrmFile {
             let mut sum = 0u64;
             for (ch, s) in ser.iter_mut().enumerate() {
                 let o = BLOCK_HEADER + ch * BLOCK_CHANNEL;
-                let (q1, q3, y) = (u32_at(&d, o), u32_at(&d, o + 4), u32_at(&d, o + 8));
+                let (q1, q3, y) = (
+                    u32_at(&d, o),
+                    u32_at(&d, o + 4),
+                    u32_at(&d, o + 8) & INTENSITY,
+                );
                 if s.2.is_empty() {
                     let (mq1, mq3, _) = channels[ch];
                     let near = |block: u32, m: u32| {
@@ -288,6 +301,7 @@ impl SrmFile {
             span.entry(event)
                 .and_modify(|sp| sp.1 = (t, cycle))
                 .or_insert(((t, cycle), (t, cycle)));
+            event_blocks.entry(event).or_default().push((k, t));
             tic.0.push(f64::from(t) * TIME_MULTIPLIER);
             tic.1.push(sum as f64);
         }
@@ -304,6 +318,22 @@ impl SrmFile {
             ));
         }
 
+        // the SDK's smoothing: each transition, and each event's sum for the TIC
+        let settings = c
+            .is_stream(SETTINGS_STREAM)
+            .then(|| read_stream(&mut c, SETTINGS_STREAM))
+            .transpose()?;
+        let smoothing = Smoothing::parse(settings.as_deref())?;
+        let mut work = 0;
+        let mut smoothed_tic = vec![0.0; tic.0.len()];
+        for blocks in event_blocks.values() {
+            let t: Vec<u32> = blocks.iter().map(|&(_, t)| t).collect();
+            let y: Vec<f64> = blocks.iter().map(|&(k, _)| tic.1[k]).collect();
+            for (&(k, _), y) in blocks.iter().zip(smoothing.apply(&t, &y, &mut work)?) {
+                smoothed_tic[k] = y;
+            }
+        }
+
         // segments: events with the same first and last cycle
         let mut groups: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
         for (&e, &((_, c0), (_, c1))) in &span {
@@ -317,6 +347,7 @@ impl SrmFile {
 
         let mut transitions = Vec::new();
         let mut chromatograms = Vec::new();
+        let mut smoothed = Vec::new();
         for (si, es) in segs.iter().enumerate() {
             for &e in es {
                 for (ch, (q1, q3, pts)) in series[&e].iter().enumerate() {
@@ -330,12 +361,11 @@ impl SrmFile {
                         collision_energy: f64::from(ce.unsigned_abs()) / 1000.0,
                         polarity: Polarity::Positive,
                     });
-                    chromatograms.push((
-                        pts.iter()
-                            .map(|&(t, _)| f64::from(t) * TIME_MULTIPLIER)
-                            .collect(),
-                        pts.iter().map(|&(_, y)| f64::from(y)).collect(),
-                    ));
+                    let ms: Vec<u32> = pts.iter().map(|&(t, _)| t).collect();
+                    let stored: Vec<f64> = pts.iter().map(|&(_, y)| f64::from(y)).collect();
+                    smoothed.push(smoothing.apply(&ms, &stored, &mut work)?);
+                    let seconds = ms.iter().map(|&t| f64::from(t) * TIME_MULTIPLIER);
+                    chromatograms.push((seconds.collect(), stored));
                 }
             }
         }
@@ -362,6 +392,8 @@ impl SrmFile {
             transitions,
             chromatograms,
             tic,
+            smoothed,
+            smoothed_tic,
         })
     }
 
@@ -396,6 +428,19 @@ impl SrmFile {
     /// TIC: the sum of each block's stored intensities, at the block's time (seconds).
     pub fn tic(&self) -> (&[f64], &[f64]) {
         (&self.tic.0, &self.tic.1)
+    }
+
+    /// [`Self::chromatogram`] with the intensities smoothed by the file's settings, as
+    /// Shimadzu's SDK and so msconvert return them.
+    pub fn smoothed_chromatogram(&self, i: usize) -> Option<(&[f64], &[f64])> {
+        let (t, _) = self.chromatograms.get(i)?;
+        Some((t, self.smoothed.get(i)?))
+    }
+
+    /// [`Self::tic`] as Shimadzu's SDK and so msconvert return it: each event's sums smoothed
+    /// by the file's settings.
+    pub fn smoothed_tic(&self) -> (&[f64], &[f64]) {
+        (&self.tic.0, &self.smoothed_tic)
     }
 }
 
