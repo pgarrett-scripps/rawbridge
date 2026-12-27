@@ -244,7 +244,7 @@ does too, and nothing in its output says so. This reader does the same.
 
 - Settings: `Mass Data Processing/Peak Picking Parameter`, three u16 at 48: on (1) or off (0), width in 10 ms, passes.
   Without the stream, or when it is empty: 1 s, one pass. That is also what most files hold, and it only changes points less
-  than 0.5 s apart. MTBLS16604 has 10 s and 10 passes, which lowers its peak intensities up to 2.4 times.
+  than 0.5 s apart. MTBLS16604 has 10 s and 10 passes, which lowers its peak intensities up to 3.0 times.
 - Each pass replaces a point by a weighted mean, rounded down. H is half the width, but at most 25 times the
   shortest gap between two points of the chromatogram: one gap of 4 ms at the end of a transition of MTBLS15755 limits it to 0.1 s
   everywhere.

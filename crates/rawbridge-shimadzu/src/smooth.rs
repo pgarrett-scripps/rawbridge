@@ -75,7 +75,7 @@ impl Smoothing {
             ));
         };
         // the shortest gap of the chromatogram limits the width everywhere
-        let h = self.half_width.min(MAX_GAPS * shortest);
+        let h = self.half_width.min(MAX_GAPS.saturating_mul(shortest));
         let (gap, end_gap) = (t[1] - t[0], t[n - 1] - t[n - 2]);
         let even = t.windows(2).all(|w| w[1] - w[0] == gap);
         // the ends are repeated, at the spacing of the first and the last two points
@@ -235,6 +235,15 @@ mod tests {
             y[10] = 1e9;
             assert_eq!(smooth(500, 1, &t, &y)[10], spike, "{short}");
         }
+    }
+
+    /// Only a damaged file has such times; 25 times the gap is over the range of u32.
+    #[test]
+    fn huge_gaps() {
+        let t = [0, 2_000_000_000, 4_000_000_000];
+        assert_eq!(smooth(500, 1, &t, &[1.0, 5.0, 2.0]), [1.0, 5.0, 2.0]);
+        let t = [0, 1_800_000_000, 4_000_000_000];
+        assert_eq!(smooth(500, 1, &t, &[1.0, 5.0, 2.0]), [1.0, 5.0, 2.0]);
     }
 
     #[test]
