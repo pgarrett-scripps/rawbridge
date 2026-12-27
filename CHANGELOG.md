@@ -27,10 +27,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Shimadzu Q-TOF: the calibration table is the one the file names.** It was guessed from the instrument serial number,
   which gives m/z about 1.5 ppm off in some files (MSV000084197, refused until now for another reason). m/z ties round as
   msconvert's, and `fileContent` lists MSn spectra when msconvert does.
+- **Shimadzu DDA: precursor charges are written,** the same as msconvert's in 42,374 MS2 scans of ten public runs. They were
+  left out, without a warning.
 - **Shimadzu: more runs are read.** SRM in negative polarity, of older LabSolutions versions and of the LCMS-8040; Q-TOF
   runs that were never mass corrected, that hold centroids only, of LabSolutions 5.120, or with a peak at the edge of the
   m/z window. Of 25 public runs drawn at random msconvert reads 18; rawbridge read 3 and reads 17 now, equal in every
-  spectrum and SRM point (msconvert's TIC and its precursor charges for DDA runs are still left out). The last one holds
+  spectrum and SRM point (msconvert's TIC for DDA runs is still left out). The last one holds
   triple-quadrupole scans. See docs/differences/reader-shimadzu.md.
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single

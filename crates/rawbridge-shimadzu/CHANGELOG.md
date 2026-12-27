@@ -15,7 +15,7 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
   constant term, centroid-only runs, 72-byte scan headers and intensity divisors that are multiples of 8 are
   read. Profiles are cut at the m/z window, with interpolated end points. m/z ties round as the vendor's.
   A precursor m/z is the recorded one with the mass correction (was: that of the survey peak it names, and a
-  scan was refused without such a peak).
+  scan was refused without such a peak). `QtofSpectrum::precursor_charge`: the charges the SDK reports.
 - Files are refused where a missing or unexpected value was read as a default: no known
   calibration table number (was: first calibration table), no `Mass Correction Cache` while the settings
   ask for a correction, or no entry for a polarity (was: no correction), an unknown field in a calibration table (was: point left
@@ -31,8 +31,7 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 - Data-dependent MS/MS (DDA) and positive polarity: multiple scan events, MS2 spectra with
   precursor m/z (`QtofSpectrum::precursor_mz`), post-acquisition mass correction, centroid
   intensity widths 1/2/4, repeat tokens in profile data, empty scans. Verified on every scan of
-  two public LCMS-9030 DDA runs (MetaboLights MTBLS13204) against pwiz msconvert. Precursor
-  charge is not reported. The TIC of files with MS2 scans fails closed.
+  two public LCMS-9030 DDA runs (MetaboLights MTBLS13204) against pwiz msconvert. The TIC of files with MS2 scans fails closed.
 - Fixture tests against ProteoWizard's reference mzML for its Shimadzu test data: profile
   and centroid arrays, TIC and scan metadata bit for bit; the triple-quadrupole SRM file
   fails closed.

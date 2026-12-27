@@ -74,8 +74,8 @@ pub enum Polarity {
     Negative,
 }
 
-/// sqrt(m/z) = intercept + slope * t, t = raw time / 1e12. The least-squares line through the
-/// calibrant points of one `TOF Calibration Table` entry of the scan's polarity: the first,
+/// sqrt(m/z) = intercept + slope * t, t = raw time / 1e12: the inverse of the least-squares line of
+/// t on sqrt(m/z) through the calibrant points of one `TOF Calibration Table` entry of the scan's polarity: the first,
 /// or the third when the instrument serial is `NotDecided` (the pwiz fixture; its first and
 /// second entries miss the oracle). With a mass correction (c0, c1) the raw time is replaced
 /// by c0 + c1 * raw time first. Every m/z is reproduced after rounding to 4 decimals.
@@ -92,7 +92,8 @@ pub struct Calibration {
 }
 
 impl Calibration {
-    /// Least-squares fit of sqrt(m/z) on time. `points` are (m/z * 1e9, time * 1e12).
+    /// Least-squares fit of time on sqrt(m/z), inverted. `points` are (m/z * 1e9, time * 1e12). A fit
+    /// of sqrt(m/z) on time differs by a few 1e-10 in m/z, which rounds some values the other way.
     pub fn fit(points: &[(u64, u64)]) -> Result<Self> {
         if points.len() < 2 {
             return Err(unsupported(format!(
@@ -101,21 +102,21 @@ impl Calibration {
             )));
         }
         let n = points.len() as f64;
-        let (mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0);
-        for &(mz, t) in points {
-            let x = t as f64 / TIME_SCALE;
-            let y = (mz as f64 / MZ_SCALE).sqrt();
-            sx += x;
-            sy += y;
-            sxx += x * x;
-            sxy += x * y;
+        let roots = points.iter().map(|&(mz, _)| (mz as f64 / MZ_SCALE).sqrt());
+        let times = points.iter().map(|&(_, t)| t as f64 / TIME_SCALE);
+        let mean_root = roots.clone().sum::<f64>() / n;
+        let mean_time = times.clone().sum::<f64>() / n;
+        let (mut srr, mut srt) = (0.0, 0.0);
+        for (r, t) in roots.zip(times) {
+            srr += (r - mean_root) * (r - mean_root);
+            srt += (r - mean_root) * (t - mean_time);
         }
-        let den = n * sxx - sx * sx;
-        if den == 0.0 || !den.is_finite() {
+        let time_slope = srt / srr;
+        if !time_slope.is_finite() || time_slope == 0.0 {
             return Err(malformed("TOF calibration table points are degenerate"));
         }
-        let slope = (n * sxy - sx * sy) / den;
-        let intercept = (sy - slope * sx) / n;
+        let slope = 1.0 / time_slope;
+        let intercept = -(mean_time - time_slope * mean_root) / time_slope;
         Ok(Calibration {
             intercept,
             slope,
@@ -131,7 +132,7 @@ impl Calibration {
 
     /// m/z of a profile bin, rounded as the vendor reports it.
     pub fn bin_mz(&self, bin: u64) -> f64 {
-        self.rounded(self.bin_mz_exact(bin))
+        Self::rounded(self.bin_mz_exact(bin))
     }
 
     fn bin_mz_exact(&self, bin: u64) -> f64 {
@@ -147,19 +148,15 @@ impl Calibration {
         self.mz_at(t)
     }
 
-    /// A [`Self::reported_mz`] rounded to 4 decimals as the vendor does.
-    fn rounded(&self, mz: f64) -> f64 {
-        match self.correction {
-            // rounded to the stored unit, 1e-9, first: 439.281_149_999_92 is reported as 439.2812
-            // (MTBLS5861)
-            None => ((mz * MZ_SCALE).round() / 1e5).round() * 1e-4,
-            Some(_) => round4((mz.sqrt() + ROOT_OFFSET).powi(2)),
-        }
+    /// A [`Self::reported_mz`] rounded to 4 decimals as the vendor does: to the stored unit, 1e-9,
+    /// first. 439.281_149_999_92 is reported as 439.2812 (MTBLS5861).
+    fn rounded(mz: f64) -> f64 {
+        ((mz * MZ_SCALE).round() / 1e5).round() * 1e-4
     }
 
     /// m/z of a raw centroid time, rounded as the vendor reports it.
     pub fn time_mz(&self, raw_time: u64) -> f64 {
-        self.rounded(self.reported_mz(raw_time as f64))
+        Self::rounded(self.reported_mz(raw_time as f64))
     }
 }
 
@@ -173,11 +170,6 @@ type Corrections = (Option<Correction>, Option<Correction>);
 fn corrected((c0, c1): Correction, raw: f64) -> f64 {
     (c0 + c1 * raw) / TIME_SCALE
 }
-
-/// Added to sqrt(m/z) before rounding in files with a mass correction. The vendor rounds some
-/// m/z up that lie less than 4e-10 below a tie, and an offset between 0.86e-11 and 1.01e-11 gives
-/// all 132 m/z values within 4e-9 of a tie in MSV000084197 and MSV000100201. Its origin is unknown.
-const ROOT_OFFSET: f64 = 1e-11;
 
 /// Rounding to 4 decimals, bit-identical to the oracle's values (`round(x * 1e4) * 1e-4`).
 pub fn round4(x: f64) -> f64 {
@@ -568,8 +560,8 @@ fn wants_mass_correction(b: &[u8]) -> Result<bool> {
     Ok(false)
 }
 
-/// One dependent scan of `QTFL RawData/DDA`: field 10 holds one message per survey, each
-/// with field 60 per dependent scan {10: event, 20: rt ms, 30: scan number, 40: survey cycle
+/// One dependent scan of `QTFL RawData/DDA`: field 10 holds one message per precursor, each with
+/// its charge in field 40, if the instrument found one, and field 60 per dependent scan {10: event, 20: rt ms, 30: scan number, 40: survey cycle
 /// number, 70: {10: precursor m/z * 1e9, 20: raw intensity of the survey peak}}.
 #[derive(Clone, Copy, Debug)]
 struct DdaRecord {
@@ -578,6 +570,8 @@ struct DdaRecord {
     scan: usize,
     precursor_mz: u64,
     survey_peak_intensity: Option<u64>,
+    /// The charge, 0 for none: as recorded by the instrument, then as [`agreed_charges`] gives it.
+    charge: u32,
 }
 
 fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
@@ -590,7 +584,10 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
     };
     let mut out = Vec::new();
     for survey in pb_messages(&pb_fields(b).ok_or_else(bad)?, 10) {
-        for dep in pb_messages(&pb_fields(survey).ok_or_else(bad)?, 60) {
+        let survey = pb_fields(survey).ok_or_else(bad)?;
+        let charge = pb_optional_varint(&survey, 40).map_err(|()| bad())?;
+        let charge = u32::try_from(charge.unwrap_or(0)).map_err(|_| bad())?;
+        for dep in pb_messages(&survey, 60) {
             let d = pb_fields(dep).ok_or_else(bad)?;
             let precursor = match pb_messages(&d, 70).as_slice() {
                 [p] => pb_fields(p).ok_or_else(bad)?,
@@ -603,10 +600,61 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
                 scan: usize::try_from(one(&d, 30)?).map_err(|_| bad())?,
                 precursor_mz: one(&precursor, 10)?,
                 survey_peak_intensity,
+                charge,
             });
         }
     }
     Ok(out)
+}
+
+/// Precursors of one group are at most this far apart in m/z * 1e9 (0.5) and in cycles.
+const CHARGE_GROUP_MZ: u64 = 500_000_000;
+const CHARGE_GROUP_CYCLES: u32 = 50;
+
+/// The charge the vendor reports for each dependent scan, 0 for none. `scans` are (cycle, recorded
+/// m/z * 1e9, recorded charge) in scan order, cycles not decreasing. Precursors at most 0.5 m/z
+/// and 50 cycles apart belong to one group, also through others between them, and a group has a
+/// charge only when all its records name the same one. This gives every charge, and every missing
+/// one, of 42,374 MS2 scans in ten public runs; 49 or 51 cycles, 0.3 or 0.7 m/z do not.
+fn agreed_charges(scans: &[(u32, u64, u32)]) -> Vec<u32> {
+    fn root(group: &mut [usize], mut i: usize) -> usize {
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    let mut group: Vec<usize> = (0..scans.len()).collect();
+    // the precursors of the last 50 cycles by m/z. Two of them at most 0.5 m/z apart are in one
+    // group already, so one neighbour on each side stands for all on that side.
+    let mut recent = std::collections::BTreeSet::new();
+    let mut oldest = 0;
+    for (i, &(cycle, mz, _)) in scans.iter().enumerate() {
+        while cycle.saturating_sub(scans[oldest].0) > CHARGE_GROUP_CYCLES {
+            recent.remove(&(scans[oldest].1, oldest));
+            oldest += 1;
+        }
+        let below = recent.range(..(mz, i)).next_back();
+        let above = recent.range((mz, i)..).next();
+        for &(other, j) in below.into_iter().chain(above) {
+            if mz.abs_diff(other) <= CHARGE_GROUP_MZ {
+                let (a, b) = (root(&mut group, i), root(&mut group, j));
+                group[a] = b;
+            }
+        }
+        recent.insert((mz, i));
+    }
+    let mut agreed: Vec<Option<u32>> = vec![None; scans.len()];
+    for (i, &(_, _, charge)) in scans.iter().enumerate() {
+        let g = root(&mut group, i);
+        agreed[g] = match agreed[g] {
+            Some(c) if c != charge => Some(0),
+            _ => Some(charge),
+        };
+    }
+    (0..scans.len())
+        .map(|i| agreed[root(&mut group, i)].unwrap_or(0))
+        .collect()
 }
 
 /// `File Property`: the analysis date (`dwLowDateTime`/`dwHighDateTime`, a FILETIME) as
@@ -721,6 +769,8 @@ pub struct QtofSpectrum {
     pub centroid: (Vec<f64>, Vec<f64>),
     /// Selected ion m/z of an MS2 scan (pwiz `getPrecursorInfo`); `None` for MS1.
     pub precursor_mz: Option<f64>,
+    /// Precursor charge of an MS2 scan, where the vendor reports one.
+    pub precursor_charge: Option<u32>,
 }
 
 /// An open QTFL .lcd file (pwiz `ShimadzuReader`).
@@ -959,6 +1009,17 @@ impl LcdFile {
                 i + 1
             )));
         }
+        let mut dependent: Vec<_> = scans
+            .iter_mut()
+            .filter_map(|s| s.dda.as_mut().map(|d| (s.cycle, d)))
+            .collect();
+        let records: Vec<_> = dependent
+            .iter()
+            .map(|(cycle, d)| (*cycle, d.precursor_mz, d.charge))
+            .collect();
+        for ((_, d), charge) in dependent.iter_mut().zip(agreed_charges(&records)) {
+            d.charge = charge;
+        }
 
         // only the TIC needs them
         let smoothing = c
@@ -1196,7 +1257,7 @@ impl LcdFile {
 
     /// pwiz precursor m/z of a dependent scan: the recorded m/z, with the file's mass correction
     /// when the record also has the intensity of the survey peak (without it, it stays
-    /// uncorrected). This gives all 37,432 MS2 scans of the nine DDA runs compared.
+    /// uncorrected). This gives all 42,374 MS2 scans of the ten DDA runs compared.
     fn precursor_mz(&self, scan: usize, d: &DdaRecord) -> f64 {
         let mz = d.precursor_mz as f64 / MZ_SCALE;
         let cal = self.calibration_for(self.event(scan));
@@ -1204,7 +1265,7 @@ impl LcdFile {
             return round4(mz);
         }
         let raw = (mz.sqrt() - cal.intercept) / cal.slope * TIME_SCALE;
-        cal.rounded(cal.reported_mz(raw))
+        Calibration::rounded(cal.reported_mz(raw))
     }
 
     /// The profile points of `scan`, between the ends of its m/z window. `empty`: the scan has no
@@ -1382,7 +1443,7 @@ impl LcdFile {
         p_mz.push(min_x);
         p_int.push(at(min_x, from));
         for &(mz, y) in &points[from..to] {
-            p_mz.push(cal.rounded(mz));
+            p_mz.push(Calibration::rounded(mz));
             p_int.push(y);
         }
         p_mz.push(max_x);
@@ -1420,7 +1481,7 @@ impl LcdFile {
             }
             let yi = Self::scale(&ev, u64::from(y));
             sum_y += yi;
-            c_mz.push(cal.rounded(mz));
+            c_mz.push(Calibration::rounded(mz));
             c_int.push(yi as f64);
         }
         // an empty scan (seen on the DDA runs) has a zero base peak in its header; the vendor
@@ -1455,6 +1516,7 @@ impl LcdFile {
             profile,
             centroid: (c_mz, c_int),
             precursor_mz: e.dda.map(|d| self.precursor_mz(scan, &d)),
+            precursor_charge: e.dda.map(|d| d.charge).filter(|&c| c != 0),
         })
     }
 
@@ -1540,6 +1602,110 @@ mod tests {
         // scan 1 base peak of the fixture: raw time 529496444447541 -> 126.9055
         assert_eq!(c.time_mz(529_496_444_447_541), 126.9055);
         assert!(Calibration::fit(&pts[..1]).is_err());
+    }
+
+    #[test]
+    fn mz_ties_round_as_the_oracle() {
+        // (calibration points, mass correction, [(raw time, msconvert's m/z)]): the m/z values
+        // nearest to a tie in three public runs. The unrounded m/z lie 4.0e-10 to 6.6e-10 below it.
+        let tables = [
+            (
+                [
+                    (276_799_262_000, 792_538_110_857_528),
+                    (426_693_503_000, 983_838_888_635_042),
+                    (876_376_226_000, 1_409_683_701_671_367),
+                    (1_475_953_191_000, 1_829_216_825_161_495),
+                    (1_625_847_432_000, 1_919_823_445_293_013),
+                ],
+                (945_977_914.416_301, 0.999_998_381_856_906_5),
+                vec![
+                    (1_693_659_613_899_239, 1265.2256),
+                    (1_736_532_182_171_255, 1330.1171),
+                    (1_720_121_132_054_479, 1305.0858),
+                    (510_934_433_240_182, 114.9342),
+                    (1_800_632_006_934_149, 1430.1649),
+                ],
+            ),
+            (
+                [
+                    (172_883_462_000, 617_422_120_045_734),
+                    (472_671_944_000, 1_020_463_326_993_970),
+                    (922_354_668_000, 1_425_228_808_299_184),
+                    (1_372_037_391_000, 1_738_126_617_605_726),
+                    (1_971_614_356_000, 2_083_441_405_706_991),
+                ],
+                (36_422_980.208_764_48, 0.999_997_598_529_653_4),
+                vec![
+                    (856_820_775_215_104, 333.1447),
+                    (956_286_153_765_983, 415.0498),
+                    (1_140_436_562_126_176, 590.4267),
+                ],
+            ),
+            (
+                [
+                    (172_883_462_000, 617_434_496_201_029),
+                    (472_671_944_000, 1_020_482_995_357_978),
+                    (922_354_668_000, 1_425_255_732_954_299),
+                    (1_372_037_391_000, 1_738_158_643_659_517),
+                    (1_971_614_356_000, 2_083_479_309_420_625),
+                ],
+                (0.0, 0.999_996_672_095_847_4),
+                vec![
+                    (904_457_650_230_637, 371.2341),
+                    (1_374_519_226_432_929, 857.8200),
+                    (895_480_180_896_412, 363.8956),
+                ],
+            ),
+        ];
+        for (points, correction, values) in tables {
+            let mut c = Calibration::fit(&points).unwrap();
+            c.correction = Some(correction);
+            for (raw, want) in values {
+                assert_eq!(c.time_mz(raw), round4(want), "raw time {raw}");
+            }
+        }
+    }
+
+    #[test]
+    fn charges_of_a_group_must_agree() {
+        let mz = |x: f64| (x * 1e9) as u64;
+        // alone; 50 cycles apart and without a charge; 51 cycles apart
+        assert_eq!(agreed_charges(&[(0, mz(300.0), 2)]), [2]);
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (50, mz(300.0), 0)]),
+            [0, 0]
+        );
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (51, mz(300.0), 0)]),
+            [1, 0]
+        );
+        // two charges; 0.5 m/z apart; more
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (1, mz(300.5), 2)]),
+            [0, 0]
+        );
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (1, mz(300.6), 2)]),
+            [1, 2]
+        );
+        // the first and the last are linked by the ones between: in time, then in m/z, where the
+        // link comes last
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (40, mz(300.1), 1), (80, mz(300.2), 0)]),
+            [0, 0, 0]
+        );
+        assert_eq!(
+            agreed_charges(&[(0, mz(300.0), 1), (0, mz(300.8), 0), (1, mz(300.4), 1)]),
+            [0, 0, 0]
+        );
+        assert!(agreed_charges(&[]).is_empty());
+    }
+
+    #[test]
+    fn agreed_charges_are_fast() {
+        // every record in one cycle: comparing all pairs would take minutes
+        let scans: Vec<_> = (0..300_000).map(|i| (0, i * 1000, 1)).collect();
+        assert!(agreed_charges(&scans).iter().all(|&c| c == 1));
     }
 
     #[test]
