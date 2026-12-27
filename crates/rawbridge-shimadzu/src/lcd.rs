@@ -35,8 +35,8 @@ pub(crate) fn malformed(msg: impl std::fmt::Display) -> Error {
 const MASS_CORRECTIONS: &str = "/Mass Data Load Format/Mass Correction Cache";
 /// The settings the coefficients are calculated from.
 const CORRECTION_SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
-/// Tuning results; the instrument serial number in them picks the calibration table.
-const TUNING_RESULTS: &str = "/LCMSQTOF Tuning/Tuning Results";
+/// Status of the run; it names the calibration table.
+const STATUS: &str = "/QTFL RawData/Status";
 /// Size of a `Profile Index` / `Centroid Index` record.
 const INDEX_RECORD_SIZE: usize = 24;
 /// Size of a `Retention Time` record: rt (ms), scan number, scan number.
@@ -131,18 +131,35 @@ impl Calibration {
 
     /// m/z of a profile bin, rounded as the vendor reports it.
     pub fn bin_mz(&self, bin: u64) -> f64 {
+        self.rounded(self.bin_mz_exact(bin))
+    }
+
+    fn bin_mz_exact(&self, bin: u64) -> f64 {
+        self.reported_mz(bin as f64 * BIN_TIME)
+    }
+
+    /// m/z of a raw time as the vendor reports it, before rounding to 4 decimals.
+    fn reported_mz(&self, raw: f64) -> f64 {
+        let t = match self.correction {
+            None => raw / TIME_SCALE,
+            Some(c) => corrected(c, raw),
+        };
+        self.mz_at(t)
+    }
+
+    /// A [`Self::reported_mz`] rounded to 4 decimals as the vendor does.
+    fn rounded(&self, mz: f64) -> f64 {
         match self.correction {
-            None => round4(self.mz_at(bin as f64 * BIN_TIME / TIME_SCALE)),
-            Some(c) => round4(self.mz_at(corrected(c, bin as f64 * BIN_TIME))),
+            // rounded to the stored unit, 1e-9, first: 439.281_149_999_92 is reported as 439.2812
+            // (MTBLS5861)
+            None => ((mz * MZ_SCALE).round() / 1e5).round() * 1e-4,
+            Some(_) => round4((mz.sqrt() + ROOT_OFFSET).powi(2)),
         }
     }
 
     /// m/z of a raw centroid time, rounded as the vendor reports it.
     pub fn time_mz(&self, raw_time: u64) -> f64 {
-        match self.correction {
-            None => round4(self.mz_at(raw_time as f64 / TIME_SCALE)),
-            Some(c) => round4(self.mz_at(corrected(c, raw_time as f64))),
-        }
+        self.rounded(self.reported_mz(raw_time as f64))
     }
 }
 
@@ -156,6 +173,11 @@ type Corrections = (Option<Correction>, Option<Correction>);
 fn corrected((c0, c1): Correction, raw: f64) -> f64 {
     (c0 + c1 * raw) / TIME_SCALE
 }
+
+/// Added to sqrt(m/z) before rounding in files with a mass correction. The vendor rounds some
+/// m/z up that lie less than 4e-10 below a tie, and an offset between 0.86e-11 and 1.01e-11 gives
+/// all 132 m/z values within 4e-9 of a tie in MSV000084197 and MSV000100201. Its origin is unknown.
+const ROOT_OFFSET: f64 = 1e-11;
 
 /// Rounding to 4 decimals, bit-identical to the oracle's values (`round(x * 1e4) * 1e-4`).
 pub fn round4(x: f64) -> f64 {
@@ -426,21 +448,15 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
     Ok(events)
 }
 
-/// Which of the three calibration tables of a polarity to use, from the instrument serial
-/// number (field 5 of `LCMSQTOF Tuning/Tuning Results`). Of the files checked against the
-/// oracle, only the pwiz fixture has `NotDecided` there (written by a `5.XX (DEBUG)`
-/// LabSolutions build), and only it is reproduced by the third table; release-build files
-/// (5.97 SP1, 5.114) name a serial number and are reproduced by the first. Every one of them
-/// names exactly one, so a file that does not is refused: the wrong table shifts every m/z.
-fn calibration_table(tuning_results: &[u8]) -> Result<usize> {
-    let fields = pb_fields(tuning_results)
-        .ok_or_else(|| malformed("LCMSQTOF Tuning/Tuning Results is not a parameter record"))?;
-    match pb_messages(&fields, 5).as_slice() {
-        [b"NotDecided"] => Ok(2),
-        [serial] if !serial.is_empty() => Ok(0),
-        _ => Err(unsupported(
-            "LCMSQTOF Tuning/Tuning Results names no single instrument serial number (field 5), so the calibration table to use is unknown",
-        )),
+/// Which of the three calibration tables of a polarity to use: the u16 at offset 22 of
+/// `QTFL RawData/Status`. 2 in the pwiz fixture and MSV000084197, 0 in the other files; edited
+/// copies with 0, 1 and 2 moved every m/z of msconvert's output to that table.
+fn calibration_table(status: &[u8]) -> Result<usize> {
+    match status.get(22..24) {
+        Some(&[table @ 0..=2, 0]) => Ok(usize::from(table)),
+        other => Err(unsupported(format!(
+            "QTFL RawData/Status names calibration table {other:?}; only 0, 1 and 2 exist"
+        ))),
     }
 }
 
@@ -637,13 +653,14 @@ pub(crate) fn parse_system_name(b: &[u8]) -> Option<String> {
 /// away is another ion.
 const MAX_SURVEY_DISTANCE: f64 = 0.01;
 
-/// The m/z of `candidates` nearest `target`; `None` when two are equally near or none is within
+/// Of `candidates`, pairs of the recorded and the reported m/z of a peak, the reported m/z of the
+/// one recorded nearest `target`; `None` when two are equally near or none is within
 /// [`MAX_SURVEY_DISTANCE`].
-fn nearest_survey_mz(candidates: impl Iterator<Item = f64>, target: f64) -> Option<f64> {
+fn nearest_survey_mz(candidates: impl Iterator<Item = (f64, f64)>, target: f64) -> Option<f64> {
     let mut best: Option<(f64, f64)> = None; // (distance, m/z)
     let mut tie = false;
-    for mz in candidates {
-        let dist = (mz - target).abs();
+    for (recorded, mz) in candidates {
+        let dist = (recorded - target).abs();
         match best {
             Some((b, _)) if dist > b => {}
             Some((b, _)) if dist == b => tie = true,
@@ -670,6 +687,37 @@ struct ScanEntry {
     /// `None` in a file without profile data.
     profile: Option<ProfileEntry>,
     centroid_offset: u64,
+}
+
+/// Size of the scan headers of a data stream: 64 bytes, or 72 in files of LabSolutions 5.120
+/// (MSV000100201; the 8 bytes more are not interpreted). It follows from the first scan's
+/// payload size and the start of the next scan.
+fn scan_header_size(
+    c: &mut cfb::CompoundFile<File>,
+    stream: &str,
+    mut offsets: impl Iterator<Item = u64>,
+) -> Result<usize> {
+    let Some(first) = offsets.next() else {
+        return Ok(SCAN_HEADER_SIZE);
+    };
+    let mut s = c
+        .open_stream(stream)
+        .map_err(|e| malformed(format!("cannot open stream {stream}: {e}")))?;
+    let next = offsets.next().unwrap_or(s.len());
+    let mut b = [0u8; SCAN_HEADER_SIZE];
+    s.seek(SeekFrom::Start(first))
+        .and_then(|_| s.read_exact(&mut b))
+        .map_err(|e| malformed(format!("{stream}: no scan header at {first} ({e})")))?;
+    let size = next
+        .checked_sub(first)
+        .and_then(|n| n.checked_sub(u64::from(ScanHeader::parse(&b).payload_size)));
+    match size {
+        Some(64) => Ok(64),
+        Some(72) => Ok(72),
+        _ => Err(unsupported(format!(
+            "{stream}: scan headers of {size:?} bytes; only 64 and 72 were observed"
+        ))),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -717,6 +765,9 @@ pub struct LcdFile {
     /// Calibrations of the positive and negative polarity, when the file has them.
     calibrations: (Option<Calibration>, Option<Calibration>),
     events: Vec<ScanEvent>,
+    /// Sizes of the scan headers in `Centroid Data` and `Profile Data`.
+    centroid_header: usize,
+    profile_header: usize,
 }
 
 pub(crate) fn read_stream(c: &mut cfb::CompoundFile<File>, path: &str) -> Result<Vec<u8>> {
@@ -781,10 +832,10 @@ impl LcdFile {
             )));
         }
         let events = parse_mass_parameters(&read_stream(&mut c, "/QTFL RawData/Mass Parameters")?)?;
-        if !c.is_stream(TUNING_RESULTS) {
+        if !c.is_stream(STATUS) {
             return Err(unsupported(format!(
                 "no {} stream; every verified file has it and the m/z calibration depends on it",
-                &TUNING_RESULTS[1..]
+                &STATUS[1..]
             )));
         }
         let corrections = if c.is_stream(MASS_CORRECTIONS) {
@@ -801,7 +852,7 @@ impl LcdFile {
                 &CORRECTION_SETTINGS[1..]
             )));
         };
-        let table = calibration_table(&read_stream(&mut c, TUNING_RESULTS)?)?;
+        let table = calibration_table(&read_stream(&mut c, STATUS)?)?;
         let calibrations = parse_calibrations(
             &read_stream(&mut c, "/LCMSQTOF Tuning/TOF Calibration Table")?,
             corrections,
@@ -971,6 +1022,17 @@ impl LcdFile {
             None
         };
 
+        let centroid_header = scan_header_size(
+            &mut c,
+            "/QTFL RawData/Centroid Data",
+            scans.iter().map(|s| s.centroid_offset),
+        )?;
+        let profile_header = scan_header_size(
+            &mut c,
+            "/QTFL RawData/Profile Data",
+            scans.iter().filter_map(|s| Some(s.profile?.offset)),
+        )?;
+
         let file = LcdFile {
             cfb: Mutex::new(c),
             system_name,
@@ -980,6 +1042,8 @@ impl LcdFile {
             smoothing,
             calibrations,
             events,
+            centroid_header,
+            profile_header,
         };
         // every scan header must match the verified layout before any output is written
         for scan in 1..=file.scans.len() {
@@ -1144,7 +1208,7 @@ impl LcdFile {
         let e = &self.scans[scan - 1];
         let cp = self.read_at(
             "/QTFL RawData/Centroid Data",
-            e.centroid_offset + SCAN_HEADER_SIZE as u64,
+            e.centroid_offset + self.centroid_header as u64,
             ch.payload_size as usize,
         )?;
         let w = ch.value_width as usize;
@@ -1180,10 +1244,15 @@ impl LcdFile {
         let (_, ch) = self.headers(survey)?;
         let cal = self.calibration_for(&self.events[self.scans[survey - 1].event]);
         let peaks = self.centroid_raw(survey, &ch)?;
+        // the recorded m/z is from before a mass correction (6.7 ppm in MSV000100201)
+        let recorded = Calibration {
+            correction: None,
+            ..cal
+        };
         let candidates = peaks
             .iter()
             .filter(|&&(_, y)| u64::from(y) == want)
-            .map(|&(x, _)| cal.time_mz(x));
+            .map(|&(x, _)| (recorded.time_mz(x), cal.time_mz(x)));
         nearest_survey_mz(candidates, target).ok_or_else(|| {
             unsupported(format!(
                 "scan {}: survey scan {survey} has no single centroid peak of raw intensity {want} within {MAX_SURVEY_DISTANCE} of precursor m/z {target}",
@@ -1210,7 +1279,7 @@ impl LcdFile {
         // v is followed by v + 1 intensities for consecutive bins.
         let pp = self.read_at(
             "/QTFL RawData/Profile Data",
-            entry.offset + SCAN_HEADER_SIZE as u64,
+            entry.offset + self.profile_header as u64,
             ph.payload_size as usize,
         )?;
         if ph.block_range.1 < ph.block_range.0 {
@@ -1293,23 +1362,18 @@ impl LcdFile {
         }
         let runs: Vec<(u64, Vec<(u32, bool)>)> =
             runs.into_iter().map(|(s, v)| (start_bin + s, v)).collect();
-        // runs wholly outside the acquisition window (seen below the window of MS2 scans) are
-        // not reported and not counted in Profile TIC; a run across the edge was not observed
-        let mut kept = Vec::with_capacity(runs.len());
-        for (start, vals) in runs {
+        // Profile TIC does not count runs outside the scan's bin window (seen below the window of
+        // MS2 scans)
+        let mut crosses = false;
+        for (start, vals) in &runs {
             let end = start + vals.len() as u64; // exclusive
-            if end <= lo_bin || start > hi_bin {
+            if end <= lo_bin || *start > hi_bin {
                 raw_sum -= vals.iter().map(|&(y, _)| u64::from(y)).sum::<u64>();
-            } else if start < lo_bin || end > hi_bin + 1 {
-                return Err(unsupported(format!(
-                    "scan {scan}: profile run at bins {start}..{end} crosses the acquisition window {lo_bin}..={hi_bin}; not observed"
-                )));
             } else {
-                kept.push((start, vals));
+                crosses |= *start < lo_bin || end > hi_bin + 1;
             }
         }
-        let runs = kept;
-        if raw_sum != entry.tic {
+        if raw_sum != entry.tic && !crosses {
             return Err(malformed(format!(
                 "scan {scan}: decoded profile intensities sum to {raw_sum}, Profile TIC says {}",
                 entry.tic
@@ -1322,17 +1386,11 @@ impl LcdFile {
                 "scan {scan} has centroid peaks but no profile data; not observed"
             )));
         }
-        // points: window start, each run with a zero before and after it (runs that touch
-        // share no zero), window end
+        // points: each run with a zero before and after it (runs that touch share no zero)
         let mut points: Vec<(u64, u64)> = Vec::new();
         for (k, (start, vals)) in runs.iter().enumerate() {
             let end = start + vals.len() as u64; // exclusive
             let prev_end = k.checked_sub(1).map(|j| runs[j].0 + runs[j].1.len() as u64);
-            if *start <= lo_bin + 1 || end + 1 >= hi_bin {
-                return Err(unsupported(format!(
-                    "scan {scan}: profile run at bins {start}..{end} touches the acquisition window edge; not observed"
-                )));
-            }
             match prev_end {
                 Some(pe) if pe == *start => {}
                 Some(pe) if pe + 1 == *start => {
@@ -1340,7 +1398,7 @@ impl LcdFile {
                         "scan {scan}: profile runs separated by one empty bin at {pe}; not observed"
                     )));
                 }
-                _ => points.push((start - 1, 0)),
+                _ => points.push((start.saturating_sub(1), 0)),
             }
             for (j, &(y, shown)) in vals.iter().enumerate() {
                 if !shown {
@@ -1359,16 +1417,31 @@ impl LcdFile {
                 points.push((end, 0));
             }
         }
-        let mut p_mz = Vec::with_capacity(points.len() + 2);
-        let mut p_int = Vec::with_capacity(points.len() + 2);
+        // the points inside the m/z window of the method, and the profile at its two ends
+        let points: Vec<(f64, f64)> = points
+            .into_iter()
+            .map(|(b, y)| (cal.bin_mz_exact(b), y as f64))
+            .collect();
+        let from = points.partition_point(|&(mz, _)| mz <= min_x);
+        let to = points.partition_point(|&(mz, _)| mz < max_x).max(from);
+        let at = |mz: f64, next: usize| match (next.checked_sub(1), points.get(next)) {
+            (Some(i), Some(&(x1, y1))) => {
+                let (x0, y0) = points[i];
+                (y0 + (y1 - y0) * (mz - x0) / (x1 - x0)).max(0.0).round()
+            }
+            _ => 0.0,
+        };
+        let mut p_mz = Vec::with_capacity(to - from + 2);
+        let mut p_int = Vec::with_capacity(to - from + 2);
         p_mz.push(min_x);
-        p_int.push(0.0);
-        for (b, y) in points {
-            p_mz.push(cal.bin_mz(b));
-            p_int.push(y as f64);
+        p_int.push(at(min_x, from));
+        for &(mz, y) in &points[from..to] {
+            p_mz.push(cal.rounded(mz));
+            p_int.push(y);
         }
         p_mz.push(max_x);
-        p_int.push(0.0);
+        p_int.push(at(max_x, to));
+
         Ok((p_mz, p_int))
     }
 
@@ -1381,8 +1454,8 @@ impl LcdFile {
         let ev = self.events[e.event];
         let (ph, ch) = self.headers(scan)?;
         let cal = &self.calibration_for(&ev);
-        let min_x = ev.window.0 as f64 / MZ_SCALE;
-        let max_x = ev.window.1 as f64 / MZ_SCALE;
+        let min_x = round4(ev.window.0 as f64 / MZ_SCALE);
+        let max_x = round4(ev.window.1 as f64 / MZ_SCALE);
 
         let raw = self.centroid_raw(scan, &ch)?;
         let n = raw.len();
@@ -1394,9 +1467,14 @@ impl LcdFile {
         for (x, y) in raw {
             raw_max = raw_max.max(y);
             base_peak_found |= x == ch.base_peak_x && y == ch.base_peak_y;
+            let mz = cal.reported_mz(x as f64);
+            // the vendor leaves out what is outside the m/z window of the method, before rounding
+            if mz < min_x || mz > max_x {
+                continue;
+            }
             let yi = Self::scale(&ev, u64::from(y));
             sum_y += yi;
-            c_mz.push(cal.time_mz(x));
+            c_mz.push(cal.rounded(mz));
             c_int.push(yi as f64);
         }
         // an empty scan (seen on the DDA runs) has a zero base peak in its header; the vendor
@@ -1418,19 +1496,15 @@ impl LcdFile {
             _ => Default::default(),
         };
 
+        // the first centroid of highest reported intensity: when two raw intensities round to the
+        // same value it can differ from the header's base peak (seen on the DDA runs)
+        let top = (0..c_int.len()).reduce(|a, b| if c_int[b] > c_int[a] { b } else { a });
         Ok(QtofSpectrum {
             scan_time_ms: f64::from(e.rt_ms),
             min_x,
             max_x,
-            // the first centroid of highest reported intensity: when two raw intensities round
-            // to the same value it can differ from the header's base peak (seen on the DDA runs)
-            base_peak_x: if empty {
-                0.0
-            } else {
-                let top = c_int.iter().copied().fold(0.0, f64::max);
-                c_mz[c_int.iter().position(|&y| y == top).expect("non-empty")]
-            },
-            base_peak_y: Self::scale(&ev, u64::from(ch.base_peak_y)) as f64,
+            base_peak_x: top.map_or(0.0, |i| c_mz[i]),
+            base_peak_y: top.map_or(0.0, |i| c_int[i]),
             sum_y: sum_y as f64,
             profile,
             centroid: (c_mz, c_int),
@@ -1491,6 +1565,8 @@ mod tests {
             smoothing: Err(String::new()),
             calibrations: (None, None),
             events: Vec::new(),
+            centroid_header: SCAN_HEADER_SIZE,
+            profile_header: SCAN_HEADER_SIZE,
         };
         assert!(lcd.read_at("/Data", 32, u32::MAX as usize).is_err());
         assert!(lcd.read_at("/Data", u64::MAX, 2).is_err());
@@ -1550,7 +1626,7 @@ mod tests {
 
     #[test]
     fn survey_peak_must_be_near_the_precursor() {
-        let near = |c: &[f64]| nearest_survey_mz(c.iter().copied(), 500.0);
+        let near = |c: &[f64]| nearest_survey_mz(c.iter().map(|&mz| (mz, mz)), 500.0);
         assert_eq!(near(&[300.0, 500.001, 500.004]), Some(500.001));
         assert_eq!(near(&[499.5, 500.5]), None); // equally near
         assert_eq!(near(&[300.0]), None); // same intensity, another ion

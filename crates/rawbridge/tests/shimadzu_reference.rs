@@ -432,7 +432,7 @@ fn calibration_inputs_have_no_silent_default() {
     if !present(&[&data().join(format!("{QTOF}.lcd"))]) {
         return;
     }
-    const TUNING: &str = "/LCMSQTOF Tuning/Tuning Results";
+    const STATUS: &str = "/QTFL RawData/Status";
     const CACHE: &str = "/Mass Data Load Format/Mass Correction Cache";
     const SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
     const TABLE: &str = "/LCMSQTOF Tuning/TOF Calibration Table";
@@ -454,11 +454,12 @@ fn calibration_inputs_have_no_silent_default() {
             accepted.push(name.to_string());
         }
     };
-    // the serial number picks the calibration table
-    case("tuning-missing", TUNING, None);
-    case("tuning-unreadable", TUNING, Some(&[0xFF; 8]));
-    case("tuning-no-serial", TUNING, Some(&[0x52, 0]));
-    case("tuning-empty-serial", TUNING, Some(&[0x2A, 0]));
+    // the status names the calibration table
+    case("status-missing", STATUS, None);
+    case("status-short", STATUS, Some(&[0; 23]));
+    let mut fourth = [0; 24];
+    fourth[22] = 3;
+    case("status-fourth-table", STATUS, Some(&fourth));
     // the mass correction
     case("cache-empty", CACHE, Some(&[]));
     case("cache-no-negative", CACHE, Some(&[0xF2, 0x01, 2, 0x52, 0]));

@@ -37,8 +37,14 @@ const S3: &str = "Sibisi_Tugela_0hpi_S3";
 /// Random public LCMS-9030 DDA runs, in directories beside those two.
 /// The first four were never mass corrected and have no `Mass Correction Cache`. The last two
 /// stored centroids only; in MSV000084197 raw intensities round at exactly .5 (divisor 376), and
-/// MSV000100201 is corrected without an offset.
-const RANDOM: [(&str, &str); 6] = [
+/// MSV000100201 is corrected without an offset and has longer scan headers. `qtof-synthetic`
+/// holds edited copies: of the MTBLS5861 file with another m/z window in the method, which cuts
+/// through peaks (`w1`), and with the third calibration table (`u4`); and of the MSV000084197 file with the second table (`u2`).
+/// `mw.py` and `stt.py` beside them make them.
+const RANDOM: [(&str, &str); 9] = [
+    ("qtof-synthetic", "w1"),
+    ("qtof-synthetic", "u4"),
+    ("qtof-synthetic", "u2"),
     ("MTBLS5861", "STDMixB_500n_run5_1214"),
     ("MSV000093343", "30min_15event_QC_Crude_20uL_20230913_004"),
     ("MSV000093475", "30min_15event_Samples_2uL_20230912_001"),
