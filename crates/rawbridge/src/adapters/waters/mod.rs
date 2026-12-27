@@ -124,7 +124,7 @@ impl Reader for ReaderWaters {
         }
         let mut msd = MSData::new();
         let mut sl = SpectrumListWaters::new(raw.clone(), config)?;
-        let mut cl = ChromatogramListWaters::new(raw.clone(), config)?;
+        let mut cl = ChromatogramListWaters::new(raw.clone(), config, sl.size())?;
         fill_in_metadata(Path::new(path), &raw, &mut msd, &mut sl, &mut cl)?;
         msd.run.spectrum_list_ptr = Some(Arc::new(sl));
         msd.run.chromatogram_list_ptr = Some(Arc::new(cl));

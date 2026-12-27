@@ -14,8 +14,8 @@ use rawbridge_msdata::warning::warn;
 use rawbridge_waters::drift::{DriftBin, decode_drift_scan};
 use rawbridge_waters::layout::{CHRO_HEADER, FLAG_WIDE_CALIBRATED, parse_chroms};
 use rawbridge_waters::{
-    Calibration, WatersFunction, WatersRawDataset, decode_packed16, decode_value6, parse_extern,
-    parse_header_txt,
+    Calibration, FUNCTION_MRM, WatersFunction, WatersRawDataset, decode_packed16, decode_packed32,
+    decode_value6, parse_extern, parse_header_txt,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -1278,10 +1278,10 @@ impl RawData {
 
     /// `ReadScan(function, 1, precursorMZs, intensities, productMZs)` of an MRM function: the
     /// (Q1, Q3) of each transition, from the `_FUNCTNS.INF` record (+0xA0 and +0x120, one f32
-    /// per transition). Only the 2-byte value layout is verified (160109_Mix1_calcurve_070.raw).
+    /// per transition). See `channel_layout` for the values that are read.
     pub(crate) fn mrm_transitions(&self, function: i32) -> Result<Vec<(f32, f32)>> {
         let f = self.wf(function)?;
-        let n = self.mrm_count(f)?;
+        let (n, _) = self.channel_layout(function)?;
         let at = (f.number as usize - 1) * FUNCTION_RECORD;
         let r = &self.records[at..at + FUNCTION_RECORD];
         if n > 32 {
@@ -1295,13 +1295,24 @@ impl RawData {
             .collect())
     }
 
-    fn mrm_count(&self, f: &WatersFunction) -> Result<usize> {
-        if f.bytes_per_value != Some(2) {
-            return Err(unsupported(format!(
-                "[Reader_Waters] MRM function {}: {:?}-byte values are unverified (only 2-byte MRM data is verified)",
-                f.number, f.bytes_per_value
-            )));
-        }
+    /// Channels per scan and bytes per value of an MRM or SIR function. Verified against pwiz
+    /// 3.0.26121: 2 bytes for both (160109_Mix1_calcurve_070, public MTBLS209 QC10), 4 bytes for MRM
+    /// (public PXD045304 A_1043, Xevo TQ-XS: all 33,576 values of 212 transitions equal).
+    fn channel_layout(&self, function: i32) -> Result<(usize, usize)> {
+        let f = self.wf(function)?;
+        let mrm = self.functions[self.pos(function)?].function_type() == FUNCTION_MRM;
+        let width = match f.bytes_per_value {
+            Some(2) => 2,
+            Some(4) if mrm => 4,
+            other => {
+                return Err(unsupported(format!(
+                    "[Reader_Waters] {} function {}: values of {} bytes are unverified",
+                    if mrm { "MRM" } else { "SIR" },
+                    f.number,
+                    other.map_or("an unknown number of".into(), |n| n.to_string())
+                )));
+            }
+        };
         let n = f.scans.first().map_or(0, |s| s.count as usize);
         if f.scans.iter().any(|s| s.count as usize != n) {
             return Err(unsupported(format!(
@@ -1309,7 +1320,7 @@ impl RawData {
                 f.number
             )));
         }
-        Ok(n)
+        Ok((n, width))
     }
 
     /// `ReadScan(function, 1, precursorMZs, intensities, productMZs)` as pwiz uses it for every
@@ -1338,10 +1349,11 @@ impl RawData {
     }
 
     /// `ChromatogramReader.ReadMRMChromatogram(function, offset)`: the scan times and the
-    /// transition's 2-byte value of every scan (13-bit base x 4^(3-bit power)).
+    /// transition's value of every scan: 2 bytes (13-bit base x 4^(3-bit power)) or 4 bytes (22-bit
+    /// base x 2^(10-bit power - 21)).
     pub(crate) fn mrm_chromatogram(&self, function: i32, offset: usize) -> Result<Points> {
         let f = self.wf(function)?;
-        let n = self.mrm_count(f)?;
+        let (n, width) = self.channel_layout(function)?;
         let dat = find_file(&self.dir, &format!("_FUNC{:03}.DAT", f.number)).ok_or_else(|| {
             malformed(format!(
                 "[Reader_Waters] _FUNC{:03}.DAT is missing",
@@ -1352,15 +1364,21 @@ impl RawData {
         let mut times = Vec::with_capacity(f.scans.len());
         let mut values = Vec::with_capacity(f.scans.len());
         for s in &f.scans {
-            let at = s.offset as usize + 2 * offset;
-            if offset >= n || at + 2 > bytes.len() {
-                return Err(malformed(format!(
-                    "[Reader_Waters] MRM function {}: transition {offset} runs past the data",
-                    f.number
-                )));
-            }
+            let at = s.offset as usize + width * offset;
+            let value = match bytes.get(at..at + width) {
+                Some(&[a, b]) if offset < n => decode_packed16(u16::from_le_bytes([a, b])),
+                Some(&[a, b, c, d]) if offset < n => {
+                    decode_packed32(u32::from_le_bytes([a, b, c, d]))
+                }
+                _ => {
+                    return Err(malformed(format!(
+                        "[Reader_Waters] MRM function {}: transition {offset} runs past the data",
+                        f.number
+                    )));
+                }
+            };
             times.push(s.rt_min);
-            values.push(decode_packed16(u16::from_le_bytes([bytes[at], bytes[at + 1]])) as f32);
+            values.push(value as f32);
         }
         Ok((times, values))
     }

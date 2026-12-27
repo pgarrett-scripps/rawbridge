@@ -8,6 +8,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Waters: MRM runs of newer triple quadrupoles give their chromatograms.** Values stored in 4 bytes were not read, and
+  every SRM chromatogram was left out with a warning (212 of 212 in PXD045304, Xevo TQ-XS). They equal msconvert's,
+  as do the spectra of `--srmAsSpectra`.
+- **Waters: a run that gives no spectra and none of its MRM or SIR chromatograms is refused** with the cause. It was
+  written with the TIC alone and exit code 0.
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and

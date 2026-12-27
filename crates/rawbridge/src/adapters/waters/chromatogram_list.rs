@@ -8,7 +8,7 @@
 //! Chromatogram list over a Waters `.raw` directory.
 
 use crate::adapters::waters::detail::{translate_function_type, translate_polarity};
-use crate::adapters::waters::raw::{AnalogChannel, RawData};
+use crate::adapters::waters::raw::{AnalogChannel, RawData, unsupported};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
@@ -53,9 +53,12 @@ fn stream_float(v: f32) -> String {
 }
 
 impl ChromatogramListWaters {
+    /// `spectra`: how many spectra the run gives. Without any, and with every MRM and SIR function
+    /// unreadable, nothing of the measurement is left, and the run is refused.
     pub(crate) fn new(
         raw: Arc<RawData>,
         config: &ReaderConfig,
+        spectra: usize,
     ) -> rawbridge_msdata::io::Result<Self> {
         let analog = raw.analog_channels();
         let mut list = ChromatogramListWaters {
@@ -66,7 +69,7 @@ impl ChromatogramListWaters {
             id_map: HashMap::new(),
             analog,
         };
-        list.create_index()?;
+        list.create_index(spectra)?;
         Ok(list)
     }
 
@@ -92,10 +95,12 @@ impl ChromatogramListWaters {
     }
 
     /// pwiz `createIndex`.
-    fn create_index(&mut self) -> rawbridge_msdata::io::Result<()> {
+    fn create_index(&mut self, spectra: usize) -> rawbridge_msdata::io::Result<()> {
         self.push("TIC".into(), -1, 0, 0.0, 0.0, MS_TIC_chromatogram);
 
         let raw = self.raw.clone();
+        // MRM and SIR functions that cannot be read: number, scans and cause
+        let mut unreadable = Vec::new();
         for f in &raw.functions {
             let Some((_, spectrum_type)) = translate_function_type(f.function_type()) else {
                 continue;
@@ -111,11 +116,7 @@ impl ChromatogramListWaters {
             let channels = match raw.mrm_transitions(function) {
                 Ok(c) => c,
                 Err(e) => {
-                    warn(&format!(
-                        "[ChromatogramList_Waters] the chromatograms of function {} ({} scans) are left out: {e}",
-                        f.number,
-                        raw.scans_in_function(function)?
-                    ));
+                    unreadable.push((f.number, raw.scans_in_function(function)?, e));
                     continue;
                 }
             };
@@ -142,6 +143,21 @@ impl ChromatogramListWaters {
                 );
                 self.push(id, function, i, q1, q3, MS_SRM_chromatogram);
             }
+        }
+        // only the TIC so far: no function gave a chromatogram
+        if spectra == 0
+            && self.index.len() == 1
+            && let Some((number, scans, e)) = unreadable.iter().find(|(_, scans, _)| *scans > 0)
+        {
+            return Err(unsupported(format!(
+                "[ChromatogramList_Waters] the run has no spectra, and none of its MRM and SIR functions ({}) can be read; function {number} ({scans} scans): {e}",
+                unreadable.len()
+            )));
+        }
+        for (number, scans, e) in unreadable {
+            warn(&format!(
+                "[ChromatogramList_Waters] the chromatograms of function {number} ({scans} scans) are left out: {e}"
+            ));
         }
 
         let channels: Vec<(String, String)> = self

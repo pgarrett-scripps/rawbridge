@@ -45,7 +45,7 @@ marked "own rule" (tests: `waters_reference.rs` `readable_runs`, `waters_silent_
 | neutral loss and gain functions (7, 8) | the function is left out |
 | `_FUNCnnn.DAT` missing, with scans in the index | the function is left out; msconvert gives no message |
 | `_FUNCnnn.IDX` missing, with data in `_FUNCnnn.DAT` | the function is left out (own rule: msconvert fails on the whole run) |
-| MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, a changing number of channels) | its chromatograms are left out |
+| MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, or 4 for MRM, a changing number of channels) | its chromatograms are left out; the run is refused when it has no spectra and no such function can be read (own rule) |
 | `_funcNNN.cdt` or `.ind` missing | the function's drift-summed scans, without drift times |
 | `_sonar.inf` missing or of another shape | the same spectra without quadrupole bounds (msconvert writes bounds from memory it never set, 0 or 1.17549e-38) |
 | `UseSONARMode` neither TRUE nor FALSE, no `_sonar.inf` | ion mobility |
@@ -132,7 +132,8 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   QC_LCMS2 function 3), scaled before the calibration (QC10 function 10, calibration constant 0.0627:
   162.870789). In MRM functions bytes 16..17 are the stored word of the base-peak transition (bits 16-19
   its 1-based number), decoded like the MRM values, at m/z 0 (160109 and QC10 `--srmAsSpectra`: all 7240
-  spectra equal). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
+  spectra equal). With 4-byte MRM values the six bytes are the usual 6-byte value, its mass the number of the
+  base-peak transition, and msconvert writes that number as the base peak m/z (PXD045304). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
   (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). The docker oracle (pwiz under
   wine) rounds such ties up instead (PXD084819 function 9: 769760.5 -> 769761; PXD026505 function 3:
   97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
@@ -202,19 +203,19 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   through the lower-edge bins, upper bound = line through the upper-edge bins, single precision
   (SONAR_Short: bin 0 379.53732-403.2869, bin 199 951.04797-975.94879). Without a `_sonar.inf` of this shape the
   bounds are left out.
-- **MRM chromatograms** (2-byte values only): Q1/Q3 from the function record (+0xA0, +0x120, one f32 per
-  transition), intensities 13-bit base x 4^(3-bit power), times from the index (160109: 24 chromatograms
-  exact).
+- **MRM chromatograms**: Q1/Q3 from the function record (+0xA0, +0x120, one f32 per transition), times from
+  the index. 2-byte intensities are a 13-bit base x 4^(3-bit power) (160109: 24 chromatograms exact); 4-byte
+  ones a 22-bit base x 2^(10-bit power - 21) (public PXD045304 A_1043, Xevo TQ-XS: all 33,576 values of 212
+  chromatograms equal to pwiz 3.0.26121).
 - **SIR chromatograms** (`ReadMassChromatogram(function, Q1, 1.0)`): one `SIM SIC Q1=<m/z> function=N
   offset=0` chromatogram per channel, Q1 from the function record (+0xA0), the stored 2-byte values of
   every scan (QC10 functions 1-4, equal). With several masses (ascending, `offset=0..n-1`)
   each value is the sum of the channels within 0.5 of the mass, both edges included (QC10 with an MRM function
   stored as SIR and masses 300 with 300.49, 300.5, 300.51 and 301; no public run with such a function was found).
-- **`--srmAsSpectra`**: every scan of an MRM function becomes an SRM spectrum (MS2, centroid; the 2-byte
-  layout with index flags 0x020) whose arrays are those of scan 1 (the second scan, counting from 0) as
+- **`--srmAsSpectra`**: every scan of an MRM function becomes an SRM spectrum (MS2, centroid) whose arrays are those of scan 1 (the second scan, counting from 0) as
   pwiz reads them: the transitions' Q3 and their decoded values. The isolation target is the first
   transition's Q1, the selected ion the set mass. Its MRM chromatograms are left out. 160109 (5097 SRM
-  spectra) and QC10 equal to pwiz 3.0.26121 run on them; HDMRM (TOF functions, no MRM) is unchanged.
+  spectra), QC10 and PXD045304 (12,737 SRM spectra) equal to pwiz 3.0.26121 run on them; HDMRM (TOF functions, no MRM) is unchanged.
 - **Analog chromatograms**: `_CHROnnn.DAT` (time, value) pairs as stored, without the `_CHROMS.INF`
   conversion factor (QC_LCMS2 ELSD factor 999.999939, values equal the reference). `_CHROMS.INF` records are
   counted by tiling the file (see upstream defects).
