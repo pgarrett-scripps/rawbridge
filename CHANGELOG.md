@@ -361,9 +361,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   "Modes that fail closed".
 - **Shimadzu: no silent defaults.** An `.lcd` file is
   refused when a value that sets m/z, polarity or the precursor is missing or was never observed,
-  instead of being read with a default: the instrument serial that picks the calibration table, the
-  mass correction entries, unknown calibration table fields, unverified SRM block modes, and a
-  precursor with no survey peak within 0.01 m/z. No file checked against pwiz is affected.
+  instead of being read with a default: the number of the calibration table, the mass correction
+  entries, unknown calibration table fields, and unverified SRM block modes. No file checked against pwiz is affected.
 - **Bruker TDF/TSF: missing values no longer fall back silently.** A ddaPASEF precursor without a
   monoisotopic m/z takes the isolation m/z as its selected ion, as pwiz does, instead of the largest
   peak's (equal but for the last bits in every file seen). ddaPASEF rows without a precursor are not
@@ -444,11 +443,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   - rawbridge-msdata: `io::Error`, `model::Error`, `numcodec::Error`, `numcodec::Compression`.
   - rawbridge-cv: `CVTermInfo`.
 
-- **Shimadzu: calibration table by instrument serial; scan header flag 0x25.** The LCMS-9030 TOF
-  calibration is now the first table of the polarity, or the third when `Tuning Results` names the
-  serial `NotDecided` (only the pwiz fixture, a DEBUG build). The old rule (third unless a mass
-  correction is present) put MTBLS14820 (no mass correction) 2-3 ppm off pwiz; files already matched
-  (the pwiz fixture, MTBLS13204) are unchanged. Scan header byte 0x25 = 1 (57 scans of MTBLS14820)
+- **Shimadzu: scan header flag 0x25.** Scan header byte 0x25 = 1 (57 scans of MTBLS14820)
   is accepted; the value width is now the byte at 0x24. MTBLS14820 (negative DDA, 7463 scans)
   matches pwiz except the TIC and 194 of 3645 precursor charges.
 
