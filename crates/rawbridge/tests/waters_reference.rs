@@ -996,6 +996,32 @@ fn public_ions_at_the_first_index() {
     }
 }
 
+/// Scans 1, 75, 125, 172 and 358 of function 1 of public MSV000102379 SV_2893.raw (SYNAPT G2-Si, ion
+/// mobility). Drift points stored with intensity 0 (scans 75, 125, 172) are no points, as in pwiz, and
+/// the summed spectrum stores intensities above 2^21 rounded (scan 358): the bins are read, without a
+/// warning, and equal pwiz's.
+#[test]
+fn public_drift_points_of_no_intensity_and_rounded_sums() {
+    let root = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/waters/MSV000102379");
+    let raw = root.join("excerpt/SV_2893_excerpt.raw");
+    for output in ["bins", "combined"] {
+        let cfg = ReaderConfig {
+            combine_ion_mobility_spectra: output == "combined",
+            ..Default::default()
+        };
+        let reference = root.join(format!("pwiz-3.0.26121/{output}/SV_2893_excerpt.mzML"));
+        let ((), warnings) = rawbridge_msdata::warning::collect(|| {
+            assert_matches_at(&raw, &reference, &cfg, None, true);
+            if output == "bins" && present(&[&raw, &reference]) {
+                let (_, _, nonzero) = assert_window(read_list(&raw, &cfg).as_ref(), &reference, 0);
+                assert!(nonzero > 0);
+            }
+        });
+        assert_eq!(warnings, Vec::<String>::new(), "{output}");
+    }
+}
+
 /// Windows at the start, middle and end of the whole SYNAPT XS run
 /// LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01.raw (PRIDE PXD028735, 6 GB) against pwiz
 /// 3.0.26121 run on it with `--filter "index [..]"`: each drift bin, `--combineIonMobilitySpectra`
