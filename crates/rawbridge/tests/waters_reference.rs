@@ -582,7 +582,7 @@ fn a_run_with_no_readable_function_is_refused() {
     let Some((msd, _)) = read_with_sir_of_4_bytes(80) else {
         return;
     };
-    let e = msd.err().expect("the run is refused");
+    let e = msd.expect_err("the run is refused");
     assert!(
         e.contains("no spectra") && e.contains("function 1 ") && e.contains("4 bytes"),
         "{e}"
