@@ -27,8 +27,7 @@ Supported, and verified bit for bit against ProteoWizard's reference output:
 
 Fixtures: ProteoWizard's Shimadzu test data (MS1, negative) and two public DDA runs from
 MetaboLights MTBLS13204 (CC0, positive and negative), 26,327 scans in all; public runs from
-MTBLS14820 (LCMS-9030 DDA) and MTBLS1960 (LCMS-2020) are checked by the rawbridge tests. Precursor charge is
-not reported (see [docs/differences.md](docs/differences.md)). Everything else fails closed with
+MTBLS14820 (LCMS-9030 DDA) and MTBLS1960 (LCMS-2020) are checked by the rawbridge tests. Everything else fails closed with
 `Error::Unsupported`: non-DDA MS2, MS levels above 2, IT-TOF, GC-MS and PDA-only files,
 triple-quadrupole scans, the TIC of files with MS2 scans. Each decoding rule and the
 fixture it was observed on is in [docs/differences.md](docs/differences.md).

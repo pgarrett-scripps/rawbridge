@@ -143,8 +143,6 @@ impl SpectrumListShimadzu {
         if ms_level > 1 {
             // pwiz writes the SDK's precursor m/z as both the isolation window target and the
             // selected ion, with beam-type CID; the decoder takes it from `QTFL RawData/DDA`.
-            // pwiz's charge (13 of 814 MS2 scans in the DDA runs) is not reproducible and is
-            // left out (docs/differences/reader-shimadzu.md).
             let precursor_mz = spectrum.precursor_mz.ok_or_else(|| {
                 runtime(format!(
                     "[SpectrumList_Shimadzu::spectrum()] MS{ms_level} scan {} has no precursor",
@@ -157,6 +155,9 @@ impl SpectrumListShimadzu {
                 .set(MS_isolation_window_target_m_z, precursor_mz, MS_m_z);
             let mut ion = SelectedIon::default();
             ion.set(MS_selected_ion_m_z, precursor_mz, MS_m_z);
+            if let Some(charge) = spectrum.precursor_charge {
+                ion.set(MS_charge_state, charge, CVID_Unknown);
+            }
             precursor.selected_ions.push(ion);
             precursor
                 .activation

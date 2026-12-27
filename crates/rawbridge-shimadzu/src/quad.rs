@@ -350,6 +350,7 @@ impl QuadFile {
                 peaks.iter().map(|&(_, y)| f64::from(y)).collect(),
             ),
             precursor_mz: None,
+            precursor_charge: None,
         })
     }
 }
