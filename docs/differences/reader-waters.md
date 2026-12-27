@@ -199,7 +199,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   frames of public PXD023738 (229,236,757 points) 30% of the points differ by one step and 19,245 points by two, 0.195 ppm
   at most, and no intensity or point count differs; all 60,487,120 picked peaks are equal. The first 14 scans of function 1 and the first of function 2 of
   public MSV000094672: 0.194 ppm at most, all 454,444 picked peaks equal, with 865,476 zero-intensity points beside
-  them against 865,494. It runs with a warning (see "Other differences"). Non-IMS profile m/z (calibration in f64, then single precision) are
+  them against 865,494. It runs with a warning (see "Other differences"). Picked peaks are also all equal in public MSV000102379 (468 combined
+  frames; 93,600 drift bins with 8,754,148 peaks) and in 483 of the 525 combined frames of public PXD056897 (55,188,842 peaks; frames
+  322-346, 367-372 and 388-398, counted from 0, were not compared: msconvert's picker is too slow). Non-IMS profile m/z (calibration in f64, then single precision) are
   bit-identical to the oracle (MSe_Short: 0 of 129732 points differ). In 8-byte values the mass has 24
   bits; a bit further down (0x20000000) is a point flag and is ignored (PXD045994: with it, 98 of 1768 spectra
   had a point one step too high).
