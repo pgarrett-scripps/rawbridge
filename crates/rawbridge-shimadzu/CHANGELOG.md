@@ -5,17 +5,25 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
-- Files are refused where a missing or unexpected value was read as a default: no usable
-  `Tuning Results` serial (was: first calibration table), no `Mass Correction Cache` or no entry
-  for a polarity (was: no correction), an unknown field in a calibration table (was: point left
-  out of the fit), an SRM block mode other than 0x0D18 or 0xCD18 (was: positive), a scan event
-  polarity or survey intensity of the wrong type (was: absent), and a precursor whose nearest
-  survey peak is over 0.01 m/z away (was: that peak's m/z). No verified file is affected.
+- SRM: the top bit of a stored intensity is a flag and no longer part of the count. New
+  `SrmFile::smoothed_chromatogram` and `smoothed_tic`: the values Shimadzu's SDK returns, smoothed by the
+  file's settings; `chromatogram` and `tic` stay the stored counts. `LcdFile::tic` follows the same settings.
+  Negative polarity, `Mass Parameters` records of versions 7 and 22, and the uncompressed blocks and
+  method parameters of older files (LCMS-8040) are read. `SrmTransition::segment` is the SDK's number.
+- Q-TOF: `QTFL RawData/Status` names the calibration table (was: guessed from the serial number, wrong for
+  MSV000084197). Files without a mass correction cache whose settings ask for none, corrections without a
+  constant term, centroid-only runs, 72-byte scan headers and intensity divisors that are multiples of 8 are
+  read. Profiles are cut at the m/z window, with interpolated end points. m/z ties round as the vendor's.
+  A precursor m/z is the recorded one with the mass correction (was: that of the survey peak it names, and a
+  scan was refused without such a peak).
+- Files are refused where a missing or unexpected value was read as a default: no known
+  calibration table number (was: first calibration table), no `Mass Correction Cache` while the settings
+  ask for a correction, or no entry for a polarity (was: no correction), an unknown field in a calibration table (was: point left
+  out of the fit), an unknown SRM block mode (was: positive), a scan event
+  polarity or survey intensity of the wrong type (was: absent). No verified file is affected.
 - Single-quadrupole LCMS-2020 data (`Mass Raw Data`): `QuadFile`, and `kind()` to pick the
   reader by the data stream present. Verified on every scan of MetaboLights MTBLS1960 `st.lcd`.
-- TOF calibration: the first table of the polarity, or the third when the instrument serial in
-  `Tuning Results` is `NotDecided` (was: third unless a mass correction is present), which puts
-  MTBLS14820 on pwiz's m/z. Scan header byte 0x25 (0 or 1) is accepted; the value width is the
+- Scan header byte 0x25 (0 or 1) is accepted; the value width is the
   byte at 0x24.
 - Import the clean-room Shimadzu LabSolutions `.lcd` decoder from msconvert-rs
   (`crates/reader-shimadzu/src/lcd.rs` at 94b5184) with its history, as a standalone crate

@@ -104,17 +104,28 @@ fn rejects_corrupt_blobs_and_enforces_limits() {
     );
 }
 
-/// Set `SAGE_PLUS_MINITDF_ZENODO` to the extracted Zenodo record 10908040,
+/// `SAGE_PLUS_MINITDF_ZENODO`, else
+/// `~/Data/sage-plus-tdf-testdata/minitdf-zenodo-10908040/extracted`, holds the extracted Zenodo record 10908040,
 /// "Example dataset for the Bruker miniTDF format" (CC-BY-4.0), whose
 /// `1min_snippit_miniTDFcontents.tar` is
 /// `d49d12f03faca09386eccd2675ed992a978a42e4d6150585f230444c48e86213`. The peak
 /// total below is what this reader decodes from that record.
 #[test]
 fn reads_real_minitdf_when_available() {
-    let Some(path) = std::env::var_os("SAGE_PLUS_MINITDF_ZENODO") else {
-        require_fixtures::skip("SAGE_PLUS_MINITDF_ZENODO is not set");
+    let path = std::env::var_os("SAGE_PLUS_MINITDF_ZENODO").map_or_else(
+        || {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("Data/sage-plus-tdf-testdata/minitdf-zenodo-10908040/extracted")
+        },
+        PathBuf::from,
+    );
+    if !path.exists() {
+        require_fixtures::skip(format!(
+            "{} is missing (SAGE_PLUS_MINITDF_ZENODO names another folder)",
+            path.display()
+        ));
         return;
-    };
+    }
     let reader = MiniTdfReader::open(path).unwrap();
     assert_eq!(reader.len(), 2467);
     let mut peaks = 0;

@@ -44,8 +44,8 @@ Extra checks in `crates/rawbridge/tests/shimadzu_reference.rs`:
   `crates/rawbridge-shimadzu/docs/differences.md`.
 - MS2 precursor, as pwiz writes it: the precursor m/z as both `isolation window target m/z` and `selected ion
   m/z`, activation `beam-type collision-induced dissociation`, no isolation offsets and no collision energy.
-- fileContent: the oracle writes only `MS1 spectrum` for the DDA runs although they hold MS2 scans; the clone
-  does the same (`MSn spectrum` only for a file without MS1 scans, never observed).
+- fileContent: the oracle writes `MSn spectrum` for a DDA run only when its last scan is MS2 (4 of 9 runs, all of which
+  hold MS2 scans); the clone does the same.
 - An extra oracle cell, `--filter "peakPicking vendor msLevel=1-"`, kept out of the committed manifest. It was
   produced with `parity oracle --manifest <copy with a shimadzu-extra cellset>`, and the test reads it from the
   oracle cache when present. All 150 centroided spectra are bit-identical, 64-bit m/z included.
@@ -58,7 +58,8 @@ Every rule below was observed on the fixture against the oracle's output. Stream
 - **Scan index.** `Profile Index` and `Centroid Index` hold one 24-byte record per scan: u64 offset, u32 scan
   index, u32, u32 scan index, u32 event (always 1). `Retention Time` holds 12-byte records: rt in ms, scan
   number, scan number. Native ids are `scan=N`, one per record. Scan start time is rt/1000 s. All 150 match.
-- **Scan header.** 64 bytes in front of each scan in `Profile Data` and `Centroid Data`:
+- **Scan header.** 64 bytes in front of each scan in `Profile Data` and `Centroid Data` (72 in files of LabSolutions 5.120,
+  the last 8 not interpreted; the payload size and the next scan's offset tell):
   - 0x00: scan number.
   - 0x08: base peak x. In centroid records this is the raw time; in profile records it is the bin.
   - 0x10: base peak raw intensity. 0x14: scan index.
@@ -74,18 +75,21 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   (field 20: {10: m/z·1e9, 20: t·1e12}) of the **third** negative-mode table: field 20 of
   `LCMSQTOF Tuning/TOF Calibration Table`, which has 3 tables per polarity. Centroid t = raw u64 / 1e12. Profile
   bin k has t = k·2^32 / 1e12. The vendor reports m/z as `round(m/z·1e4)·1e-4`, which is bit-identical to the
-  oracle. Tables 1 and 2 miss the oracle by up to 2.6e-5 and 1.3e-2 relative. The fixture is the only file
-  seen that needs the third table, and the only one whose `LCMSQTOF Tuning/Tuning Results` field 5 (the
-  instrument serial) is `NotDecided`; it was written by a `5.XX (DEBUG)` LabSolutions build. Release-build
-  files (5.114: the MTBLS13204 DDA runs; 5.97 SP1: MTBLS14820, which has no mass correction) need the
-  **first** table. The reader takes the third table when the serial is `NotDecided` and the first when it is
-  any other single serial. This is an inference from four files: the SDK's real rule is not known. A file
-  whose `Tuning Results` is missing, unreadable or without one serial is refused, and so is one without
-  `Mass Data Load Format/Mass Correction Cache` or without its entry for either polarity (an empty entry means
-  no correction): all four files have them, and a wrong guess would shift every m/z.
+  oracle. Which of the three tables applies is the u16 at 22 of `QTFL RawData/Status`: 2 (the third) here and in
+  MSV000084197, 0 (the first) in the other files. Copies of two files with that value set to 0, 1 and 2 moved every m/z of
+  msconvert's output to the table named (2026-12-27). The rule before, by the instrument serial number, held for the files
+  known then but gives MSV000084197 the wrong table, 1.5 ppm off.
+- **Mass correction.** `Mass Data Load Format/Mass Correction Cache` holds the correction of each polarity; an empty entry
+  means none, a missing constant term means 0 (MSV000100201). Files that were never corrected have no such stream
+  (MTBLS5861, MSV000093343, MSV000093475, MSV000093477): they are read when `Mass Data Processing/Mass Correction Parameter`
+  names no reference ions, and refused otherwise.
+- **Ties in the last digit.** msconvert rounds some m/z up that lie just below a tie. Without a mass correction, m/z
+  rounded to 1e-9 first gives its values; with one, 1e-11 added to sqrt(m/z). Both were fitted to the data (about one value in a
+  million is concerned) and explain every value of the files compared; the SDK's arithmetic is not known.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the single scan event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
-  wire format). Ties cannot occur because D is odd. Every centroid and profile value matches.
+  wire format). Ties (possible when 8 divides D, as in MSV000084197 with 376) round up. Every centroid and profile value
+  matches.
 - **Profile data.** After a 1360-byte prefix (not interpreted), 24-bit tokens run from bin `start·512` to
   `end·512`:
   - A token with bit 23 set skips (value & 0x7FFFFF) + 1 bins.
@@ -97,13 +101,16 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   - the window start (m/z from `Mass Parameters` field 80 / 1e9, intensity 0);
   - each run with one zero point before and after it (no zero between runs that touch: 189 cases);
   - the window end (field 90).
-- **Centroid data.** N u64 raw times, then N u32 raw intensities.
+  - The m/z window cuts through runs at its edges: points outside it are left out and the two end points hold the
+    profile there, interpolated and rounded. Centroids outside it are left out (a copy of MTBLS5861 with another window).
+- **Centroid data.** N u64 raw times, then N u32 raw intensities. Runs that stored centroids only have empty profile
+  streams (MSV000084197, MSV000100201); their spectra are centroid spectra.
 - **Base peak and TIC.**
   - Base peak m/z and intensity come from the centroid header base peak (0x08, 0x10), calibrated and scaled.
   - TIC = the sum of the scaled centroid intensities.
   - These values are the same in profile and centroid mode.
   - The reader checks that the header base peak is the most intense centroid.
-- **TIC chromatogram.** `Centroid SumTIC` (u64 100, then 16-byte records: rt ms, scan, u64 TIC) is smoothed
+- **TIC chromatogram** (with the fixture's settings; see "Chromatogram smoothing"). `Centroid SumTIC` (u64 100, then 16-byte records: rt ms, scan, u64 TIC) is smoothed
   with weights (1 2 3 2 1)/9. The ends are repeated, the sum is accumulated in f64 from the earliest point, and
   the result is floored. The f64 rounding matters: 8 of the 9 sums that are exact multiples of 9 floor to one
   less, as the oracle's do. Times are in seconds. All 150 points match.
@@ -181,13 +188,14 @@ against pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, strict diff
   smoothed per-cycle sum of both events (kernel about (1, 6, 11, 6, 1)/25), but it is 1-2 counts off and differs at
   the ends, so the rule is not known.
 
-## Triple-quadrupole SRM (LCMS-8050/8060, `TLM Raw Data`, since 2026-12-20)
+## Triple-quadrupole SRM (LCMS-8040/8050/8060, `TLM Raw Data`, since 2026-12-20)
 
 SRM chromatograms are read; srmAsSpectra fails closed. pwiz switches LCMS-8060RX files to it; here they give
 chromatograms, with a warning.
 Verified against pwiz 3.0.26121 on the pwiz fixture `20140312_六mix_column_1 (scheduled) 一个试.lcd` (LCMS-8050,
 reference written by an older pwiz with 32-bit times) and PRIDE PXD041820 `6.lcd`, PXD080316 `Jurkat-cont.lcd`,
-PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_round2.rs`.
+PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), and 12 public files drawn at random, in
+`crates/rawbridge/tests/shimadzu_round2.rs`.
 
 - Data: `Spectrum Index` (24-byte records: block size, event, u64 offset) points at zlib blocks in `MS Raw Data`
   (`ffffffff`, uncompressed size, compressed size, zlib). A block: time (ms) at 0, event at 8, cycle at 12, a
@@ -197,20 +205,63 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), in `crates/rawbridge/tests/shimadzu_
   record (`TLM Raw Data/Mass Parameters`, i32 at +98, 1e-3 V, negative), reported as its absolute value. Times:
   ms · 0.001 s. Ids, activation, polarity and the instrument configuration (three quadrupoles, conversion dynode
   electron multiplier) as pwiz writes them.
-- Equal to pwiz: every transition's Q1, Q3, CE, channel, event, polarity and time array (2479 transitions).
-- **Intensities are the stored counts.** pwiz's Shimadzu SDK reports some points differently once the cycle time
-  changes (for example from 579 to 419 ms when fewer windows overlap; a few counts up or down, rule unknown). Points
-  equal to pwiz: fixture 14839/16377 (90.6%), PXD041820 20432/21041 (97.1%), PXD080316 75127/92288 (81.4%),
-  PXD080393 129902/130089 (99.9%). A note on stderr says so once per file.
-- **Segment numbers are rawbridge's own**: events acquired over the same cycles form a segment, ordered by first
-  time, then last time descending, then event. pwiz's SDK groups the same events but orders tied segments
-  differently on some files (the fixture and PXD041820), so those chromatogram ids and their order differ.
-- **TIC**: always written, the per-block sum of the stored intensities at the block's time. pwiz writes one only
-  for some files (the fixture and PXD080393: same times, values equal except at the changed points) and none for
-  PXD041820 and PXD080316 (its SDK call fails there; why is unknown).
-- Polarity: every verified block has u16 0x0D18 or 0xCD18 at 0x20. Any other value (bit 2 probably
-  means negative, by analogy with the single-quadrupole scan mode) fails closed, as does any event, channel count or Q1/Q3 that
-  disagrees with the method.
+- Equal to pwiz: every transition's Q1, Q3, CE, channel, event, polarity and time array (3,908 transitions).
+- **Intensities are smoothed as msconvert's** (next section). Every point of the 16 files compared is equal
+  (1,139,186 points). In the library, `SrmFile::chromatogram` gives the stored counts and `smoothed_chromatogram` msconvert's.
+- The top bit of a stored intensity is a flag: three points of MTBLS16604 hold 0x81312D00, and msconvert's values follow
+  from the 20,000,000 below it (probably the detector's limit). `TLM Raw Data/TIC Data` marks the same blocks with its
+  own top bit, and otherwise equals the blocks' sums. It was read as part of the count before 2026-12-26. MTBLS12691 and
+  MTBLS14566 have 43 and 116 such points. Triple-quadrupole scans carry the same flag, and msconvert masks it there too (an
+  edited copy of MSV000087242). Q-TOF and
+  single-quadrupole counts have no flag: their width in bytes is chosen per scan to fit the largest count (at most 7.6 million
+  in nine Q-TOF runs), and single-quadrupole counts are checked against the stored sum of the scan.
+- Record versions 7, 9, 11 and 22 of `Mass Parameters` have one layout. Another version is read with a warning, since the
+  blocks confirm Q1, Q3, the channels and the polarity.
+- **Older LabSolutions** (MSV000079642, LCMS-8040): no `Mass Parameters` stream; the same records are in the method
+  (`GUM.METHOD`, `<UPD ID="Mass">`). Blocks are not compressed: a 296-byte header (time at 0, event at 12, mode at 44, channel
+  count at 292), then 20 bytes per channel: Q1, Q3, 8 bytes that are 0, intensity.
+- **Segment numbers are msconvert's.** Events with the same acquisition window in the method (start and end in ms, u32 at
+  140 and 144 of the event record) are one segment. The windows, in event order, are sorted by end and then by start with
+  the quicksort .NET had before version 4.5, which is not stable: that decides the order of windows with one start. Equal in
+  all 16 files, among them 108 and 135 segments with up to 16 equal starts.
+- **TIC**: always written: each event's sums over its channels, smoothed like a transition, at the block's time. Equal to
+  pwiz's on every point of the eight files where pwiz writes one. It writes none for the other eight (its SDK call fails
+  there; why is unknown).
+- Polarity: bit 0 of the block's scan mode (u16 at 0x20) is negative polarity; the collision energy's sign in the method
+  says the same (negative for positive ions) in all 1,342 transitions of the random files, 605 of them negative. Seen: 0x0D18
+  to 0x0D1B, 0xCD18 to 0xCD1B, 0xDD1A, 0xDD1B; bit 1 changes from block to block without an effect on msconvert's output. Any
+  other mode fails closed, as does an event whose polarity changes or contradicts the method, or any event, channel count or
+  Q1/Q3 that disagrees with it.
+- **Triple-quadrupole scans fail closed** (MSV000087242: full scans with triggered product ion scans). Their profile is
+  decoded (a 60-byte header, u32 counts every 0.1 m/z, then a 9-point quadratic Savitzky-Golay filter, negative values 0, rounded
+  down: all 46,202,394 points equal), but base peak and TIC come from the SDK's peak picking, whose centroid position is
+  not reproduced for asymmetric peaks.
+
+## Chromatogram smoothing (2026-12-26)
+
+Shimadzu's SDK smooths SRM chromatograms and the TIC with the settings of the file's data processing method, so msconvert
+does too, and nothing in its output says so. This reader does the same.
+
+- Settings: `Mass Data Processing/Peak Picking Parameter`, three u16 at 48: on (1) or off (0), width in 10 ms, passes.
+  Without the stream, or when it is empty: 1 s, one pass. That is also what most files hold, and it only changes points less
+  than 0.5 s apart. MTBLS16604 has 10 s and 10 passes, which lowers its peak intensities up to 3.0 times.
+- Each pass replaces a point by a weighted mean, rounded down. H is half the width, but at most 25 times the
+  shortest gap between two points of the chromatogram: one gap of 4 ms at the end of a transition of MTBLS15755 limits it to 0.1 s
+  everywhere.
+- Even spacing d over the whole chromatogram: weights k + 1 - |i| for the k = floor(H / d) points on each side.
+- Otherwise, over the points up to H away: weight (1 - |m - t| / H) times s, never below 0, with s half the time between the point's two
+  neighbours and m the middle between those neighbours. With fewer than two other points in reach the point stays as stored.
+- Weights are kept from point to point, and from the end of one pass to the start of the next: when the last ones came from
+  an evenly spaced window with as many points on each side, the next such window with as many points uses them again, also
+  when its spacing is another.
+- Before the first and after the last point their values are repeated, at the first and the last spacing.
+- Exact ties depend on the order of the f64 operations; `crates/rawbridge-shimadzu/src/smooth.rs` has msconvert's.
+
+Evidence: every point of the 16 SRM files, and of 21 copies of MTBLS14423 with chosen times, spikes, random counts and
+settings, converted with pwiz 3.0.26121 (`crates/rawbridge/tests/shimadzu_round2.rs`, `srm_smoothing_*`); the TIC of the
+Q-TOF fixture with three other settings (`shimadzu_reference.rs`, `tic_follows_the_smoothing_settings`). With a mode
+other than 0 or 1 msconvert's values follow neither rule; then, and when the settings cannot be read or would take too long to
+apply, SRM chromatograms hold the stored counts, with one warning.
 
 ## Read with a warning (2026-12-24)
 
@@ -218,10 +269,10 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
 (stderr, and `ReadReport.notes` in the library):
 
 - The TIC chromatogram of Q-TOF runs, when `Centroid SumTIC` is missing or has another layout, or when the
-  display settings that decide its smoothing are not the verified ones.
+  smoothing settings have an unknown mode.
 - The scan windows of single-quadrupole spectra, when the method is not stored as an LCMS-2020 stores it (probably
   every other model). Polarity, time and peaks are in the scans, whose size and intensity sum are checked.
-- SRM events that were never acquired (a run stopped early). SRM files without the LCMS-8050/8060 method storage
+- SRM events that were never acquired (a run stopped early). SRM files without the LCMS-8040/8050/8060 method storage
   are read; every block is checked against the method's transitions.
 - A file without a system name is a file of an unknown instrument, which `rawbridge convert` refuses without
   `--ignoreUnknownInstrumentError`, as msconvert does, and the library reads.
@@ -233,19 +284,14 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
   - GC-MS;
   - PDA-only files.
 - Single-quadrupole files with other scan modes or intensity widths.
-- SRM: srmAsSpectra, negative polarity, and the other conditions above.
+- SRM: srmAsSpectra, triple-quadrupole scans, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
   `crates/rawbridge-shimadzu/docs/differences.md`.
-- An even intensity divisor D: raw·100/D could then end in exactly .5, and the vendor's rounding of ties is
-  unknown.
 - Within a scan, each of these was never observed:
   - a scan with no centroid peaks or no profile runs;
-  - a profile run touching the window edge;
   - two runs separated by exactly one empty bin;
   - a raw intensity that rounds to 0.
-- (The TIC chromatogram only, left out with a warning:) when `Mass Data Load Format/Profile Load Parameter` differs from the fixture's bytes. It probably holds
-  the chromatogram smoothing settings, so the smoothing would be unknown.
 - TIC with `globalChromatogramsAreMs1Only`. msconvert cannot set this option (it is API-only), so the oracle
   cannot run it. pwiz's reference for it was written by 3.0.25282 and has a different time axis: minutes, 0.02
   per 200 ms scan.

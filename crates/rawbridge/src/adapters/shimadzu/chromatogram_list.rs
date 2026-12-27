@@ -2,7 +2,7 @@
 // ChromatogramList_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
 // The vendor API calls of the original are mapped to `crate::adapters::shimadzu::lcd` (clean-room decoder).
-// SRM transitions come from `rawbridge_shimadzu::SrmFile`; their segment numbers are the decoder's own.
+// SRM transitions come from `rawbridge_shimadzu::SrmFile`.
 
 //! Chromatogram list over a Shimadzu .lcd file.
 
@@ -11,6 +11,7 @@ use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::{self, warn};
+use rawbridge_shimadzu::Polarity;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,9 +75,6 @@ impl ChromatogramListShimadzu {
                 return Ok(());
             }
             RawFile::Srm(f) => {
-                warn(
-                    "[ChromatogramList_Shimadzu] SRM chromatograms hold the stored intensities; after a cycle-time change the Shimadzu SDK (and so pwiz) reports a few points differently, and segment numbers are rawbridge's own",
-                );
                 let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
                     let index = self.index.len();
                     self.id_map.insert(id.clone(), index);
@@ -90,12 +88,16 @@ impl ChromatogramListShimadzu {
                         transition,
                     });
                 };
-                // the TIC: per block, the sum of its stored intensities
+                // the TIC: per block, the sum of its intensities
                 push("TIC".into(), MS_TIC_chromatogram, 0);
                 for (i, t) in f.transitions().iter().enumerate() {
-                    // pwiz polarityStringForFilter: "" for positive (negative is refused)
+                    // pwiz polarityStringForFilter
+                    let polarity = match t.polarity {
+                        Polarity::Positive => "",
+                        Polarity::Negative => "- ",
+                    };
                     let id = format!(
-                        "SRM SIC Q1={} Q3={} Channel={} Event={} Segment={} CE={}",
+                        "{polarity}SRM SIC Q1={} Q3={} Channel={} Event={} Segment={} CE={}",
                         format_g_msvc(t.q1, 10),
                         format_g_msvc(t.q3, 10),
                         t.channel,
@@ -200,7 +202,10 @@ impl ChromatogramList for ChromatogramListShimadzu {
                     t.collision_energy,
                     UO_electronvolt,
                 );
-                result.set_cv(MS_positive_scan);
+                result.set_cv(match t.polarity {
+                    Polarity::Positive => MS_positive_scan,
+                    Polarity::Negative => MS_negative_scan,
+                });
                 result
                     .product
                     .isolation_window
@@ -215,9 +220,9 @@ impl ChromatogramList for ChromatogramListShimadzu {
                 ));
             }
             let (times, values) = if ci.chromatogram_type == MS_TIC_chromatogram {
-                f.tic()
+                f.smoothed_tic()
             } else {
-                f.chromatogram(ci.transition)
+                f.smoothed_chromatogram(ci.transition)
                     .ok_or_else(|| runtime("[ChromatogramList_Shimadzu] bad transition"))?
             };
             if get_binary_data {

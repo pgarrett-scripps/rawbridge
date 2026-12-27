@@ -346,6 +346,45 @@ fn write_stream(c: &mut cfb::CompoundFile<std::fs::File>, stream: &str, bytes: &
     std::io::Write::write_all(&mut c.create_stream(stream).unwrap(), bytes).unwrap();
 }
 
+/// The TIC is smoothed by the file's settings: msconvert's output for copies of the fixture with
+/// other widths and passes, and with smoothing off.
+#[test]
+fn tic_follows_the_smoothing_settings() {
+    const SETTINGS: &str = "/Mass Data Processing/Peak Picking Parameter";
+    let lcd = data().join(format!("{QTOF}.lcd"));
+    let expected = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/shimadzu/smoothing-synthetic");
+    for (name, on, width, passes) in [
+        ("s3q1", 1, 300, 2),
+        ("s3q2", 0, 100, 1),
+        ("s3q3", 1, 155, 3),
+    ] {
+        let expected = expected.join(format!("{name}.pwiz-3.0.26121.mzML"));
+        if !present(&[&lcd, &expected]) {
+            continue;
+        }
+        let ours = open_edited(name, |c| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut c.open_stream(SETTINGS).unwrap(), &mut b).unwrap();
+            for (at, v) in [(48, on), (50, width), (52, passes)] {
+                b[at..at + 2].copy_from_slice(&u16::to_le_bytes(v));
+            }
+            write_stream(c, SETTINGS, &b);
+        })
+        .unwrap();
+        let theirs = rawbridge_formats::mzml::read::read_mzml(&expected).unwrap();
+        let tic = |m: &MSData| {
+            let list = m.run.chromatogram_list_ptr.clone().unwrap();
+            let tic = list.chromatogram(0, true).unwrap();
+            let [t, y] = arrays(&tic.binary_data_array_ptrs)[..] else {
+                panic!("TIC without two arrays");
+            };
+            (t.to_vec(), y.to_vec())
+        };
+        assert_eq!(tic(&ours), tic(&theirs), "{name}");
+    }
+}
+
 /// The TIC chromatogram needs streams that no spectrum needs: it is left out with one warning.
 #[test]
 fn a_run_without_a_readable_tic_is_read() {
@@ -353,14 +392,14 @@ fn a_run_without_a_readable_tic_is_read() {
         return;
     }
     const SUM_TIC: &str = "/QTFL RawData/Centroid SumTIC";
-    const LOAD: &str = "/Mass Data Load Format/Profile Load Parameter";
+    const SMOOTHING: &str = "/Mass Data Processing/Peak Picking Parameter";
     let plain = open_edited("tic-plain", |_| ()).unwrap();
     assert_eq!(plain.run.chromatogram_list_ptr.unwrap().size(), 1);
     let plain = plain.run.spectrum_list_ptr.unwrap();
     for (name, stream, bytes) in [
         ("sumtic-missing", SUM_TIC, None),
         ("sumtic-short", SUM_TIC, Some(&[0u8; 24][..])),
-        ("load-other", LOAD, Some(&[1u8; 56][..])),
+        ("smoothing-other", SMOOTHING, Some(&[2u8; 56][..])),
     ] {
         let (msd, warnings) = rawbridge_msdata::warning::collect(|| {
             open_edited(name, |c| match bytes {
@@ -393,8 +432,9 @@ fn calibration_inputs_have_no_silent_default() {
     if !present(&[&data().join(format!("{QTOF}.lcd"))]) {
         return;
     }
-    const TUNING: &str = "/LCMSQTOF Tuning/Tuning Results";
+    const STATUS: &str = "/QTFL RawData/Status";
     const CACHE: &str = "/Mass Data Load Format/Mass Correction Cache";
+    const SETTINGS: &str = "/Mass Data Processing/Mass Correction Parameter";
     const TABLE: &str = "/LCMSQTOF Tuning/TOF Calibration Table";
     // the edit itself does not break the file
     open_edited("same", |_| ()).unwrap();
@@ -414,13 +454,13 @@ fn calibration_inputs_have_no_silent_default() {
             accepted.push(name.to_string());
         }
     };
-    // the serial number picks the calibration table
-    case("tuning-missing", TUNING, None);
-    case("tuning-unreadable", TUNING, Some(&[0xFF; 8]));
-    case("tuning-no-serial", TUNING, Some(&[0x52, 0]));
-    case("tuning-empty-serial", TUNING, Some(&[0x2A, 0]));
+    // the status names the calibration table
+    case("status-missing", STATUS, None);
+    case("status-short", STATUS, Some(&[0; 23]));
+    let mut fourth = [0; 24];
+    fourth[22] = 3;
+    case("status-fourth-table", STATUS, Some(&fourth));
     // the mass correction
-    case("cache-missing", CACHE, None);
     case("cache-empty", CACHE, Some(&[]));
     case("cache-no-negative", CACHE, Some(&[0xF2, 0x01, 2, 0x52, 0]));
     // {30: {10: {}, 20: {20: {}}}}: a polarity entry without coefficients
@@ -443,6 +483,26 @@ fn calibration_inputs_have_no_silent_default() {
     table[at] = 0xAA; // field 21
     case("table-other-field", TABLE, Some(&table));
     assert!(accepted.is_empty(), "accepted: {accepted:?}");
+
+    // without the cache, the settings must say that nothing is corrected (as in MTBLS5861)
+    let without_cache = |name: &str, settings: Option<&[u8]>| {
+        open_edited(name, |c| {
+            c.remove_stream(CACHE).unwrap();
+            match settings {
+                Some(b) => write_stream(c, SETTINGS, b),
+                None => c.remove_stream(SETTINGS).unwrap(),
+            }
+        })
+        .is_ok()
+    };
+    // {10: {20: {}}, 20: {20: {}}}: no reference ions
+    let none = [0x52, 3, 0xA2, 0x01, 0, 0xA2, 0x01, 3, 0xA2, 0x01, 0];
+    assert!(without_cache("cache-missing-none", Some(&none)));
+    // {10: {20: {10: {}}}}: one
+    let one = [0x52, 5, 0xA2, 0x01, 2, 0x52, 0];
+    assert!(!without_cache("cache-missing-one", Some(&one)));
+    assert!(!without_cache("cache-missing-unknown", None));
+    assert!(!without_cache("cache-missing-unreadable", Some(&[0xFF; 8])));
 }
 
 /// The numbers of a spectrum's or chromatogram's arrays.

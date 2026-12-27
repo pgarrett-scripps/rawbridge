@@ -16,6 +16,22 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Waters: ion mobility runs with drift points of intensity 0, or summed intensities above 2^21, are read.** Such a run
   was refused at the first scan that had one: "the bins do not sum to the drift-summed spectrum" (62 of 459 scans of
   MSV000102379).
+- **Shimadzu SRM: saturated points were read 100 times too high, and intensities are now smoothed as msconvert's.** A
+  stored intensity with its top bit set was read as 2,167,483,648 and not 20,000,000 (three points of MTBLS16604), and the TIC
+  with it. msconvert returns SRM chromatograms smoothed by settings in the file; rawbridge wrote the stored counts. With
+  the default settings that changed 0 to 19% of the points a little; with stronger ones nearly all
+  (MTBLS16604: peak intensities up to 3.0 times msconvert's). All 1,139,186 points of 16 files are equal now, and so is
+  every TIC msconvert writes. The TIC of Q-TOF runs follows the same settings; other than the default ones were ignored
+  without a warning. The library's `SrmFile::chromatogram` still gives the stored counts.
+- **Shimadzu SRM: segment numbers, and with them ids and order, are msconvert's.**
+- **Shimadzu Q-TOF: the calibration table is the one the file names.** It was guessed from the instrument serial number,
+  which gives m/z about 1.5 ppm off in some files (MSV000084197, refused until now for another reason). m/z ties round as
+  msconvert's, and `fileContent` lists MSn spectra when msconvert does.
+- **Shimadzu: more runs are read.** SRM in negative polarity, of older LabSolutions versions and of the LCMS-8040; Q-TOF
+  runs that were never mass corrected, that hold centroids only, of LabSolutions 5.120, or with a peak at the edge of the
+  m/z window. Of 25 public runs drawn at random msconvert reads 18; rawbridge read 3 and reads 17 now, equal in every
+  spectrum and SRM point (msconvert's TIC and its precursor charges for DDA runs are still left out). The last one holds
+  triple-quadrupole scans. See docs/differences/reader-shimadzu.md.
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and
@@ -353,9 +369,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   "Modes that fail closed".
 - **Shimadzu: no silent defaults.** An `.lcd` file is
   refused when a value that sets m/z, polarity or the precursor is missing or was never observed,
-  instead of being read with a default: the instrument serial that picks the calibration table, the
-  mass correction entries, unknown calibration table fields, unverified SRM block modes, and a
-  precursor with no survey peak within 0.01 m/z. No file checked against pwiz is affected.
+  instead of being read with a default: the number of the calibration table, the mass correction
+  entries, unknown calibration table fields, and unverified SRM block modes. No file checked against pwiz is affected.
 - **Bruker TDF/TSF: missing values no longer fall back silently.** A ddaPASEF precursor without a
   monoisotopic m/z takes the isolation m/z as its selected ion, as pwiz does, instead of the largest
   peak's (equal but for the last bits in every file seen). ddaPASEF rows without a precursor are not
@@ -436,11 +451,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   - rawbridge-msdata: `io::Error`, `model::Error`, `numcodec::Error`, `numcodec::Compression`.
   - rawbridge-cv: `CVTermInfo`.
 
-- **Shimadzu: calibration table by instrument serial; scan header flag 0x25.** The LCMS-9030 TOF
-  calibration is now the first table of the polarity, or the third when `Tuning Results` names the
-  serial `NotDecided` (only the pwiz fixture, a DEBUG build). The old rule (third unless a mass
-  correction is present) put MTBLS14820 (no mass correction) 2-3 ppm off pwiz; files already matched
-  (the pwiz fixture, MTBLS13204) are unchanged. Scan header byte 0x25 = 1 (57 scans of MTBLS14820)
+- **Shimadzu: scan header flag 0x25.** Scan header byte 0x25 = 1 (57 scans of MTBLS14820)
   is accepted; the value width is now the byte at 0x24. MTBLS14820 (negative DDA, 7463 scans)
   matches pwiz except the TIC and 194 of 3645 precursor charges.
 
