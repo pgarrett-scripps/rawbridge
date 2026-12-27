@@ -71,7 +71,7 @@ Every rule below was observed on the fixture against the oracle's output. Stream
     0x26..0x28 are zero.
   - 0x28 and 0x2C: window bins.
   - 0x30 and 0x34: profile stream start and end, in blocks of 512 bins.
-- **m/z calibration.** sqrt(m/z) = a + b·t is the unweighted least-squares line through the calibrant points
+- **m/z calibration.** sqrt(m/z) = a + b·t is the inverse of the unweighted least-squares line of t on sqrt(m/z) through the calibrant points
   (field 20: {10: m/z·1e9, 20: t·1e12}) of the **third** negative-mode table: field 20 of
   `LCMSQTOF Tuning/TOF Calibration Table`, which has 3 tables per polarity. Centroid t = raw u64 / 1e12. Profile
   bin k has t = k·2^32 / 1e12. The vendor reports m/z as `round(m/z·1e4)·1e-4`, which is bit-identical to the
@@ -83,9 +83,15 @@ Every rule below was observed on the fixture against the oracle's output. Stream
   means none, a missing constant term means 0 (MSV000100201). Files that were never corrected have no such stream
   (MTBLS5861, MSV000093343, MSV000093475, MSV000093477): they are read when `Mass Data Processing/Mass Correction Parameter`
   names no reference ions, and refused otherwise.
-- **Ties in the last digit.** msconvert rounds some m/z up that lie just below a tie. Without a mass correction, m/z
-  rounded to 1e-9 first gives its values; with one, 1e-11 added to sqrt(m/z). Both were fitted to the data (about one value in a
-  million is concerned) and explain every value of the files compared; the SDK's arithmetic is not known.
+- **Ties in the last digit.** m/z is rounded to 1e-9 first, then to 1e-4, so a value up to 5e-10 below a tie goes up. The
+  calibration line is the fit of t on sqrt(m/z), inverted; the fit of sqrt(m/z) on t differs by a few 1e-10 in m/z and
+  rounds two values of MSV000084197 and MSV000100201 the wrong way. With both, every m/z compared is msconvert's. An
+  offset fitted to those two files, used before 2026-12-27, gave 4 of 1,614,964 values of MSV000091160 0.0001 off.
+- **Precursor charge** (found 2026-12-27). Field 10 of `QTFL RawData/DDA` has one record per precursor, with the charge
+  the instrument found in field 40 and its MS2 scans in field 60. msconvert does not report each of them: precursors at most
+  0.5 m/z and 50 cycles apart belong together, also through others between them, and a group has a charge only when all its
+  records name the same one (no charge counts as another). This gives every charge and every missing one of 42,374 MS2 scans in
+  ten runs, 5,208 of them with a charge; 49 or 51 cycles, or 0.3 or 0.7 m/z, do not. In the negative run it leaves 13 of 48.
 - **Intensity.** Reported intensity = round(raw · 100 / D), where D = field 140 of the single scan event in
   `Mass Parameters` (1579 here; the stream is a 64-byte `CQTFLParameters` header, then the same
   wire format). Ties (possible when 8 divides D, as in MSV000084197 with 376) round up. Every centroid and profile value
@@ -161,13 +167,6 @@ Q-TOF run's m/z by 10%.
     combined, with the 210 extra points as zero, held or interpolated). The extra points sit about 51 ms
     before the first MS2 scan of a burst and 1-6 ms after the burst's last MS1 scan. Their values follow their
     neighbours after an isolated burst but dip towards 0 between nearby bursts.
-- **Precursor charge.** pwiz reports charge 1 on 13 of the negative DDA run's 484 MS2 scans and none elsewhere,
-  and on MTBLS14820 charge 1 on 193 and charge 2 on 1 of 3645 MS2 scans. A charge appears only where the
-  survey record in `QTFL RawData/DDA` has field 40 (and equals it), but most scans with field 40 get none
-  (negative run: 13 of 48; MTBLS14820: 194 of 513; neither the dependent record's fields nor the scan headers
-  separate them). Among the negative run's 48, an M+1 peak at +1.0034 in the survey's vendor centroids is
-  present for charged and uncharged precursors alike, at similar intensity ratios, so the SDK's charge rule is
-  not derivable from the streams or the survey spectrum. The clone reports no charge.
 
 ## Single quadrupole (LCMS-2020, `Mass Raw Data`, since 2026-12-20)
 

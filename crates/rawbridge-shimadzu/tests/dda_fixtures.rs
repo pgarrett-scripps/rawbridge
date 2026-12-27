@@ -114,8 +114,13 @@ fn check(name: &str) {
             (Some(mz), want) if !want.is_empty() && close(mz, want) => ms2 += 1,
             (ours, want) => bad("precursor m/z", format!("{ours:?}"), want),
         }
-        // Charge is not compared: pwiz reports charge 1 on 13 of the negative run's 484 MS2
-        // scans from an SDK call whose input is not in the file's streams (docs/differences.md).
+        let charge = s
+            .precursor_charge
+            .map(|c| c.to_string())
+            .unwrap_or_default();
+        if charge != r["charge"] {
+            bad("precursor charge", charge, &r["charge"]);
+        }
         for (what, ours, col) in [
             (
                 "scan start time",

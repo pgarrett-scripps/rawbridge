@@ -11,9 +11,7 @@
 //! the oracle files are `<name>.pwiz-3.0.26121.mzML` (default conversion) and
 //! `<name>.pwiz-3.0.26121-vendor-centroid.mzML` (`--filter "peakPicking vendor msLevel=1-"`).
 //!
-//! Known differences, asserted here (docs/differences/reader-shimadzu.md):
-//! - precursor charge: pwiz reports charge 1 on 13 of the negative run's MS2 scans; the
-//!   reader reports none, so the oracle's charge is removed before the diff;
+//! Known difference, asserted here (docs/differences/reader-shimadzu.md):
 //! - TIC chromatogram: not produced for files with MS2 scans (the vendor rule is unknown).
 
 #[path = "../../../tests/support/require_fixtures.rs"]
@@ -35,13 +33,13 @@ const NEG: &str = "QC_2_1_DDA_P2_neg_095";
 const S3: &str = "Sibisi_Tugela_0hpi_S3";
 
 /// Random public LCMS-9030 DDA runs, in directories beside those two.
-/// The first four were never mass corrected and have no `Mass Correction Cache`. The last two
+/// The first four were never mass corrected and have no `Mass Correction Cache`. The last three
 /// stored centroids only; in MSV000084197 raw intensities round at exactly .5 (divisor 376), and
 /// MSV000100201 is corrected without an offset and has longer scan headers. `qtof-synthetic`
 /// holds edited copies: of the MTBLS5861 file with another m/z window in the method, which cuts
 /// through peaks (`w1`), and with the third calibration table (`u4`); and of the MSV000084197 file with the second table (`u2`).
 /// `mw.py` and `stt.py` beside them make them.
-const RANDOM: [(&str, &str); 9] = [
+const RANDOM: [(&str, &str); 10] = [
     ("qtof-synthetic", "w1"),
     ("qtof-synthetic", "u4"),
     ("qtof-synthetic", "u2"),
@@ -51,6 +49,7 @@ const RANDOM: [(&str, &str); 9] = [
     ("MSV000093477", "30min_15event_Samples_2uL_20230912_009"),
     ("MSV000084197", "20190607_NM16"),
     ("MSV000100201", "20240904_ED875"),
+    ("MSV000091160", "20220412_NEG_NTJ68"),
 ];
 
 fn data() -> PathBuf {
@@ -93,20 +92,13 @@ fn diff_config() -> DiffConfig {
     }
 }
 
-/// The oracle's spectra with the precursor charge removed (the one known difference).
-fn without_charge(sl: &dyn SpectrumList, centroid: bool) -> SpectrumListSimple {
+/// The oracle's centroided spectra without the profile term, which SpectrumList_PeakPicker removes.
+fn without_profile_term(sl: &dyn SpectrumList) -> SpectrumListSimple {
     SpectrumListSimple {
         spectra: (0..sl.size())
             .map(|i| {
                 let mut s = (*sl.spectrum(i, true).unwrap()).clone();
-                for p in &mut s.precursors {
-                    for ion in &mut p.selected_ions {
-                        ion.params.cv_params.retain(|c| c.cvid != MS_charge_state);
-                    }
-                }
-                if centroid {
-                    s.params.cv_params.retain(|p| p.cvid != MS_profile_spectrum);
-                }
+                s.params.cv_params.retain(|p| p.cvid != MS_profile_spectrum);
                 Arc::new(s)
             })
             .collect(),
@@ -148,7 +140,25 @@ fn profile(name: &str) {
     let theirs_sl = theirs.run.spectrum_list_ptr.as_deref().unwrap();
     let ours_sl = ours.run.spectrum_list_ptr.as_deref().unwrap();
     assert_eq!(ours_sl.size(), theirs_sl.size());
-    assert_spectra_equal(ours_sl, &without_charge(theirs_sl, false), name);
+    assert_spectra_equal(ours_sl, theirs_sl, name);
+
+    // the charges are compared above; this keeps the comparison from passing without any
+    let charged = (0..ours_sl.size())
+        .map(|i| ours_sl.spectrum(i, false).unwrap())
+        .flat_map(|s| s.precursors.clone())
+        .filter(|p| p.selected_ions[0].has_cv_param(MS_charge_state))
+        .count();
+    let want = match name {
+        POS => 0,
+        NEG => 13,
+        S3 => 194,
+        "20220412_NEG_NTJ68" => 170,
+        "20190607_NM16" => 135,
+        "20240904_ED875" => 86,
+        "30min_15event_Samples_2uL_20230912_009" => 1699,
+        _ => charged,
+    };
+    assert_eq!(charged, want, "{name}: MS2 scans with a charge");
 
     // every MS2 scan carries its precursor
     let ms2 = (0..ours_sl.size())
@@ -203,7 +213,7 @@ fn vendor_centroid(name: &str) {
     };
     let theirs = rawbridge_formats::mzml::read::read_mzml(&reference).unwrap();
     let theirs_sl = theirs.run.spectrum_list_ptr.as_deref().unwrap();
-    assert_spectra_equal(&centroided, &without_charge(theirs_sl, true), name);
+    assert_spectra_equal(&centroided, &without_profile_term(theirs_sl), name);
 }
 
 #[test]
