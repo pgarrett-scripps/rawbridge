@@ -165,7 +165,11 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   (index + 40195) in all 17 functions, where function 1 scan 1 holds two neighbouring points. Non-zero
   points never depend on the line: they take the m/z stored for them. A scan without non-zero points has
   only empty bins, as in pwiz. The closing frame point's m/z is computed on that line, so it matches within the 1e-5
-  tolerance, not bit for bit. The DAT's first point has index 0: a run that starts there has no zero point
+  tolerance, not bit for bit. Known difference: on public PXD060313 pwiz closes every bin one index later (last stored
+  index + 2: m/z 2000.585327, here 2000.5658, 9.8 ppm lower; no intensity is affected). There the function's end mass
+  lies almost midway between two indices (172506.494). On five other public runs (MSV000102379, PXD056897, MSV000088425,
+  PXD028735 A and B) the closing point is the last stored index + 1, the index nearest the end mass; with one run
+  of the other kind the library's rounding is not known, so no rule was added. The DAT's first point has index 0: a run that starts there has no zero point
   before it, and one from index 1 shares that point as its zero (public MSV000094672, 4 of the first 14 scans of
   function 1). Where the zero points cannot be placed, the bins hold their non-zero points only, with a
   warning; `peakPicking` then misses peaks.
