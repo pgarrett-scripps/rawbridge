@@ -66,7 +66,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   writer, and all three and profile-only runs in either polarity. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as
   msconvert does.
-- **Waters: `peakPicking` on ion mobility spectra gives a warning.** Their m/z differ from msconvert's by up to 2e-7
+- **Waters: `peakPicking` on ion mobility spectra gives a warning.** Their m/z differ from msconvert's by up to 3e-7
   relative, so a few peaks can be picked differently. The peaks are the same as before. The library had this note
   for every Waters run; now only runs with ion mobility get it.
 - **Waters: no second point at the same m/z.** Where a scan stores two neighbouring points of equal m/z, msconvert
