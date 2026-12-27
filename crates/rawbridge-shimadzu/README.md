@@ -24,12 +24,14 @@ Supported, and verified bit for bit against ProteoWizard's reference output:
 - LCMS-2020 single-quadrupole centroid scans (`Mass Raw Data` storage, `QuadFile`); no TIC chromatogram
 - LCMS-8040/8050/8060 triple-quadrupole SRM chromatograms (`TLM Raw Data` storage, `SrmFile`):
   one chromatogram per transition and a TIC
+- triple-quadrupole full, product ion, precursor ion and neutral loss scans as profiles, and SIM (`ScanFile`); base
+  peak and TIC of a profile are its own, not those of the SDK's peak picking
 
 Fixtures: ProteoWizard's Shimadzu test data (MS1, negative) and two public DDA runs from
 MetaboLights MTBLS13204 (CC0, positive and negative), 26,327 scans in all; public runs from
 MTBLS14820 (LCMS-9030 DDA) and MTBLS1960 (LCMS-2020) are checked by the rawbridge tests. Everything else fails closed with
 `Error::Unsupported`: non-DDA MS2, MS levels above 2, IT-TOF, GC-MS and PDA-only files,
-triple-quadrupole scans, the TIC of files with MS2 scans. Each decoding rule and the
+the TIC of files with MS2 scans. Each decoding rule and the
 fixture it was observed on is in [docs/differences.md](docs/differences.md).
 
 ## Usage

@@ -39,7 +39,11 @@ const FIRST_EVENT: usize = 260;
 /// the scan mode (u16), and the mode of SRM events.
 const EVENT_WINDOW: usize = 144;
 const EVENT_MODE: usize = 148;
-const SRM_MODE: u16 = 0x0F;
+/// Offset of the polarity (u16, 1 negative) and, of scan events, the ranges of Q1 and Q3 (two u32
+/// each, 1e-4 m/z).
+const EVENT_POLARITY: usize = 150;
+const EVENT_RANGES: usize = 242;
+pub(crate) const SRM_MODE: u16 = 0x0F;
 /// Sizes of an event record and of a channel record in the parameters.
 const EVENT_RECORD: u32 = 0x9C;
 const CHANNEL_RECORD: u32 = 0x6E;
@@ -49,14 +53,14 @@ const CHANNEL_CE: usize = 98;
 /// Offset of Q1 and Q3 (u32, 1e-4 m/z) in a channel record, from its size field.
 const CHANNEL_Q: usize = 6;
 /// Size of the `Spectrum Index` record: block size, event, block offset (u64), two counters.
-const INDEX_RECORD: usize = 24;
+pub(crate) const INDEX_RECORD: usize = 24;
 /// Header of a decompressed data block, then one (Q1, Q3, intensity) u32 triple per channel.
-const BLOCK_HEADER: usize = 44;
-const BLOCK_CHANNEL: usize = 12;
+pub(crate) const BLOCK_HEADER: usize = 44;
+pub(crate) const BLOCK_CHANNEL: usize = 12;
 /// The top bit of a stored intensity is a flag, not part of the count: set in MTBLS16604 on three
 /// points of 20,000,000, where msconvert's values follow from 20,000,000 (probably the detector's
 /// limit).
-const INTENSITY: u32 = u32::MAX >> 1;
+pub(crate) const INTENSITY: u32 = u32::MAX >> 1;
 /// The blocks of older files (LCMS-8040, MSV000079642) are not compressed: a longer header, which
 /// ends with the size of the channel data and the channel count, and 20 bytes per channel, the
 /// intensity in the last four.
@@ -65,11 +69,11 @@ const OLD_BLOCK_CHANNEL: usize = 20;
 /// Offset of the scan mode (u16) in both headers. Seen: 0x0D18 to 0x0D1B, 0xCD18 to 0xCD1B, 0xDD1A
 /// and 0xDD1B. Bit 0 marks negative polarity (1,074 transitions in 12 files); bit 1 changes from
 /// block to block and changes nothing in msconvert's output.
-const BLOCK_MODE: usize = 0x20;
+pub(crate) const BLOCK_MODE: usize = 0x20;
 const OLD_BLOCK_MODE: usize = 0x2C;
 /// Block m/z unit (1e-2 m/z) in SDK mass units (1e-4 m/z), and pwiz `MassMultiplier`.
-const BLOCK_MZ_UNITS: u64 = 100;
-const MASS_MULTIPLIER: f64 = 1.0 / 10_000.0;
+pub(crate) const BLOCK_MZ_UNITS: u64 = 100;
+pub(crate) const MASS_MULTIPLIER: f64 = 1.0 / 10_000.0;
 /// pwiz `TimeMultiplier`: raw times are milliseconds.
 const TIME_MULTIPLIER: f64 = 0.001;
 /// Method Q1/Q3 can be more precise than the block value pwiz reports (393.2658 vs 393.25);
@@ -112,16 +116,21 @@ pub struct SrmFile {
 
 /// An event of the method.
 #[derive(Debug, Default)]
-struct Event {
+pub(crate) struct Event {
     /// Start and end of the acquisition (ms).
-    window: (u32, u32),
+    pub(crate) window: (u32, u32),
     /// (Q1, Q3, CE) in 1e-4 m/z and 1e-3 V.
-    channels: Vec<(u32, u32, i32)>,
+    pub(crate) channels: Vec<(u32, u32, i32)>,
+    pub(crate) mode: u16,
+    pub(crate) polarity: u16,
+    /// Ranges of a scan event (1e-4 m/z); 0 when the record ends before them.
+    pub(crate) q1: (u32, u32),
+    pub(crate) q3: (u32, u32),
 }
-type Method = BTreeMap<u32, Event>;
+pub(crate) type Method = BTreeMap<u32, Event>;
 
-fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result<Method> {
-    if !b.starts_with(MASS_PARAMETERS_MAGIC) || b.len() < FIRST_EVENT + EVENT_MODE + 2 {
+pub(crate) fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result<Method> {
+    if !b.starts_with(MASS_PARAMETERS_MAGIC) || b.len() < FIRST_EVENT + EVENT_POLARITY + 2 {
         return Err(unsupported(
             "the mass parameters are not the verified CTLM3030Parameters layout",
         ));
@@ -149,19 +158,25 @@ fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result<Method> {
             continue;
         }
         if size == EVENT_RECORD {
-            if i + EVENT_MODE + 2 > b.len() {
+            if i + EVENT_POLARITY + 2 > b.len() {
                 break;
             }
             let event = u32::from(u16_at(b, i + 6));
             let mode = u16_at(b, i + EVENT_MODE);
-            if mode != SRM_MODE {
-                return Err(unsupported(format!(
-                    "event {event} is not SRM (scan mode {mode:#04x}); triple-quadrupole scans are not supported"
-                )));
-            }
             let window = (u32_at(b, i + EVENT_WINDOW - 4), u32_at(b, i + EVENT_WINDOW));
-            let channels = Vec::new();
-            if events.insert(event, Event { window, channels }).is_some() {
+            let field = |at: usize| {
+                b.get(i + EVENT_RANGES + at..i + EVENT_RANGES + at + 4)
+                    .map_or(0, |v| u32_at(v, 0))
+            };
+            let record = Event {
+                window,
+                channels: Vec::new(),
+                mode,
+                polarity: u16_at(b, i + EVENT_POLARITY),
+                q1: (field(0), field(4)),
+                q3: (field(8), field(12)),
+            };
+            if events.insert(event, record).is_some() {
                 return Err(malformed(format!(
                     "the mass parameters define event {event} twice"
                 )));
@@ -183,6 +198,32 @@ fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result<Method> {
         }
     }
     Ok(events)
+}
+
+/// The mass parameters of the raw data, or in older files of the method.
+pub(crate) fn mass_parameters(c: &mut cfb::CompoundFile<std::fs::File>) -> Result<Vec<u8>> {
+    if c.is_stream("/TLM Raw Data/Mass Parameters") {
+        read_stream(c, "/TLM Raw Data/Mass Parameters")
+    } else if c.is_stream(METHOD_STREAM) {
+        method_mass_parameters(&read_stream(c, METHOD_STREAM)?)
+    } else {
+        Err(unsupported(
+            "no mass parameters, in the raw data or the method",
+        ))
+    }
+}
+
+/// Whether some event of the method is a scan and not SRM. False when the method cannot be read:
+/// opening the file then says why.
+pub(crate) fn has_scans(c: &mut cfb::CompoundFile<std::fs::File>) -> bool {
+    mass_parameters(c)
+        .and_then(|b| parse_mass_parameters(&b, &mut Vec::new()))
+        .is_ok_and(|method| method.values().any(|e| e.mode != SRM_MODE))
+}
+
+/// Whether Q1 or Q3 of a block (1e-2 m/z) is the method's (1e-4 m/z).
+pub(crate) fn q_agrees(block: u32, method: u32) -> bool {
+    (u64::from(block) * BLOCK_MZ_UNITS).abs_diff(u64::from(method)) <= Q_TOLERANCE
 }
 
 /// The mass parameters in the method (UTF-16 XML), as hexadecimal digits.
@@ -284,7 +325,7 @@ const MAX_BLOCK_CHANNELS: usize = 65_536;
 
 /// Inflates one block to at most `limit` bytes, the size its header claims, itself bounded
 /// by [`MAX_BLOCK_CHANNELS`], so a crafted block cannot expand without bound.
-fn inflate(b: &[u8], limit: usize, what: &str) -> Result<Vec<u8>> {
+pub(crate) fn inflate(b: &[u8], limit: usize, what: &str) -> Result<Vec<u8>> {
     if limit > BLOCK_HEADER + MAX_BLOCK_CHANNELS * BLOCK_CHANNEL {
         return Err(malformed(format!(
             "{what}: claims {limit} decompressed bytes, over the {MAX_BLOCK_CHANNELS}-channel limit"
@@ -298,7 +339,7 @@ fn inflate(b: &[u8], limit: usize, what: &str) -> Result<Vec<u8>> {
 }
 
 /// The polarity of a block, from its scan mode; refuses modes unlike the verified ones.
-fn block_polarity(mode: u16, what: &str) -> Result<Polarity> {
+pub(crate) fn block_polarity(mode: u16, what: &str) -> Result<Polarity> {
     if mode & 0x0FFC != 0x0D18 {
         return Err(unsupported(format!(
             "{what}: block mode {mode:#06x} was not observed (verified: 0x0d18 to 0x0d1b, with any highest digit)"
@@ -423,16 +464,13 @@ impl SrmFile {
                 "no {METHOD_STORAGE}: not an LCMS-8040, 8050 or 8060, the models compared with msconvert"
             ));
         }
-        let parameters = if c.is_stream("/TLM Raw Data/Mass Parameters") {
-            read_stream(&mut c, "/TLM Raw Data/Mass Parameters")?
-        } else if c.is_stream(METHOD_STREAM) {
-            method_mass_parameters(&read_stream(&mut c, METHOD_STREAM)?)?
-        } else {
-            return Err(unsupported(
-                "no mass parameters, in the raw data or the method",
-            ));
-        };
-        let method = parse_mass_parameters(&parameters, &mut notes)?;
+        let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut notes)?;
+        if let Some((event, e)) = method.iter().find(|(_, e)| e.mode != SRM_MODE) {
+            return Err(unsupported(format!(
+                "event {event} is not SRM (scan mode {:#04x}); ScanFile reads triple-quadrupole scans",
+                e.mode
+            )));
+        }
         let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
         let raw = read_stream(&mut c, "/TLM Raw Data/MS Raw Data")?;
         if idx.is_empty() || !idx.len().is_multiple_of(INDEX_RECORD) {
@@ -498,10 +536,7 @@ impl SrmFile {
                 let y = y & INTENSITY;
                 if s.2.is_empty() {
                     let (mq1, mq3, _) = channels[ch];
-                    let near = |block: u32, m: u32| {
-                        (u64::from(block) * BLOCK_MZ_UNITS).abs_diff(u64::from(m)) <= Q_TOLERANCE
-                    };
-                    if !near(q1, mq1) || !near(q3, mq3) {
+                    if !q_agrees(q1, mq1) || !q_agrees(q3, mq3) {
                         return Err(unsupported(format!(
                             "{what}: event {event} channel {} Q1/Q3 differ from Mass Parameters",
                             ch + 1
@@ -681,7 +716,14 @@ mod tests {
                 .enumerate()
                 .map(|(i, &window)| {
                     let channels = Vec::new();
-                    (i as u32, Event { window, channels })
+                    (
+                        i as u32,
+                        Event {
+                            window,
+                            channels,
+                            ..Default::default()
+                        },
+                    )
                 })
                 .collect();
             segments(&method)

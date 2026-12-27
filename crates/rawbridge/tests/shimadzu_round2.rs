@@ -9,7 +9,7 @@
 //!   LCMS-8060 scheduled MRM.
 //! - MTBLS16604, MSV000100356, MTBLS14423 and MTBLS2376: SRM with other smoothing settings, and
 //!   `smoothing-synthetic`: edited copies of the MTBLS14423 file.
-//! - the files of `srm_random_files`, drawn at random, and MSV000087242 (triple-quadrupole scans).
+//! - the files of `srm_random_files`, drawn at random.
 //!
 //! Known differences, asserted here (docs/differences/reader-shimadzu.md):
 //! - single quadrupole: no TIC chromatogram (the vendor's smoothing is not reproduced);
@@ -358,20 +358,6 @@ fn srm_smoothing_rules() {
             assert_eq!(r, (6, 2912, 2912), "{name}");
         }
     }
-}
-
-/// Full scans with triggered product ion scans (MSV000087242): refused, as the SDK's peak picking,
-/// which gives their base peak and TIC, is not reproduced.
-#[test]
-fn triple_quadrupole_scans_fail_closed() {
-    let lcd = root().join("MSV000087242/FE86.lcd");
-    if !present(&[&lcd]) {
-        return;
-    }
-    let e = ReaderShimadzu
-        .read(lcd.to_str().unwrap(), &[], 0, &ReaderConfig::default())
-        .expect_err("refused");
-    assert!(e.to_string().contains("is not SRM"), "{e}");
 }
 
 /// Smoothing settings that cannot be applied give the stored counts and one warning.

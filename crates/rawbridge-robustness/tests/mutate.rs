@@ -1315,13 +1315,17 @@ fn shimadzu_srm_stream_headers() {
 }
 
 /// An SRM file of an older LabSolutions, with uncompressed blocks and its parameters in the method,
-/// and a Q-TOF file with centroids only and longer scan headers: public MSV000079642 and
-/// MSV000100201 under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
+/// a Q-TOF file with centroids only and longer scan headers, and triple-quadrupole SIM and product
+/// ion scans: public MSV000079642, MSV000100201 and MSV000095616 under `~/Data/public/rawbridge/shimadzu`, skipped when absent.
 #[test]
 fn shimadzu_public_layouts_lcd() {
     for (name, file) in [
         ("MSV000079642", "control_laboratory_MG_S6_strain_2.lcd"),
         ("MSV000100201", "20240904_ED875.lcd"),
+        (
+            "MSV000095616",
+            "SM_Endo_Batch_TrialEtOAcExtracts_15_injection10_MeOHBlank_1_001.lcd",
+        ),
     ] {
         let Some(p) = home().map(|h| {
             h.join("Data/public/rawbridge/shimadzu")

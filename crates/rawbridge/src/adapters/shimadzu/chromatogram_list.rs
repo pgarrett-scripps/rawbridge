@@ -74,6 +74,8 @@ impl ChromatogramListShimadzu {
                 );
                 return Ok(());
             }
+            // no TIC; the decoder's note says so
+            RawFile::Scans(_) => return Ok(()),
             RawFile::Srm(f) => {
                 let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
                     let index = self.index.len();

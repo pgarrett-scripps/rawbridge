@@ -175,6 +175,10 @@ name = "shimadzu_round2"
 required-features = ["shimadzu"]
 
 [[test]]
+name = "shimadzu_scans"
+required-features = ["shimadzu"]
+
+[[test]]
 name = "mobilion_public_data"
 required-features = ["mobilion"]
 

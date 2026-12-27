@@ -11,7 +11,7 @@ ProteoWizard test files next to the output of ProteoWizard msconvert
 was used, opened or analysed, and no code was taken from other readers.
 
 Two numeric constants and how they are applied (MASS_MULTIPLIER = 1/10000 and
-TIME_MULTIPLIER = 0.001, both multiplied; used in src/srm.rs and src/quad.rs) and three facts
+TIME_MULTIPLIER = 0.001, both multiplied; used in src/srm.rs, src/quad.rs and src/scan.rs) and three facts
 about pwiz's SRM output (absolute collision energy, unsmoothed chromatogram intensities, TIC as
 a per-time sum) were taken from ProteoWizard
 pwiz/data/vendor_readers/Shimadzu/ShimadzuRawData.cs (https://github.com/ProteoWizard/pwiz,

@@ -767,7 +767,8 @@ pub struct QtofSpectrum {
     pub profile: (Vec<f64>, Vec<f64>),
     /// Centroid points (m/z, intensity).
     pub centroid: (Vec<f64>, Vec<f64>),
-    /// Selected ion m/z of an MS2 scan (pwiz `getPrecursorInfo`); `None` for MS1.
+    /// Selected ion m/z of an MS2 scan (pwiz `getPrecursorInfo`); `None` for MS1, except where the
+    /// SDK gives one: triple-quadrupole scans, at MS1 the start of the range.
     pub precursor_mz: Option<f64>,
     /// Precursor charge of an MS2 scan, where the vendor reports one.
     pub precursor_charge: Option<u32>,

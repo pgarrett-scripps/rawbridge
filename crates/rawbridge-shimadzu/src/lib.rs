@@ -4,7 +4,7 @@
 //! (DDA), positive and negative polarity: profile and centroid spectra, precursor m/z of MS2
 //! scans, run metadata, and the TIC chromatogram of MS1-only files ([`LcdFile`]); single-
 //! quadrupole LCMS-2020 scans in `Mass Raw Data` ([`QuadFile`]); triple-quadrupole SRM
-//! chromatograms in `TLM Raw Data` ([`SrmFile`]). Every other `.lcd` variant fails closed with
+//! chromatograms ([`SrmFile`]) and scans ([`ScanFile`]) in `TLM Raw Data`. Every other `.lcd` variant fails closed with
 //! [`Error::Unsupported`]. The rules and the fixture each was observed on are
 //! in `docs/differences.md`.
 //!
@@ -34,12 +34,14 @@
 mod error;
 pub mod lcd;
 pub mod quad;
+pub mod scan;
 mod smooth;
 pub mod srm;
 
 pub use error::{Error, Result};
 pub use lcd::{Calibration, LcdFile, Polarity, QtofSpectrum};
 pub use quad::QuadFile;
+pub use scan::ScanFile;
 pub use srm::{SrmFile, SrmTransition};
 
 /// The kind of mass spectrometer data in an `.lcd` file, by its storage.
@@ -51,6 +53,8 @@ pub enum LcdKind {
     SingleQuad,
     /// `TLM Raw Data`: triple-quadrupole SRM ([`SrmFile`]).
     Srm,
+    /// `TLM Raw Data`: triple-quadrupole scans ([`ScanFile`]).
+    TripleQuadScans,
     /// Anything else (IT-TOF, GC-MS, no MS data): [`LcdFile::open`] names it and refuses.
     Other,
 }
@@ -59,13 +63,17 @@ pub enum LcdKind {
 /// public files carry empty ones of other kinds (MTBLS1960, single quadrupole, has an empty
 /// `TLM Raw Data`; PXD080316 and PXD080393, SRM, have an empty `QTFL RawData`).
 pub fn kind(path: &std::path::Path) -> Result<LcdKind> {
-    let c = cfb::open(path).map_err(|e| {
+    let mut c = cfb::open(path).map_err(|e| {
         Error::Malformed(format!("[Reader_Shimadzu] not an OLE2 compound file ({e})"))
     })?;
     Ok(if c.is_stream("/QTFL RawData/Mass Parameters") {
         LcdKind::Qtof
     } else if c.is_stream("/TLM Raw Data/MS Raw Data") {
-        LcdKind::Srm
+        if srm::has_scans(&mut c) {
+            LcdKind::TripleQuadScans
+        } else {
+            LcdKind::Srm
+        }
     } else if c.is_stream("/Mass Raw Data/MS Raw Data") {
         LcdKind::SingleQuad
     } else {

@@ -231,10 +231,33 @@ PXD080393 `PRT_G495F-1F22.lcd` (LCMS-8060), and 12 public files drawn at random,
   to 0x0D1B, 0xCD18 to 0xCD1B, 0xDD1A, 0xDD1B; bit 1 changes from block to block without an effect on msconvert's output. Any
   other mode fails closed, as does an event whose polarity changes or contradicts the method, or any event, channel count or
   Q1/Q3 that disagrees with it.
-- **Triple-quadrupole scans fail closed** (MSV000087242: full scans with triggered product ion scans). Their profile is
-  decoded (a 60-byte header, u32 counts every 0.1 m/z, then a 9-point quadratic Savitzky-Golay filter, negative values 0, rounded
-  down: all 46,202,394 points equal), but base peak and TIC come from the SDK's peak picking, whose centroid position is
-  not reproduced for asymmetric peaks.
+
+## Triple-quadrupole scans (`TLM Raw Data`, since 2026-12-27)
+
+Full, product ion, precursor ion and neutral loss scans, and SIM. Every spectrum of five public files drawn at random
+(`crates/rawbridge/tests/shimadzu_scans.rs`: MSV000087242, MSV000088672, MSV000088974, MSV000094482, MSV000095616; 28,363
+spectra, 281,632,449 profile points) has msconvert's m/z, intensities, time, polarity, MS level, precursor and scan window.
+
+- **Not msconvert's: base peak and TIC of a profile.** The SDK takes them from its own peak picking, whose centroid position is
+  not reproduced for asymmetric peaks. Here they are the highest point and the sum of the points of the profile; that sum is
+  several times msconvert's TIC, since a peak has many points. No TIC chromatogram is written. One warning says so.
+  SIM spectra have msconvert's base peak and TIC.
+- **`peakPicking vendor`** has no stored centroids to return for the profiles: the local maximum picker is used, with a warning.
+  It keeps samples of intensity 0, as msconvert's does, and these profiles hold every sample: 19,491 of 19,501 points of the
+  first scan of MSV000087242 stay. `--filter "zeroSamples removeExtra"` or `peakPicking gaussian` leave the peaks.
+- Blocks are found and compressed as those of SRM. Header: time (ms) at 0, event at 8, scan number from 0 at 16, scan mode (u16)
+  at 20, polarity bit in the u16 at 32 and again at 36, point count at 40, the ranges of Q1 at 44 and of Q3 at 52 (two u32 each,
+  1/100 m/z). A profile has a u32 count every 0.1 m/z from byte 60; SIM has SRM's channels from byte 44, with Q1 = Q3.
+- Scan modes: 0x0A full, 0x0B SIM (both MS1), 0x0E product ion, 0x10 precursor ion, 0x12 neutral loss (all MS2). Another
+  mode, or a file with SRM and scans, fails closed.
+- **Profile**: a 9-point quadratic Savitzky-Golay filter (-21, 14, 39, 54, 59, 54, 39, 14, -21) / 231 over the whole block, with zeros
+  beyond its ends, negative values 0, rounded down. The top bit of a count is a flag, as in SRM.
+- **Scan window**: from the event record of the method, Q1 at 242 and Q3 at 250 (two u32 each, 1/10000 m/z); Q3's for product ion
+  scans, else Q1's. The block starts and ends outside it; only points inside are reported. The first point need not
+  be at the window's start: 350.04 for a window from 350 (MSV000088672).
+- **Precursor**, as msconvert reports it: Q1 of a product ion scan, the product of a precursor ion scan, the loss
+  of a neutral loss scan (Q1 minus Q3). MS1 scans have one too: the start of the block's range, or the first SIM channel.
+- A SIM spectrum's scan window is the first channel to 0, as msconvert writes it.
 
 ## Chromatogram smoothing (2026-12-26)
 
@@ -283,7 +306,7 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
   - GC-MS;
   - PDA-only files.
 - Single-quadrupole files with other scan modes or intensity widths.
-- SRM: srmAsSpectra, triple-quadrupole scans, and the other conditions above.
+- SRM: srmAsSpectra, and the other conditions above.
 - MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, scan header codes or events the
   decoder has not verified, and the other decoder conditions listed in
   `crates/rawbridge-shimadzu/docs/differences.md`.

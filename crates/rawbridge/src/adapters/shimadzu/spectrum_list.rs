@@ -61,6 +61,14 @@ impl SpectrumListShimadzu {
         self.default_instrument_configuration = ic;
     }
 
+    /// Whether the centroids of a scan (1-based) are in the file.
+    fn has_stored_centroids(&self, scan: usize) -> bool {
+        match &*self.rawfile {
+            RawFile::Scans(f) => !f.is_profile(scan),
+            _ => true,
+        }
+    }
+
     /// pwiz `createIndex`.
     fn create_index(&mut self) {
         for i in 1..=self.rawfile.scan_count() {
@@ -109,7 +117,8 @@ impl SpectrumListShimadzu {
         result.set_value(MS_ms_level, ms_level);
 
         // decide whether to use Points or Peaks to populate data arrays
-        let do_centroid = ms_levels_to_centroid(ms_level);
+        let do_centroid =
+            ms_levels_to_centroid(ms_level) && self.has_stored_centroids(ie.scan_number);
 
         let spectrum = self
             .rawfile
@@ -140,7 +149,8 @@ impl SpectrumListShimadzu {
         }
         result.scan_list.scans.push(scan);
 
-        if ms_level > 1 {
+        // msconvert writes a precursor for triple-quadrupole MS1 scans too: the start of the range
+        if ms_level > 1 || spectrum.precursor_mz.is_some() {
             // pwiz writes the SDK's precursor m/z as both the isolation window target and the
             // selected ion, with beam-type CID; the decoder takes it from `QTFL RawData/DDA`.
             let precursor_mz = spectrum.precursor_mz.ok_or_else(|| {
@@ -227,9 +237,16 @@ impl StoredCentroids for SpectrumListShimadzu {
     }
 
     /// The decoder reads the stored centroid list of every scan, profile or not, and fails
-    /// without one.
-    fn coverage(&self, _ms_levels: &IntegerSet) -> StoredCentroidCoverage {
-        StoredCentroidCoverage::All
+    /// without one. Only triple-quadrupole scans have none: the SDK picks peaks when it reads them.
+    fn coverage(&self, ms_levels: &IntegerSet) -> StoredCentroidCoverage {
+        StoredCentroidCoverage::of(
+            (1..=self.index.len())
+                .filter(|&scan| {
+                    !self.has_stored_centroids(scan)
+                        && ms_levels.contains(self.rawfile.ms_level(scan))
+                })
+                .map(|_| false),
+        )
     }
 
     fn spectrum_with_stored_centroids(

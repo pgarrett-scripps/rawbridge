@@ -52,7 +52,7 @@ use crate::adapters::shimadzu::lcd::{LcdFile, Polarity, QtofSpectrum};
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
-use rawbridge_shimadzu::{LcdKind, QuadFile, SrmFile, SrmTransition};
+use rawbridge_shimadzu::{LcdKind, QuadFile, ScanFile, SrmFile, SrmTransition};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -97,7 +97,7 @@ impl Reader for ReaderShimadzu {
     }
 }
 
-/// The decoded file (pwiz `ShimadzuReader`): one of the three verified data kinds.
+/// The decoded file (pwiz `ShimadzuReader`): one of the four verified data kinds.
 pub enum RawFile {
     /// LCMS-9030 Q-TOF.
     Qtof(LcdFile),
@@ -105,6 +105,8 @@ pub enum RawFile {
     Quad(QuadFile),
     /// Triple-quadrupole SRM.
     Srm(SrmFile),
+    /// Triple-quadrupole scans.
+    Scans(ScanFile),
 }
 
 impl RawFile {
@@ -113,6 +115,7 @@ impl RawFile {
         Ok(match rawbridge_shimadzu::kind(path)? {
             LcdKind::SingleQuad => RawFile::Quad(QuadFile::open(path)?),
             LcdKind::Srm => RawFile::Srm(SrmFile::open(path)?),
+            LcdKind::TripleQuadScans => RawFile::Scans(ScanFile::open(path)?),
             LcdKind::Qtof | LcdKind::Other => RawFile::Qtof(LcdFile::open(path)?),
         })
     }
@@ -122,6 +125,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.system_name(),
             RawFile::Quad(f) => f.system_name(),
+            RawFile::Scans(f) => f.system_name(),
             RawFile::Srm(f) => f.system_name(),
         }
     }
@@ -131,6 +135,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.analysis_date(),
             RawFile::Quad(f) => f.analysis_date(),
+            RawFile::Scans(f) => f.analysis_date(),
             RawFile::Srm(f) => f.analysis_date(),
         }
     }
@@ -140,6 +145,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.scan_count(),
             RawFile::Quad(f) => f.scan_count(),
+            RawFile::Scans(f) => f.scan_count(),
             RawFile::Srm(_) => 0,
         }
     }
@@ -149,6 +155,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.ms_levels(),
             RawFile::Quad(f) => f.ms_levels(),
+            RawFile::Scans(f) => f.ms_levels(),
             RawFile::Srm(_) => Vec::new(),
         }
     }
@@ -158,6 +165,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.ms_level(scan),
             RawFile::Quad(f) => f.ms_level(scan),
+            RawFile::Scans(f) => f.ms_level(scan),
             RawFile::Srm(_) => 0,
         }
     }
@@ -167,6 +175,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.polarity(scan),
             RawFile::Quad(f) => f.polarity(scan),
+            RawFile::Scans(f) => f.polarity(scan),
             RawFile::Srm(_) => Polarity::Positive,
         }
     }
@@ -176,6 +185,7 @@ impl RawFile {
         match self {
             RawFile::Qtof(f) => f.spectrum(scan),
             RawFile::Quad(f) => f.spectrum(scan),
+            RawFile::Scans(f) => f.spectrum(scan),
             RawFile::Srm(_) => Err(rawbridge_shimadzu::Error::Malformed(format!(
                 "[Reader_Shimadzu] scan {scan}: SRM files have no spectra"
             ))),
@@ -188,6 +198,7 @@ impl RawFile {
             RawFile::Qtof(_) => &[],
             RawFile::Quad(f) => f.notes(),
             RawFile::Srm(f) => f.notes(),
+            RawFile::Scans(f) => f.notes(),
         }
     }
 

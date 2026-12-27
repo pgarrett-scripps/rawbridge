@@ -5,6 +5,8 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
+- Triple-quadrupole scans: `ScanFile`, and `LcdKind::TripleQuadScans` for such files (was: `LcdKind::Srm`, and
+  `SrmFile::open` refused them).
 - SRM: the top bit of a stored intensity is a flag and no longer part of the count. New
   `SrmFile::smoothed_chromatogram` and `smoothed_tic`: the values Shimadzu's SDK returns, smoothed by the
   file's settings; `chromatogram` and `tic` stay the stored counts. `LcdFile::tic` follows the same settings.

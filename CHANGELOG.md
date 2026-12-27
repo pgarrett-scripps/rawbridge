@@ -8,6 +8,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Shimadzu: triple-quadrupole scans are read:** full, product ion, precursor ion and neutral loss scans, and SIM. Such
+  runs were refused. All 28,363 spectra of five public files have msconvert's m/z, intensities, precursors and times. Base
+  peak and TIC of profiles are taken from the profile, not from Shimadzu's peak picking as msconvert's, with a warning.
 - **Waters: MRM runs of newer triple quadrupoles give their chromatograms.** Values stored in 4 bytes were not read, and
   every SRM chromatogram was left out with a warning (212 of 212 in PXD045304, Xevo TQ-XS). They equal msconvert's,
   as do the spectra of `--srmAsSpectra`.
@@ -31,9 +34,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   left out, without a warning.
 - **Shimadzu: more runs are read.** SRM in negative polarity, of older LabSolutions versions and of the LCMS-8040; Q-TOF
   runs that were never mass corrected, that hold centroids only, of LabSolutions 5.120, or with a peak at the edge of the
-  m/z window. Of 25 public runs drawn at random msconvert reads 18; rawbridge read 3 and reads 17 now, equal in every
-  spectrum and SRM point (msconvert's TIC for DDA runs is still left out). The last one holds
-  triple-quadrupole scans. See docs/differences/reader-shimadzu.md.
+  m/z window. Of 25 public runs drawn at random msconvert reads 18; rawbridge read 3 and reads all 18 now, equal in every
+  spectrum and SRM point (msconvert's TIC for DDA runs is still left out). See docs/differences/reader-shimadzu.md.
 - **Agilent: more runs are read.** Triple quadrupole MRM of newer software (B.07 to 12.3; 12 and 16 bytes per point),
   with retention time windows, both polarities, and collision energies that only the acquisition method holds; single
   quadrupoles (GC-MS, electron ionization); SIM, alone or with full scans; ion mobility demultiplexed after the run, and
