@@ -576,7 +576,6 @@ struct DdaRecord {
     event: u32,
     rt_ms: u64,
     scan: usize,
-    survey_cycle: u32,
     precursor_mz: u64,
     survey_peak_intensity: Option<u64>,
 }
@@ -602,7 +601,6 @@ fn parse_dda(b: &[u8]) -> Result<Vec<DdaRecord>> {
                 event: u32::try_from(one(&d, 10)?).map_err(|_| bad())?,
                 rt_ms: one(&d, 20)?,
                 scan: usize::try_from(one(&d, 30)?).map_err(|_| bad())?,
-                survey_cycle: u32::try_from(one(&d, 40)?).map_err(|_| bad())?,
                 precursor_mz: one(&precursor, 10)?,
                 survey_peak_intensity,
             });
@@ -648,32 +646,6 @@ pub(crate) fn parse_system_name(b: &[u8]) -> Option<String> {
     Some(text[start..end].to_string())
 }
 
-/// Largest distance (m/z) between a DDA record's precursor m/z and the survey peak it names.
-/// The largest in the three verified DDA runs is 0.0019; a peak of equal raw intensity farther
-/// away is another ion.
-const MAX_SURVEY_DISTANCE: f64 = 0.01;
-
-/// Of `candidates`, pairs of the recorded and the reported m/z of a peak, the reported m/z of the
-/// one recorded nearest `target`; `None` when two are equally near or none is within
-/// [`MAX_SURVEY_DISTANCE`].
-fn nearest_survey_mz(candidates: impl Iterator<Item = (f64, f64)>, target: f64) -> Option<f64> {
-    let mut best: Option<(f64, f64)> = None; // (distance, m/z)
-    let mut tie = false;
-    for (recorded, mz) in candidates {
-        let dist = (recorded - target).abs();
-        match best {
-            Some((b, _)) if dist > b => {}
-            Some((b, _)) if dist == b => tie = true,
-            _ => {
-                best = Some((dist, mz));
-                tie = false;
-            }
-        }
-    }
-    best.filter(|&(dist, _)| !tie && dist <= MAX_SURVEY_DISTANCE)
-        .map(|(_, mz)| mz)
-}
-
 /// Per-scan entry of the index.
 #[derive(Clone, Copy, Debug)]
 struct ScanEntry {
@@ -682,8 +654,8 @@ struct ScanEntry {
     cycle: u32,
     /// Position of the scan's event in `LcdFile::events`.
     event: usize,
-    /// For a dependent scan: its `QTFL RawData/DDA` record and the survey scan (1-based).
-    dda: Option<(DdaRecord, usize)>,
+    /// For a dependent scan: its `QTFL RawData/DDA` record.
+    dda: Option<DdaRecord>,
     /// `None` in a file without profile data.
     profile: Option<ProfileEntry>,
     centroid_offset: u64,
@@ -953,8 +925,7 @@ impl LcdFile {
             .and_then(|b| parse_sum_tic(&b, &ms1))
             .map_err(|e| e.to_string());
 
-        // dependent scans: each MS2 scan has one DDA record naming its survey cycle; the
-        // survey scan is the MS1 scan of that cycle
+        // dependent scans: each MS2 scan has one DDA record
         for d in &dda {
             let entry = d
                 .scan
@@ -977,16 +948,7 @@ impl LcdFile {
                     d.scan
                 )));
             }
-            let survey = scans
-                .iter()
-                .position(|s| s.cycle + 1 == d.survey_cycle && events[s.event].ms_level == 1)
-                .ok_or_else(|| {
-                    unsupported(format!(
-                        "scan {}: no MS1 survey scan in cycle {}",
-                        d.scan, d.survey_cycle
-                    ))
-                })?;
-            scans[d.scan - 1].dda = Some((*d, survey + 1));
+            scans[d.scan - 1].dda = Some(*d);
         }
         if let Some(i) = scans
             .iter()
@@ -1232,33 +1194,17 @@ impl LcdFile {
             .collect())
     }
 
-    /// pwiz precursor m/z of a dependent scan. When the DDA record carries the survey peak's
-    /// raw intensity, the vendor reports the m/z of that survey centroid peak (the one with
-    /// that intensity nearest the recorded m/z); otherwise the recorded m/z rounded to 4
-    /// decimals. Both rules reproduce all 814 MS2 scans of the DDA runs.
-    fn precursor_mz(&self, d: &DdaRecord, survey: usize) -> Result<f64> {
-        let target = d.precursor_mz as f64 / MZ_SCALE;
-        let Some(want) = d.survey_peak_intensity else {
-            return Ok(round4(target));
-        };
-        let (_, ch) = self.headers(survey)?;
-        let cal = self.calibration_for(&self.events[self.scans[survey - 1].event]);
-        let peaks = self.centroid_raw(survey, &ch)?;
-        // the recorded m/z is from before a mass correction (6.7 ppm in MSV000100201)
-        let recorded = Calibration {
-            correction: None,
-            ..cal
-        };
-        let candidates = peaks
-            .iter()
-            .filter(|&&(_, y)| u64::from(y) == want)
-            .map(|&(x, _)| (recorded.time_mz(x), cal.time_mz(x)));
-        nearest_survey_mz(candidates, target).ok_or_else(|| {
-            unsupported(format!(
-                "scan {}: survey scan {survey} has no single centroid peak of raw intensity {want} within {MAX_SURVEY_DISTANCE} of precursor m/z {target}",
-                d.scan
-            ))
-        })
+    /// pwiz precursor m/z of a dependent scan: the recorded m/z, with the file's mass correction
+    /// when the record also has the intensity of the survey peak (without it, it stays
+    /// uncorrected). This gives all 37,432 MS2 scans of the nine DDA runs compared.
+    fn precursor_mz(&self, scan: usize, d: &DdaRecord) -> f64 {
+        let mz = d.precursor_mz as f64 / MZ_SCALE;
+        let cal = self.calibration_for(self.event(scan));
+        if cal.correction.is_none() || d.survey_peak_intensity.is_none() {
+            return round4(mz);
+        }
+        let raw = (mz.sqrt() - cal.intercept) / cal.slope * TIME_SCALE;
+        cal.rounded(cal.reported_mz(raw))
     }
 
     /// The profile points of `scan`, between the ends of its m/z window. `empty`: the scan has no
@@ -1508,10 +1454,7 @@ impl LcdFile {
             sum_y: sum_y as f64,
             profile,
             centroid: (c_mz, c_int),
-            precursor_mz: e
-                .dda
-                .map(|(d, survey)| self.precursor_mz(&d, survey))
-                .transpose()?,
+            precursor_mz: e.dda.map(|d| self.precursor_mz(scan, &d)),
         })
     }
 
@@ -1622,15 +1565,6 @@ mod tests {
         // a length-delimited and a repeated field 20
         assert_eq!(read(&[0xA2, 0x01, 1, 1]), Err(()));
         assert_eq!(read(&[0xA0, 0x01, 1, 0xA0, 0x01, 1]), Err(()));
-    }
-
-    #[test]
-    fn survey_peak_must_be_near_the_precursor() {
-        let near = |c: &[f64]| nearest_survey_mz(c.iter().map(|&mz| (mz, mz)), 500.0);
-        assert_eq!(near(&[300.0, 500.001, 500.004]), Some(500.001));
-        assert_eq!(near(&[499.5, 500.5]), None); // equally near
-        assert_eq!(near(&[300.0]), None); // same intensity, another ion
-        assert_eq!(near(&[]), None);
     }
 
     #[test]

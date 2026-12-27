@@ -14,12 +14,13 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
   MSV000084197). Files without a mass correction cache whose settings ask for none, corrections without a
   constant term, centroid-only runs, 72-byte scan headers and intensity divisors that are multiples of 8 are
   read. Profiles are cut at the m/z window, with interpolated end points. m/z ties round as the vendor's.
+  A precursor m/z is the recorded one with the mass correction (was: that of the survey peak it names, and a
+  scan was refused without such a peak).
 - Files are refused where a missing or unexpected value was read as a default: no known
   calibration table number (was: first calibration table), no `Mass Correction Cache` while the settings
   ask for a correction, or no entry for a polarity (was: no correction), an unknown field in a calibration table (was: point left
   out of the fit), an unknown SRM block mode (was: positive), a scan event
-  polarity or survey intensity of the wrong type (was: absent), and a precursor whose nearest
-  survey peak is over 0.01 m/z away (was: that peak's m/z). No verified file is affected.
+  polarity or survey intensity of the wrong type (was: absent). No verified file is affected.
 - Single-quadrupole LCMS-2020 data (`Mass Raw Data`): `QuadFile`, and `kind()` to pick the
   reader by the data stream present. Verified on every scan of MetaboLights MTBLS1960 `st.lcd`.
 - Scan header byte 0x25 (0 or 1) is accepted; the value width is the

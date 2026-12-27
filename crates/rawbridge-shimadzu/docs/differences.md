@@ -132,15 +132,17 @@ in addition to the ones above:
   holds the result per polarity (10 positive, 20 negative): field 10 = {10: c0, 20: c1} as doubles. The
   m/z of raw time t is then (a + b·(c0 + c1·t)/1e12)², with a, b fitted to the **first** calibration table
   of the polarity (not the third, which the fixture uses; see m/z calibration above). The precursor m/z in `DDA` is
-  from before the correction, and is compared so. This reproduces all 152,932 centroid
+  from before the correction. This reproduces all 152,932 centroid
   and 936,034 profile points of both runs; no table fits without the correction.
 - **Precursors.** `QTFL RawData/DDA`: field 10 per survey, each with field 60 per dependent scan {10: event,
   20: rt ms, 30: scan number, 40: survey cycle number, 70: {10: precursor m/z·1e9, 20: raw intensity of the
   survey peak}}. The reported precursor m/z (pwiz `PrecursorMzList[0]`) is:
-  - when 70.20 is present: the m/z of the survey scan's centroid with that raw intensity, nearest 70.10
-    (unique in all cases; 699 scans);
-  - otherwise: 70.10 / 1e9 rounded to 4 decimals (115 scans).
-  The survey scan is the MS1 scan of cycle 40. Every MS2 scan has exactly one DDA record.
+  - when 70.20 is present and the file has a mass correction: 70.10 / 1e9, corrected like any other m/z (its raw time
+    is c0 + c1·t, with t the time of the recorded m/z);
+  - otherwise: 70.10 / 1e9 rounded to 4 decimals.
+  This gives all 37,432 MS2 scans of nine runs. Until 2026-12-27 the reader took the m/z of the survey scan's centroid
+  with that intensity, which is the same ion; copies of two files with another calibration table showed that msconvert
+  does not. Every MS2 scan has exactly one DDA record.
 - **TIC chromatogram.** `Centroid SumTIC` has one record per MS1 scan (rt, MS1 ordinal, TIC). The oracle's TIC
   has 13283 points for the positive run's 13073 scans; the rule is unknown, so the TIC of a file with MS2
   scans fails closed.
@@ -165,8 +167,7 @@ in addition to the ones above:
   - triple-quadrupole SRM and single-quadrupole files (for example the pwiz `20140312_六mix_column_1 (scheduled)
     一个试.lcd`, whose 144 SRM chromatograms are therefore not produced);
   - PDA-only files.
-- MS2 scans without a `DDA` record (not data-dependent), MS levels above 2, or a DDA precursor whose survey
-  scan has no single centroid of the recorded intensity.
+- MS2 scans without a `DDA` record (not data-dependent) or MS levels above 2.
 - An event polarity field other than absent or 1; an event the index uses that `Mass Parameters` does not
   define.
 - Scan header codes other than (event, MS level, 0 or 2, profile flag).
