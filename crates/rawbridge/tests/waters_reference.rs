@@ -387,8 +387,8 @@ fn with_filter(raw: &str, filter: &str, cfg: &ReaderConfig) -> (SpectrumListPtr,
 
 /// Every form of `peakPicking` runs the open local-maximum picker on every Waters file, drift-bin
 /// (ion-mobility) and SONAR-block profile spectra included, like every other vendor (decision
-/// 2026-12-20: one open picker). Drift bins give one warning: their m/z differ from MassLynx by up
-/// to 2.4e-7 relative, so picked peaks may differ from pwiz (docs/differences/reader-waters.md).
+/// 2026-12-20: one open picker). Drift bins give one warning: their m/z differ from MassLynx by a
+/// few single-precision steps, so picked peaks may differ from pwiz (docs/differences/reader-waters.md).
 #[test]
 fn open_peak_picking_runs_on_drift_bins() {
     for (raw, drift) in [

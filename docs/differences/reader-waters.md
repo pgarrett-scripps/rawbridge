@@ -189,7 +189,9 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   Horner or power sum, square; a single-precision linear index-to-mass line). Arrays stay within the 1e-5
   tolerance (tier A), but pwiz's local-maximum picker depends on the exact spacing, so `peakPicking` on
   drift-bin and combined ion-mobility spectra can differ from pwiz; on HDMSe only the zero-intensity
-  points around the picked peaks do. No run compared differs by more than 2 steps (0.22 ppm the most, PXD028735): in all 11,836 combined
+  points around the picked peaks do. The largest difference seen is 3 steps (0.295 ppm, public PXD016059: 1,490
+  combined frames, no intensity or point count differs, all 1,515,462 picked peaks of 21 frames are there); this is an observation, not a
+  bound. Every other run compared stays within 2 steps (0.23 ppm). In all 11,836 combined
   frames of public PXD023738 (229,236,757 points) 30% of the points differ by one step and 19,245 points by two, 0.195 ppm
   at most, and no intensity or point count differs; all 60,487,120 picked peaks are equal. The first 14 scans of function 1 and the first of function 2 of
   public MSV000094672: 0.194 ppm at most, all 454,444 picked peaks equal, with 865,476 zero-intensity points beside
@@ -264,7 +266,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   because no stored centroids exist and the MassLynx centroider is not reconstructed; `vendor` gives one warning
   ([DIFFERENCES.md](../DIFFERENCES.md#vendor-peak-picking)). On ion mobility and SONAR drift bins, combined or not,
   pwiz uses its own local maximum picker for all three as well ("vendor centroiding requested but not available
-  for this file"). There the m/z differ from MassLynx by up to 2 single-precision steps (less than 2.4e-7 relative), so a
+  for this file"). There the m/z differ from MassLynx by a few single-precision steps (up to 3 seen, less than 3.6e-7 relative), so a
   peak can be picked differently, and each of the three filters gives one warning saying so. On HDMSe_Short_noLM all
   115,975 peaks equal msconvert's for all three; only zero-intensity points around peaks differ, in 179 of 400
   spectra. Tests: `open_peak_picking_runs_on_drift_bins`,
