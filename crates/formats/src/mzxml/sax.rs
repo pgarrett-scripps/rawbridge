@@ -1,12 +1,12 @@
 // Ported from ProteoWizard pwiz/utility/minimxml/SAXParser.cpp and SAXParser.hpp at ed8dc8a
 // (Apache-2.0). See NOTICE.
 
-//! Pull-style events over the mzML reader's tokenizer ([`XmlReader`]), plus the random-access
+//! Pull-style events over the mzML reader's tokenizer (`XmlReader`), plus the random-access
 //! byte source the mzXML reader parses from.
 //!
 //! pwiz parses from an `istream` position and stops when a handler returns `Done` or when the
-//! root handler's outermost element closes. [`Walker`] reproduces that: it checks that end tags
-//! match (`Illegal end tag`) and reports [`Ev::Finished`] once the first element it saw has
+//! root handler's outermost element closes. `Walker` reproduces that: it checks that end tags
+//! match (`Illegal end tag`) and reports `Ev::Finished` once the first element it saw has
 //! closed. Positions are byte offsets of a tag's `<`.
 
 use crate::mzml::read::io_error;
