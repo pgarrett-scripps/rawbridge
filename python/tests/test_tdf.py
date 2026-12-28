@@ -3,6 +3,7 @@
 import gc
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +22,8 @@ def run(timstof: Path) -> Iterator[rawbridge.Run]:
 
 
 def sql(path: Path, query: str) -> list[tuple]:
-    with sqlite3.connect(f"file:{path}/analysis.tdf?mode=ro&immutable=1", uri=True) as db:
+    uri = f"file:{path}/analysis.tdf?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         return db.execute(query).fetchall()
 
 
