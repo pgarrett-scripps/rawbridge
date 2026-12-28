@@ -20,6 +20,7 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListUimf;
 pub use spectrum_list::SpectrumListUimf;
 
+use crate::adapters::pwiz_conversion;
 use data::{FrameType, UimfFile};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
@@ -113,20 +114,7 @@ fn read_file(path: &Path, file: Arc<UimfFile>) -> Result<MSData> {
     msd.file_description.source_file_ptrs.push(Arc::new(source));
     msd.id = name(path.file_stem());
 
-    let mut pwiz = Software::new("pwiz");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_UIMF_conversion");
-    let mut method = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    method.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(method);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(&mut msd, "pwiz", "Reader_UIMF");
 
     let mut ic = InstrumentConfiguration::new("IC");
     ic.set_cv(MS_instrument_model);

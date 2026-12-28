@@ -11,6 +11,7 @@
 //! acquisitions are identified by pwiz's `Reader_Bruker::identify` but are not claimed here.
 
 pub(crate) mod chromatogram_list;
+pub(crate) mod common;
 mod spectrum;
 mod spectrum_list;
 mod tims;
@@ -18,112 +19,14 @@ mod tims;
 pub use chromatogram_list::ChromatogramListBruker;
 pub use spectrum_list::SpectrumListBruker;
 
+use crate::adapters::pwiz_conversion;
+use common::{BrukerFormat, add_software, case_insensitive_sha1, format};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tims::{Backend, CompassData};
-
-/// pwiz `Reader_Bruker_Format`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BrukerFormat {
-    Unknown,
-    Fid,
-    Yep,
-    Baf,
-    U2,
-    BafAndU2,
-    Tdf,
-    Tsf,
-}
-
-fn exists_ci(dir: &Path, names: &[&str]) -> bool {
-    names.iter().any(|n| dir.join(n).exists())
-}
-
-/// pwiz `detail::Bruker::format(path)`.
-pub fn format(path: &str) -> BrukerFormat {
-    let source = Path::new(path);
-    if !source.is_dir() {
-        let leaf = source
-            .file_name()
-            .map(|f| f.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let parent = source.parent().unwrap_or(Path::new(""));
-        let ext = source
-            .extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .unwrap_or_default();
-        return if leaf == "fid" && !parent.join("analysis.baf").exists() {
-            BrukerFormat::Fid
-        } else if ext == ".u2" {
-            BrukerFormat::U2
-        } else if leaf == "analysis.yep" {
-            BrukerFormat::Yep
-        } else if leaf == "analysis.baf" {
-            BrukerFormat::Baf
-        } else if leaf == "analysis.tdf" || leaf == "analysis.tdf_bin" {
-            BrukerFormat::Tdf
-        } else if leaf == "analysis.tsf" || leaf == "analysis.tsf_bin" {
-            BrukerFormat::Tsf
-        } else {
-            BrukerFormat::Unknown
-        };
-    }
-    if exists_ci(source, &["Analysis.tdf", "analysis.tdf"]) {
-        return BrukerFormat::Tdf;
-    }
-    if exists_ci(source, &["Analysis.tsf", "analysis.tsf"]) {
-        return BrukerFormat::Tsf;
-    }
-    if let Ok(entries) = std::fs::read_dir(source) {
-        let mut dirs: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            if d.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-            let fid = |p: &Path| p.join("fid").exists();
-            let no_baf = |p: &Path| !exists_ci(p, &["Analysis.baf", "analysis.baf"]);
-            if [
-                "1/1SRef", "1SRef", "1/1SLin", "1SLin", "1/1Ref", "1Ref", "1/1Lin", "1Lin",
-            ]
-            .iter()
-            .any(|s| fid(&d.join(s)))
-                || (fid(&d) && no_baf(&d))
-                || (fid(source) && no_baf(source))
-            {
-                return BrukerFormat::Fid;
-            }
-            break;
-        }
-    }
-    if exists_ci(source, &["Analysis.yep", "analysis.yep"]) {
-        return BrukerFormat::Yep;
-    }
-    let u2 = source
-        .file_name()
-        .map(|n| source.join(Path::new(n).with_extension("u2")))
-        .is_some_and(|p| p.exists());
-    if exists_ci(source, &["Analysis.baf", "analysis.baf"]) {
-        return if u2 {
-            BrukerFormat::BafAndU2
-        } else {
-            BrukerFormat::Baf
-        };
-    }
-    if u2 {
-        return BrukerFormat::U2;
-    }
-    BrukerFormat::Unknown
-}
 
 /// The TDF/TSF part of pwiz `Reader_Bruker` (pwiz registers it as `Reader_Bruker_BAF`, which
 /// identifies every Bruker format; this reader claims only "Bruker TDF" and "Bruker TSF").
@@ -224,38 +127,17 @@ fn read_data(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let mut api = Software::new("TIMS_SDK");
-    api.set_cv(MS_Bruker_software);
-    api.user_params.push(UserParam::new(
-        "software name",
-        "TIMS SDK",
-        "",
-        CVID_Unknown,
-    ));
-    api.version = "2.21.104.32".into();
-    msd.software_ptrs.push(Arc::new(api));
-
-    let acq_cvid = translate_as_acquisition_software(&data.global_text("AcquisitionSoftware"));
-    let mut acq = Software::new(cv_term_info(acq_cvid).short_name());
-    acq.set_cv(acq_cvid);
-    acq.version = data.global_text("AcquisitionSoftwareVersion");
-    let acq = Arc::new(acq);
-    msd.software_ptrs.push(acq.clone());
-
-    let mut pwiz = Software::new("pwiz_Reader_Bruker");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Bruker_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    // the unnamed software's family fallback does not list timsTOF, so Compass
+    let acq = add_software(
+        &mut msd,
+        ("TIMS_SDK", "TIMS SDK", "2.21.104.32"),
+        (
+            &data.global_text("AcquisitionSoftware"),
+            &data.global_text("AcquisitionSoftwareVersion"),
+        ),
+        MS_Compass,
+    );
+    let dp = pwiz_conversion(&mut msd, "pwiz_Reader_Bruker", "Reader_Bruker");
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);
 
@@ -334,63 +216,6 @@ fn read_data(
     msd.run.spectrum_list_ptr = Some(Arc::new(sl));
     msd.run.chromatogram_list_ptr = Some(Arc::new(cl));
     Ok(msd)
-}
-
-/// SHA-1 of a source file whose pwiz name ("Analysis.tdf") differs in case from the file on a
-/// case-sensitive file system ("analysis.tdf"). msconvert hashes source files by
-/// location + name, which finds the file on Windows; here the reader supplies the hash. Files
-/// found under their pwiz name are left to msconvert.
-fn case_insensitive_sha1(dir: &Path, name: &str) -> Result<Option<String>> {
-    if dir.join(name).is_file() {
-        return Ok(None);
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(None);
-    };
-    let Some(actual) = entries.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| {
-        p.is_file()
-            && p.file_name()
-                .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
-    }) else {
-        return Ok(None);
-    };
-    use sha1::{Digest, Sha1};
-    use std::io::Read;
-    let mut f = std::fs::File::open(&actual)?;
-    let mut h = Sha1::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(Some(
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
-    ))
-}
-
-/// pwiz `translateAsAcquisitionSoftware`.
-fn translate_as_acquisition_software(name: &str) -> CVID {
-    if name.is_empty() {
-        // instrument family fallback; timsTOF is not listed there, so Compass.
-        return MS_Compass;
-    }
-    let n = name.to_lowercase();
-    if n.contains("hct") {
-        MS_HCTcontrol
-    } else if n.contains("otofcontrol") {
-        MS_micrOTOFcontrol
-    } else if n.contains("compass") {
-        MS_Compass
-    } else if n.contains("apex") {
-        MS_apexControl
-    } else if n.contains("flex") {
-        MS_FlexControl
-    } else {
-        MS_Compass
-    }
 }
 
 /// `Frames.ScanMode` of a MALDI acquisition.
@@ -483,20 +308,6 @@ mod tests {
             "2017-09-27T01:05:30Z"
         );
         assert_eq!(start_time_stamp(""), "");
-    }
-
-    #[test]
-    fn acquisition_software_mapping() {
-        assert_eq!(
-            translate_as_acquisition_software("Bruker otofControl"),
-            MS_micrOTOFcontrol
-        );
-        assert_eq!(translate_as_acquisition_software("timsTOF"), MS_Compass);
-        assert_eq!(translate_as_acquisition_software(""), MS_Compass);
-        assert_eq!(
-            translate_as_acquisition_software("HCTcontrol"),
-            MS_HCTcontrol
-        );
     }
 
     #[test]

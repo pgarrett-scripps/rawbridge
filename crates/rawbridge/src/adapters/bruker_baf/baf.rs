@@ -11,6 +11,7 @@
 //! fixture verified.
 
 use super::self_check::SelfCheck;
+use crate::adapters::bruker::common::find_ci;
 use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker::baf::baf::dataset::BafDataset;
 use rawbridge_bruker::baf::baf::records::{
@@ -26,7 +27,7 @@ use rawbridge_msdata::warning;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 /// The writer id of the FT-ICR BAF verified against oracle output (fixture CsI_Pos_0_G1_000003.d).
@@ -1186,23 +1187,6 @@ impl BafData {
         }
         Ok((sp.mz, sp.intensity.into_iter().map(f64::from).collect()))
     }
-}
-
-/// `dir/name`, matching the name case-insensitively.
-pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
-    if exact.is_file() {
-        return Some(exact);
-    }
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| {
-            p.is_file()
-                && p.file_name()
-                    .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
-        })
 }
 
 #[cfg(test)]

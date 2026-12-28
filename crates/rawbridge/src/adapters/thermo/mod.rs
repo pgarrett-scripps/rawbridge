@@ -30,6 +30,7 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListThermo;
 pub use spectrum_list::SpectrumListThermo;
 
+use crate::adapters::pwiz_conversion;
 use crate::adapters::thermo::detail::{
     InstrumentModelType, MassAnalyzerType, ScanType, create_instrument_configurations_for_model,
     translate_as_inlet_type, translate_as_instrument_model, translate_as_ionization_type,
@@ -40,9 +41,6 @@ use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
 use std::path::Path;
 use std::sync::Arc;
-
-/// pwiz `Version::str()` of the reference build.
-pub const PWIZ_VERSION: &str = "3.0.26121";
 
 /// pwiz `Reader_Thermo::hasRAWHeader`: "\x01\xA1" followed by "Finnigan" in UTF-16LE.
 pub fn has_raw_header(head: &[u8]) -> bool {
@@ -285,20 +283,7 @@ fn fill_in_metadata(
     let xcalibur = Arc::new(xcalibur);
     msd.software_ptrs.push(xcalibur.clone());
 
-    let mut pwiz = Software::new("pwiz");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = PWIZ_VERSION.to_string();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Thermo_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(msd, "pwiz", "Reader_Thermo");
     // give ownership of dpPwiz to the SpectrumList (and ChromatogramList)
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);

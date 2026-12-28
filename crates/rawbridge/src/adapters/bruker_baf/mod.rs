@@ -38,114 +38,13 @@ pub use chromatogram_list::ChromatogramListBrukerBaf;
 pub use spectrum_list::SpectrumListBrukerBaf;
 
 use crate::adapters::bruker::chromatogram_list::read_chromatography_data_sqlite;
+use crate::adapters::bruker::common::{BrukerFormat, add_software, case_insensitive_sha1, format};
+use crate::adapters::pwiz_conversion;
 use baf::BafData;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// pwiz `Reader_Bruker_Format`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BrukerFormat {
-    Unknown,
-    Fid,
-    Yep,
-    Baf,
-    U2,
-    BafAndU2,
-    Tdf,
-    Tsf,
-}
-
-fn exists_ci(dir: &Path, names: &[&str]) -> bool {
-    names.iter().any(|n| dir.join(n).exists())
-}
-
-/// pwiz `detail::Bruker::format(path)`. pwiz walks the directory in file-system order; here
-/// the subdirectories are visited sorted by name (as in `rawbridge::adapters::bruker`).
-pub fn format(path: &str) -> BrukerFormat {
-    let source = Path::new(path);
-    if !source.is_dir() {
-        // Special cases for direct paths to fid/Analysis.yep/Analysis.baf/.U2.
-        let leaf = source
-            .file_name()
-            .map(|f| f.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let parent = source.parent().unwrap_or(Path::new(""));
-        let ext = source
-            .extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .unwrap_or_default();
-        return if leaf == "fid" && !parent.join("analysis.baf").exists() {
-            BrukerFormat::Fid
-        } else if ext == ".u2" {
-            BrukerFormat::U2
-        } else if leaf == "analysis.yep" {
-            BrukerFormat::Yep
-        } else if leaf == "analysis.baf" {
-            BrukerFormat::Baf
-        } else if leaf == "analysis.tdf" || leaf == "analysis.tdf_bin" {
-            BrukerFormat::Tdf
-        } else if leaf == "analysis.tsf" || leaf == "analysis.tsf_bin" {
-            BrukerFormat::Tsf
-        } else {
-            BrukerFormat::Unknown
-        };
-    }
-    if exists_ci(source, &["Analysis.tdf", "analysis.tdf"]) {
-        return BrukerFormat::Tdf;
-    }
-    if exists_ci(source, &["Analysis.tsf", "analysis.tsf"]) {
-        return BrukerFormat::Tsf;
-    }
-    // fid-based data: the first non-dotted subdirectory decides.
-    if let Ok(entries) = std::fs::read_dir(source) {
-        let mut dirs: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            if d.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-            let fid = |p: &Path| p.join("fid").exists();
-            let no_baf = |p: &Path| !exists_ci(p, &["Analysis.baf", "analysis.baf"]);
-            if [
-                "1/1SRef", "1SRef", "1/1SLin", "1SLin", "1/1Ref", "1Ref", "1/1Lin", "1Lin",
-            ]
-            .iter()
-            .any(|s| fid(&d.join(s)))
-                || (fid(&d) && no_baf(&d))
-                || (fid(source) && no_baf(source))
-            {
-                return BrukerFormat::Fid;
-            }
-            break;
-        }
-    }
-    if exists_ci(source, &["Analysis.yep", "analysis.yep"]) {
-        return BrukerFormat::Yep;
-    }
-    let u2 = source
-        .file_name()
-        .map(|n| source.join(Path::new(n).with_extension("u2")))
-        .is_some_and(|p| p.exists());
-    if exists_ci(source, &["Analysis.baf", "analysis.baf"]) {
-        return if u2 {
-            BrukerFormat::BafAndU2
-        } else {
-            BrukerFormat::Baf
-        };
-    }
-    if u2 {
-        return BrukerFormat::U2;
-    }
-    BrukerFormat::Unknown
-}
 
 /// pwiz `Reader_Bruker_BAF` for the non-timsTOF Bruker formats.
 #[derive(Clone, Copy, Debug, Default)]
@@ -278,34 +177,17 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let mut api = Software::new("BAF2SQL");
-    api.set_cv(MS_Bruker_software);
-    api.user_params
-        .push(UserParam::new("software name", "BAF2SQL", "", CVID_Unknown));
-    api.version = "2.7.300.20-112".into();
-    msd.software_ptrs.push(Arc::new(api));
-
-    let acq_cvid = translate_as_acquisition_software(&data.acquisition_software);
-    let mut acq = Software::new(cv_term_info(acq_cvid).short_name());
-    acq.set_cv(acq_cvid);
-    acq.version = data.acquisition_software_version.clone();
-    let acq = Arc::new(acq);
-    msd.software_ptrs.push(acq.clone());
-
-    let mut pwiz = Software::new("pwiz_Reader_Bruker");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Bruker_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    // the unnamed software's family fallback: FTMS, the only family here without a name
+    let acq = add_software(
+        &mut msd,
+        ("BAF2SQL", "BAF2SQL", "2.7.300.20-112"),
+        (
+            &data.acquisition_software,
+            &data.acquisition_software_version,
+        ),
+        MS_apexControl,
+    );
+    let dp = pwiz_conversion(&mut msd, "pwiz_Reader_Bruker", "Reader_Bruker");
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);
 
@@ -326,15 +208,15 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     // initializeInstrumentConfigurationPtrs. BafData::open admits apex and solariX acquisitions
     // (vendor API FTMS, SOLARIX), maXis/impact/compact and micrOTOF-Q II ones; the description is empty
     // for all of them (no `instrument model` userParam in any oracle output).
-    let family = match data.family {
-        baf::Family::Ftms => InstrumentFamily::Ftms,
-        baf::Family::SolariX => InstrumentFamily::SolariX,
-        baf::Family::MaxisImpactCompact => InstrumentFamily::MaXis,
-        baf::Family::MicrOtofQ => InstrumentFamily::Otofq,
-        baf::Family::Unknown => InstrumentFamily::Unknown,
-    };
     let mut common = ParamGroup::new("CommonInstrumentParams");
-    common.set_cv(translate_as_instrument_series(family));
+    // pwiz translateAsInstrumentSeries
+    common.set_cv(match data.family {
+        baf::Family::Ftms => MS_Bruker_Daltonics_apex_series,
+        baf::Family::SolariX => MS_Bruker_Daltonics_solarix_series,
+        baf::Family::MaxisImpactCompact => MS_Bruker_Daltonics_maXis_series,
+        baf::Family::MicrOtofQ => MS_Bruker_Daltonics_micrOTOF_series,
+        baf::Family::Unknown => MS_Bruker_Daltonics_instrument_model,
+    });
     let common = Arc::new(common);
     msd.param_group_ptrs.push(common.clone());
 
@@ -348,12 +230,10 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
         source.set_cv(inlet);
         ic.component_list.push(source);
     }
-    let rest: &[(CVID, i32)] = match family {
-        InstrumentFamily::Ftms | InstrumentFamily::SolariX => {
-            &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)]
-        }
+    let rest: &[(CVID, i32)] = match data.family {
+        baf::Family::Ftms | baf::Family::SolariX => &[(MS_FT_ICR, 2), (MS_inductive_detector, 3)],
         // pwiz createInstrumentConfigurations leaves an unknown family with its source alone.
-        InstrumentFamily::Unknown => &[],
+        baf::Family::Unknown => &[],
         _ => &[
             (MS_quadrupole, 2),
             (MS_time_of_flight, 3),
@@ -382,123 +262,9 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     Ok(msd)
 }
 
-/// SHA-1 of a source file whose pwiz name ("Analysis.baf") differs in case from the file on a
-/// case-sensitive file system ("analysis.baf"). msconvert hashes source files by
-/// location + name, which finds the file on Windows; here the reader supplies the hash. Files
-/// found under their pwiz name are left to msconvert.
-fn case_insensitive_sha1(dir: &Path, name: &str) -> Result<Option<String>> {
-    if dir.join(name).is_file() {
-        return Ok(None);
-    }
-    let Some(actual) = baf::find_ci(dir, name) else {
-        return Ok(None);
-    };
-    use sha1::{Digest, Sha1};
-    use std::io::Read;
-    let mut f = std::fs::File::open(&actual)?;
-    let mut h = Sha1::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(Some(
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
-    ))
-}
-
-/// pwiz vendor_api `InstrumentFamily` values that `translateAsInstrumentSeries` distinguishes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-enum InstrumentFamily {
-    Trap,
-    Otof,
-    Otofq,
-    BioTof,
-    BioTofq,
-    MaldiTof,
-    Ftms,
-    SolariX,
-    TimsTof,
-    MaXis,
-    Compact,
-    Impact,
-    Unknown,
-}
-
-/// pwiz `translateAsInstrumentSeries`.
-fn translate_as_instrument_series(family: InstrumentFamily) -> CVID {
-    use InstrumentFamily::*;
-    match family {
-        Trap => MS_Bruker_Daltonics_HCT_Series,
-        Otof | Otofq => MS_Bruker_Daltonics_micrOTOF_series,
-        BioTof | BioTofq => MS_Bruker_Daltonics_BioTOF_series,
-        MaldiTof => MS_Bruker_Daltonics_flex_series,
-        Ftms => MS_Bruker_Daltonics_apex_series,
-        SolariX => MS_Bruker_Daltonics_solarix_series,
-        TimsTof => MS_Bruker_Daltonics_timsTOF_series,
-        MaXis | Compact | Impact => MS_Bruker_Daltonics_maXis_series,
-        Unknown => MS_Bruker_Daltonics_instrument_model,
-    }
-}
-
-/// pwiz `translateAsAcquisitionSoftware` for a non-empty name (the family fallback for an
-/// empty name is FTMS -> apexControl under the open data gate).
-fn translate_as_acquisition_software(name: &str) -> CVID {
-    if name.is_empty() {
-        return MS_apexControl;
-    }
-    let n = name.to_lowercase();
-    if n.contains("hct") {
-        MS_HCTcontrol
-    } else if n.contains("otofcontrol") {
-        MS_micrOTOFcontrol
-    } else if n.contains("compass") {
-        MS_Compass
-    } else if n.contains("apex") {
-        MS_apexControl
-    } else if n.contains("flex") {
-        MS_FlexControl
-    } else {
-        MS_Compass
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn acquisition_software_mapping() {
-        assert_eq!(
-            translate_as_acquisition_software("Apex Control"),
-            MS_apexControl
-        );
-        assert_eq!(
-            translate_as_acquisition_software("micrOTOFcontrol"),
-            MS_micrOTOFcontrol
-        );
-        assert_eq!(
-            translate_as_acquisition_software("FlexControl"),
-            MS_FlexControl
-        );
-        assert_eq!(translate_as_acquisition_software("other"), MS_Compass);
-    }
-
-    #[test]
-    fn instrument_series_mapping() {
-        assert_eq!(
-            translate_as_instrument_series(InstrumentFamily::Ftms),
-            MS_Bruker_Daltonics_apex_series
-        );
-        assert_eq!(
-            translate_as_instrument_series(InstrumentFamily::Impact),
-            MS_Bruker_Daltonics_maXis_series
-        );
-    }
 
     #[test]
     fn identify_follows_pwiz_format_and_leaves_tims_alone() {

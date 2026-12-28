@@ -18,6 +18,7 @@ mod spectrum_list;
 pub use chromatogram_list::ChromatogramListWaters;
 pub use spectrum_list::SpectrumListWaters;
 
+use crate::adapters::pwiz_conversion;
 use raw::RawData;
 use rawbridge_filters::chromatogram::lockmass_refiner::register_waters_chromatogram_list;
 use rawbridge_filters::spectrum::lockmass_refiner::{
@@ -190,20 +191,7 @@ fn fill_in_metadata(
     mass_lynx.version = "4.1".into();
     msd.software_ptrs.push(Arc::new(mass_lynx));
 
-    let mut pwiz = Software::new("pwiz_Reader_Waters");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Waters_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(msd, "pwiz_Reader_Waters", "Reader_Waters");
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);
 
