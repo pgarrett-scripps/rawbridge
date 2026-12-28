@@ -6,6 +6,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Fixed
 
 - **Shimadzu: triple-quadrupole scans are read:** full, product ion, precursor ion and neutral loss scans, and SIM. Such
@@ -65,8 +67,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Agilent,
   Shimadzu, UIMF and Mobilion; each reader's page in `docs/differences` lists its cases.
 - **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models, SRM in negative
-  polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles other than the LCMS-2020, 8050 and
-  8060 are read with a warning. So are Agilent All Ions, Targeted MS/MS and 6560 ion mobility runs of any Q-TOF model and
+  polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles of models that were
+  not compared are read with a warning. So are Agilent All Ions, Targeted MS/MS and 6560 ion mobility runs of any Q-TOF model and
   writer, and all three and profile-only runs in either polarity. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as
   msconvert does.
@@ -184,8 +186,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   docs/differences/reader-agilent.md, "User calibrations".
 - **Agilent 6560: runs recalibrated with IM-MS Reprocessor** are read with the calibration pwiz uses,
   the mean over the frames, or refused; each frame's own calibration gave m/z up to 11 ppm away.
-  The rule rests on one public run (MSV000090864, 29 frames), so only its instrument, acquisition
-  software and kind of recalibration are accepted.
+  The rule rests on one public run (MSV000090864, 29 frames), so only its kind of recalibration is
+  accepted.
 - **Waters: no silent defaults.** A file is refused when a value that decides m/z, intensity, drift
   time or precursor is missing or unexpected, instead of being read with a default (for example, a
   calibration line that could not be parsed left the m/z uncalibrated). No file on hand is affected.
@@ -261,8 +263,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   docs/differences/filters-lockmass.md.
 - **Agilent: Q-TOF runs acquired as profiles only** (G6520B, no MSPeak.bin, deflate-compressed
   profiles) are read. Agilent profile and ion-mobility m/z now equal pwiz's float64 values, but for
-  the last bit of a few and, in combined frames, the zero-intensity point closing each drift scan (within
-  2e-10, relative).
+  the last bit of a few.
 - **Bruker BAF: most public runs now convert.** 16 more pairs of writer version and instrument are read, negative polarity
   for most of them, more solariX calibrations, broad-band CID and timsTOF Pro runs stored as BAF. In a survey of 415 public
   datasets the check on writer and instrument admitted 74% of the runs before and admits 99% now. The traces of
@@ -282,8 +283,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Mobilion `.mbi` reader (feature `mobilion`, on in `rawbridge-cli`).** SLIM ion mobility
   TOF data reads as msconvert reads it: one spectrum per drift scan, or per frame with
   `--combineIonMobilitySpectra`, and the TIC, for MS1 and all-ions MS2 frames, with or without
-  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity, multiplexed frames
-  and several collision energies in one frame are refused: no public file verifies them. The library's
+  `--ignoreMissingZeroSamples`. Matched against pwiz on three public files. Negative polarity and several
+  collision energies in one frame are read with a warning, and multiplexed frames are refused: no public file
+  verifies them. The library's
   setting is `Settings::mobilion.combine_ion_mobility_spectra`, off by default. Older
   files whose stored residual m/z correction msconvert does not apply are read the same way, with a
   warning. See docs/differences/reader-mobilion.md.
@@ -313,20 +315,17 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `--combineIonMobilitySpectra` (MSVC `std::sort` tie order); overlapping isolation windows; MS/MS
   frames without isolation rows (TDF and TSF). TIC/BPC are built as TimsDataImpl builds them.
   Matched against the oracle on CC0 slices of PRIDE PXD037766 and PXD036594 (committed) and on
-  edited slices, and accepted only for those runs' instrument, writer version, polarity and ScanMode
-  (anything else fails closed); TDF schema 4 stays refused, as the SDK refuses it. See
+  edited slices; prm-PASEF and whole diaPASEF frames of another instrument, writer version, polarity or
+  ScanMode are read with a warning. TDF schema 4 stays refused, as the SDK refuses it. See
   docs/differences/reader-bruker.md.
 - **Bruker BAF: round 2.** The BAF reader reads four more
   acquisitions and matches pwiz on each: maXis negative LC-MS/MS (otofControl 4.0, MetaboLights
   MTBLS7727), maXis 4G DDA (otofControl 3.2, PXD013039, first 500 spectra; spectra without a data
   block are empty with TIC and base peak 0), micrOTOF-Q II LC-MS (micrOTOFcontrol 3.0, MTBLS2, with
   the new 0xBCA2 exponential-Golomb profile decoder) and solariX 2xR negative direct infusion
-  (ftmsControl 2.3, MTBLS14041). Each new rule is limited to the writer its fixture verified:
-  negative polarity only on otofControl 4.0 maXis/impact/compact and the solariX (positive solariX
-  spectra fail closed), the 0xBCA2 profile only on the micrOTOF-Q and 0xEE77 only on
-  maXis/impact/compact, data-less spectra only on the otofControl 3.2 maXis. A BAF+U2 `.u2` is
-  now admitted when it starts with the HyStar header `#BFALCCHROM#` (pwiz writes nothing from
-  it), not only when it is the empty trace file; the `sha2` dependency is gone. A 0xBCA2 profile
+  (ftmsControl 2.3, MTBLS14041). The writers, polarities and profile codings read since are in the
+  entries above. A BAF+U2 `.u2` no longer stops a run (pwiz writes nothing from it); the `sha2`
+  dependency is gone. A 0xBCA2 profile
   whose sample count exceeds what its bit stream can hold is corrupt and is refused before any
   allocation. See docs/differences/reader-bruker-baf.md.
 
@@ -342,8 +341,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   public CC0 files (PXD069939, PXD070374, MTBLS11360, MTBLS6084). IDA MS2 spectra carry the
   precursor m/z, the isolation window of the method's Q1 resolution and no charge state, as pwiz
   writes them.
-  Still refused: `.wiff2`, `--srmAsSpectra` on scheduled MRM, DynaMRM, negative MRM or SWATH,
-  polarity switching, and SWATH not written by SCIEX OS. See docs/differences/reader-sciex.md.
+  Still refused, among others: `.wiff2` and DynaMRM. See docs/differences/reader-sciex.md.
 
 ### Changed
 
@@ -355,7 +353,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **SCIEX: wrong isolation width at low Q1 resolution fixed.**
   Data-dependent, EPI and product ion spectra always reported an isolation window of +-0.5 m/z. The
   method's resolution setting is now read: low resolution gives +-1.0, as pwiz (public PXD015129,
-  TripleTOF 5600, also newly read), and an unverified setting is refused.
+  TripleTOF 5600, also newly read), and with an unknown setting the width is left out, with a warning.
 - **SCIEX: wrong m/z on some TripleTOF files fixed.** The bin step of TOF data was read as a u32
   where the file holds two u16 values. On a TripleTOF 6600 IDA file (public PXD028735) it was
   rejected and replaced by 1, so every m/z was compressed (1497.87 written as 295.12) with no
@@ -386,7 +384,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   - `peakPicking` (any form) on profile drift-bin (ion mobility) and SONAR-block spectra no
     longer fails closed: it runs the open local maximum picker, as for every other vendor
     (decision of 2026-12-20: one open picker, no vendor picking). Drift-bin m/z differ from
-    MassLynx by up to 2e-7 relative, so picked peaks differ from pwiz on some spectra
+    MassLynx by up to 3e-7 relative, so picked peaks differ from pwiz on some spectra
     (HDDDA_Short_noLM 99 of 400, HDMSe 150 of 400).
   - `--ignoreCalibrationScans` on a file with a lock mass function drops that function's spectra
     and changes nothing else, chromatograms included, equal to pwiz 3.0.26121 on public
@@ -408,10 +406,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
   Fixed: the index base peak m/z of functions stored as 6-byte values is scaled x256 before the
   calibration, not after (`raw.rs`); the base peak m/z of QC10 function 10 was 16 m/z off pwiz's.
-  Still refused: SIR functions with more than one channel (test
-  `sir_function_with_several_channels_fails_closed`), positive-ion SIR and MS2 functions (QC10, the
-  only oracle, is negative-ion), MRM functions with more than 32 transitions, `--ddaProcessing`
-  on SONAR, HDMSe and MSe (pwiz fails these too, "Incorrect acquisition type"),
+  Left out with a warning: MRM functions with more than 32 transitions. Still refused:
+  `--ddaProcessing` on SONAR, HDMSe and MSe (pwiz fails these too, "Incorrect acquisition type"),
   `--reportSonarBins`. See docs/differences/reader-waters.md.
 - **API: types marked `#[non_exhaustive]` before the first 0.1 publish.** Outside the defining crate
   these can no longer be built with a struct literal (also not with `..Default::default()`) or
@@ -457,12 +453,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 - **Shimadzu: scan header flag 0x25.** Scan header byte 0x25 = 1 (57 scans of MTBLS14820)
   is accepted; the value width is now the byte at 0x24. MTBLS14820 (negative DDA, 7463 scans)
-  matches pwiz except the TIC and 194 of 3645 precursor charges.
+  matches pwiz except the TIC.
 
 - **Thermo: wideband activation scans read.** Scans with wideband
   activation (preamble byte 32 = 1) no longer fail closed: the filter string carries `w` after
   `d`, as pwiz writes it on PXD022452 (LTQ Orbitrap Velos, 25754 `d w` CID MS2, parity tier A).
-  `w` together with `t`, `cv=` or `sa` still fails closed (order unobserved); `r d w` and PDA
+  `w` together with `t`, `cv=` or `sa` gives a warning (order unobserved); `r d w` and PDA
   controllers are read since Thermo round 2 (below). See docs/differences/reader-thermo.md.
 - **Thermo round 2.** Each mode matches pwiz 3.0.26121 on a public
   RAW file (tier A, ignored tests in `crates/rawbridge/tests/thermo_public_data.rs` and
@@ -482,17 +478,17 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
     RawFileReader's sorted filter list instead of first use.
 
   TSQ SRM, as `SRM SIC q1,q3` chromatograms and with
-  `--srmAsSpectra`, on the verified files only: TSQ Altis (RAW 66, Xcalibur 3.4.3268.22;
+  `--srmAsSpectra`, checked on TSQ Altis (RAW 66, Xcalibur 3.4.3268.22;
   PXD072595, PXD064022) and TSQ Quantum (RAW 63, Xcalibur 1.4, flat peak records; PXD020246),
   positive polarity; FAIMS with turbo ion trap (`cv= t d`, MSV000098360). Filters are listed
   with numbers compared as numbers (330.681 before 1008.046).
 
-  Still refused: FAIMS with `sid=`; wideband with `t`, `cv=` or `sa`; source CID with `r`, `w` or
-  `sa`, and lock mass on any scan but full MS1 (both unobserved); SIM chromatograms of files with
-  both polarities or whose filter string order differs from their m/z order; UV-labelled analog
-  channels; controller type 1; SRM on any other instrument, format, writer version or polarity, an
-  SRM scan without Q3 ranges, analyzer code 6 on any scan type but SRM; CRM/Q1/Q3; any non-SRM scan
-  of a flat-peak file; format 63 outside the verified TSQ Quantum layout.
+  Read with a warning, because msconvert's output for them was not seen: filter strings with `sid=` beside
+  `cv=`, `r`, `w` or `sa`, and lock mass on other scans than full MS1; SRM on other instruments or in
+  negative polarity. Left out with a warning: SIM chromatograms of files with both polarities, and
+  unknown analog channels. Still refused: an SRM scan without Q3 ranges, analyzer code 6 on any scan
+  type but SRM, CRM/Q1/Q3, any non-SRM scan of a flat-peak file, and format 63 SRM outside the
+  verified layout.
 
   rawbridge-thermo public API: `ScanEvent` gains the public field `source_fragmentations:
   Vec<f64>` (breaks struct literals outside the crate),

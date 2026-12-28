@@ -4,6 +4,8 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 - Fixed: values that are missing or unexpected in the file no longer fall back to a default that
   can give wrong m/z, intensities, times or MS levels; the scan or the file is refused. Cases: an
   unreadable `MSMassCal.bin` record (used the default calibration), a calibration that does not fit
@@ -20,7 +22,7 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
 - Fixed: a calibration saved after the acquisition (`MSUserCal.bin`, from MassHunter Qualitative
   Analysis) was ignored without a message; it is now applied, as MHDAC does.
 - Forked from OpenReadout v0.5.0 (f529b57): `openreadout-agilent-ms`, the `openreadout-core`
-  modules it uses (now `sage_plus_agilent::core`) and the LZF decoder.
+  modules it uses (now the crate `rawbridge-core`, re-exported as `rawbridge_agilent::core`) and the LZF decoder.
 - Fixed: device signals (`*.cd`/`*.cg`) are attributed to the device their file stem names
   (`DAD1` = first DAD in `Devices.xml`); the header word read as the device id is not the
   `DeviceID`. Before, the DAD trace of the ProteoWizard DAD fixture had no device and a

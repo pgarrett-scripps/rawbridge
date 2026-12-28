@@ -5,6 +5,8 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 - Triple-quadrupole scans: `ScanFile`, and `LcdKind::TripleQuadScans` for such files (was: `LcdKind::Srm`, and
   `SrmFile::open` refused them).
 - SRM: the top bit of a stored intensity is a flag and no longer part of the count. New
@@ -35,5 +37,4 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
   intensity widths 1/2/4, repeat tokens in profile data, empty scans. Verified on every scan of
   two public LCMS-9030 DDA runs (MetaboLights MTBLS13204) against pwiz msconvert. The TIC of files with MS2 scans fails closed.
 - Fixture tests against ProteoWizard's reference mzML for its Shimadzu test data: profile
-  and centroid arrays, TIC and scan metadata bit for bit; the triple-quadrupole SRM file
-  fails closed.
+  and centroid arrays, TIC and scan metadata bit for bit.

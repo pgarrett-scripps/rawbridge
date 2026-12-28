@@ -4,6 +4,8 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Fixed
 
 - Drift bins: points stored with intensity 0 are left out, and a drift-summed intensity above 2^21 may be rounded to 21
@@ -34,5 +36,5 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
   storage order (stored mass, calibrated m/z, intensity, 12-byte point flags), for callers that
   apply their own lock-mass correction. `WatersRawDataset` and `RawPoints` are now documented.
 
-- Fork of OpenReadout v0.5.0 (`f529b57`): `openreadout-waters` as `sage-plus-waters`, with the
-  parts of `openreadout-core` it uses vendored as `sage_plus_waters::openreadout_core`.
+- Fork of OpenReadout v0.5.0 (`f529b57`): `openreadout-waters`, with the parts of `openreadout-core`
+  it uses as the crate `rawbridge-core`, re-exported as `rawbridge_waters::openreadout_core`.
