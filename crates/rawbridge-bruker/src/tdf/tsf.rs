@@ -10,6 +10,7 @@ use crate::tdf::{
     TsfFrameMsMsInfo, compression, invalid, limit, reader::read_exact_at,
     recalibration::no_linear_scale, schema::TdfMetadata,
 };
+use rawbridge_core::RunInfo;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -70,6 +71,28 @@ impl TsfReader {
             limits,
             state,
         })
+    }
+
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        self.global.run_info()
+    }
+
+    /// Number of frames, readable by their ids in [`frames`](Self::frames). This counts native
+    /// reads, not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// True when the acquisition has no frame.
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open. Always
+    /// empty: this reader refuses what it cannot read.
+    pub fn warnings(&self) -> &[String] {
+        &[]
     }
 
     pub fn directory(&self) -> &Path {

@@ -29,8 +29,8 @@ bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "dep:sha1", "dep:serde
 # ProteoScape miniTDF spectra (Parquet) in the frame-level module: rawbridge::bruker::MiniTdfReader.
 bruker-minitdf = ["bruker-frames", "rawbridge-bruker/minitdf"]
 waters = ["msc", "dep:rawbridge-waters"]
-sciex = ["msc", "dep:rawbridge-sciex", "dep:rawbridge-core", "dep:sha1", "dep:serde_json"]
-agilent = ["msc", "dep:rawbridge-agilent", "dep:rawbridge-core"]
+sciex = ["msc", "dep:rawbridge-sciex", "dep:sha1", "dep:serde_json"]
+agilent = ["msc", "dep:rawbridge-agilent"]
 shimadzu = ["msc", "dep:rawbridge-shimadzu"]
 # PNNL UIMF (ion mobility TOF, SQLite), read with rawbridge-bruker's SQLite file reader.
 uimf = ["msc", "dep:rawbridge-bruker", "dep:lzf"]
@@ -60,7 +60,7 @@ rawbridge-waters = { version = "0.1.0", path = "../rawbridge-waters", optional =
 rawbridge-sciex = { version = "0.1.0", path = "../rawbridge-sciex", optional = true }
 rawbridge-agilent = { version = "0.1.0", path = "../rawbridge-agilent", optional = true }
 rawbridge-shimadzu = { version = "0.1.0", path = "../rawbridge-shimadzu", optional = true }
-rawbridge-core = { version = "0.1.0", path = "../rawbridge-core", optional = true }
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 rawbridge-cv = { version = "0.1.0", path = "../cv", optional = true }
 rawbridge-msdata = { version = "0.1.0", path = "../msdata", optional = true }
 # msconvert's --filter peakPicking (Settings.peak_picking); the Waters adapter's lock mass.

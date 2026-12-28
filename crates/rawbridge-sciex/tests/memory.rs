@@ -1,4 +1,4 @@
-//! Memory of an MRM `.wiff` whose cycles hold hundreds of precursors (docs/architecture-memory.md).
+//! Memory of an MRM `.wiff` whose cycles hold hundreds of precursors.
 //!
 //! Each MRM cycle yields one spectrum per precursor, so a 14.5 MB multi-sample file can list
 //! 30 million spectra. The reader keeps one entry per index record and works out a spectrum's
@@ -8,8 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use peak_alloc::PeakAlloc;
-use rawbridge_sciex::SciexWiffReader;
-use rawbridge_sciex::openreadout_core::FormatReader;
+use rawbridge_sciex::SciexDataset;
 
 mod common;
 use common::{
@@ -63,13 +62,10 @@ fn write_mrm(dir: &Path, cycles: usize) -> PathBuf {
 fn open_peak(wiff: &Path) -> usize {
     PEAK.reset_peak_usage();
     let base = PEAK.current_usage();
-    let ds = SciexWiffReader.open(wiff).unwrap();
-    let info = ds.info().unwrap();
+    let ds = SciexDataset::open(wiff).unwrap();
+    let runs = ds.runs();
     let peak = PEAK.peak_usage().saturating_sub(base);
-    assert_eq!(
-        info.spectra[0].scan_count,
-        (TRANSITIONS * cycles_of(wiff)) as u64
-    );
+    assert_eq!(runs[0].scan_count, (TRANSITIONS * cycles_of(wiff)) as u64);
     peak
 }
 
@@ -92,7 +88,7 @@ fn memory_follows_the_cycles_not_the_spectra() {
         b.saturating_sub(a)
     );
     // Reading every spectrum in order holds one cycle at a time.
-    let mut ds = SciexWiffReader.open(&large).unwrap();
+    let mut ds = SciexDataset::open(&large).unwrap();
     PEAK.reset_peak_usage();
     let base = PEAK.current_usage();
     let mut sum = 0.0f64;

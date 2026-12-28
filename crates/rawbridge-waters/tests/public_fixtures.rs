@@ -5,8 +5,7 @@
 
 use std::path::PathBuf;
 
-use rawbridge_waters::WatersRawReader;
-use rawbridge_waters::openreadout_core::{FileInfo, FormatReader};
+use rawbridge_waters::WatersRawDataset;
 
 fn corpus() -> PathBuf {
     let corpus = PathBuf::from(
@@ -21,11 +20,8 @@ fn corpus() -> PathBuf {
     }
 }
 
-fn info(name: &str) -> FileInfo {
-    let dataset = WatersRawReader
-        .open(&corpus().join(name))
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
-    dataset.info().unwrap_or_else(|e| panic!("{name}: {e}"))
+fn open(name: &str) -> WatersRawDataset {
+    WatersRawDataset::open(corpus().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// QC_LCMS2-2_23_268-1-1.raw: three functions and four `_CHROnnn.DAT` analog channels
@@ -33,10 +29,10 @@ fn info(name: &str) -> FileInfo {
 #[test]
 #[ignore = "needs the public corpus (scripts/fetch_public_fixtures.py)"]
 fn qc_lcms2_opens_with_four_analog_channels() {
-    let info = info("QC_LCMS2-2_23_268-1-1.raw");
-    assert!(!info.spectra.is_empty());
-    let analog: Vec<_> = info
-        .traces
+    let ds = open("QC_LCMS2-2_23_268-1-1.raw");
+    assert!(!ds.is_empty());
+    let traces = ds.traces();
+    let analog: Vec<_> = traces
         .iter()
         .filter(|t| t.extra.contains_key("analog_channel"))
         .collect();
@@ -49,9 +45,9 @@ fn qc_lcms2_opens_with_four_analog_channels() {
 #[test]
 #[ignore = "needs the public corpus (scripts/fetch_public_fixtures.py)"]
 fn qc_lcms2_analog_channels_are_named_from_chroms_inf() {
-    let info = info("QC_LCMS2-2_23_268-1-1.raw");
-    let analog: Vec<_> = info
-        .traces
+    let ds = open("QC_LCMS2-2_23_268-1-1.raw");
+    let traces = ds.traces();
+    let analog: Vec<_> = traces
         .iter()
         .filter(|t| t.extra.contains_key("analog_channel"))
         .map(|t| (t.channels[0].name.trim(), t.channels[0].unit.as_deref()))

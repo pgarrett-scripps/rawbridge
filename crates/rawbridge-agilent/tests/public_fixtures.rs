@@ -6,8 +6,7 @@
 
 use std::path::PathBuf;
 
-use rawbridge_agilent::AgilentMsReader;
-use rawbridge_agilent::core::FormatReader;
+use rawbridge_agilent::AgilentDataset;
 
 fn fixture(name: &str) -> PathBuf {
     let root = std::env::var_os("AGILENT_PUBLIC_CORPUS")
@@ -16,9 +15,8 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn signal_devices(name: &str) -> Vec<(String, String, i64)> {
-    let ds = AgilentMsReader.open(&fixture(name)).unwrap();
-    let info = ds.info().unwrap();
-    info.traces
+    let ds = AgilentDataset::open(fixture(name)).unwrap();
+    ds.traces()
         .iter()
         .filter_map(|t| {
             Some((
@@ -60,23 +58,4 @@ fn tcc_signal_is_not_attributed_to_the_mass_spectrometer() {
             .all(|d| d.0 == "TCC1.cd" && d.1 == "TCC" && d.2 == 2),
         "{devs:?}"
     );
-}
-
-/// The MRM transition count follows the method, not per-scan product m/z jitter. The GFb
-/// method (`192_1.xml`) lists two MRM compounds (y7 813.16, y4 480.24); msconvert 3.0.26121
-/// lists 3 SRM chromatograms for GFb and 16 for Thyrxox because the recorded product m/z of
-/// one transition differs by about 0.002 between scans. Expected: 2 and 8 (4 products in each
-/// of 2 time segments).
-#[test]
-#[ignore = "needs AGILENT_PUBLIC_CORPUS"]
-fn mrm_transition_counts_follow_the_method() {
-    for (name, want) in [
-        ("GFb_4Scan_TimeSegs_1530_100ng.d", 2),
-        ("Thyrxox 5 TS Diff Scan B.d", 8),
-    ] {
-        let ds = AgilentMsReader.open(&fixture(name)).unwrap();
-        let info = ds.info().unwrap();
-        let summary = &info.spectra[0].extra["mrm_transitions"];
-        assert_eq!(summary["count"], want, "{name}: {summary}");
-    }
 }

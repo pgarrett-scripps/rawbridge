@@ -25,7 +25,7 @@ allow = [
     "MIT",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "BSL-1.0",      # xxhash-rust (rawbridge-core plane checksums)
+    "BSL-1.0",      # rawbridge-msdata (lexical.rs)
     "CC0-1.0",
     "ISC",
     "Unicode-3.0",

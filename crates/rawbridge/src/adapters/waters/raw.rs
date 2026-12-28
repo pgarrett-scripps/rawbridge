@@ -439,7 +439,7 @@ impl RawData {
         let ds = WatersRawDataset::open(dir).map_err(|e| {
             let msg = format!("[Reader_Waters] unable to open {}: {e}", dir.display());
             match e {
-                rawbridge_waters::openreadout_core::Error::Unsupported { .. } => unsupported(msg),
+                rawbridge_waters::Error::Unsupported { .. } => unsupported(msg),
                 _ => malformed(msg),
             }
         })?;

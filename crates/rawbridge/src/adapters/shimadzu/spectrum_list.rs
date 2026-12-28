@@ -71,7 +71,7 @@ impl SpectrumListShimadzu {
 
     /// pwiz `createIndex`.
     fn create_index(&mut self) {
-        for i in 1..=self.rawfile.scan_count() {
+        for i in 1..=self.rawfile.len() {
             let index = self.index.len();
             let id = format!("scan={i}");
             self.id_to_index.insert(id.clone(), index);

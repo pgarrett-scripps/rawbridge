@@ -1,25 +1,10 @@
-//! Where a reader's bytes come from: a local file, a buffer in memory, or a callback the host
-//! provides (a Python file-like object, a browser `File`, an S3 or HTTP range reader written by
-//! the host). The binary itself never opens a network connection (rule 5): remote sources are
-//! implemented by the program embedding the library and handed in as a [`CallbackSource`].
+//! Where a reader's bytes come from: files on disk, or buffers in memory.
 //!
-//! Two traits:
+//! - [`ByteSource`] is one file's bytes: its size and positional reads through `&self`.
+//! - [`DirSource`] is a namespace of files addressed by path.
 //!
-//! - [`ByteSource`] is one file's bytes: its size and positional reads. Implementations are
-//!   `Send + Sync` and read through `&self`, so several threads (and several dataset handles)
-//!   can share one source.
-//! - [`DirSource`] is a namespace of files addressed by path: open a file, list a directory,
-//!   ask whether a path exists and how large it is. Readers use it for the file they were asked
-//!   to open, for sibling files (a CZI's following parts, an OME-TIFF companion, an imzML's
-//!   `.ibd`) and for directory datasets (a Bruker `.d`).
-//!
-//! Readers do not use the traits directly. They get an [`Input`] (a path plus an [`Fs`], the
-//! cheap-to-clone handle on a `DirSource`) and use [`Fs`] like `std::fs`, and [`SourceFile`]
-//! like `std::fs::File` (it implements `Read` and `Seek`, and has `metadata().len()`).
-//!
-//! Local files are read with positional reads (`pread` on Unix, `seek_read` on Windows): one
-//! system call per read and no shared file position.
-//! Memory mapping would need `unsafe`, which the workspace forbids.
+//! Readers get an [`Input`] (a path plus an [`Fs`], the cheap-to-clone handle on a `DirSource`)
+//! and use [`Fs`] like `std::fs` and [`SourceFile`] like `std::fs::File`.
 //!
 //! ```
 //! use std::io::{Read, Seek, SeekFrom};
@@ -35,15 +20,14 @@
 //! assert!(!input.is_local());
 //! ```
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::{Deref, Range};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::sync::Arc;
 
 use crate::error::{Error, Result};
 
@@ -288,183 +272,6 @@ impl ByteSource for MemSource {
     }
 }
 
-/// The function a [`CallbackSource`] calls: fill the buffer from the offset, return the number
-/// of bytes read (0 at the end).
-pub type ReadCallback = dyn Fn(u64, &mut [u8]) -> io::Result<usize> + Send + Sync;
-
-/// Bytes the host reads for us: a Python file-like object, a browser `Blob`, an object in S3
-/// or a URL fetched with HTTP range requests, all implemented by the host program. Each call
-/// is a round trip into the host, so wrap slow ones in a [`CachedSource`].
-pub struct CallbackSource {
-    size: u64,
-    name: String,
-    read: Box<ReadCallback>,
-}
-
-impl CallbackSource {
-    /// A source of `size` bytes named `name`, read through `read`.
-    pub fn new(
-        name: impl Into<String>,
-        size: u64,
-        read: impl Fn(u64, &mut [u8]) -> io::Result<usize> + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            size,
-            name: name.into(),
-            read: Box::new(read),
-        }
-    }
-}
-
-impl fmt::Debug for CallbackSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CallbackSource")
-            .field("name", &self.name)
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ByteSource for CallbackSource {
-    fn size(&self) -> io::Result<u64> {
-        Ok(self.size)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        if offset >= self.size || buf.is_empty() {
-            return Ok(0);
-        }
-        let n = usize::try_from(self.size - offset)
-            .unwrap_or(usize::MAX)
-            .min(buf.len());
-        let got = (self.read)(offset, &mut buf[..n])?;
-        if got > n {
-            return Err(io::Error::other(format!(
-                "the host read returned {got} bytes for a {n}-byte request"
-            )));
-        }
-        Ok(got)
-    }
-
-    fn name(&self) -> String {
-        self.name.clone()
-    }
-}
-
-/// A block cache in front of a slow source (a host callback, a network reader). Readers issue
-/// many small reads for headers; this turns them into a few block-sized reads of the inner
-/// source. Reads of several blocks or more bypass the cache.
-pub struct CachedSource {
-    inner: Arc<dyn ByteSource>,
-    block: u64,
-    capacity: usize,
-    state: Mutex<CacheState>,
-}
-
-#[derive(Default)]
-struct CacheState {
-    blocks: HashMap<u64, Arc<Vec<u8>>>,
-    order: VecDeque<u64>,
-}
-
-impl CachedSource {
-    /// Default block size (64 KiB).
-    pub const DEFAULT_BLOCK: u64 = 64 * 1024;
-    /// Default number of cached blocks (16 MiB with the default block size).
-    pub const DEFAULT_CAPACITY: usize = 256;
-
-    /// Cache `inner` in blocks of `block` bytes, keeping at most `capacity` blocks.
-    pub fn new(inner: Arc<dyn ByteSource>, block: u64, capacity: usize) -> Self {
-        Self {
-            inner,
-            block: block.max(512),
-            capacity: capacity.max(1),
-            state: Mutex::new(CacheState::default()),
-        }
-    }
-
-    /// Cache `inner` with the default block size and capacity.
-    pub fn with_defaults(inner: Arc<dyn ByteSource>) -> Self {
-        Self::new(inner, Self::DEFAULT_BLOCK, Self::DEFAULT_CAPACITY)
-    }
-
-    fn block_at(&self, index: u64) -> io::Result<Arc<Vec<u8>>> {
-        {
-            let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(b) = st.blocks.get(&index) {
-                return Ok(Arc::clone(b));
-            }
-        }
-        let start = index.saturating_mul(self.block);
-        let size = self.inner.size()?;
-        let n = usize::try_from(size.saturating_sub(start).min(self.block)).unwrap_or(0);
-        let mut buf = vec![0u8; n];
-        let mut filled = 0;
-        while filled < n {
-            match self
-                .inner
-                .read_at(start + filled as u64, &mut buf[filled..])
-            {
-                Ok(0) => break,
-                Ok(k) => filled += k,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-        buf.truncate(filled);
-        let b = Arc::new(buf);
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if st.blocks.insert(index, Arc::clone(&b)).is_none() {
-            st.order.push_back(index);
-        }
-        while st.order.len() > self.capacity {
-            if let Some(old) = st.order.pop_front() {
-                st.blocks.remove(&old);
-            }
-        }
-        Ok(b)
-    }
-}
-
-impl fmt::Debug for CachedSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CachedSource")
-            .field("inner", &self.inner)
-            .field("block", &self.block)
-            .field("capacity", &self.capacity)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ByteSource for CachedSource {
-    fn size(&self) -> io::Result<u64> {
-        self.inner.size()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.len() as u64 >= self.block.saturating_mul(4) {
-            return self.inner.read_at(offset, buf);
-        }
-        let index = offset / self.block;
-        let b = self.block_at(index)?;
-        let within = usize::try_from(offset - index * self.block).unwrap_or(usize::MAX);
-        let Some(avail) = b.get(within..) else {
-            return Ok(0);
-        };
-        let n = avail.len().min(buf.len());
-        buf[..n].copy_from_slice(&avail[..n]);
-        Ok(n)
-    }
-
-    fn name(&self) -> String {
-        self.inner.name()
-    }
-
-    fn local_path(&self) -> Option<&Path> {
-        self.inner.local_path()
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // SourceFile: a cursor, used by readers like `std::fs::File`
 // ---------------------------------------------------------------------------------------------
@@ -579,32 +386,17 @@ impl Seek for SourceFile {
 pub struct EntryMeta {
     len: u64,
     dir: bool,
-    modified: Option<SystemTime>,
 }
 
 impl EntryMeta {
     /// A file of `len` bytes.
     pub fn file(len: u64) -> Self {
-        Self {
-            len,
-            dir: false,
-            modified: None,
-        }
+        Self { len, dir: false }
     }
 
     /// A directory.
     pub fn dir() -> Self {
-        Self {
-            len: 0,
-            dir: true,
-            modified: None,
-        }
-    }
-
-    /// With a modification time.
-    pub fn with_modified(mut self, t: SystemTime) -> Self {
-        self.modified = Some(t);
-        self
+        Self { len: 0, dir: true }
     }
 
     /// Size in bytes (0 for directories).
@@ -623,21 +415,10 @@ impl EntryMeta {
         !self.dir
     }
 
-    /// Last modification time, when the source knows it.
-    pub fn modified(&self) -> io::Result<SystemTime> {
-        self.modified.ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this source does not record modification times",
-            )
-        })
-    }
-
     fn from_std(m: &std::fs::Metadata) -> Self {
         Self {
             len: m.len(),
             dir: m.is_dir(),
-            modified: m.modified().ok(),
         }
     }
 }
@@ -684,22 +465,6 @@ impl DirEntry {
             EntryKind::Known(m) => Ok(*m),
         }
     }
-
-    /// The entry's type without following symbolic links where the platform reports it for
-    /// free (local listings); `is_dir()`/`is_file()` of the result are meaningful.
-    pub fn file_type(&self) -> io::Result<EntryMeta> {
-        match &self.kind {
-            EntryKind::Local(e) => {
-                let t = e.file_type()?;
-                Ok(if t.is_dir() {
-                    EntryMeta::dir()
-                } else {
-                    EntryMeta::file(0)
-                })
-            }
-            EntryKind::Known(m) => Ok(*m),
-        }
-    }
 }
 
 /// Iterator over a directory listing, like `std::fs::ReadDir`.
@@ -734,12 +499,6 @@ pub trait DirSource: Send + Sync + fmt::Debug {
     /// True for the local file system: paths are real paths, and readers that only read local
     /// files can open them directly.
     fn is_local(&self) -> bool {
-        false
-    }
-
-    /// True when each lookup is a request to a server. Readers may then put off work they
-    /// would otherwise do when the file is opened.
-    fn is_remote(&self) -> bool {
         false
     }
 }
@@ -925,19 +684,9 @@ impl Fs {
         Self(dir)
     }
 
-    /// The namespace this handle wraps.
-    pub fn dir_source(&self) -> &Arc<dyn DirSource> {
-        &self.0
-    }
-
     /// True for the local file system.
     pub fn is_local(&self) -> bool {
         self.0.is_local()
-    }
-
-    /// True when each lookup is a request to a server.
-    pub fn is_remote(&self) -> bool {
-        self.0.is_remote()
     }
 
     /// Open a file (like `std::fs::File::open`).
@@ -1058,7 +807,7 @@ impl Input {
         Self::from_source(name, Arc::new(src))
     }
 
-    /// One file read through `src` (a host callback, a cached remote reader), named `name`.
+    /// One file read through `src` , named `name`.
     pub fn from_source(name: impl AsRef<Path>, src: Arc<dyn ByteSource>) -> Self {
         let name = normalize(name.as_ref());
         let fs = MemFs::new().with(&name, src);
@@ -1114,7 +863,6 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn source_file_reads_and_seeks_like_a_file() {
@@ -1200,68 +948,20 @@ mod tests {
         std::fs::write(dir.path().join("a"), b"12").unwrap();
         std::fs::create_dir(dir.path().join("b")).unwrap();
         let fs = Fs::local();
-        let mut v: Vec<(String, bool, bool)> = fs
+        let mut v: Vec<(String, bool)> = fs
             .read_dir(dir.path())
             .unwrap()
             .map(|e| {
                 let e = e.unwrap();
                 (
                     e.file_name().to_string_lossy().into_owned(),
-                    e.file_type().unwrap().is_dir(),
                     e.metadata().unwrap().is_dir(),
                 )
             })
             .collect();
         v.sort();
-        assert_eq!(
-            v,
-            vec![("a".into(), false, false), ("b".into(), true, true)]
-        );
-        assert!(
-            fs.metadata(&dir.path().join("a"))
-                .unwrap()
-                .modified()
-                .is_ok()
-        );
+        assert_eq!(v, vec![("a".into(), false), ("b".into(), true)]);
         assert!(fs.is_local());
-    }
-
-    #[test]
-    fn callback_source_is_bounded_and_cached() {
-        let data: Arc<Vec<u8>> = Arc::new((0..=255u8).cycle().take(300_000).collect());
-        let calls = Arc::new(AtomicUsize::new(0));
-        let (d, c) = (Arc::clone(&data), Arc::clone(&calls));
-        let cb = CallbackSource::new("remote.bin", data.len() as u64, move |off, buf| {
-            c.fetch_add(1, Ordering::SeqCst);
-            let off = off as usize;
-            let n = buf.len().min(d.len() - off);
-            buf[..n].copy_from_slice(&d[off..off + n]);
-            Ok(n)
-        });
-        let cached = Arc::new(CachedSource::new(Arc::new(cb), 4096, 4));
-        let mut f = SourceFile::new(cached);
-        let mut small = [0u8; 16];
-        for i in 0..100u64 {
-            f.seek(SeekFrom::Start(i * 16)).unwrap();
-            f.read_exact(&mut small).unwrap();
-            assert_eq!(small[0], (i * 16 % 256) as u8);
-        }
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "one block serves 100 small reads"
-        );
-        // Straddling blocks and reading to the end.
-        let mut v = Vec::new();
-        f.seek(SeekFrom::Start(299_990)).unwrap();
-        f.read_to_end(&mut v).unwrap();
-        assert_eq!(v.len(), 10);
-        let mut big = vec![0u8; 50_000];
-        f.read_exact_at(1000, &mut big).unwrap();
-        assert_eq!(&big[..], &data[1000..51_000]);
-        // A host callback that claims more than it was asked for is an error, not a panic.
-        let bad = CallbackSource::new("bad", 10, |_, buf| Ok(buf.len() + 1));
-        assert!(bad.read_at(0, &mut [0u8; 4]).is_err());
     }
 
     #[test]

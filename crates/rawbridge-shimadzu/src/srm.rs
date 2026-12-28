@@ -20,6 +20,7 @@ use crate::lcd::{
     u64_at, unsupported,
 };
 use crate::smooth::{SETTINGS_STREAM, Smoothing};
+use rawbridge_core::{AcquisitionType, RunInfo};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -103,7 +104,7 @@ pub struct SrmTransition {
 /// An open triple-quadrupole SRM .lcd file.
 pub struct SrmFile {
     system_name: String,
-    notes: Vec<String>,
+    warnings: Vec<String>,
     analysis_date: Option<i64>,
     transitions: Vec<SrmTransition>,
     /// Per transition: (times in seconds, stored intensities).
@@ -129,7 +130,7 @@ pub(crate) struct Event {
 }
 pub(crate) type Method = BTreeMap<u32, Event>;
 
-pub(crate) fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result<Method> {
+pub(crate) fn parse_mass_parameters(b: &[u8], warnings: &mut Vec<String>) -> Result<Method> {
     if !b.starts_with(MASS_PARAMETERS_MAGIC) || b.len() < FIRST_EVENT + EVENT_POLARITY + 2 {
         return Err(unsupported(
             "the mass parameters are not the verified CTLM3030Parameters layout",
@@ -142,7 +143,7 @@ pub(crate) fn parse_mass_parameters(b: &[u8], notes: &mut Vec<String>) -> Result
     }
     let version = u16_at(b, FIRST_EVENT + 4);
     if !RECORD_VERSIONS.contains(&version) {
-        notes.push(format!(
+        warnings.push(format!(
             "mass parameters of version {version}: not compared with msconvert"
         ));
     }
@@ -448,7 +449,8 @@ fn smooth_all(
 
 impl SrmFile {
     /// Opens a triple-quadrupole `.lcd` (storage `TLM Raw Data`) and decodes every block.
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let mut c =
             cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
         if !c.is_stream("/TLM Raw Data/MS Raw Data") {
@@ -458,13 +460,13 @@ impl SrmFile {
         }
         // every verified file (LCMS-8040, 8050 and 8060) has the LCMS-3030 family's method
         // storage; another family's TLM layout was not checked against an oracle
-        let mut notes = Vec::new();
+        let mut warnings = Vec::new();
         if !c.is_storage(METHOD_STORAGE) {
-            notes.push(format!(
+            warnings.push(format!(
                 "no {METHOD_STORAGE}: not an LCMS-8040, 8050 or 8060, the models compared with msconvert"
             ));
         }
-        let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut notes)?;
+        let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut warnings)?;
         if let Some((event, e)) = method.iter().find(|(_, e)| e.mode != SRM_MODE) {
             return Err(unsupported(format!(
                 "event {event} is not SRM (scan mode {:#04x}); ScanFile reads triple-quadrupole scans",
@@ -568,7 +570,7 @@ impl SrmFile {
             .map(|(e, event)| format!("{e} ({} transitions)", event.channels.len()))
             .collect();
         if !never.is_empty() {
-            notes.push(format!(
+            warnings.push(format!(
                 "SRM events left out, no data was acquired for them: {}",
                 never.join(", ")
             ));
@@ -584,7 +586,7 @@ impl SrmFile {
         let (mut smoothed_series, smoothed_tic) = match smoothed {
             Ok(smoothed) => smoothed,
             Err(e) => {
-                notes.push(format!(
+                warnings.push(format!(
                     "SRM chromatograms and the TIC hold the stored counts, not smoothed as msconvert's: {e}"
                 ));
                 (BTreeMap::new(), tic.1.clone())
@@ -639,7 +641,7 @@ impl SrmFile {
             None
         };
         Ok(SrmFile {
-            notes,
+            warnings,
             system_name,
             analysis_date,
             transitions,
@@ -650,9 +652,24 @@ impl SrmFile {
         })
     }
 
-    /// What was left out or not compared with msconvert.
-    pub fn notes(&self) -> &[String] {
-        &self.notes
+    /// Instrument, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        crate::run_info(&self.system_name, self.analysis_date, AcquisitionType::Srm)
+    }
+
+    /// Always 0: SRM files hold chromatograms ([`transitions`](Self::transitions)), no spectra.
+    pub fn len(&self) -> usize {
+        0
+    }
+
+    /// True when there is no scan to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// pwiz `getSystemName`; empty when the file has none.

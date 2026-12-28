@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rawbridge_bruker::baf::BrukerBafReader;
+use rawbridge_bruker::baf::BafDataset;
 
 fn corpus() -> PathBuf {
     let dir = std::env::var_os("BAF_PUBLIC_CORPUS")
@@ -29,16 +29,13 @@ fn corpus() -> PathBuf {
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_string_table_keeps_slots_after_an_empty_one() {
-    let ds = BrukerBafReader
-        .open(&corpus().join("CsI_Pos_0_G1_000003.d"))
-        .unwrap();
-    let info = ds.info().unwrap();
-    let instrument = info.spectra[0].instrument.as_ref().unwrap();
-    assert_eq!(instrument.model.as_deref(), Some("apex-Qe"));
-    assert_eq!(instrument.software.as_deref(), Some("Apex Control"));
+    let ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
+    let info = ds.info();
+    assert_eq!(info.instrument_model.as_deref(), Some("apex-Qe"));
+    assert_eq!(info.software[0].name, "Apex Control");
     // The mzML's <software id="apexControl" version="...">.
     assert_eq!(
-        instrument.software_version.as_deref(),
+        info.software[0].version.as_deref(),
         Some("ApexControl 3.0.0.alpha.35 (development version, April 18, 2008)")
     );
     let v = ds.vendor_metadata().unwrap();
@@ -47,7 +44,7 @@ fn apex_string_table_keeps_slots_after_an_empty_one() {
     assert_eq!(strings["acquisition_software"], "Apex Control");
     assert_eq!(strings["method"], "Imaging_lipids_positive SmSpot");
     assert_eq!(strings["sample_name"], "Imaging_Test_2");
-    assert_eq!(info.spectra[0].extra["sample_name"], "Imaging_Test_2");
+    assert_eq!(ds.runs()[0].extra["sample_name"], "Imaging_Test_2");
 }
 
 /// apex-Qe FT-ICR (`CsI_Pos_0_G1_000003.d`), spectrum 1: no `Mode_ScanBegin`/`Mode_ScanEnd`
@@ -57,9 +54,7 @@ fn apex_string_table_keeps_slots_after_an_empty_one() {
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_scan_window_from_mw_low_high() {
-    let mut ds = BrukerBafReader
-        .open(&corpus().join("CsI_Pos_0_G1_000003.d"))
-        .unwrap();
+    let mut ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
     let s = ds.read_spectrum(0, 0).unwrap();
     assert_eq!(s.scan_window_mz, Some([346.508_114_349_682_6, 2000.0]));
     let [lo, hi] = s.scan_window_mz.unwrap();

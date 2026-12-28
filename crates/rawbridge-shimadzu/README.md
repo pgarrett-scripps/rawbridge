@@ -2,7 +2,7 @@
 
 Pure-Rust reader for Shimadzu LabSolutions `.lcd` mass spectrometry files, for
 [rawbridge](https://github.com/pgarrett-scripps/rawbridge). No vendor SDK, DLL or .NET. Formerly
-`sage-plus-shimadzu`. The minimum supported Rust version is 1.88.
+`sage-plus-shimadzu`. The minimum supported Rust version is 1.91.
 
 The decoder was moved from [msconvert-rs](https://github.com/pgarrett-scripps/msconvert-rs)
 (`crates/reader-shimadzu/src/lcd.rs`, Apache-2.0), with its history. It is a clean-room
@@ -36,7 +36,7 @@ fixture it was observed on is in [docs/differences.md](docs/differences.md).
 use rawbridge_shimadzu::LcdFile;
 
 let lcd = LcdFile::open(std::path::Path::new("run.lcd"))?;
-for scan in 1..=lcd.scan_count() {
+for scan in 1..=lcd.len() {
     let s = lcd.spectrum(scan)?;
     let (mz, intensity) = &s.centroid;
     println!(

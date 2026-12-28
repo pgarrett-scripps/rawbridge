@@ -5,20 +5,14 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use rawbridge_core::bytes::le_f64;
-use rawbridge_core::model::{
-    CheckReport, FileInfo, Finding, InstrumentInfo, LsEntry, SignalChannelInfo, SpectraInfo,
-    Spectrum, Table, Trace, TraceInfo,
-};
-use rawbridge_core::provenance::{ProvenanceMap, Source};
-use rawbridge_core::reader::{Dataset, FormatReader, SpectrumView};
 use rawbridge_core::source::{Fs, Input};
-use rawbridge_core::transitions::{
-    Transition, transition_summary, transition_table, transition_table_info,
+use rawbridge_core::{
+    AcquisitionType, Error, Result, RunInfo, SignalChannelInfo, Software, SpectraInfo, Spectrum,
+    SpectrumView, Trace, TraceInfo,
 };
-use rawbridge_core::xmljson::xml_to_json;
-use rawbridge_core::{Error, Result};
 use serde_json::{Value, json};
 
+use crate::FORMAT_ID;
 use crate::layout::{
     Calibration, DATA_START, DadRecord, DefaultCalibration, FORMAT_PEAK, FORMAT_PROFILE,
     FORMAT_QUAD_PEAK, FrameMethod, FrameRecord, ImsProfile, ScanFileHeader, ScanLayout, ScanRecord,
@@ -27,7 +21,6 @@ use crate::layout::{
     frame_layout_from_xsd, frame_methods, mass_cal_values, parse_dad_index, read_frames,
     read_record, scan_file_header, scan_layout_from_xsd, signal_block, signal_directory,
 };
-use crate::{AgilentMsReader, FORMAT_ID};
 
 /// `ScanType` of a neutral-loss scan (`MzOfInterest` holds the loss).
 const SCAN_TYPE_NEUTRAL_LOSS: i32 = 2048;
@@ -261,9 +254,6 @@ pub struct AgilentDataset {
     layout_source: &'static str,
     /// Decoded scan records, in file order.
     records: Vec<ScanRecord>,
-    /// Bytes after the last whole record (a truncated index when non-zero).
-    trailing_bytes: u64,
-    scan_file_len: u64,
     peak_path: Option<PathBuf>,
     profile_path: Option<PathBuf>,
     mass_cal: Option<Vec<u8>>,
@@ -274,34 +264,13 @@ pub struct AgilentDataset {
     recalibrated_frames: bool,
     defaults: Vec<DefaultCalibration>,
     contents: Option<String>,
-    devices_xml: Option<String>,
-    msts: Option<String>,
     devices: Vec<Device>,
     samples: Vec<(String, String)>,
     method_name: Option<String>,
     signals: Vec<Signal>,
     dad: Vec<DadSpectra>,
-    size_bytes: u64,
     notes: Vec<String>,
     ims: Option<Ims>,
-}
-
-fn walk(fs: &Fs, dir: &Path, depth: u32, out: &mut Vec<(PathBuf, u64)>) {
-    if depth > 8 {
-        return;
-    }
-    let Ok(rd) = fs.read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for p in entries {
-        if fs.is_dir(&p) {
-            walk(fs, &p, depth + 1, out);
-        } else if let Ok(m) = fs.metadata(&p) {
-            out.push((p, m.len()));
-        }
-    }
 }
 
 /// The one calibration MIDAC uses for all of a recalibrated ion-mobility acquisition: the mean of
@@ -331,8 +300,8 @@ fn frame_calibration(frames: &[FrameRecord], mass_cal: &[u8]) -> Option<Vec<f64>
 
 impl AgilentDataset {
     /// Open a `.d` directory (or its `AcqData` directory, or a file inside `AcqData`).
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::open_input(&Input::local(path))
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_input(&Input::local(path.as_ref()))
     }
 
     /// Open an [`Input`] (a local path, or a `.d` directory held in memory).
@@ -434,7 +403,6 @@ impl AgilentDataset {
             .unwrap_or_default();
         let contents = read_text(fs, &acq, "Contents.xml");
         let devices_xml = read_text(fs, &acq, "Devices.xml");
-        let msts = read_text(fs, &acq, "MSTS.xml");
         let sample_info = read_text(fs, &acq, "sample_info.xml");
         let devs = devices_xml.as_deref().map(devices).unwrap_or_default();
         let samples = sample_info
@@ -542,9 +510,6 @@ impl AgilentDataset {
                 }
             }
         }
-        let mut files = Vec::new();
-        walk(fs, &dir, 0, &mut files);
-        let size_bytes = files.iter().map(|(_, n)| n).sum();
         let mut ds = AgilentDataset {
             fs: fs.clone(),
             dir,
@@ -552,8 +517,6 @@ impl AgilentDataset {
             layout,
             layout_source,
             records,
-            trailing_bytes,
-            scan_file_len: scan.len() as u64,
             peak_path: find_file(fs, &acq, "MSPeak.bin"),
             // An empty MSProfile.bin (as some centroid-only directories are deposited) holds no
             // profile, so the scans read from MSPeak.bin as if it were absent.
@@ -565,14 +528,11 @@ impl AgilentDataset {
             recalibrated_frames,
             defaults,
             contents,
-            devices_xml,
-            msts,
             devices: devs,
             samples,
             method_name,
             signals,
             dad,
-            size_bytes,
             notes,
             ims,
         };
@@ -1308,37 +1268,6 @@ impl AgilentDataset {
         Ok(sp)
     }
 
-    /// Header of spectrum `index` from its scan record alone (no block read): the primary
-    /// view's block (profile when stored, else the peak list) sets `centroided`, the scan
-    /// window and `point_count`.
-    fn header_of(&self, index: u64) -> Result<rawbridge_core::ScanHeader> {
-        let r = usize::try_from(index)
-            .ok()
-            .and_then(|i| self.records.get(i))
-            .ok_or_else(|| {
-                Error::Usage(format!(
-                    "spectrum {index} does not exist ({} scans)",
-                    self.records.len()
-                ))
-            })?;
-        let (profile, peak) = self.blocks_of(r);
-        let ims_block = r.frame_id.and(r.blocks.first());
-        let blk = ims_block.or(profile).or(peak);
-        let quad_profile = ims_block.is_some() || peak.is_some_and(|b| self.is_quad_profile(r, b));
-        let mut h = rawbridge_core::ScanHeader::from(Self::meta_of(
-            r,
-            index,
-            blk,
-            profile.is_some() || quad_profile,
-            blk.is_some_and(|b| self.is_quad_points(b)),
-        ));
-        if blk.is_some_and(|b| self.is_gcms_points(b)) {
-            h.scan_window_mz = None;
-        }
-        h.point_count = blk.and_then(|b| u64::try_from(b.point_count).ok());
-        Ok(h)
-    }
-
     /// Spectrum metadata of scan record `r` read from block `blk` (arrays left empty).
     fn meta_of(
         r: &crate::layout::ScanRecord,
@@ -1426,88 +1355,6 @@ impl AgilentDataset {
         s.into_iter().collect()
     }
 
-    /// The MRM transitions of the run: the MRM scans (`ScanType` 256) grouped by scan method,
-    /// time segment, precursor and collision energy, one transition per product. A dynamic-MRM
-    /// method gives every transition row its own scan method, so a compound measured in two time
-    /// windows counts twice, as the exports' SRM chromatograms do. A scan that holds one product
-    /// gives its m/z from its record; one that holds several (an MRM time segment with several
-    /// products per precursor) has its point list read, once per group.
-    fn mrm_transitions(&self) -> Vec<Transition> {
-        type Key = (i32, i32, u64, u64);
-        // (transition template, the record with the most products)
-        let mut groups: BTreeMap<Key, (Transition, usize)> = BTreeMap::new();
-        for (i, r) in self.records.iter().enumerate() {
-            if r.scan_type != SCAN_TYPE_MRM || r.ms_level < 2 {
-                continue;
-            }
-            let Some(method) = r.scan_method_id else {
-                continue;
-            };
-            let q1 = r.mz_of_interest.filter(|&m| m > 0.0);
-            let ce = r.collision_energy.map(f64::abs);
-            let key = (
-                method,
-                r.time_segment_id.unwrap_or(0),
-                q1.map_or(0, f64::to_bits),
-                ce.map_or(0, f64::to_bits),
-            );
-            let (_, peak) = self.blocks_of(r);
-            let products = peak.map_or(0, |b| u32::try_from(b.point_count).unwrap_or(0));
-            let t = r.scan_time_min;
-            let (row, best) = groups.entry(key).or_insert_with(|| {
-                (
-                    Transition {
-                        id: Some(i64::from(method)),
-                        precursor_mz: q1,
-                        product_mz: peak
-                            .filter(|b| b.point_count == 1)
-                            .and_then(|b| b.min_x)
-                            .filter(|&x| x > 0.0),
-                        products,
-                        collision_energy: ce,
-                        polarity: match r.ion_polarity {
-                            Some(0) => "positive",
-                            Some(1) => "negative",
-                            _ => "unknown",
-                        },
-                        name: None,
-                        rt_min: Some([t, t]),
-                    },
-                    i,
-                )
-            });
-            if products > row.products {
-                row.products = products;
-                row.product_mz = None;
-                *best = i;
-            }
-            if let Some(w) = row.rt_min.as_mut() {
-                w[0] = w[0].min(t);
-                w[1] = w[1].max(t);
-            }
-        }
-        let mut out = Vec::new();
-        for (row, best) in groups.into_values() {
-            let products = (row.products > 1)
-                .then(|| {
-                    let r = self.records.get(best)?;
-                    let (_, peak) = self.blocks_of(r);
-                    self.peaks(r, peak?).ok().map(|(mz, _)| mz)
-                })
-                .flatten()
-                .filter(|mz| mz.len() == row.products as usize);
-            match products {
-                Some(mz) => out.extend(mz.into_iter().map(|m| Transition {
-                    product_mz: Some(m),
-                    products: 1,
-                    ..row.clone()
-                })),
-                None => out.push(row),
-            }
-        }
-        out
-    }
-
     fn spectra_info(&self) -> SpectraInfo {
         let rt = if self.records.is_empty() {
             None
@@ -1573,17 +1420,6 @@ impl AgilentDataset {
         };
         let data = if self.ims.is_some() { "profile" } else { data };
         extra.insert("stored_spectra".into(), json!(data));
-        let transitions = self.mrm_transitions();
-        if !transitions.is_empty() {
-            extra.insert(
-                "mrm_transitions".into(),
-                transition_summary(
-                    &transitions,
-                    "one per product of each scan method, time segment and precursor; a pair measured in two time windows counts twice",
-                    0,
-                ),
-            );
-        }
         // Scans whose only data is a profile kept in an MSProfile.bin the directory does not
         // hold (a partial copy). A centroid-only acquisition still declares profile blocks; its
         // scans are read from their peak lists.
@@ -1626,15 +1462,6 @@ impl AgilentDataset {
             scan_count: self.records.len() as u64,
             ms_levels: self.ms_levels(),
             rt_range_s: rt,
-            instrument: Some(InstrumentInfo {
-                manufacturer: Some("Agilent Technologies".into()),
-                model: dev
-                    .and_then(|d| d.model.clone())
-                    .or_else(|| dev.map(|d| d.name.clone())),
-                software: Some("MassHunter Data Acquisition".into()),
-                software_version: self.contents_tag("AcqSoftwareVersion"),
-                detector: None,
-            }),
             extra,
         }
     }
@@ -1804,355 +1631,54 @@ fn sort_pairs(mz: Vec<f64>, y: Vec<f32>) -> (Vec<f64>, Vec<f32>) {
     )
 }
 
-impl Dataset for AgilentDataset {
-    fn info(&self) -> Result<FileInfo> {
-        Ok(FileInfo {
-            path: self.dir.display().to_string(),
-            size_bytes: self.size_bytes,
-            format: AgilentMsReader.descriptor(),
-            format_version: Some(format!("MSScan layout {}", self.header.layout_version)),
-            images: Vec::new(),
-            tables: {
-                let rows = self.mrm_transitions();
-                if rows.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![transition_table_info(&rows, 0, "scan method")]
-                }
-            },
-            spectra: vec![self.spectra_info()],
-            traces: self.trace_infos(),
-            plane_count: 0,
-            notes: self.notes.clone(),
-        })
+impl AgilentDataset {
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        let device = self.ms_device();
+        let mut info = RunInfo::default();
+        info.instrument_model = device.map(|d| d.model.clone().unwrap_or_else(|| d.name.clone()));
+        info.serial_number = device.and_then(|d| d.serial.clone());
+        info.start_time = self.contents_tag("AcquiredTime");
+        info.software = vec![Software::new(
+            "MassHunter Data Acquisition",
+            self.contents_tag("AcqSoftwareVersion"),
+        )];
+        if !self.records.is_empty() && self.records.iter().all(|r| r.scan_type == SCAN_TYPE_MRM) {
+            info.acquisition = AcquisitionType::Srm;
+        }
+        info
     }
 
-    fn vendor_metadata(&self) -> Result<Value> {
-        let xml = |t: &Option<String>| t.as_deref().and_then(xml_to_json).unwrap_or(Value::Null);
-        let first = self.records.first().map(|r| {
-            let values: serde_json::Map<String, Value> = self
-                .layout
-                .fields
-                .iter()
-                .zip(&r.values)
-                .map(|(f, v)| (f.name.clone(), json!(v)))
-                .collect();
-            json!({
-                "values": values,
-                "blocks": r.blocks.iter().map(|b| json!({
-                    "SpectrumFormatID": b.format_id, "SpectrumOffset": b.offset, "ByteCount": b.byte_count,
-                    "PointCount": b.point_count, "UncompressedByteCount": b.uncompressed_byte_count,
-                    "MinX": b.min_x, "MaxX": b.max_x, "MinY": b.min_y, "MaxY": b.max_y,
-                })).collect::<Vec<_>>(),
-            })
-        });
-        Ok(json!({
-            "Contents": xml(&self.contents),
-            "Devices": xml(&self.devices_xml),
-            "MSTS": xml(&self.msts),
-            "sample_info": self.samples.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))).collect::<serde_json::Map<_, _>>(),
-            "DefaultMassCal": self.defaults.iter().map(|d| json!({
-                "DefaultCalibrationID": d.id, "CalibrationFormula": d.formulas, "Values": d.values, "ValueUseFlags": d.flags,
-            })).collect::<Vec<_>>(),
-            "MSScan": {
-                "layout_version": self.header.layout_version,
-                "spectrum_blocks_per_record": self.header.block_count,
-                "first_record_offset": self.header.first_record,
-                "record_layout_from": self.layout_source,
-                "fields": self.layout.fields.iter().map(|f| json!({"name": f.name, "offset": f.offset, "bytes": f.ty.size()})).collect::<Vec<_>>(),
-                "block_fields": self.layout.block_fields.iter().map(|f| json!({"name": f.name, "offset": f.offset, "bytes": f.ty.size()})).collect::<Vec<_>>(),
-                "first_record": first,
-            },
-            "IMSFrame": self.ims.as_ref().map(|ims| json!({
-                "frames": ims.frames.len(),
-                "frame_sum_records": ims.frame_sums,
-                "first_frame": ims.frames.first().map(|f| json!({
-                    "FrameId": f.frame_id, "FrameMethodId": f.method_id, "TimeSegmentId": f.time_segment_id,
-                    "CycleNumber": f.cycle_number, "FragClass": f.frag_class, "FrameScanTime": f.scan_time_min,
-                    "FrameTic": f.tic, "FrameBaseAbund": f.base_abundance, "MassCalOffset": f.mass_cal_offset,
-                    "ImsField": f.ims_field, "ImsPressure": f.ims_pressure, "ImsTemperature": f.ims_temperature,
-                })),
-                "methods": ims.methods.iter().map(|m| json!({
-                    "FrameMethId": m.id, "FrameDtPeriod": m.drift_period_ms, "FrameMsXPeriod": m.ms_period_ns,
-                    "MinMsBin": m.min_ms_bin, "DefMassCalId": m.mass_cal_id, "IonPolarity": m.ion_polarity,
-                    "IonizationMode": m.ionization_mode, "FragOpMode": m.frag_op_mode, "FragEnergy": m.frag_energy,
-                    "FragEnergySegments": m.frag_energy_ramp.iter().map(|(db, e)| json!({"db": db, "e": e})).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
-            })),
-            "signals": self.signals.iter().map(|s| json!({
-                "file": format!("{}.cd", s.file_stem), "device_id": s.device_id, "id": s.def.id,
-                "description": s.def.description, "kind": s.def.kind, "offset": s.def.offset,
-                "count": s.def.count, "unit": s.def.unit, "scale": s.def.scale,
-            })).collect::<Vec<_>>(),
-        }))
+    /// Number of spectra [`read_spectrum`](Self::read_spectrum) gives: the scan records of
+    /// `MSScan.bin`, or the drift bins of ion mobility data. This counts native reads,
+    /// not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.records.len()
     }
 
-    fn provenance(&self) -> ProvenanceMap {
-        let mut m = ProvenanceMap::new();
-        for k in [
-            "spectra[0].scan_count",
-            "spectra[0].ms_levels",
-            "spectra[0].rt_range_s",
-            "traces[]",
-        ] {
-            m.insert(k.into(), Source::Inferred);
-        }
-        for k in [
-            "spectra[0].instrument.model",
-            "spectra[0].instrument.software_version",
-            "spectra[0].extra.acquired_at",
-            "spectra[0].extra.instrument_serial",
-            "spectra[0].extra.sample_name",
-            "spectra[0].extra.method",
-        ] {
-            m.insert(k.into(), Source::Inferred);
-        }
-        m
+    /// True when there is no spectrum to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    fn entries(&self) -> Result<Vec<LsEntry>> {
-        let mut files = Vec::new();
-        walk(&self.fs, &self.dir, 0, &mut files);
-        let mut out: Vec<LsEntry> = files
-            .into_iter()
-            .map(|(p, n)| {
-                let rel = p
-                    .strip_prefix(&self.dir)
-                    .unwrap_or(&p)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let role = match p
-                    .file_name()
-                    .and_then(|f| f.to_str())
-                    .map(str::to_ascii_lowercase)
-                    .as_deref()
-                {
-                    Some("msscan.bin") => "scan index",
-                    Some("mspeak.bin") => "centroid spectra",
-                    Some("msprofile.bin") => "profile spectra",
-                    Some("msmasscal.bin") => "per-scan calibration",
-                    Some("defaultmasscal.xml") => "default calibration",
-                    Some("msts.xml") => "time segments",
-                    Some("contents.xml") => "acquisition summary",
-                    Some("devices.xml") => "device list",
-                    Some("sample_info.xml") => "sample information",
-                    Some("acqmethod.xml") => "acquisition method",
-                    Some("imsframe.bin") => "ion-mobility frame index",
-                    Some("imsframe.xsd") => "frame record schema",
-                    Some("imsframemeth.xml") => "ion-mobility frame methods",
-                    Some(f) if Path::new(f).extension().is_some_and(|e| e == "cd") => {
-                        "signal descriptor"
-                    }
-                    Some(f) if Path::new(f).extension().is_some_and(|e| e == "cg") => "signal data",
-                    _ => "file",
-                };
-                LsEntry {
-                    kind: "file".into(),
-                    name: rel,
-                    offset: None,
-                    size: Some(n),
-                    image: None,
-                    details: json!({ "role": role }),
-                }
-            })
-            .collect();
-        out.push(LsEntry {
-            kind: "run".into(),
-            name: "MS run".into(),
-            offset: None,
-            size: None,
-            image: None,
-            details: json!({
-                "scans": self.records.len(),
-                "record_bytes": self.layout.record_len(self.header.block_count as usize),
-                "spectrum_blocks_per_record": self.header.block_count,
-                "ms_levels": self.ms_levels(),
-            }),
-        });
-        Ok(out)
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.notes
     }
 
-    fn read_plane(
-        &mut self,
-        _image: u32,
-        _index: rawbridge_core::PlaneIndex,
-    ) -> Result<rawbridge_core::Plane> {
-        Err(Error::unsupported(
-            FORMAT_ID,
-            "images",
-            "MassHunter data holds spectra and signals; use `scans`, `spectrum` or `trace`.",
-        ))
+    /// The one run of spectra.
+    pub fn runs(&self) -> Vec<SpectraInfo> {
+        vec![self.spectra_info()]
     }
 
-    fn check(&mut self) -> Result<CheckReport> {
-        let mut rep = CheckReport::new(self.dir.display().to_string(), FORMAT_ID);
-        let rec_len = self.layout.record_len(self.header.block_count as usize);
-        rep.performed(format!(
-            "MSScan.bin: header, {} records of {rec_len} bytes (layout from {})",
-            self.records.len(),
-            self.layout_source
-        ));
-        if self.trailing_bytes != 0 {
-            rep.push(
-                Finding::error(
-                    "truncated",
-                    format!(
-                        "MSScan.bin ends {} bytes into record {} (expected a multiple of {rec_len} bytes after the header); the scan index was cut off",
-                        self.trailing_bytes,
-                        self.records.len()
-                    ),
-                )
-                .at(self.scan_file_len - self.trailing_bytes),
-            );
-        }
-        if let Some(ts) = &self.msts {
-            let mut declared = 0u64;
-            let mut rest = ts.as_str();
-            while let Some(v) = tag_text(rest, "NumOfScans") {
-                declared += v.parse::<u64>().unwrap_or(0);
-                let i = rest.find("</NumOfScans>").map_or(rest.len(), |i| i + 13);
-                rest = &rest[i..];
-            }
-            // Ion-mobility data counts frames there.
-            let (held, what) = match &self.ims {
-                Some(ims) => (ims.frames.len() as u64, "IMSFrame.bin holds"),
-                None => (self.records.len() as u64, "MSScan.bin holds"),
-            };
-            rep.performed("MSTS.xml: scan count per time segment against the index");
-            if declared != held && declared != 0 {
-                rep.push(Finding::error(
-                    "scan_count_mismatch",
-                    format!("MSTS.xml declares {declared} scans; {what} {held}"),
-                ));
-            }
-        }
-        let len_of = |p: &Option<PathBuf>| {
-            p.as_ref()
-                .and_then(|p| self.fs.metadata(p).ok())
-                .map(|m| m.len())
-        };
-        let (peak_len, prof_len) = (len_of(&self.peak_path), len_of(&self.profile_path));
-        let mut bad = 0usize;
-        for r in &self.records {
-            for b in &r.blocks {
-                if b.byte_count <= 0 {
-                    continue;
-                }
-                let (file, len) = if b.format_id == FORMAT_PROFILE && !self.is_gcms_points(b) {
-                    ("MSProfile.bin", prof_len)
-                } else {
-                    ("MSPeak.bin", peak_len)
-                };
-                let end = u64::try_from(b.offset)
-                    .ok()
-                    .and_then(|o| o.checked_add(b.byte_count as u64));
-                let ok = matches!((end, len), (Some(e), Some(l)) if e <= l);
-                if !ok {
-                    bad += 1;
-                    if bad <= 5 {
-                        let msg = match len {
-                            Some(l) => format!(
-                                "scan {}: {file} block of {} bytes at {} runs past the end of the file ({l} bytes)",
-                                r.scan_id, b.byte_count, b.offset
-                            ),
-                            None => format!(
-                                "scan {}: its {file} block of {} bytes cannot be read: the data directory holds no AcqData/{file}",
-                                r.scan_id, b.byte_count
-                            ),
-                        };
-                        rep.push(Finding::error("truncated", msg));
-                    }
-                }
-            }
-        }
-        rep.performed(
-            "every spectrum block's offset and byte count against MSPeak.bin / MSProfile.bin",
-        );
-        if bad > 5 {
-            rep.push(Finding::error(
-                "truncated",
-                format!("{bad} spectrum blocks in all lie outside their files"),
-            ));
-        }
-        if let Some(mc) = &self.mass_cal {
-            let missing = self
-                .records
-                .iter()
-                .filter(|r| {
-                    r.mass_cal_offset.is_some_and(|o| {
-                        o >= DATA_START as i64 && mass_cal_values(mc, o as usize).is_none()
-                    })
-                })
-                .count();
-            rep.performed("MSMassCal.bin: every scan's calibration record is inside the file");
-            if missing > 0 {
-                rep.push(Finding::error(
-                    "truncated",
-                    format!("{missing} scans point past the end of MSMassCal.bin"),
-                ));
-            }
-        }
-        // Decode the first and last spectrum and compare with the index's summaries.
-        if bad == 0 && !self.records.is_empty() {
-            let last = self.records.len() as u64 - 1;
-            for i in [0, last] {
-                let r = &self.records[i as usize];
-                match self.spectrum_of(i, SpectrumView::Primary) {
-                    Ok(sp) => {
-                        let sum: f64 = sp.intensity.iter().map(|&v| f64::from(v)).sum();
-                        if !sp.centroided && (sum - r.tic).abs() > 1e-6 * r.tic.abs().max(1.0) {
-                            rep.push(Finding::warning(
-                                "tic_mismatch",
-                                format!(
-                                    "scan {}: profile sums to {sum}, the index records TIC {}",
-                                    r.scan_id, r.tic
-                                ),
-                            ));
-                        }
-                    }
-                    Err(e) => rep.push(Finding::error(
-                        "undecodable",
-                        format!("scan {}: {e}", r.scan_id),
-                    )),
-                }
-            }
-            rep.performed(
-                "decoded the first and last spectrum (profiles: counts sum to the recorded TIC)",
-            );
-        }
-        for s in &self.signals {
-            let ok = self
-                .fs
-                .read(&s.cg)
-                .is_ok_and(|cg| signal_block(&cg, &s.def).is_some());
-            if !ok {
-                rep.push(Finding::error(
-                    "truncated",
-                    format!(
-                        "{}.cg: signal {} ({} samples at {}) is cut off",
-                        s.file_stem, s.def.id, s.def.count, s.def.offset
-                    ),
-                ));
-            }
-        }
-        if !self.signals.is_empty() {
-            rep.performed("device signals (*.cd/*.cg): every block inside its data file");
-        }
-        Ok(rep)
+    /// TIC and base peak, LC-module signals and diode-array spectra.
+    pub fn traces(&self) -> Vec<TraceInfo> {
+        self.trace_infos()
     }
 
-    fn read_table(&mut self, index: u32, first_row: u64, max_rows: u64) -> Result<Table> {
-        let rows = self.mrm_transitions();
-        if index != 0 || rows.is_empty() {
-            return Err(Error::Usage(format!(
-                "table {index} not found (this data set has {} tables)",
-                usize::from(!rows.is_empty())
-            )));
-        }
-        Ok(transition_table(&rows, 0, first_row, max_rows))
-    }
-
-    fn read_trace(
+    /// Samples `first_sample..` (at most `max_samples`) of trace `index` of [`traces`](Self::traces);
+    /// `sweep` is 0. The first channel is the time in seconds where a trace has one.
+    pub fn read_trace(
         &mut self,
         index: u32,
         sweep: u32,
@@ -2217,39 +1743,13 @@ impl Dataset for AgilentDataset {
         })
     }
 
-    fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
+    /// Spectrum `spectrum` (0-based) of run `index` of [`runs`](Self::runs).
+    pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         self.read_spectrum_view(index, spectrum, SpectrumView::Primary)
     }
 
-    fn visit_scan_headers(
-        &mut self,
-        run: u32,
-        first: u64,
-        visit: &mut dyn FnMut(rawbridge_core::ScanHeader) -> bool,
-    ) -> Result<bool> {
-        if run != 0 {
-            return Err(Error::Usage(format!(
-                "run {run} out of range (a MassHunter .d holds one run)"
-            )));
-        }
-        for i in first..self.records.len() as u64 {
-            if !visit(self.header_of(i)?) {
-                break;
-            }
-        }
-        Ok(true)
-    }
-
-    fn spectrum_ms_levels(&mut self, run: u32) -> Result<Option<Vec<u32>>> {
-        Ok((run == 0).then(|| {
-            self.records
-                .iter()
-                .map(|r| u32::try_from(r.ms_level).unwrap_or(0))
-                .collect()
-        }))
-    }
-
-    fn read_spectrum_view(
+    /// [`read_spectrum`](Self::read_spectrum), choosing between the stored representations.
+    pub fn read_spectrum_view(
         &mut self,
         index: u32,
         spectrum: u64,
@@ -2263,7 +1763,8 @@ impl Dataset for AgilentDataset {
         self.spectrum_of(spectrum, view)
     }
 
-    fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
+    /// Index of the spectrum with scan number `scan_number` in run `run`.
+    pub fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
         if run != 0 {
             return Ok(None);
         }

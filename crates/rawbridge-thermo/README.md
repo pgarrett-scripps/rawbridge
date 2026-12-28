@@ -2,7 +2,7 @@
 
 Fork of Sigilweaver OpenTFRaw by Nathan Riley and contributors; not affiliated with Sigilweaver or Thermo Fisher Scientific.
 
-Native Rust Thermo RAW reading for [rawbridge](https://github.com/pgarrett-scripps/rawbridge), without .NET or vendor DLLs. Formerly the crate `sage-plus-raw`. The minimum supported Rust version is 1.85.
+Native Rust Thermo RAW reading for [rawbridge](https://github.com/pgarrett-scripps/rawbridge), without .NET or vendor DLLs. Formerly the crate `sage-plus-raw`. The minimum supported Rust version is 1.91.
 
 Upstream copyright and Apache-2.0 licensing are retained. See [LICENSE](LICENSE), [NOTICE](NOTICE), [ATTRIBUTION.md](ATTRIBUTION.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
