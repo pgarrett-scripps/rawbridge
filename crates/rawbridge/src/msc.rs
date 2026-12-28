@@ -455,6 +455,12 @@ fn stated_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
     u8::try_from(level).ok().map(|level| level.max(1))
 }
 
+/// Whether a native id is that of a combined frame. The mobility msconvert states for its scan is the
+/// middle of the range, not a measured value.
+fn is_combined(native_id: &str) -> bool {
+    native_id.starts_with("merged=")
+}
+
 fn mobility(c: &ParamContainer) -> Option<IonMobility> {
     if let Some(v) = f64_of(c, MS_inverse_reduced_ion_mobility) {
         return Some(IonMobility {
@@ -629,8 +635,12 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         centroided: p.has_cv_param(MS_centroid_spectrum),
         mz,
         intensity,
+        scan_ion_mobility: if ion_mobility.is_some() || is_combined(s.id()) {
+            None
+        } else {
+            scan_params.and_then(mobility)
+        },
         ion_mobility,
-        scan_ion_mobility: scan_params.and_then(mobility),
         ion_mobility_range: mobility_range(p),
         faims_cv: from_scan_or_spectrum(MS_FAIMS_compensation_voltage),
         injection_time_ms: from_scan_or_spectrum(MS_ion_injection_time),

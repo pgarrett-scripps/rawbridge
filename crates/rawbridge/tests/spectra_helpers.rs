@@ -143,11 +143,9 @@ fn check_vendor(vendor: &str) {
         ));
         return;
     }
-    // By default the one SCIEX fixture has chromatograms only, and the Mobilion runs have one
-    // spectrum per drift scan, which is too many.
+    // By default the one SCIEX fixture has chromatograms only.
     let mut settings = Settings::default();
     settings.sciex.srm_as_spectra = true;
-    settings.mobilion.combine_ion_mobility_spectra = true;
     let (mut runs, mut spectra, mut peaks) = (0, 0, 0);
     for path in paths {
         let Ok(run) = rawbridge::open_with(&path, &settings) else {

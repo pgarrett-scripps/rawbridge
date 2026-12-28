@@ -54,7 +54,7 @@ run = rawbridge.open(
     "sample.d",
     settings={
         "peak_picking": {"enabled": True, "ms_levels": "2-"},
-        "agilent": {"combine_ion_mobility_spectra": True},
+        "combine_ion_mobility_spectra": False,  # one spectrum per mobility scan
     },
 )
 run.settings_used()  # all of them, defaults included

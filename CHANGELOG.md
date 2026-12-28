@@ -6,6 +6,16 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by
+  default, replaces the setting of the same name in the Bruker, Waters, Agilent and Mobilion sections; Waters, Agilent and
+  Mobilion gave one spectrum per mobility scan before. The `mobilion` section, now empty, is gone. A config file with a
+  former key is refused. `rawbridge convert` is unchanged.
+- **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
+  measured value.
+- **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Fixed

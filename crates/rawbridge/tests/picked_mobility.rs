@@ -89,9 +89,7 @@ fn files() -> Vec<(PathBuf, OpenReader, usize, usize)> {
 
 fn settings(combine: bool, algorithm: Option<PeakPickingAlgorithm>) -> Settings {
     let mut s = Settings::default();
-    s.agilent.combine_ion_mobility_spectra = combine;
-    s.waters.combine_ion_mobility_spectra = combine;
-    s.mobilion.combine_ion_mobility_spectra = combine;
+    s.combine_ion_mobility_spectra = combine;
     s.peak_picking.enabled = algorithm.is_some();
     s.peak_picking.algorithm = algorithm.unwrap_or_default();
     s

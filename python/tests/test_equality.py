@@ -20,13 +20,13 @@ import rawbridge
 from conftest import MZML, TIMSTOF, vendor_file
 
 SRM = {"sciex": {"srm_as_spectra": True}}
-COMBINED = {"mobilion": {"combine_ion_mobility_spectra": True}}
+PER_SCAN = {"combine_ion_mobility_spectra": False}
 PICKED = {"peak_picking": {"enabled": True}}
 
 CASES: list[tuple[str, Path | tuple[str, str], dict[str, Any]]] = [
     ("mzML", MZML, {}),
     ("Bruker TDF", TIMSTOF, {}),
-    ("Bruker TDF", TIMSTOF, {"bruker": {"combine_ion_mobility_spectra": False}}),
+    ("Bruker TDF", TIMSTOF, PER_SCAN),
 ]
 
 
@@ -42,7 +42,7 @@ def vendor_cases() -> Iterator[tuple[str, tuple[str, str], dict[str, Any]]]:
     yield "Agilent MassHunter", ("Agilent", "RS080806_APCI_PIscan_CE35.d"), {}
     yield "Shimadzu LCD", ("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd"), {}
     yield "UIMF", ("UIMF", "BSA_10ugml_CID.UIMF"), {}
-    yield "Mobilion MBI", ("Mobilion", "ExampleTuneMix_binned5.mbi"), COMBINED
+    yield "Mobilion MBI", ("Mobilion", "ExampleTuneMix_binned5.mbi"), {}
 
 
 CASES += vendor_cases()

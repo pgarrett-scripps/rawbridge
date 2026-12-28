@@ -307,7 +307,8 @@ pub struct Spectrum {
     /// scans before it picks, so its peaks have none: `None`, with a warning once per run, also in
     /// [`ReadReport::notes`](crate::ReadReport::notes).
     pub ion_mobility: Option<IonMobilityArray>,
-    /// Ion mobility of the whole scan (a single IMS scan), when known.
+    /// Ion mobility of the whole scan, when the spectrum is a single mobility scan. `None` for a
+    /// combined frame, whose peaks have their own ([`ion_mobility`](Self::ion_mobility)).
     pub scan_ion_mobility: Option<IonMobility>,
     /// The ion mobility range (lower, upper) the spectrum was combined over, in the unit of
     /// `ion_mobility` (1/K0 in V·s/cm²). For PASEF MS2 this is the range the precursor or window was

@@ -26,7 +26,7 @@ def test_quick_start(timstof: Path) -> None:
         assert window is not None and target is not None
         assert window[0] < target < window[1]
         assert ms2[0].precursors[0].mz == ms2[0].precursors[0].selected_mz
-        assert run.settings_used()["bruker"]["combine_ion_mobility_spectra"] is True
+        assert run.settings_used()["combine_ion_mobility_spectra"] is True
 
 
 def test_arrays_are_numpys_own_and_not_copied(timstof: Path) -> None:

@@ -77,7 +77,7 @@ Small lossless helpers on the values:
 | `centroided` | `bool` | false for profile data |
 | `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | wavelengths in nm for spectra of a diode array detector |
 | `ion_mobility` | `Option<IonMobilityArray>` | per-peak values with their unit: 1/K0 in V·s/cm², or drift time in ms. Combined frames keep them through `peak_picking`, and are then in m/z order; `cwt` picks across scans and returns none, with a warning |
-| `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility (one IMS scan) |
+| `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility, when the spectrum is one mobility scan; `None` for a combined frame |
 | `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
 | `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
@@ -150,7 +150,6 @@ From content, not the extension:
 | `mgf` | yes | MGF | rawbridge-formats (feature `mgf`) |
 | `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | the vendor's adapter + rawbridge-<vendor> |
 | `uimf` | no | PNNL UIMF (ion mobility TOF) | rawbridge-bruker (its SQLite reader) |
-| `mobilion` | no | Mobilion `.mbi` (SLIM ion mobility TOF) | hdf5-pure |
 | `mzmlb` | no | mzMLb, mz5 | rawbridge-formats (feature `hdf5fmt`, pure Rust) |
 | `rayon` | no | `Run::par_spectra` | rayon |
 | `all-formats` | no | everything above | |
@@ -167,24 +166,23 @@ for rawbridge-cli and the workspace tests, hidden from the docs and not covered 
 
 ## Settings
 
-One serde struct per vendor, in `Settings` (`#[serde(default, deny_unknown_fields)]`, so a config
-names only what it changes). `Run::settings_used()` returns the whole struct as applied; only the
+`Settings` has what applies to every format, and one serde struct per vendor
+(`#[serde(default, deny_unknown_fields)]`, so a config names only what it changes). In Rust, assign to
+the fields of `Settings::default()`: the structs are `#[non_exhaustive]`, so fields can be added. `Run::settings_used()` returns the whole struct as applied; only the
 detected vendor's section matters (`Format::vendor()`).
 
 | Section | Field | Default | Why this default |
 |---|---|---|---|
+| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent and Mobilion. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. Frames of `Run::tdf` are never affected. |
 | `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. Scans stored without centroids: see `peak_picking`. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
 | `thermo` | `decode_ms1` | `true` | sage-plus sets it from `requires_ms1`; `false` returns MS1 as metadata only (dated, no peaks), as sage-plus does for MS2-only searches. |
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
-| `bruker` | `combine_ion_mobility_spectra` | `true` | spectra view only: one spectrum per frame / PASEF precursor with a 1/K0 array (msconvert `--combineIonMobilitySpectra`). Frames are never affected. |
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
-| `waters` | `combine_ion_mobility_spectra` | `false` | msconvert's default. |
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
-| `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
+| `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
-| `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
