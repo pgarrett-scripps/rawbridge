@@ -205,28 +205,11 @@ pub enum DdaPasefMs2 {
     /// [`BrukerSettings::combine_ion_mobility_spectra`]; opening is an error without.
     ///
     /// `Run::tdf()?.precursor_spectra(..)` gives the same spectra in TOF indices and stored counts.
-    PerPrecursor(PrecursorMergingSettings),
-}
-
-/// How the points of a precursor's frames become peaks. Windows are in TOF indices.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct PrecursorMergingSettings {
-    /// Add to every point the intensities of the points up to this many TOF indices away. 0 does
-    /// not smooth. Default 1.
-    pub smoothing_window: u32,
-    /// Of two points up to this many TOF indices apart keep the more intense one. 0 keeps every
-    /// point; the spectra are then not marked as centroided. Default 1.
-    pub centroiding_window: u32,
-}
-
-impl Default for PrecursorMergingSettings {
-    fn default() -> Self {
-        PrecursorMergingSettings {
-            smoothing_window: 1,
-            centroiding_window: 1,
-        }
-    }
+    ///
+    /// With a `centroiding_window` of 0 the spectra are not marked as centroided. Only in builds
+    /// with the `bruker` feature.
+    #[cfg(feature = "bruker")]
+    PerPrecursor(rawbridge_bruker::tdf::PrecursorMerging),
 }
 
 impl Default for BrukerSettings {

@@ -5,8 +5,8 @@
 
 #![allow(missing_docs)]
 
-use rawbridge::bruker::{PrecursorMerging, TdfReader};
-use rawbridge::{BrukerSettings, DdaPasefMs2, PrecursorMergingSettings, Run, Settings, Spectrum};
+use rawbridge::bruker::TdfReader;
+use rawbridge::{BrukerSettings, DdaPasefMs2, PrecursorMerging, Run, Settings, Spectrum};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +33,7 @@ fn settings(ddapasef_ms2: DdaPasefMs2) -> Settings {
 }
 
 fn merged(path: &Path, smoothing_window: u32, centroiding_window: u32) -> Run {
-    let merging = PrecursorMergingSettings {
+    let merging = PrecursorMerging {
         smoothing_window,
         centroiding_window,
     };
@@ -232,7 +232,7 @@ fn merged_spectra_follow_their_survey_frame() {
 
 #[test]
 fn the_setting_is_refused_or_noted_where_it_cannot_apply() {
-    let per_precursor = DdaPasefMs2::PerPrecursor(PrecursorMergingSettings::default());
+    let per_precursor = DdaPasefMs2::PerPrecursor(PrecursorMerging::default());
     let mut per_scan = settings(per_precursor);
     per_scan.bruker.combine_ion_mobility_spectra = false;
     let error = rawbridge::open_with(slice(DDA[0]), &per_scan).unwrap_err();

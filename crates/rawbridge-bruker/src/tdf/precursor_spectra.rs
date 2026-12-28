@@ -18,6 +18,8 @@ use std::{
 
 /// How the points of a precursor's frames become peaks. Windows are in TOF indices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct PrecursorMerging {
     /// Add to every point the counts of the points up to this many TOF indices away. 0 does not
     /// smooth. Default 1.

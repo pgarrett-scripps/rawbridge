@@ -22,7 +22,9 @@ tdf = ["dep:ruzstd", "dep:lzf", "dep:thiserror"]
 # ProteoScape miniTDF spectra (Parquet precursor tables).
 minitdf = ["tdf", "dep:parquet"]
 # BAF acquisitions: rawbridge_bruker::baf (formerly rawbridge-bruker-baf).
-baf = ["dep:rawbridge-core", "dep:flate2", "dep:serde", "dep:serde_json"]
+baf = ["dep:rawbridge-core", "dep:flate2", "serde", "dep:serde_json"]
+# Serialize and Deserialize for the TDF options that are settings of rawbridge.
+serde = ["dep:serde"]
 
 [dependencies]
 # tdf

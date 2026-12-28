@@ -10,8 +10,8 @@ use crate::adapters::bruker::tims::{
 };
 use crate::msc::MscBackend;
 use crate::spectrum::{IonMobilityArray, IonMobilityUnit, Spectrum};
-use crate::{Backend, Error, Format, PrecursorMergingSettings, Remarks, Result};
-use rawbridge_bruker::tdf::{PrecursorMerging, PrecursorSpectra, TdfReader};
+use crate::{Backend, Error, Format, PrecursorMerging, Remarks, Result};
+use rawbridge_bruker::tdf::{PrecursorSpectra, TdfReader};
 use rawbridge_msdata::model::DetailLevel;
 use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
@@ -70,7 +70,7 @@ pub(crate) struct PerPrecursorBackend {
 /// ddaPASEF run.
 pub(crate) fn per_precursor(
     per_frame: MscBackend,
-    settings: PrecursorMergingSettings,
+    merging: PrecursorMerging,
 ) -> Result<Box<dyn Backend>> {
     let list = per_frame.unfiltered.as_any();
     let data = list
@@ -85,7 +85,7 @@ pub(crate) fn per_precursor(
         return Ok(Box::new(per_frame));
     };
     Ok(Box::new(PerPrecursorBackend::new(
-        per_frame, data, settings,
+        per_frame, data, merging,
     )?))
 }
 
@@ -93,12 +93,8 @@ impl PerPrecursorBackend {
     fn new(
         per_frame: MscBackend,
         data: Arc<CompassData>,
-        settings: PrecursorMergingSettings,
+        merging: PrecursorMerging,
     ) -> Result<Self> {
-        let merging = PrecursorMerging {
-            smoothing_window: settings.smoothing_window,
-            centroiding_window: settings.centroiding_window,
-        };
         let spectra =
             PrecursorSpectra::new(OpenTdf(data.clone()), merging).map_err(|e| Error::Reader {
                 path: per_frame.path.clone(),
@@ -112,7 +108,7 @@ impl PerPrecursorBackend {
             tdf,
             spectra,
             entries,
-            centroided: settings.centroiding_window > 0,
+            centroided: merging.centroiding_window > 0,
             excluded,
         })
     }
