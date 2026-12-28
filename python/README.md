@@ -38,6 +38,9 @@ opening the file.
   memory, not a copy.
 - **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
+- **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,
+  `"dia"`, `"prm"`, `"srm"`, `"unknown"`), as the file states them; `None` where it does not. Ordinary data-independent
+  Thermo runs are `"unknown"`.
 - **`Run.chromatograms()`**: a sequence of `Chromatogram`: `kind` (`"tic"`, `"srm"`, `"pressure"`, ...), `time` in
   seconds, `values` with their `unit`, and for SRM `precursor_mz` and `product_mz`. An SRM run has its data here and
   no spectra, unless `srm_as_spectra` is set.

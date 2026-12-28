@@ -86,6 +86,11 @@ Small lossless helpers on the values:
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |
 | `metadata_only` | `bool` | peaks deliberately not decoded (`get_metadata`, Thermo `decode_ms1 = false`) |
 
+`Run::info()` gives `RunInfo`: `instrument_model`, `serial_number`, `start_time` (ISO 8601, with a time zone only when the
+file states one), the acquisition `software` and the `acquisition` type (`Dda`, `Dia`, `Prm`, `Srm`), as the file states
+them. What it does not say is `None` or `Unknown`. That includes the type of ordinary data-independent Thermo runs: look at
+the isolation windows of their spectra.
+
 `Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and
 `iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set, so an SRM run can have no
 spectra at all.

@@ -13,6 +13,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the
   feature `thermo-msconvert`.
 
+- **Library: run information.** `Run::info` gives instrument model, serial number, start time, acquisition software and
+  acquisition type (DDA, DIA, PRM, SRM), for every format, only as the file states them: no value msconvert writes in
+  place of a missing one. Ordinary data-independent Thermo runs state no type.
+
 - **Library: the quadrupole range of every peak** of combined Waters SONAR and Bruker Synchro-PASEF frames,
   `Spectrum::quadrupole_range`, also after centroiding (not with `cwt`). It was lost without a word.
 

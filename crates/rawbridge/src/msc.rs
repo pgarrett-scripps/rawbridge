@@ -13,16 +13,16 @@ use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
     CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DetailLevel, MS_EMR_spectrum,
     MS_FAIMS_compensation_voltage, MS_Vs_cm_2, MS_absorption_chromatogram, MS_absorption_spectrum,
-    MS_base_peak_intensity, MS_base_peak_m_z, MS_basepeak_chromatogram,
+    MS_acquisition_software, MS_base_peak_intensity, MS_base_peak_m_z, MS_basepeak_chromatogram,
     MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum, MS_charge_state,
     MS_chromatogram_type, MS_collision_energy, MS_collision_induced_dissociation,
     MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
     MS_electron_transfer_dissociation, MS_emission_chromatogram, MS_emission_spectrum,
-    MS_filter_string, MS_flow_rate_chromatogram, MS_intensity_array,
-    MS_inverse_reduced_ion_mobility, MS_ion_injection_time, MS_ion_mobility_array,
-    MS_ion_mobility_drift_time, MS_isolation_window_lower_offset, MS_isolation_window_target_m_z,
-    MS_isolation_window_upper_offset, MS_mass_analyzer_type,
+    MS_filter_string, MS_flow_rate_chromatogram, MS_instrument_model, MS_instrument_serial_number,
+    MS_intensity_array, MS_inverse_reduced_ion_mobility, MS_ion_injection_time,
+    MS_ion_mobility_array, MS_ion_mobility_drift_time, MS_isolation_window_lower_offset,
+    MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_mass_analyzer_type,
     MS_mean_inverse_reduced_ion_mobility_array, MS_mean_ion_mobility_drift_time_array, MS_ms_level,
     MS_negative_scan, MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan,
     MS_pressure_chromatogram, MS_raw_inverse_reduced_ion_mobility_array,
@@ -46,6 +46,9 @@ pub(crate) struct MscBackend {
     /// without reading the rest.
     unfiltered: SpectrumListPtr,
     chromatograms: MscChromatograms,
+    format: Format,
+    /// The instrument, software and start time msconvert writes.
+    metadata: rawbridge_msdata::model::MSData,
     /// What the file holds that is not a spectrum of this run, and why (for the read report).
     excluded: Vec<(String, usize)>,
     notes: Vec<String>,
@@ -191,6 +194,7 @@ impl MscBackend {
             path: path.to_path_buf(),
             list,
             unfiltered,
+            format,
             chromatograms: MscChromatograms {
                 path: path.to_path_buf(),
                 list: msd.run.chromatogram_list_ptr.clone(),
@@ -199,7 +203,81 @@ impl MscBackend {
             },
             excluded,
             notes,
+            metadata: msd,
         })
+    }
+
+    /// What the vendor's reader says about the run; `None` for the formats without one.
+    fn native_info(&self) -> Option<crate::RunInfo> {
+        #[allow(unused_variables)]
+        let list = self.unfiltered.as_any();
+        #[cfg(feature = "waters")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::waters::SpectrumListWaters>() {
+            return Some(l.run_info());
+        }
+        #[cfg(feature = "agilent")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::agilent::SpectrumListAgilent>() {
+            return Some(l.run_info());
+        }
+        #[cfg(feature = "bruker")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::bruker::SpectrumListBruker>() {
+            return Some(l.run_info());
+        }
+        #[cfg(feature = "bruker")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::bruker_baf::SpectrumListBrukerBaf>() {
+            return Some(l.run_info());
+        }
+        #[cfg(feature = "shimadzu")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::shimadzu::SpectrumListShimadzu>() {
+            return Some(l.run_info());
+        }
+        #[cfg(feature = "sciex")]
+        if let Some(l) = list.downcast_ref::<crate::adapters::sciex::SpectrumListABI>() {
+            return Some(l.run_info(&self.path));
+        }
+        None
+    }
+
+    /// The run information in msconvert's terms (mzML, Mobilion, UIMF), without the general terms it
+    /// writes when it does not know the instrument.
+    fn metadata_info(&self) -> crate::RunInfo {
+        let stated = |s: &str| {
+            let s = s.trim();
+            (!s.is_empty() && s != "N/A" && s != "unknown").then(|| s.to_string())
+        };
+        let mut info = crate::RunInfo::default();
+        let run = &self.metadata.run;
+        let first = || self.metadata.instrument_configuration_ptrs.first();
+        let default = run.default_instrument_configuration_ptr.as_ref();
+        if let Some(ic) = default.or_else(first) {
+            let named = ic.params.user_param("instrument model").value;
+            info.instrument_model = stated(&named).or_else(|| {
+                let term = cv_term_info(ic.params.cv_param_child_ref(MS_instrument_model)?.cvid);
+                // The term itself and a manufacturer's ("Waters instrument model") name no model.
+                (!term.name.ends_with("instrument model")).then(|| term.name.to_string())
+            });
+            let serial = ic.params.cv_param_ref(MS_instrument_serial_number);
+            info.serial_number = serial.and_then(|p| stated(&p.value));
+        }
+        // these two files state no time zone that is read; msconvert adds a Z
+        let zone = match self.format {
+            Format::Mobilion | Format::Uimf => "Z",
+            _ => "",
+        };
+        let time = &run.start_time_stamp;
+        info.start_time = stated(time.strip_suffix(zone).unwrap_or(time));
+        for software in &self.metadata.software_ptrs {
+            if let Some(term) = software.params.cv_param_child_ref(MS_acquisition_software) {
+                let name = if term.cvid == MS_acquisition_software {
+                    software.id.clone()
+                } else {
+                    cv_term_info(term.cvid).name.to_string()
+                };
+                let version = stated(&software.version);
+                info.software.push(crate::Software::new(name, version));
+            }
+        }
+        info
     }
 
     /// The msconvert spectrum list.
@@ -418,6 +496,10 @@ impl Backend for MscBackend {
                 "the run has no spectra; its {chromatograms} chromatograms are in Run::chromatograms"
             ));
         }
+    }
+
+    fn info(&self) -> Result<crate::RunInfo> {
+        Ok(self.native_info().unwrap_or_else(|| self.metadata_info()))
     }
 
     fn chromatograms(&self) -> Result<Box<dyn Source>> {

@@ -241,13 +241,23 @@ def test_stubs_name_what_is_there() -> None:
     package = Path(rawbridge.__file__).parent
     stub = ast.parse((package / "_rawbridge.pyi").read_text("utf-8"))
     classes = [node for node in stub.body if isinstance(node, ast.ClassDef)]
-    assert len(classes) == 12
+    assert len(classes) == 14
     for node in classes:
         described = {m.name for m in node.body if isinstance(m, ast.FunctionDef)}
         members = vars(getattr(rawbridge, node.name))
         public = {name for name in members if not name.startswith("_")}
         assert {name for name in described if not name.startswith("_")} == public, node.name
         assert described <= set(members), node.name
+
+
+def test_info(timstof: Path) -> None:
+    info = rawbridge.open(timstof).info
+    assert info.instrument_model == "timsTOF Pro 2"
+    assert info.serial_number == "1875087.10476"
+    assert info.start_time == "2021-09-04T08:49:37.336+02:00"
+    assert [(s.name, s.version) for s in info.software] == [("timsTOF", "2.0.53.0")]
+    assert info.acquisition == "dda"
+    assert "timsTOF Pro 2" in repr(info)
 
 
 def test_chromatograms(timstof: Path) -> None:

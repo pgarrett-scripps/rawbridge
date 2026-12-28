@@ -25,6 +25,14 @@ pub struct SpectrumListBruker {
 }
 
 impl SpectrumListBruker {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        match &self.data.backend {
+            Backend::Tdf(t) => t.reader.info(),
+            Backend::Tsf(t) => t.reader.info(),
+        }
+    }
+
     pub(crate) fn new(data: Arc<CompassData>, config: ReaderConfig) -> Self {
         let size = data.spectrum_count();
         let chunks = size.div_ceil(CHUNK);

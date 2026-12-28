@@ -122,6 +122,8 @@ pub(crate) trait Backend: Send + Sync {
     fn ms_level(&self, _index: usize) -> Option<u8> {
         None
     }
+    /// What the file says about the run. Asked for once.
+    fn info(&self) -> Result<RunInfo>;
     /// The run's chromatograms. Asked for once.
     fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>>;
     /// Fill what the backend knows at open: scans left out and why, notes.
@@ -142,6 +144,8 @@ pub struct Run {
     denoiser: denoise::Denoiser,
     /// Set when the warning about profile spectra and `denoiser` was given.
     profile_not_denoised: std::sync::Once,
+    /// Read at the first call of [`Run::info`].
+    info: std::sync::OnceLock<RunInfo>,
     /// Opened at the first call of [`Run::chromatograms`].
     chromatograms: std::sync::OnceLock<Box<dyn chromatogram::Source>>,
     /// Spectrum indices ordered by native id, for [`Run::find`]. Built at its first call.
@@ -212,6 +216,7 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         recorder: Recorder::new(report),
         denoiser,
         profile_not_denoised: std::sync::Once::new(),
+        info: std::sync::OnceLock::new(),
         chromatograms: std::sync::OnceLock::new(),
         by_native_id: std::sync::OnceLock::new(),
         #[cfg(feature = "bruker-frames")]
@@ -306,6 +311,19 @@ impl Run {
         let (out, warnings) = with_warnings(f);
         self.recorder.warnings(warnings);
         out
+    }
+
+    /// Instrument, software, start time and acquisition type, as the file states them; what it does
+    /// not say is `None`. The acquisition type of ordinary data-independent Thermo runs is
+    /// [`AcquisitionType::Unknown`]: look at the isolation windows of their spectra.
+    ///
+    /// Read at the first call.
+    pub fn info(&self) -> Result<&RunInfo> {
+        if self.info.get().is_none() {
+            let info = self.collecting_warnings(|| self.backend.info())?;
+            let _ = self.info.set(info);
+        }
+        Ok(self.info.get().expect("just set"))
     }
 
     /// The chromatograms of the run, the ones msconvert writes: the total ion current, SRM transitions
@@ -509,6 +527,9 @@ mod tests {
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
             }
+            fn info(&self) -> Result<crate::RunInfo> {
+                unreachable!()
+            }
             fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>> {
                 unreachable!()
             }
@@ -523,6 +544,7 @@ mod tests {
             recorder: Recorder::new(report),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
+            info: std::sync::OnceLock::new(),
             chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
@@ -550,6 +572,9 @@ mod tests {
     }
 
     impl super::Backend for Levels {
+        fn info(&self) -> super::Result<crate::RunInfo> {
+            unreachable!()
+        }
         fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
             unreachable!()
         }
@@ -602,6 +627,7 @@ mod tests {
             recorder: super::Recorder::new(super::ReadReport::default()),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
+            info: std::sync::OnceLock::new(),
             chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
@@ -634,6 +660,9 @@ mod tests {
     struct ProfileOnly;
 
     impl super::Backend for ProfileOnly {
+        fn info(&self) -> super::Result<crate::RunInfo> {
+            unreachable!()
+        }
         fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
             unreachable!()
         }

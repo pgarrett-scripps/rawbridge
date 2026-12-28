@@ -57,6 +57,11 @@ fn runtime(msg: impl Into<String>) -> Error {
 }
 
 impl SpectrumListAgilent {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        self.data.run_info()
+    }
+
     pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
         let mut list = SpectrumListAgilent {
             data,

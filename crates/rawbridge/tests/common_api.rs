@@ -9,7 +9,9 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
-use rawbridge::{ChromatogramKind, ChromatogramUnit, PeakPickingAlgorithm, Run, Settings};
+use rawbridge::{
+    AcquisitionType, ChromatogramKind, ChromatogramUnit, PeakPickingAlgorithm, Run, Settings,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -378,5 +380,144 @@ fn a_bad_denoising_rule_is_refused_at_open() {
     ] {
         let error = rawbridge::open_with(&path, &rule(json)).unwrap_err();
         assert!(error.to_string().contains(what), "{json}: {error}");
+    }
+}
+
+/// What the file states, and nothing msconvert puts in place of a missing value.
+#[test]
+fn run_info_is_what_the_file_states() {
+    use AcquisitionType::{Dda, Dia, Prm, Srm, Unknown};
+    let mzml = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../app/tests/data/mini-parity/inputs/FT-HCD-MSX.mzML"
+    );
+    let raw = |name: &str| pwiz("Waters", &format!("{name}.raw"));
+    let g2si = (Some("SYNAPTG2-Si"), Some("UGA404"));
+    let wiff = (Some("4000 Q TRAP"), Some("U016980608"));
+    let pro = (Some("timsTOF Pro"), Some("1854399.00167"));
+    let pro2 = (Some("timsTOF Pro 2"), Some("1875087.10476"));
+    // (file, (model, serial number), start time, software, acquisition)
+    let runs = [
+        // The file has no instrument block; msconvert writes a general term.
+        (
+            pwiz("Thermo", "FT-HCD-MSX.raw"),
+            (None, None),
+            "2019-11-07T13:36:24",
+            "",
+            Unknown,
+        ),
+        (
+            Some(mzml.into()),
+            (None, None),
+            "2019-11-07T13:36:24Z",
+            "Xcalibur",
+            Unknown,
+        ),
+        (
+            raw("MSe_Short"),
+            g2si,
+            "2018-05-16T10:47:15",
+            "MassLynx 4.2 SCN983",
+            Dia,
+        ),
+        (
+            raw("HDMSe_Short_noLM"),
+            g2si,
+            "2018-05-16T11:41:45",
+            "MassLynx 4.2 SCN983",
+            Dia,
+        ),
+        (
+            raw("HDDDA_Short_noLM"),
+            g2si,
+            "2018-05-16T14:33:18",
+            "MassLynx 4.2 SCN983",
+            Dda,
+        ),
+        (
+            raw("SONAR_Short"),
+            (Some("XEVO-G2XSQTOF"), None),
+            "2018-05-17T08:00:59",
+            "MassLynx 4.1",
+            Dia,
+        ),
+        (
+            pwiz("ABI", "Enolase_repeats_AQv1.4.2.wiff"),
+            wiff,
+            "2007-09-18T21:59:06.000-07:00",
+            "Analyst 1.4.2",
+            Srm,
+        ),
+        (
+            slice("PXD036594_prm_frames_3204-3224"),
+            pro,
+            "2021-08-01T17:39:54.153+01:00",
+            "timsTOF 2.0.18.0",
+            Prm,
+        ),
+        (
+            slice("PXD036134_EV1106_frames_327-343"),
+            pro2,
+            "2021-09-04T08:49:37.336+02:00",
+            "timsTOF 2.0.53.0",
+            Dda,
+        ),
+        // Neither file states a time zone; msconvert writes one.
+        (
+            public("mobilion/ccs.mbi"),
+            (Some("Agilent 6546"), None),
+            "2024-02-16T21:02:20",
+            "MOBILion Ozone-v1.0.12.0",
+            Unknown,
+        ),
+        (
+            public("uimf/BSA_10ugml_CID.UIMF"),
+            (None, None),
+            "2012-08-27T14:13:08",
+            "",
+            Unknown,
+        ),
+    ];
+    for (path, instrument, start_time, software, acquisition) in runs {
+        let Some(path) = path else { continue };
+        let run = rawbridge::open(&path).unwrap();
+        let info = run.info().unwrap();
+        let name = path.display();
+        let found = (
+            info.instrument_model.as_deref(),
+            info.serial_number.as_deref(),
+        );
+        assert_eq!(found, instrument, "{name}");
+        assert_eq!(info.start_time.as_deref(), Some(start_time), "{name}");
+        let programs: Vec<String> = info
+            .software
+            .iter()
+            .map(|s| [Some(s.name.as_str()), s.version.as_deref()])
+            .map(|s| s.into_iter().flatten().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(programs.join(", "), software, "{name}");
+        assert_eq!(info.acquisition, acquisition, "{name}");
+    }
+}
+
+/// The acquisition types that only the vendor adapter knows, not the reader crate.
+#[test]
+fn all_ions_and_ida_runs_state_their_acquisition() {
+    let runs = [
+        (pwiz("Agilent", "ImsSynthAllIons.d"), AcquisitionType::Dia),
+        (
+            public("sciex/MTBLS11360/Col-0-1_N.wiff"),
+            AcquisitionType::Dda,
+        ),
+    ];
+    for (path, acquisition) in runs {
+        let Some(path) = path else { continue };
+        let run = rawbridge::open(&path).unwrap();
+        assert_eq!(
+            run.info().unwrap().acquisition,
+            acquisition,
+            "{}",
+            path.display()
+        );
     }
 }

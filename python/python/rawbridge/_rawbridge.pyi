@@ -37,6 +37,9 @@ class Run:
     def format(self) -> str:
         """The detected format, such as `"Thermo RAW"`, `"Bruker TDF"` or `"mzML"`."""
     @property
+    def info(self) -> RunInfo:
+        """What the file says about the run: instrument, software, start time, acquisition type."""
+    @property
     def closed(self) -> bool:
         """Whether the run was closed. Reading a closed run is a `ValueError`."""
     def close(self) -> None:
@@ -79,6 +82,41 @@ class Run:
         """Return the settings the run was opened with, defaults included."""
     def read_report(self) -> ReadReport:
         """Return what has been read so far: counts, failures and warnings."""
+
+@final
+class RunInfo:
+    """What a file says about its run. A value it does not hold is `None`, never a stand-in."""
+
+    @property
+    def instrument_model(self) -> str | None:
+        """Instrument model as the file names it."""
+    @property
+    def serial_number(self) -> str | None:
+        """Instrument serial number."""
+    @property
+    def start_time(self) -> str | None:
+        """Start of the acquisition, ISO 8601. It has a time zone only when the file states one."""
+    @property
+    def software(self) -> tuple[Software, ...]:
+        """The acquisition software."""
+    @property
+    def acquisition(self) -> Literal["dda", "dia", "prm", "srm", "unknown"]:
+        """The kind of acquisition, from what the file states.
+
+        Ordinary data-independent runs of Thermo instruments are `"unknown"`: look at the isolation
+        windows of the spectra.
+        """
+
+@final
+class Software:
+    """A program and its version."""
+
+    @property
+    def name(self) -> str:
+        """Name of the program."""
+    @property
+    def version(self) -> str | None:
+        """Version, when the file states one."""
 
 @final
 class Spectra:

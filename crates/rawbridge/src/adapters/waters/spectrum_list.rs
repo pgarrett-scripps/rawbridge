@@ -331,6 +331,37 @@ impl SpectrumListWaters {
             .map(Arc::new)
     }
 
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        use rawbridge_core::AcquisitionType::{Dda, Dia, Unknown};
+        let mut info = self.raw.info();
+        if info.acquisition != Unknown {
+            return info;
+        }
+        // The high-energy function of an MSe run is MS1 by its type and MS2 by its scans.
+        let high_energy = || {
+            let is_ms1 = |function| {
+                let f = self.raw.function(function).ok();
+                let level = f.and_then(|f| translate_function_type(f.function_type()));
+                level.is_some_and(|(level, _)| level == 1)
+            };
+            let first = self.index.iter().position(|e| e.function == 1);
+            first.filter(|_| is_ms1(1)).is_some_and(|i| {
+                let s = self.spectrum_with_detail(i, DetailLevel::FastMetadata);
+                s.is_ok_and(|s| s.params.cv_param(MS_ms_level).value == "2")
+            })
+        };
+        info.acquisition =
+            if self.raw.has_dda_function() || self.index.iter().any(|e| e.last_scan.is_some()) {
+                Dda
+            } else if self.has_sonar_functions() || high_energy() {
+                Dia
+            } else {
+                Unknown
+            };
+        info
+    }
+
     /// Whether an MS1 function is the high-energy function of an MSe run if its scans have a
     /// collision energy.
     fn may_be_high_energy(&self, function: i32) -> bool {

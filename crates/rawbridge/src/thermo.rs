@@ -321,6 +321,17 @@ impl Backend for ThermoBackend {
         Ok((s, remarks))
     }
 
+    fn info(&self) -> Result<crate::RunInfo> {
+        let mut source = self.take_handle()?;
+        let mut warnings = Vec::new();
+        let info = rawbridge_thermo::run_info(&self.raw, &mut source, &mut warnings);
+        self.give_handle(source);
+        for warning in warnings {
+            crate::print_warning(&warning);
+        }
+        Ok(info)
+    }
+
     fn chromatograms(&self) -> Result<Box<dyn crate::chromatogram::Source>> {
         #[cfg(feature = "thermo-msconvert")]
         return msconvert_backend(&self.path)?.chromatograms();

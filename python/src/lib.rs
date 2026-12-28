@@ -566,6 +566,23 @@ impl Run {
     }
 
     #[getter]
+    fn info(&self, py: Python<'_>) -> PyResult<RunInfo> {
+        let info = self.read(py, |run| run.info().cloned())?;
+        let software = info.software.into_iter().map(|s| Software {
+            name: s.name,
+            version: s.version,
+        });
+        let software: Vec<_> = software.map(|s| Py::new(py, s)).collect::<PyResult<_>>()?;
+        Ok(RunInfo {
+            instrument_model: info.instrument_model,
+            serial_number: info.serial_number,
+            start_time: info.start_time,
+            software: PyTuple::new(py, software)?.unbind(),
+            acquisition: name(info.acquisition),
+        })
+    }
+
+    #[getter]
     fn closed(&self) -> bool {
         self.get_open().is_err()
     }
@@ -718,6 +735,47 @@ impl Spectra {
             // a long search for the next spectrum of a level can be interrupted
             py.check_signals()?;
         }
+    }
+}
+
+/// Instrument, software, start time and acquisition type of a run, as the file states them.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct RunInfo {
+    instrument_model: Option<String>,
+    serial_number: Option<String>,
+    start_time: Option<String>,
+    software: Py<PyTuple>,
+    acquisition: String,
+}
+
+#[pymethods]
+impl RunInfo {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let model = self.instrument_model.as_ref().into_pyobject(py)?.repr()?;
+        let start = self.start_time.as_ref().into_pyobject(py)?.repr()?;
+        Ok(format!(
+            "RunInfo(instrument_model={model}, start_time={start}, acquisition='{}')",
+            self.acquisition
+        ))
+    }
+}
+
+/// A program and its version.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct Software {
+    name: String,
+    version: Option<String>,
+}
+
+#[pymethods]
+impl Software {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let name = PyString::new(py, &self.name);
+        let version = self.version.as_ref().into_pyobject(py)?.repr()?;
+        Ok(format!(
+            "Software(name={}, version={version})",
+            name.repr()?
+        ))
     }
 }
 
@@ -946,6 +1004,8 @@ fn _rawbridge(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<IonMobility>()?;
     m.add_class::<IonMobilityArray>()?;
     m.add_class::<QuadrupoleRangeArray>()?;
+    m.add_class::<RunInfo>()?;
+    m.add_class::<Software>()?;
     m.add_class::<Chromatogram>()?;
     m.add_class::<Chromatograms>()?;
     m.add_class::<ChromatogramIterator>()?;

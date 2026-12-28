@@ -173,7 +173,9 @@ impl SpectrumReader {
     }
 }
 
-fn run_info(
+/// Instrument, software, start time and acquisition type of an open file; see
+/// [`SpectrumReader::info`]. What cannot be read is added to `warnings`.
+pub fn run_info(
     raw: &RawFileReader,
     source: &mut BufReader<File>,
     warnings: &mut Vec<String>,

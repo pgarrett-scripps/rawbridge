@@ -394,6 +394,21 @@ pub(crate) fn checked_drift_bins_per_frame(max_ms_per_frame: Option<i64>) -> Res
 }
 
 impl MassHunterData {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        use rawbridge_core::AcquisitionType::{Dia, Unknown};
+        let ds = self.ds.lock();
+        let mut info = ds.unwrap_or_else(std::sync::PoisonError::into_inner).info();
+        // The only MS2 frames read are the high-energy ones of all-ions runs.
+        let mut frames = self.ims.iter().flat_map(|ims| &ims.frames);
+        let all_ions = frames.any(|frame| frame.ms_level == 2)
+            || self.rows.iter().any(|row| is_all_ions(&row.rec));
+        if info.acquisition == Unknown && all_ions {
+            info.acquisition = Dia;
+        }
+        info
+    }
+
     /// `MassHunterData::create(path)`, with every gate checked up front.
     pub fn open(dir: &Path) -> Result<Self> {
         let acq = find_ci(dir, "AcqData")
