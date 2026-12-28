@@ -12,9 +12,7 @@ The fork starts at OpenReadout tag `v0.5.0` (commit `f529b57`), with the history
 crates it needs kept:
 
 - `openreadout-waters`, now this crate, otherwise unchanged at import;
-- the parts of `openreadout-core` the reader uses, now the crate `rawbridge-core`, which this one
-  re-exports as `rawbridge_waters::openreadout_core` (types such as `FormatReader`, `Dataset`, `FileInfo`,
-  `Spectrum`, `ScanHeader`, `Error`). The CLI-facing core modules are left out.
+- the parts of `openreadout-core` the reader uses, now the crate `rawbridge-core`.
 
 Fixes made here are listed in
 [CHANGELOG.md](CHANGELOG.md).
@@ -22,19 +20,13 @@ Fixes made here are listed in
 ## Use
 
 ```rust,no_run
-use std::path::Path;
+use rawbridge_waters::WatersRawDataset;
 
-use rawbridge_waters::WatersRawReader;
-use rawbridge_waters::openreadout_core::FormatReader;
-
-let mut dataset = WatersRawReader.open(Path::new("run.raw"))?;
-let info = dataset.info()?; // headers and scan indexes only
-if let Some(run) = info.spectra.first() {
-    println!("{} spectra, MS levels {:?}", run.scan_count, run.ms_levels);
-    let spectrum = dataset.read_spectrum(0, 0)?;
-    println!("MS{} at {:?} s: {} peaks", spectrum.ms_level, spectrum.rt_s, spectrum.mz.len());
-}
-# Ok::<(), rawbridge_waters::openreadout_core::Error>(())
+let mut data = WatersRawDataset::open("run.raw")?;
+println!("{:?}: {} spectra", data.info().instrument_model, data.len());
+let spectrum = data.read_spectrum(0, 0)?; // run 0, first spectrum
+println!("MS{} at {:?} s: {} points", spectrum.ms_level, spectrum.rt_s, spectrum.mz.len());
+# Ok::<(), rawbridge_waters::Error>(())
 ```
 
 ## Tests

@@ -179,7 +179,7 @@ Validated layout (every corpus descriptor parses to its exact length; every bloc
 
 | identifier | where | meaning |
 | --- | --- | --- |
-| `AgilentMsReader` | lib | the reader |
+| `AgilentDataset` | dataset | the reader |
 | `FORMAT_ID` | lib | `agilent-masshunter` |
 | `AgilentDataset` | dataset | an open directory |
 | `dataset_dir`, `acq_dir` | dataset | resolve the `.d` / `AcqData` directory from a path |

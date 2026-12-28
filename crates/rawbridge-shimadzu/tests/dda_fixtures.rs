@@ -78,9 +78,9 @@ fn close(ours: f64, reference: &str) -> bool {
 }
 
 fn check(name: &str) {
-    let lcd = LcdFile::open(&corpus().join(format!("{name}.lcd"))).expect("open DDA fixture");
+    let lcd = LcdFile::open(corpus().join(format!("{name}.lcd"))).expect("open DDA fixture");
     let rows = reference(name);
-    assert_eq!(lcd.scan_count(), rows.len(), "scan count");
+    assert_eq!(lcd.len(), rows.len(), "scan count");
     assert_eq!(lcd.ms_levels(), vec![1, 2]);
     let mut failures = Vec::new();
     let mut ms2 = 0;

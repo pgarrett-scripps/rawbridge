@@ -481,8 +481,8 @@ fn one_handle_decodes_what_two_handles_do() {
 
         // Reading by index through the owned handle, and into reused
         // buffers, agrees with the same scan read the existing way.
-        let mut reader = rawbridge_thermo::SpectrumReader::open_path(&path).unwrap();
-        assert_eq!(reader.num_scans(), raw.num_scans);
+        let mut reader = rawbridge_thermo::SpectrumReader::open(&path).unwrap();
+        assert_eq!(reader.len(), raw.num_scans as usize);
         assert_eq!(reader.path(), path);
         assert_eq!(reader.raw().num_scans, raw.num_scans);
         let mut handle = File::open(&path).unwrap();
@@ -687,12 +687,12 @@ fn dropping_the_per_scan_records_decodes_the_same_spectra() {
             );
         }
         for include_profile in [false, true] {
-            let mut with_records = rawbridge_thermo::SpectrumReader::open_path_with(
+            let mut with_records = rawbridge_thermo::SpectrumReader::open_with(
                 &path,
                 rawbridge_thermo::OpenOptions::with_records(),
             )
             .unwrap();
-            let mut without = rawbridge_thermo::SpectrumReader::open_path(&path).unwrap();
+            let mut without = rawbridge_thermo::SpectrumReader::open(&path).unwrap();
             for idx in 0..kept.num_scans {
                 let expected = with_records.read_spectrum(idx, include_profile);
                 let found = without.read_spectrum(idx, include_profile);

@@ -21,7 +21,6 @@ use rawbridge_bruker::baf::baf::records::{
 use rawbridge_bruker::baf::baf::spectrum::{
     GOLOMB_MARKER, PACKED_MARKER, parse_lines, parse_profile, parse_spectrum, variable,
 };
-use rawbridge_bruker::baf::common::source::Input;
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning;
 use std::collections::BTreeMap;
@@ -677,7 +676,7 @@ impl BafData {
                 (serial(&solarix_serial), ftms_source(id))
             }
             Family::MaxisImpactCompact | Family::MicrOtofQ | Family::Unknown => {
-                let dataset = BafDataset::open(&Input::local(dir)).map_err(decoder)?;
+                let dataset = BafDataset::open(dir).map_err(decoder)?;
                 let source = dataset
                     .vendor_metadata()
                     .map_err(decoder)
@@ -788,7 +787,7 @@ impl BafData {
 
         // The decoder's scan window (Mode_ScanBegin/Mode_ScanEnd of TOF segments,
         // MW_low/MW_high of FT-ICR acquisitions).
-        let mut dataset = BafDataset::open(&Input::local(dir)).map_err(decoder)?;
+        let mut dataset = BafDataset::open(dir).map_err(decoder)?;
         let mut windows: BTreeMap<u64, Option<[f64; 2]>> = BTreeMap::new();
         dataset
             .visit_scan_headers(0, 0, &mut |h| {

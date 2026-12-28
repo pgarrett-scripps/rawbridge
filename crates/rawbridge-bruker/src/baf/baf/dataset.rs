@@ -1,17 +1,13 @@
-//! `Dataset` for a BAF `.d` directory: one run of spectra (profile and centroid views), m/z from
+//! A BAF `.d` directory: one run of spectra (profile and centroid views), m/z from
 //! the spectrum's calibration, or from the recalibration in
 //! `calibration.sqlite`, else in `Calibrator.ami`, when the directory holds one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::baf::common::bytes::le_u32;
-use crate::baf::common::model::{
-    CheckReport, FileInfo, Finding, InstrumentInfo, LsEntry, SpectraInfo, Spectrum, SpectrumView,
-};
-use crate::baf::common::provenance::{ProvenanceMap, Source};
-use crate::baf::common::source::{Fs, Input, SourceFile};
-use crate::baf::common::{Error, Result};
+use rawbridge_core::bytes::le_u32;
+use rawbridge_core::source::{Fs, Input, SourceFile};
+use rawbridge_core::{Error, Result, RunInfo, Software, SpectraInfo, Spectrum, SpectrumView};
 use serde_json::{Value, json};
 
 use super::FORMAT_ID;
@@ -72,7 +68,6 @@ enum MzSource {
 
 /// An opened BAF directory.
 pub struct BafDataset {
-    fs: Fs,
     dir: PathBuf,
     baf: PathBuf,
     file: SourceFile,
@@ -90,8 +85,7 @@ pub struct BafDataset {
     has_sqlite: bool,
     profile_coding: Option<&'static str>,
     element_code: Option<u32>,
-    notes: Vec<String>,
-    problems: Vec<String>,
+    warnings: Vec<String>,
     by_id: HashMap<u32, usize>,
 }
 
@@ -181,9 +175,14 @@ fn read_record(file: &SourceFile, path: &Path, at: u64, file_len: u64) -> Result
 }
 
 impl BafDataset {
+    /// Open a `.d` directory, or the `analysis.baf` inside one.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_input(&Input::local(path.as_ref()))
+    }
+
     /// Open the `.d` directory (or its `analysis.baf`) named by `input`.
     #[allow(clippy::too_many_lines)]
-    pub fn open(input: &Input) -> Result<Self> {
+    pub fn open_input(input: &Input) -> Result<Self> {
         let (path, fs) = (input.path(), input.fs());
         let (dir, baf) = locate(fs, path).ok_or_else(|| {
             Error::Usage(format!(
@@ -193,8 +192,7 @@ impl BafDataset {
         })?;
         let file = fs.open(&baf).map_err(|e| Error::io(&baf, e))?;
         let len = file.size().map_err(|e| Error::io(&baf, e))?;
-        let mut notes = Vec::new();
-        let mut problems = Vec::new();
+        let mut warnings = Vec::new();
         // Leading records: the pointer record, the writer, the compressor, the header.
         let (tag, first) = read_record(&file, &baf, 0, len)?;
         if tag != TAG_POINTERS {
@@ -258,7 +256,7 @@ impl BafDataset {
                     if let Ok((TAG_SUMMARY, srec)) = read_record(&file, &baf, sum, len) {
                         match parse_summary(&srec) {
                             Ok(s) => summary = s,
-                            Err(e) => problems.push(format!("summary table: {e}")),
+                            Err(e) => warnings.push(format!("summary table: {e}")),
                         }
                     }
                     !offsets.get(&TAG_SPECTRUM).is_none_or(BTreeMap::is_empty)
@@ -295,7 +293,7 @@ impl BafDataset {
                     return Err(bad("more records than accepted"));
                 }
             }
-            notes.push("no usable trailer index (an acquisition that did not finish?): the records were walked one by one".into());
+            warnings.push("no usable trailer index (an acquisition that did not finish?): the records were walked one by one".into());
         }
         let mut segments = Vec::new();
         for (_, &off) in offsets.get(&TAG_SEGMENT).into_iter().flatten() {
@@ -311,7 +309,7 @@ impl BafDataset {
             let (_, r) = read_record(&file, &baf, off, len)?;
             let record = parse_spectrum(&r)?;
             if record.id != id {
-                problems.push(format!(
+                warnings.push(format!(
                     "the index names spectrum {id} at {off}, the record says {}",
                     record.id
                 ));
@@ -336,7 +334,6 @@ impl BafDataset {
             .filter_map(|p| parse_reference(p))
             .collect();
         let mut ds = BafDataset {
-            fs: fs.clone(),
             has_sqlite: fs.find_in_dir(&dir, "analysis.sqlite").is_some(),
             dir,
             baf,
@@ -353,8 +350,7 @@ impl BafDataset {
             index_source,
             profile_coding: None,
             element_code: None,
-            notes,
-            problems,
+            warnings,
             by_id,
         };
         // The first profile block's coding and the first centroid block's element code.
@@ -375,16 +371,8 @@ impl BafDataset {
             Some(state) => state,
             None => ds.recalibration(fs),
         };
-        match &ds.mz_source {
-            #[cfg(feature = "tdf")]
-            MzSource::State(s) => ds.notes.push(format!(
-                "m/z: calibration state {} ({}) of calibration.sqlite, a recalibration with one calibration per spectrum; vendor exports of recalibrated runs use it",
-                s.id(),
-                s.source()
-            )),
-            MzSource::PerSpectrum(..) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami, one calibration per spectrum (a lock-mass calibration by the vendor's processing software); vendor exports of recalibrated runs use it".into()),
-            MzSource::PerPolarity(_) => ds.notes.push("m/z: the recalibration stored in Calibrator.ami (applied by the vendor's processing software), scaled to each spectrum's detector temperatures; vendor exports of recalibrated runs use it".into()),
-            MzSource::Acquisition => ds.notes.push("m/z: each spectrum's acquisition calibration, as stored".into()),
+        if let Some(e) = &ds.ami_doubt {
+            ds.warnings.push(format!("spectra cannot be read: {e}"));
         }
         Ok(ds)
     }
@@ -538,7 +526,7 @@ impl BafDataset {
                 MzSource::Acquisition
             }
             Ok(Recalibration::PerPolarity(list)) if list.is_empty() => {
-                self.notes
+                self.warnings
                     .push("Calibrator.ami holds no calibration".into());
                 MzSource::Acquisition
             }
@@ -554,10 +542,8 @@ impl BafDataset {
                     Some("the older form of Calibrator.ami is unverified for FT-ICR".into());
                 MzSource::Acquisition
             }
-            Ok(Recalibration::Text) => {
-                self.notes.push("Calibrator.ami holds an older form of recalibration, which vendor exports do not use; the acquisition calibration applies".into());
-                MzSource::Acquisition
-            }
+            // Vendor exports do not use the older text form either.
+            Ok(Recalibration::Text) => MzSource::Acquisition,
             Err(e) => {
                 self.ami_doubt = Some(e.to_string());
                 MzSource::Acquisition
@@ -990,13 +976,6 @@ impl BafDataset {
                     rts.iter().copied().fold(f64::NEG_INFINITY, f64::max),
                 ]
             }),
-            instrument: Some(InstrumentInfo {
-                manufacturer: Some("Bruker".into()),
-                model: h.string(1).map(|s| s.trim().to_string()),
-                software: h.string(3).map(str::to_string),
-                software_version: h.string(4).map(str::to_string),
-                detector: None,
-            }),
             extra,
         }
     }
@@ -1008,95 +987,42 @@ impl BafDataset {
             Err(e) => format!("not read ({e})"),
         })
     }
-
-    fn check_impl(&mut self, full: bool) -> CheckReport {
-        let mut r = CheckReport::new(self.dir.display().to_string(), FORMAT_ID);
-        r.performed("analysis.baf: pointer record, acquisition header, segments and every spectrum record, located through the trailer index (or by walking the records)");
-        for p in self.problems.clone() {
-            r.push(Finding::warning("index", p));
-        }
-        let missing = self.spectra.iter().filter(|s| s.lines.is_none()).count();
-        if missing > 0 {
-            r.push(Finding::warning(
-                "missing_blocks",
-                format!("{missing} spectra have no centroid block"),
-            ));
-        }
-        let ids: Vec<u32> = self.spectra.iter().map(|s| s.record.id).collect();
-        if ids.windows(2).any(|w| w[0].checked_add(1) != Some(w[1])) {
-            r.push(Finding::warning("gaps", "spectrum ids are not consecutive"));
-        }
-        r.performed(
-            "summary table: retention time and segment of every spectrum agree with its record",
-        );
-        let disagree = self
-            .spectra
-            .iter()
-            .filter(|s| {
-                s.summary
-                    .as_ref()
-                    .is_some_and(|m| m.rt_ms != s.record.rt_ms || m.segment != s.record.segment)
-            })
-            .count();
-        if disagree > 0 {
-            r.push(Finding::error(
-                "summary_mismatch",
-                format!("{disagree} spectra disagree with the summary table"),
-            ));
-        }
-        r.performed("calibration: every spectrum's calibration is of a known kind");
-        let unknown = (0..self.spectra.len())
-            .filter(|&k| self.calibration_of(k).is_err())
-            .count();
-        if unknown > 0 {
-            r.push(Finding::warning(
-                "calibration",
-                format!(
-                    "{unknown} spectra have a calibration that is not read (their m/z are refused)"
-                ),
-            ));
-        }
-        if full {
-            r.performed(
-                "every spectrum: the centroid and profile blocks decode to their declared counts",
-            );
-            let mut bad_blocks = 0usize;
-            for k in 0..self.spectra.len() {
-                for view in [SpectrumView::Centroid, SpectrumView::Primary] {
-                    if let Err(e) = self.spectrum_of(k, view) {
-                        if matches!(e, Error::Unsupported { .. }) {
-                            continue;
-                        }
-                        bad_blocks += 1;
-                        if bad_blocks <= 3 {
-                            r.push(Finding::error("bad_block", e.to_string()));
-                        }
-                    }
-                }
-            }
-            if bad_blocks > 3 {
-                r.push(Finding::error(
-                    "bad_block",
-                    format!("{bad_blocks} blocks do not decode"),
-                ));
-            }
-        }
-        r
-    }
 }
 
-/// What OpenReadout's `Dataset` trait offers, as inherent methods (the trait is not carried).
 impl BafDataset {
-    /// Header-only summary of the directory: one run of spectra.
-    pub fn info(&self) -> Result<FileInfo> {
-        Ok(FileInfo {
-            path: self.dir.display().to_string(),
-            size_bytes: self.len,
-            format: FORMAT_ID.into(),
-            format_version: self.writer.clone(),
-            spectra: vec![self.spectra_info()],
-            notes: self.notes.clone(),
-        })
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        let h = &self.header;
+        let mut info = RunInfo::default();
+        info.instrument_model = h.string(1).map(|s| s.trim().to_string());
+        info.start_time = h.started_utc.as_ref().map(|(t, _)| format!("{t}Z"));
+        info.software = h
+            .string(3)
+            .map(|name| Software::new(name, h.string(4).map(str::to_string)))
+            .into_iter()
+            .collect();
+        info
+    }
+
+    /// Number of spectra [`read_spectrum`](Self::read_spectrum) gives. This counts native reads,
+    /// not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.spectra.len()
+    }
+
+    /// True when there is no spectrum to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The one run of spectra.
+    pub fn runs(&self) -> Vec<SpectraInfo> {
+        vec![self.spectra_info()]
     }
 
     /// The vendor's own metadata: header strings, variable definitions, segments, calibrations.
@@ -1156,56 +1082,6 @@ impl BafDataset {
         }))
     }
 
-    /// Where each summary field came from.
-    pub fn provenance(&self) -> ProvenanceMap {
-        let mut p = ProvenanceMap::new();
-        for k in [
-            "spectra[0].scan_count",
-            "spectra[0].ms_levels",
-            "spectra[0].rt_range_s",
-            "spectra[0].instrument",
-            "spectra[0].extra",
-        ] {
-            p.insert(k.into(), Source::Inferred);
-        }
-        p
-    }
-
-    /// The structural elements of the directory: the file and its spectrum records.
-    pub fn entries(&self) -> Result<Vec<LsEntry>> {
-        let rel = |p: &Path| p.strip_prefix(&self.dir).unwrap_or(p).display().to_string();
-        let mut out = vec![LsEntry {
-            kind: "file".into(),
-            name: rel(&self.baf),
-            offset: None,
-            size: Some(self.len),
-            image: None,
-            details: json!({"index": self.index_source}),
-        }];
-        for (k, s) in self.spectra.iter().enumerate().take(2000) {
-            out.push(LsEntry {
-                kind: "spectrum".into(),
-                name: format!("spectrum {}", s.record.id),
-                offset: Some(s.offset),
-                size: None,
-                image: None,
-                details: json!({"index": k, "ms_level": s.record.ms_level(), "rt_ms": s.record.rt_ms,
-                                "lines_at": s.lines, "profile_at": s.profile}),
-            });
-        }
-        Ok(out)
-    }
-
-    /// Integrity check that also decodes every block.
-    pub fn check(&mut self) -> Result<CheckReport> {
-        Ok(self.check_impl(true))
-    }
-
-    /// Integrity check of the headers and index only.
-    pub fn check_headers(&mut self) -> Result<CheckReport> {
-        Ok(self.check_impl(false))
-    }
-
     /// Spectrum `spectrum` (zero-based) of run `index` (always 0), primary view.
     pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         self.read_spectrum_view(index, spectrum, SpectrumView::Primary)
@@ -1233,11 +1109,6 @@ impl BafDataset {
                 ))
             })?;
         self.spectrum_of(k, view)
-    }
-
-    /// MS level of every spectrum of run `run`.
-    pub fn spectrum_ms_levels(&mut self, run: u32) -> Result<Option<Vec<u32>>> {
-        Ok((run == 0).then(|| self.spectra.iter().map(|s| s.record.ms_level()).collect()))
     }
 
     /// Zero-based index of the spectrum whose id is `scan_number`.
@@ -1272,16 +1143,5 @@ impl BafDataset {
             }
         }
         Ok(true)
-    }
-
-    /// The files of the directory this reader reads.
-    pub fn member_files(&self) -> Vec<PathBuf> {
-        let mut out = vec![self.baf.clone()];
-        for n in ["Calibrator.ami", "analysis.baf_idx", "analysis.baf_xtr"] {
-            if let Some(p) = self.fs.find_in_dir(&self.dir, n) {
-                out.push(p);
-            }
-        }
-        out
     }
 }

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawbridge_bruker::baf::BrukerBafReader;
+use rawbridge_bruker::baf::BafDataset;
 use rawbridge_bruker::baf::SpectrumView;
 
 fn fixture() -> PathBuf {
@@ -42,16 +42,19 @@ fn close(a: f64, b: f64) -> bool {
 
 #[test]
 fn metadata() {
-    let ds = BrukerBafReader.open(&fixture()).unwrap();
-    let info = ds.info().unwrap();
-    assert_eq!(info.format_version.as_deref(), Some("OPENREADOUT-SYNTH"));
-    let run = &info.spectra[0];
+    let ds = BafDataset::open(fixture()).unwrap();
+    let info = ds.info();
+    let runs = ds.runs();
+    let run = &runs[0];
+    assert_eq!(run.extra["writer"], "OPENREADOUT-SYNTH");
+    assert_eq!(ds.len(), 2);
+    assert!(ds.warnings().is_empty());
     assert_eq!(run.scan_count, 2);
     assert_eq!(run.ms_levels, [1, 2]);
     assert_eq!(run.rt_range_s, Some([1.5, 2.25]));
-    let i = run.instrument.as_ref().unwrap();
-    assert_eq!(i.model.as_deref(), Some("synthetic TOF"));
-    assert_eq!(i.software_version.as_deref(), Some("1.2.3"));
+    assert_eq!(info.instrument_model.as_deref(), Some("synthetic TOF"));
+    assert_eq!(info.start_time.as_deref(), Some("2026-10-12T09:15:30.250Z"));
+    assert_eq!(info.software[0].version.as_deref(), Some("1.2.3"));
     let e = &run.extra;
     assert_eq!(e["acquired_utc"], "2026-10-12T09:15:30.250Z");
     assert_eq!(e["utc_offset_minutes"], 120);
@@ -65,7 +68,7 @@ fn metadata() {
 
 #[test]
 fn spectra_and_recalibrated_mz() {
-    let mut ds = BrukerBafReader.open(&fixture()).unwrap();
+    let mut ds = BafDataset::open(fixture()).unwrap();
     let (k_ami, q_ref) = (1.00002e8, 0.01);
     // Spectrum 1: the packed profile, m/z of the recalibration at its temperatures.
     let f1 = drift(30.5, 28.0);
@@ -123,12 +126,9 @@ fn acquisition_calibration_and_record_walk() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
     // Without Calibrator.ami: the stored K (at the spectrum's temperatures) and Q.
     let d = copy("acq", &baf, false);
-    let mut ds = BrukerBafReader.open(&d).unwrap();
-    let info = ds.info().unwrap();
-    assert_eq!(
-        info.spectra[0].extra["mz_calibration_source"],
-        "acquisition"
-    );
+    let mut ds = BafDataset::open(&d).unwrap();
+    let runs = ds.runs();
+    assert_eq!(runs[0].extra["mz_calibration_source"], "acquisition");
     let f1 = drift(30.5, 28.0);
     let c = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
     assert!(close(c.mz[0], mz(7.0, 1.0e8 * f1, 0.01)));
@@ -136,10 +136,11 @@ fn acquisition_calibration_and_record_walk() {
     let mut no_trailer = baf.clone();
     no_trailer[28..36].copy_from_slice(&0u64.to_le_bytes());
     let d = copy("walk", &no_trailer, true);
-    let ds = BrukerBafReader.open(&d).unwrap();
-    let info = ds.info().unwrap();
-    assert_eq!(info.spectra[0].scan_count, 2);
-    assert_eq!(info.spectra[0].extra["index_source"], "record walk");
+    let ds = BafDataset::open(&d).unwrap();
+    let runs = ds.runs();
+    assert_eq!(runs[0].scan_count, 2);
+    assert!(ds.warnings()[0].contains("trailer index"));
+    assert_eq!(runs[0].extra["index_source"], "record walk");
 }
 
 #[test]
@@ -151,7 +152,7 @@ fn damaged_copies_are_refused() {
         ("tail", baf.len() - 30),
     ] {
         let d = copy(tag, &baf[..cut], true);
-        let res = BrukerBafReader.open(&d).and_then(|mut ds| {
+        let res = BafDataset::open(&d).and_then(|mut ds| {
             for k in 0..2 {
                 ds.read_spectrum(0, k)?;
             }
@@ -175,7 +176,7 @@ fn damaged_copies_are_refused() {
         .unwrap();
     odd[at + 8..at + 10].copy_from_slice(&7u16.to_le_bytes());
     let d = copy("kind", &odd, false);
-    let mut ds = BrukerBafReader.open(&d).unwrap();
+    let mut ds = BafDataset::open(&d).unwrap();
     assert_eq!(ds.read_spectrum(0, 0).unwrap_err().exit_code(), 6);
 }
 
@@ -188,8 +189,7 @@ fn all(b: &[u8], pat: &[u8]) -> Vec<usize> {
 
 /// Exit code of opening `d` and reading spectrum `k`: 0 when it reads.
 fn read_code(d: &Path, k: u64) -> i32 {
-    BrukerBafReader
-        .open(d)
+    BafDataset::open(d)
         .and_then(|mut ds| ds.read_spectrum(0, k))
         .map_or_else(|e| e.exit_code(), |_| 0)
 }
@@ -246,7 +246,7 @@ fn spectrum_with_another_delay_has_its_own_samples() {
     let index = 11.25 + 1000.0;
     let f = drift(31.0, 28.5);
     for (ami, k, q) in [(true, 1.00002e8 * f, 0.01 / f), (false, 1.0e8 * f, 0.01)] {
-        let mut ds = BrukerBafReader.open(&copy("delay", &baf, ami)).unwrap();
+        let mut ds = BafDataset::open(copy("delay", &baf, ami)).unwrap();
         let s = ds.read_spectrum(0, 1).unwrap();
         assert!(close(s.mz[0], mz(index, k, q)), "ami {ami}: {}", s.mz[0]);
         assert_eq!(ds.read_spectrum(0, 0).unwrap().mz.len(), 40);
@@ -305,11 +305,7 @@ fn unusable_recalibration_is_refused() {
 #[test]
 fn empty_calibrator_changes_nothing() {
     let d = edited_ami("empty", |a| a[0x21] = 0);
-    let s = BrukerBafReader
-        .open(&d)
-        .unwrap()
-        .read_spectrum(0, 1)
-        .unwrap();
+    let s = BafDataset::open(&d).unwrap().read_spectrum(0, 1).unwrap();
     let f = drift(31.0, 28.5);
     assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
 }
@@ -323,11 +319,7 @@ fn text_calibrator_changes_nothing() {
         a[0x39..0x3D].copy_from_slice(&0x2_0000u32.to_le_bytes());
         a[0x3D..0x41].copy_from_slice(&0xBFAB_271Du32.to_le_bytes());
     });
-    let s = BrukerBafReader
-        .open(&d)
-        .unwrap()
-        .read_spectrum(0, 1)
-        .unwrap();
+    let s = BafDataset::open(&d).unwrap().read_spectrum(0, 1).unwrap();
     let f = drift(31.0, 28.5);
     assert!(close(s.mz[0], mz(11.25, 1e8 * f, 0.01)));
 }
@@ -362,8 +354,7 @@ fn per_spectrum_calibrations_are_used_in_order() {
     let (one, two) = (payload(1, 1.0001e8), payload(2, 1.0002e8));
     let read = |entries: &[Option<Vec<u8>>], k: u64| {
         let d = edited_ami("list", |a| a.extend(list(entries)));
-        BrukerBafReader
-            .open(&d)
+        BafDataset::open(&d)
             .unwrap()
             .read_spectrum_view(0, k, SpectrumView::Centroid)
             .map(|s| s.mz[0])
@@ -435,7 +426,7 @@ fn short_precursor_list_is_refused() {
         .find(|&i| baf[i + 4..i + 12] == [16, 0, 0, 0, 1, 0, 0, 0])
         .unwrap();
     baf[at + 8] = 0;
-    assert!(BrukerBafReader.open(&copy("pre", &baf, true)).is_err());
+    assert!(BafDataset::open(copy("pre", &baf, true)).is_err());
 }
 
 /// A centroid block whose position array has offset 0: the intensities are not positions.

@@ -4,10 +4,10 @@
 //! `python scripts/fetch_public_fixtures.py DEST` downloads and hash-checks them into
 //! `DEST/Reader_Agilent_Test.data`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rawbridge_agilent::AgilentMsReader;
-use rawbridge_agilent::core::FormatReader;
+use rawbridge_agilent::AgilentDataset;
 
 fn fixture(name: &str) -> PathBuf {
     let root = std::env::var_os("AGILENT_PUBLIC_CORPUS")
@@ -16,9 +16,8 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn signal_devices(name: &str) -> Vec<(String, String, i64)> {
-    let ds = AgilentMsReader.open(&fixture(name)).unwrap();
-    let info = ds.info().unwrap();
-    info.traces
+    let ds = AgilentDataset::open(fixture(name)).unwrap();
+    ds.traces()
         .iter()
         .filter_map(|t| {
             Some((
@@ -62,7 +61,8 @@ fn tcc_signal_is_not_attributed_to_the_mass_spectrometer() {
     );
 }
 
-/// The MRM transition count follows the method, not per-scan product m/z jitter. The GFb
+/// The MRM transitions follow the method, not per-scan product m/z jitter: the scans grouped by
+/// scan method, time segment, precursor and collision energy, one transition per product. The GFb
 /// method (`192_1.xml`) lists two MRM compounds (y7 813.16, y4 480.24); msconvert 3.0.26121
 /// lists 3 SRM chromatograms for GFb and 16 for Thyrxox because the recorded product m/z of
 /// one transition differs by about 0.002 between scans. Expected: 2 and 8 (4 products in each
@@ -74,9 +74,28 @@ fn mrm_transition_counts_follow_the_method() {
         ("GFb_4Scan_TimeSegs_1530_100ng.d", 2),
         ("Thyrxox 5 TS Diff Scan B.d", 8),
     ] {
-        let ds = AgilentMsReader.open(&fixture(name)).unwrap();
-        let info = ds.info().unwrap();
-        let summary = &info.spectra[0].extra["mrm_transitions"];
-        assert_eq!(summary["count"], want, "{name}: {summary}");
+        let mut ds = AgilentDataset::open(fixture(name)).unwrap();
+        let mrm: Vec<_> = (0u64..)
+            .zip(ds.records())
+            .filter(|(_, r)| r.scan_type == 256)
+            .map(|(i, r)| {
+                let bits = |v: Option<f64>| v.map(f64::to_bits);
+                let group = (
+                    r.scan_method_id.expect("scan method"),
+                    r.time_segment_id,
+                    bits(r.mz_of_interest),
+                    bits(r.collision_energy),
+                );
+                (i, group)
+            })
+            .collect();
+        let mut products = BTreeMap::new();
+        for (i, group) in mrm {
+            let n = ds.read_spectrum(0, i).unwrap().mz.len();
+            let most = products.entry(group).or_insert(0);
+            *most = n.max(*most);
+        }
+        let count: usize = products.values().sum();
+        assert_eq!(count, want, "{name}: {products:?}");
     }
 }

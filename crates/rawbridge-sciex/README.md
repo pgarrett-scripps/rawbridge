@@ -9,23 +9,19 @@ Upstream copyright and MIT OR Apache-2.0 licensing are retained. See [LICENSE-MI
 ## Usage
 
 ```rust,no_run
-use std::path::Path;
+use rawbridge_sciex::SciexDataset;
 
-use rawbridge_sciex::SciexWiffReader;
-use rawbridge_sciex::openreadout_core::FormatReader;
-
-let mut dataset = SciexWiffReader.open(Path::new("run.wiff"))?; // run.wiff.scan beside it
-let info = dataset.info()?; // method, sample and scan index only
-println!("{} spectra", info.spectra[0].scan_count);
-let spectrum = dataset.read_spectrum(0, 0)?;
-println!("MS{}: {} m/z values", spectrum.ms_level, spectrum.mz.len());
-# Ok::<(), rawbridge_sciex::openreadout_core::Error>(())
+let mut data = SciexDataset::open("run.wiff")?;
+println!("{:?}: {} spectra", data.info().instrument_model, data.len());
+let spectrum = data.read_spectrum(0, 0)?; // run 0, first spectrum
+println!("MS{} at {:?} s: {} points", spectrum.ms_level, spectrum.rt_s, spectrum.mz.len());
+# Ok::<(), rawbridge_sciex::Error>(())
 ```
 
 ## Layout
 
-- `src/lib.rs`, `src/dataset.rs`, `src/layout.rs`, `src/assurance.rs`: the SCIEX reader, as upstream's `crates/openreadout-sciex`.
-- `rawbridge_sciex::openreadout_core`: the crate `rawbridge-core`, the modules of `openreadout-core` the reader uses; image, archive, batch and command-line modules are left out.
+- `src/lib.rs`, `src/dataset.rs`, `src/layout.rs`: the SCIEX reader, as upstream's `crates/openreadout-sciex`.
+- `rawbridge-core`: the parts of `openreadout-core` the reader uses.
 - `MAINTAINING.md`: upstream's maintainer notes for the reader (paths in it refer to the OpenReadout repository).
 
 ## Relation to upstream

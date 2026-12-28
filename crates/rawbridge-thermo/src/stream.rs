@@ -27,6 +27,9 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+use rawbridge_core::time::wall_clock_to_iso8601;
+use rawbridge_core::{AcquisitionType, RunInfo, Software};
+
 use crate::error::{Error, Result};
 use crate::spectrum::{SpectrumHeader, SpectrumRecord};
 use crate::RawFileReader;
@@ -39,6 +42,8 @@ pub struct SpectrumReader {
     raw: RawFileReader,
     source: BufReader<File>,
     path: PathBuf,
+    info: RunInfo,
+    warnings: Vec<String>,
     /// Reused across scans: each scan's peak block is read into it in one
     /// go and parsed from the bytes.
     scratch: Vec<u8>,
@@ -49,24 +54,28 @@ impl SpectrumReader {
     /// scans, keeping neither per-scan record stream
     /// ([`crate::OpenOptions::default`]), which is 550 MiB and 10 million
     /// allocations less for a 136k-scan Orbitrap file.
-    pub fn open_path(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_path_with(path, crate::OpenOptions::default())
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with(path, crate::OpenOptions::default())
     }
 
-    /// [`Self::open_path`] with [`crate::OpenOptions`], for a caller that
+    /// [`Self::open`] with [`crate::OpenOptions`], for a caller that
     /// also wants the per-scan trailer or instrument-log records:
     /// [`crate::OpenOptions::with_records`] keeps both, at 550 MiB and 10
     /// million allocations more for a 136k-scan Orbitrap file. The spectra
     /// are the same either way.
-    pub fn open_path_with(path: impl AsRef<Path>, options: crate::OpenOptions) -> Result<Self> {
+    pub fn open_with(path: impl AsRef<Path>, options: crate::OpenOptions) -> Result<Self> {
         let path = path.as_ref();
         let result = (|| {
             let mut source = BufReader::new(File::open(path)?);
             let raw = RawFileReader::open_with(&mut source, options)?;
+            let mut warnings = Vec::new();
+            let info = run_info(&raw, &mut source, &mut warnings);
             Ok(Self {
                 raw,
                 source,
                 path: path.to_path_buf(),
+                info,
+                warnings,
                 scratch: Vec::new(),
             })
         })();
@@ -88,9 +97,28 @@ impl SpectrumReader {
         &self.path
     }
 
-    /// Number of scans in the file.
-    pub fn num_scans(&self) -> u32 {
-        self.raw.num_scans
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    ///
+    /// The type is `Dda` when a scan carries the data-dependent flag and `Srm` when every scan
+    /// is an SRM scan. Data-independent runs state nothing.
+    pub fn info(&self) -> RunInfo {
+        self.info.clone()
+    }
+
+    /// Number of scans, the indices [`Self::read_spectrum`] takes. This counts native reads, not
+    /// the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.raw.num_scans as usize
+    }
+
+    /// True when the file has no scan.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Decode the scan at `idx` into a new record, as
@@ -143,6 +171,49 @@ impl SpectrumReader {
             next_idx: 0,
         }
     }
+}
+
+fn run_info(
+    raw: &RawFileReader,
+    source: &mut BufReader<File>,
+    warnings: &mut Vec<String>,
+) -> RunInfo {
+    let text = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    let mut info = RunInfo::default();
+    let instrument = raw.controllers(source).and_then(|controllers| {
+        controllers
+            .iter()
+            .find(|c| c.is_ms_controller)
+            .map(|c| raw.controller_instrument(source, c.index))
+            .transpose()
+    });
+    match instrument {
+        Ok(Some(i)) => {
+            info.instrument_model = text(&i.model).or_else(|| text(&i.name));
+            info.serial_number = text(&i.serial_number);
+            info.software = text(&i.software_version)
+                .map(|v| Software::new("Xcalibur", Some(v)))
+                .into_iter()
+                .collect();
+        }
+        Ok(None) => {}
+        Err(e) => warnings.push(format!("the instrument block cannot be read: {e}")),
+    }
+    // A FILETIME of zero reads as 0.
+    let created = raw.header.audit_start.time;
+    info.start_time = (created > 0.0).then(|| wall_clock_to_iso8601(created.floor() as i64));
+    let events = || (0..raw.num_scans as usize).filter_map(|i| raw.scan_event_at(i));
+    if events().any(|e| e.preamble.is_dependent()) {
+        info.acquisition = AcquisitionType::Dda;
+    } else if events().next().is_some()
+        && events().all(|e| e.preamble.scan_type() == Some(crate::ScanType::Srm))
+    {
+        info.acquisition = AcquisitionType::Srm;
+    }
+    if let Some(e) = &raw.status_log_error {
+        warnings.push(format!("the instrument log is left out: {e}"));
+    }
+    info
 }
 
 /// Owning iterator over every scan of one file, from
@@ -198,5 +269,5 @@ pub fn iter_spectra_from_path(
     path: impl AsRef<Path>,
     include_profile: bool,
 ) -> Result<SpectrumIter> {
-    Ok(SpectrumReader::open_path(path)?.into_spectra(include_profile))
+    Ok(SpectrumReader::open(path)?.into_spectra(include_profile))
 }

@@ -46,6 +46,7 @@ pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 #[cfg(feature = "bruker")]
 pub use rawbridge_bruker::tdf::PrecursorMerging;
+pub use rawbridge_core::{AcquisitionType, RunInfo, Software};
 pub use report::ReadReport;
 pub use settings::{
     AgilentSettings, BrukerSettings, DdaPasefMs2, MobilionSettings, PeakPickingAlgorithm,

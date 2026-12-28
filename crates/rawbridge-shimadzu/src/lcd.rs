@@ -15,6 +15,7 @@
 
 use crate::smooth::{SETTINGS_STREAM, Smoothing};
 use crate::{Error, Result};
+use rawbridge_core::{AcquisitionType, RunInfo};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -837,7 +838,8 @@ fn parse_sum_tic(b: &[u8], ms1: &[&ScanEntry]) -> Result<Vec<(u32, u64)>> {
 
 impl LcdFile {
     /// Opens `path` and checks every precondition the reader was verified under.
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let mut c =
             cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
         if !c.is_stream("/QTFL RawData/Mass Parameters") {
@@ -1086,9 +1088,28 @@ impl LcdFile {
         self.analysis_date
     }
 
-    /// pwiz `getScanCount`.
-    pub fn scan_count(&self) -> usize {
+    /// Instrument, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        crate::run_info(
+            &self.system_name,
+            self.analysis_date,
+            AcquisitionType::Unknown,
+        )
+    }
+
+    /// Number of scans: [`spectrum`](Self::spectrum) takes 1 to `len()`.
+    pub fn len(&self) -> usize {
         self.scans.len()
+    }
+
+    /// True when there is no scan to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &[]
     }
 
     /// pwiz `getMSLevels`: the MS levels present, ascending.

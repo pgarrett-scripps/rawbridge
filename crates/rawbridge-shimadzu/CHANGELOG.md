@@ -7,6 +7,9 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [0.1.0] - 2026-12-28
 
+- `Reader` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
+  number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. New; it opens any of the four data kinds,
+  whose own types have the methods too (`len` was `scan_count`, `warnings` was `notes`).
 - Triple-quadrupole scans: `ScanFile`, and `LcdKind::TripleQuadScans` for such files (was: `LcdKind::Srm`, and
   `SrmFile::open` refused them).
 - SRM: the top bit of a stored intensity is a flag and no longer part of the count. New
