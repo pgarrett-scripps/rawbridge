@@ -8,6 +8,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`rawbridge info --json FILE...`** and `rawbridge::read_run_info`: instrument model, serial number, acquisition software
+  and start time. Thermo files are not opened for it: only the header is read.
+
+### Added
+
 - **Library: chromatograms.** `Run::chromatograms` gives those msconvert writes, for every format but MGF: TIC, base peak,
   SRM transitions, SIM ions, and pump and detector traces, with times in seconds. An SRM run, which has no spectra, says so in
   its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the

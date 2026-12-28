@@ -224,6 +224,20 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     })
 }
 
+/// Instrument, software and start time of the acquisition at `path`, for a caller that needs no
+/// spectra. The format is detected from the content ([`detect`]).
+///
+/// The values are those of [`Run::info`]. A Thermo file is not opened for this: only its header is
+/// read, in milliseconds whatever its size, so its `acquisition` is always
+/// [`AcquisitionType::Unknown`]; open the run to learn it. Files of every other format are opened.
+pub fn read_run_info(path: impl AsRef<Path>) -> Result<RunInfo> {
+    #[cfg(feature = "thermo")]
+    if detect(path.as_ref())? == Format::Thermo {
+        return thermo::read_run_info(&detect::normalise(path.as_ref()));
+    }
+    open(path)?.info().cloned()
+}
+
 /// Print a warning of the library itself, as the readers print theirs.
 pub(crate) fn print_warning(message: &str) {
     #[cfg(feature = "msc")]

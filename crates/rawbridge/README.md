@@ -91,6 +91,10 @@ file states one), the acquisition `software` and the `acquisition` type (`Dda`, 
 them. What it does not say is `None` or `Unknown`. That includes the type of ordinary data-independent Thermo runs: look at
 the isolation windows of their spectra.
 
+`rawbridge::read_run_info(path)` gives the same without spectra. It reads only the header of a Thermo file, whatever its
+size, so the `acquisition` of a Thermo file is always `Unknown` there; files of other formats are opened. On the command
+line: `rawbridge info --json FILE...`.
+
 `Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and
 `iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set, so an SRM run can have no
 spectra at all.

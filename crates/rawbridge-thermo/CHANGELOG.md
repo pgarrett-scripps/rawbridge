@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `read_run_info`: instrument, software and start time from the file head and run headers alone, without the scan index, events or trailers.
+
 ## [0.1.0] - 2026-12-28
 
 - `SpectrumReader` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial

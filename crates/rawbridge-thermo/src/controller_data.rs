@@ -74,6 +74,40 @@ pub struct AnalogPoint {
     pub value: f64,
 }
 
+/// The instrument block of the controller whose run header is at `run_header_addr`.
+pub(crate) fn read_instrument<R: Read + Seek>(
+    r: &mut BinaryReader<R>,
+    version: u32,
+    run_header_addr: u64,
+) -> Result<ControllerInstrument> {
+    let size = if version >= 64 {
+        RUN_HEADER_SIZE_V64
+    } else {
+        RUN_HEADER_SIZE_V63
+    };
+    r.seek_to(run_header_addr.saturating_add(size))?;
+    r.read_u32()?;
+    let channel_code = r.read_u32()?;
+    r.read_u32()?;
+    let name = r.read_pascal_text()?;
+    let model = r.read_pascal_text()?;
+    let serial_number = r.read_pascal_text()?;
+    let software_version = r.read_pascal_text()?;
+    let hardware_version = r.read_pascal_text()?;
+    let flags = [r.read_u32()?, r.read_u32()?, r.read_u32()?];
+    let axis_label = r.read_pascal_text()?;
+    Ok(ControllerInstrument {
+        name,
+        model,
+        serial_number,
+        software_version,
+        hardware_version,
+        flags,
+        channel_code,
+        axis_label,
+    })
+}
+
 impl RawFileReader {
     fn controller_run_header<R: Read + Seek>(
         &self,
@@ -101,32 +135,7 @@ impl RawFileReader {
     ) -> Result<ControllerInstrument> {
         let mut r = BinaryReader::new(source);
         let (addr, _) = self.controller_run_header(&mut r, controller)?;
-        let size = if self.version >= 64 {
-            RUN_HEADER_SIZE_V64
-        } else {
-            RUN_HEADER_SIZE_V63
-        };
-        r.seek_to(addr + size)?;
-        r.read_u32()?;
-        let channel_code = r.read_u32()?;
-        r.read_u32()?;
-        let name = r.read_pascal_text()?;
-        let model = r.read_pascal_text()?;
-        let serial_number = r.read_pascal_text()?;
-        let software_version = r.read_pascal_text()?;
-        let hardware_version = r.read_pascal_text()?;
-        let flags = [r.read_u32()?, r.read_u32()?, r.read_u32()?];
-        let axis_label = r.read_pascal_text()?;
-        Ok(ControllerInstrument {
-            name,
-            model,
-            serial_number,
-            software_version,
-            hardware_version,
-            flags,
-            channel_code,
-            axis_label,
-        })
+        read_instrument(&mut r, self.version, addr)
     }
 
     /// The (time, value) points of analog controller `controller`, one per scan, from its scan
