@@ -1,5 +1,5 @@
 // Consumer-side reconstruction of the pwiz `WiffFile` vendor-API answers on top of the open
-// `sage-plus-sciex` decoder (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). The
+// `rawbridge-sciex` decoder (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). The
 // stream layouts come from that crate's `layout` module and its compound-file reader; the MRM
 // transitions (with each one's dwell time) and every sample's start come from its dataset; how pwiz's vendor API turns them
 // into targets, chromatograms and spectra is reconstructed from black-box comparison with
@@ -137,9 +137,7 @@ const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 const SCAN_TYPE_PRODUCT_ION: u16 = 6;
 
 /// pwiz's isolation window offsets (m/z either side of the precursor) at the method's Q1
-/// resolution setting: 1.0 at 0, 0.5 at 1, 0.25 at 2, 2.0 at 3. Setting 1: PXD069939, PXD070374,
-/// PXD028735, MTBLS11360, PXD009850, PXD022088, MTBLS15115, MTBLS143; setting 0: PXD015129,
-/// PXD001824; 2 and 3: PXD022088 edited and converted. For any other pwiz writes -0.5; here the
+/// resolution setting: 1.0 at 0, 0.5 at 1, 0.25 at 2, 2.0 at 3. For any other pwiz writes -0.5; here the
 /// width is left out with a warning.
 fn isolation_offset(experiment_header: &[u8], quadrupole: usize, experiment: usize) -> Option<f64> {
     match le_u16(experiment_header, quadrupole) {
@@ -823,9 +821,7 @@ fn shortest(x: f32) -> f64 {
 /// A method f32 as pwiz reports Q1, Q3 and the expected retention time: to the decimals single
 /// precision resolves at its size, floor(log10(2^24 / x)), so 5 below 167.77 and 4 from there to
 /// 1677.7. It is rounded half up one decimal at a time from two decimals further, which is not
-/// one rounding: 430.2408447 gives .240845, .24085, then 430.2409. This gives all 4100 Q1 and Q3
-/// and all 1872 scheduled windows of PXD005017, PXD022088, MTBLS14720, MTBLS6084, MTBLS14273
-/// and ZEN7845394.
+/// one rounding: 430.2408447 gives .240845, .24085, then 430.2409.
 pub(crate) fn decimal(x: f32) -> f64 {
     let wide = f64::from(x);
     let decimals = (f64::from(1u32 << 24) / wide.abs()).log10().floor();

@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu.cpp and
 // Reader_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Shimadzu LabSolutions .lcd reader (owner: S4-shimadzu).
+//! Shimadzu LabSolutions .lcd reader.
 //!
 //! Port of pwiz `Reader_Shimadzu`, `SpectrumList_Shimadzu` and `ChromatogramList_Shimadzu`.
 //! pwiz reads .lcd files through Shimadzu's Windows SDK. Neither open decoder reproduces the

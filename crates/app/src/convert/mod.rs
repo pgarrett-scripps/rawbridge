@@ -3,7 +3,7 @@
 // (read_file_header) and pwiz/analysis/spectrum_processing/SpectrumListFactory.cpp
 // (wrap(msd, vector)) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! msconvert conversion driver (owner: S1-convert).
+//! msconvert conversion driver.
 //!
 //! [`Converter`] holds the reader registry (pwiz identification order), the writer registry and
 //! the filter factory, and implements [`crate::cli::Engine`]: `processFile` per input

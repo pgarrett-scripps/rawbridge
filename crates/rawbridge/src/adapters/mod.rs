@@ -1,6 +1,6 @@
 //! The msconvert vendor reader adapters: pwiz `Reader_*` semantics (spectrum IDs, CV terms,
 //! instrument and scan metadata, msconvert options, fail-closed checks) over the rawbridge
-//! decoder crates. Formerly the crates `rawbridge-msc-reader-*`.
+//! decoder crates.
 //!
 //! Public only so `rawbridge-cli` (msconvert) and the workspace tests can use them: hidden from
 //! the docs and not covered by semver. Use [`crate::open`] instead.

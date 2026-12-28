@@ -1,10 +1,10 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/ABI/Reader_ABI.cpp and Reader_ABI.hpp at
 // ed8dc8a (Apache-2.0). See NOTICE.
 
-//! SCIEX WIFF reader (owner: S4-sciex).
+//! SCIEX WIFF reader.
 //!
 //! A port of pwiz `Reader_ABI`, `SpectrumList_ABI` and `ChromatogramList_ABI` at ed8dc8a onto
-//! the open decoder `sage-plus-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
+//! the open decoder `rawbridge-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
 //! vendor-API calls with the SCIEX WIFF SDK; `wiff` reconstructs those answers from the file's
 //! streams and from black-box comparison with msconvert output, for the acquisitions verified
 //! against oracle fixtures only: single-period, single-experiment, positive MRM from Analyst

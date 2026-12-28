@@ -2,9 +2,8 @@
 //! by otofControl, micrOTOFcontrol and the FT-ICR control software (maXis, impact, micrOTOF,
 //! solariX, apex). No vendor library, no native dependency, no `unsafe`.
 //!
-//! This crate is the BAF decoder of [OpenReadout](https://github.com/openreadout/openreadout)
-//! (`openreadout-bruker-tims` 0.5.0, module `baf`), with the parts of `openreadout-core` it uses,
-//! made into a standalone crate for [Sage Plus](https://github.com/pgarrett-scripps/sage-plus).
+//! This module is the BAF decoder of [OpenReadout](https://github.com/openreadout/openreadout)
+//! (`openreadout-bruker-tims` 0.5.0, module `baf`), with the parts of `openreadout-core` it uses.
 //! Format notes: `docs/formats/bruker-baf.md`; provenance: `docs/provenance/bruker-baf.md`.
 //!
 //! ```no_run

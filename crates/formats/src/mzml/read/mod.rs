@@ -2,7 +2,7 @@
 // SpectrumList_mzML.cpp, ChromatogramList_mzML.cpp, Index_mzML.cpp and DefaultReaderList.cpp
 // (Reader_mzML, fillInCommonMetadata) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! mzML reader (owner: S1-mzml-read).
+//! mzML reader.
 //!
 //! | pwiz | here |
 //! | --- | --- |

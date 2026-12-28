@@ -1413,7 +1413,7 @@ impl WatersRawDataset {
 
     /// Decode the drift bins of one scan. Each time-of-flight index takes the m/z of the
     /// drift-summed spectrum's point of the same rank, after checking that the bins sum to that
-    /// spectrum point for point (docs/provenance/waters-raw.md, 2026-10-06).
+    /// spectrum point for point (docs/provenance/waters-raw.md).
     fn decode_drift(&self, fi: usize, si: usize, run0: u64) -> Result<DriftSpectra> {
         let f = &self.functions[fi];
         let Some((ix, cdt)) = &f.drift else {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S6-perf: time msconvert-rs (candidate) against pwiz msconvert 3.0.26121 (oracle, docker + wine).
+# Time rawbridge convert (candidate) against pwiz msconvert 3.0.26121 (oracle, docker + wine).
 #
 #   scripts/bench/s6_perf.sh CHUNK [REPEATS]
 #

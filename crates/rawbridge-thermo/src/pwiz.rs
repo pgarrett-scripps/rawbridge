@@ -1,14 +1,12 @@
-// Moved from rawbridge::adapters::thermo's detail.rs (ported from ProteoWizard
-// pwiz/data/vendor_readers/Thermo/Reader_Thermo_Detail.cpp/.hpp at ed8dc8a, Apache-2.0; see the
-// msconvert-rs NOTICE). The instrument model name parsing (`parse_instrument_model_type`,
+// Ported from ProteoWizard pwiz/data/vendor_readers/Thermo/Reader_Thermo_Detail.cpp/.hpp at
+// ed8dc8a (Apache-2.0; see NOTICE). The instrument model name parsing (`parse_instrument_model_type`,
 // `NAME_TO_MODEL`) is ported from pwiz's vendor_api thermo/RawFileTypes.h at ed8dc8a
 // (Apache-2.0): `nameToModelMapping` and `parseInstrumentModelType`, entry for entry and in the
 // same order.
 
 //! ProteoWizard's view of a Thermo instrument: the model type it parses from the InstID block,
 //! the analyzer it reports for a scan, and the analyzers of the instrument configurations it
-//! writes. Shared by rawbridge::adapters::thermo (msconvert-rs's Thermo adapter) and the rawbridge spectra
-//! API, so both name a scan's mass analyzer the same way msconvert does.
+//! writes. Shared by `rawbridge convert` and the `rawbridge` spectra API, so both name a scan's mass analyzer the same way msconvert does.
 
 use crate::Analyzer;
 

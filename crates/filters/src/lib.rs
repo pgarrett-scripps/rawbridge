@@ -2,7 +2,6 @@
 //!
 //! Ported from ProteoWizard pwiz/analysis/spectrum_processing/SpectrumListFactory.cpp and
 //! pwiz/analysis/chromatogram_processing/ChromatogramListFactory.cpp at ed8dc8a (Apache-2.0).
-//! Owner of the framework and registry: S1-filters.
 //!
 //! | pwiz | here |
 //! | --- | --- |

@@ -1,4 +1,4 @@
-//! mzMLb and mz5 readers and writers (owner: S5-hdf5). Ports of pwiz
+//! mzMLb and mz5 readers and writers. Ports of pwiz
 //! `pwiz/data/msdata/mzmlb/*` and `pwiz/data/msdata/mz5/*` (+ `Serializer_mz5`,
 //! `SpectrumList_mz5`, `ChromatogramList_mz5`, `Reader_mzMLb`, `Reader_mz5`) at ed8dc8a.
 //!

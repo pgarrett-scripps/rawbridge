@@ -161,8 +161,7 @@ model (rawbridge-msdata, rawbridge-cv with the PSI-MS term table) and rawbridge-
 picking); no CLI is linked, and of rawbridge-formats only the formats named (mzML/MGF readers share
 a module with their writers).
 
-The vendor adapters (pwiz `Reader_*` semantics over the decoder crates; formerly the crates
-`rawbridge-msc-reader-*`) are the module `adapters`, behind the vendor features. It is public only
+The vendor adapters (pwiz `Reader_*` semantics over the decoder crates) are the module `adapters`, behind the vendor features. It is public only
 for rawbridge-cli and the workspace tests, hidden from the docs and not covered by semver.
 
 ## Settings

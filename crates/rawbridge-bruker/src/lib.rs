@@ -1,13 +1,8 @@
 //! Pure-Rust Bruker readers for rawbridge, one cargo feature per file family (both on by default):
 //!
 //! - `tdf`: timsTOF TDF frames and TSF spectra, and ProteoScape miniTDF spectra with the
-//!   `minitdf` feature: the [`tdf`] module (formerly the rawbridge-bruker-tdf crate, before that
-//!   sage-plus-tdf).
-//! - `baf`: BAF acquisitions: the [`baf`] module (formerly the rawbridge-bruker-baf crate, before
-//!   that sage-plus-baf).
-//!
-//! Each module keeps its old crate root's API: `rawbridge_bruker_tdf::X` is
-//! `rawbridge_bruker::tdf::X` and `rawbridge_bruker_baf::X` is `rawbridge_bruker::baf::X`.
+//!   `minitdf` feature: the [`tdf`] module.
+//! - `baf`: BAF acquisitions: the [`baf`] module.
 //!
 //! [`detect`] names what a `.d` directory holds, from the `analysis.tdf`, `analysis.tsf` or
 //! `analysis.baf` inside it, and [`open`] opens the matching reader.

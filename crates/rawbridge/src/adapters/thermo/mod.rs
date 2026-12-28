@@ -1,10 +1,10 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Thermo/Reader_Thermo.cpp and Reader_Thermo.hpp
 // at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Thermo RAW reader (owner: S4-thermo).
+//! Thermo RAW reader.
 //!
 //! Port of pwiz `Reader_Thermo`, `SpectrumList_Thermo` and `ChromatogramList_Thermo` onto
-//! the open sage-plus-raw reader. pwiz's vendor_api layer (RawFileReader calls) is replaced
+//! the open rawbridge-thermo reader. pwiz's vendor_api layer (RawFileReader calls) is replaced
 //! by [`raw`]; what that layer cannot read faithfully fails with a precise reason, and
 //! known gaps are listed in `docs/differences/reader-thermo.md`.
 //!

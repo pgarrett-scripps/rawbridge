@@ -1,7 +1,7 @@
 //! Public ProteoWizard Waters acquisitions (pwiz `Reader_Waters_Test.data`), downloaded by
 //! `scripts/fetch_public_fixtures.py` at the revision in `scripts/public-fixtures.json` and
 //! never committed. Run with
-//! `WATERS_PUBLIC_CORPUS=corpus/public cargo test -p sage-plus-waters --test public_fixtures -- --ignored`.
+//! `WATERS_PUBLIC_CORPUS=corpus/public cargo test -p rawbridge-waters --test public_fixtures -- --ignored`.
 
 use std::path::PathBuf;
 
@@ -41,7 +41,7 @@ fn qc_lcms2_opens_with_four_analog_channels() {
 
 /// Every analog channel of QC_LCMS2-2_23_268-1-1.raw takes its name and unit from its
 /// `_CHROMS.INF` record. The file's u16 at byte 2 is 1, but four 85-byte records follow the
-/// 128-byte header; msconvert-rs defect draft openreadout-5.
+/// 128-byte header.
 #[test]
 #[ignore = "needs the public corpus (scripts/fetch_public_fixtures.py)"]
 fn qc_lcms2_analog_channels_are_named_from_chroms_inf() {

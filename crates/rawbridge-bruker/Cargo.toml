@@ -17,11 +17,11 @@ exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "corpus/", "CLAUDE.md",
 
 [features]
 default = ["tdf", "baf"]
-# timsTOF TDF frames and TSF spectra: rawbridge_bruker::tdf (formerly rawbridge-bruker-tdf).
+# timsTOF TDF frames and TSF spectra: rawbridge_bruker::tdf.
 tdf = ["dep:rawbridge-core", "dep:ruzstd", "dep:lzf", "dep:thiserror"]
 # ProteoScape miniTDF spectra (Parquet precursor tables).
 minitdf = ["tdf", "dep:parquet"]
-# BAF acquisitions: rawbridge_bruker::baf (formerly rawbridge-bruker-baf).
+# BAF acquisitions: rawbridge_bruker::baf.
 baf = ["dep:rawbridge-core", "dep:flate2", "dep:serde", "dep:serde_json"]
 
 [dependencies]

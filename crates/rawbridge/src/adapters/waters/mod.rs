@@ -1,10 +1,10 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Waters/Reader_Waters.cpp and Reader_Waters.hpp
 // at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Waters MassLynx `.raw` reader (owner: S4-waters).
+//! Waters MassLynx `.raw` reader.
 //!
 //! A port of pwiz `Reader_Waters`, `SpectrumList_Waters` and `ChromatogramList_Waters` at
-//! ed8dc8a onto the open sage-plus-waters decoder, a fork of openreadout-waters (MIT OR Apache-2.0). pwiz answers its
+//! ed8dc8a onto the open rawbridge-waters decoder, a fork of openreadout-waters (MIT OR Apache-2.0). pwiz answers its
 //! MassLynx API calls with the vendor library; `raw` reconstructs those answers from the
 //! `.raw` directory files and from black-box study of msconvert output on the pwiz corpus.
 //! Modes that are not reconstructed fail closed with a precise reason; the list is in

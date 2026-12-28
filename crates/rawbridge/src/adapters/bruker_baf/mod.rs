@@ -2,11 +2,11 @@
 // Reader_Bruker_Detail.cpp (format, createInstrumentConfigurations, translateAsInstrumentSeries,
 // translateAsAcquisitionSoftware) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Bruker BAF reader (owner: S4-bruker-baf).
+//! Bruker BAF reader.
 //!
 //! A port of pwiz `Reader_Bruker_BAF` (the BAF code path of `Reader_Bruker`,
 //! `SpectrumList_Bruker` and `ChromatogramList_Bruker`) at ed8dc8a onto the open BAF decoder in
-//! `sage-plus-baf`, a fork of OpenReadout `openreadout-bruker-tims` (MIT OR Apache-2.0). pwiz answers its vendor-API
+//! `rawbridge-bruker`, a fork of OpenReadout `openreadout-bruker-tims` (MIT OR Apache-2.0). pwiz answers its vendor-API
 //! calls with Bruker's BAF2SQL; `baf` reconstructs those answers from the file and from
 //! black-box study of msconvert output.
 //!
@@ -23,9 +23,7 @@
 //! those two), so the two readers never claim the same input. BAF is read, and BAF+U2 when the
 //! `.u2` is a HyStar trace file (pwiz reports nothing from it); YEP, FID and U2 alone fail
 //! closed (no open decoder verified against oracle output). Within BAF, only what the oracle
-//! fixtures verified is written (the apex FT-ICR CsI_Pos_0_G1_000003.d; maXis plus, compact and
-//! impact II DDA from PRIDE PXD078006, PXD073886 and PXD071586; maXis negative MTBLS7727,
-//! micrOTOF-Q II MTBLS2, solariX 2xR MTBLS14041 and maXis 4G PXD013039), and Q-TOF runs of other
+//! fixtures verified is written, and Q-TOF runs of other
 //! writers that confirm their own decoding (`self_check`), with a warning; everything else fails
 //! closed with the reason (docs/differences/reader-bruker-baf.md).
 

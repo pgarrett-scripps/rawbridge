@@ -1,4 +1,4 @@
-// Reimplemented for msconvert-rs (no pwiz code): a minimal non-validating XML
+// Original work (no pwiz code): a minimal non-validating XML
 // event reader with the attribute unescaping of pwiz's SAXParser
 // (pwiz/utility/minimxml/SAXParser.cpp at ed8dc8a, Apache-2.0, see NOTICE),
 // enough for the mzIdentML and pepXML subsets mzRefiner reads.

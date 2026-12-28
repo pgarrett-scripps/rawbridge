@@ -382,9 +382,8 @@ pub fn decode_packed(data: &[u8]) -> Result<Vec<i64>> {
 /// the first sample and whose codes are the deltas to the next samples. A code is q zero
 /// bits, a one, then 5 + q bits r; with w = 5 + q, u = 2^w - 2^5 + r (exponential Golomb of
 /// order 5) and the delta is u / 2, negative when u is odd. q = 7 is an escape: the next 32
-/// bits are the sample itself. Derived from the one profile of the micrOTOF-Q II acquisition of
-/// MetaboLights MTBLS2 and the 601 of the micrOTOF-Q acquisition MSV000080312 (25 million
-/// samples, every one equal to the vendor API's; 2136 escapes, first samples 0 to 15). Another
+/// bits are the sample itself. Derived from the profiles of MetaboLights MTBLS2 and
+/// MassIVE MSV000080312 (first samples 0 to 15). Another
 /// header word, a longer run of zero bits and a first byte of 255 are refused.
 pub fn decode_golomb(data: &[u8]) -> Result<Vec<i64>> {
     const K: u32 = 5;
