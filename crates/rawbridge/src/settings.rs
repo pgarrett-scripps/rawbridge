@@ -42,6 +42,34 @@ pub struct Settings {
     /// the scans the file stores no centroids for; the others have
     /// [`ThermoSettings::centroid`]. Off by default.
     pub peak_picking: PeakPickingSettings,
+    /// Basic denoising: every spectrum goes through the rules of its MS level, in order, after
+    /// centroiding. Empty, and so off, by default.
+    ///
+    /// It is for spectra with [`Spectrum::centroided`](crate::Spectrum::centroided). That includes every
+    /// timsTOF frame, combined or not: the instrument stores its peaks as centroids in time of flight,
+    /// one per mobility scan. Profile spectra are left alone, with one warning. `tic` and the base peak stay as the file
+    /// has them. [`ReadReport::denoised_peaks`](crate::ReadReport::denoised_peaks) counts what was
+    /// removed.
+    ///
+    /// ```
+    /// let mut ms2 = rawbridge::DenoiseRule::default();
+    /// ms2.ms_levels = "2-".into();
+    /// ms2.min_relative_intensity = Some(0.01);
+    /// ms2.top_n = Some(150);
+    /// let mut settings = rawbridge::Settings::default();
+    /// settings.denoise = vec![ms2];
+    /// ```
+    pub denoise: Vec<crate::DenoiseRule>,
+    /// A section without a setting now.
+    #[serde(rename = "mobilion", skip_serializing, deserialize_with = "moved")]
+    former_mobilion: (),
+}
+
+/// Refuses the former place of [`Settings::combine_ion_mobility_spectra`] and names the new one.
+fn moved<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom(
+        "combine_ion_mobility_spectra is no longer a setting of one vendor: set it beside the vendor sections, for every format",
+    ))
 }
 
 impl Default for Settings {
@@ -55,6 +83,8 @@ impl Default for Settings {
             agilent: AgilentSettings::default(),
             shimadzu: ShimadzuSettings::default(),
             peak_picking: PeakPickingSettings::default(),
+            denoise: Vec::new(),
+            former_mobilion: (),
         }
     }
 }
@@ -200,6 +230,13 @@ pub struct BrukerSettings {
     /// diaPASEF: pass each whole frame instead of one spectrum per isolation window. Default
     /// `false` (msconvert's default).
     pub pass_entire_dia_pasef_frame: bool,
+    /// Its former place.
+    #[serde(
+        rename = "combine_ion_mobility_spectra",
+        skip_serializing,
+        deserialize_with = "moved"
+    )]
+    former_combine: (),
 }
 
 /// Waters `.raw`. Defaults are msconvert's.
@@ -213,6 +250,13 @@ pub struct WatersSettings {
     /// tells them from the sample's. They hold the reference compound, not the sample, so
     /// MS1 quantification (extracted ion chromatograms, TIC) should leave them out.
     pub ignore_calibration_scans: bool,
+    /// Its former place.
+    #[serde(
+        rename = "combine_ion_mobility_spectra",
+        skip_serializing,
+        deserialize_with = "moved"
+    )]
+    former_combine: (),
 }
 
 /// SCIEX `.wiff`. Defaults are msconvert's.
@@ -241,6 +285,13 @@ pub struct AgilentSettings {
     pub sim_as_spectra: bool,
     /// Report SRM/MRM transitions as spectra. Default `false`.
     pub srm_as_spectra: bool,
+    /// Its former place.
+    #[serde(
+        rename = "combine_ion_mobility_spectra",
+        skip_serializing,
+        deserialize_with = "moved"
+    )]
+    former_combine: (),
 }
 
 /// Shimadzu `.lcd`. Defaults are msconvert's.

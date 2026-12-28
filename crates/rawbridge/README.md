@@ -201,6 +201,7 @@ detected vendor's section matters (`Format::vendor()`).
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
+| (all formats) | `denoise` | `[]` | A list of rules for centroided spectra (timsTOF frames included), below. Off. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
@@ -208,6 +209,26 @@ detected vendor's section matters (`Format::vendor()`).
 Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
 residual m/z correction it stores is not applied, as in msconvert, and m/z can be more than 100
 ppm off (up to 137 ppm in the one public file with it). Opening it prints a warning.
+
+### Basic denoising (`denoise`)
+
+Each rule names MS levels and limits; a spectrum goes through every rule of its level, in order, after
+centroiding. The limits of a rule apply in this order:
+
+| Field | Keeps |
+|---|---|
+| `min_intensity` | peaks of at least this intensity |
+| `min_relative_intensity` | peaks of at least this fraction (0 to 1) of the most intense peak |
+| `top_n_per_window` | the `n` most intense peaks of every window of `width` m/z (default 100) |
+| `top_n` | the most intense peaks |
+
+```json
+{"denoise": [{"ms_levels": "2-", "min_relative_intensity": 0.01, "top_n_per_window": {"n": 10}}]}
+```
+
+The rules only remove peaks, with their ion mobility and quadrupole range. Profile spectra are left as
+they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. msconvert's own filters are in
+`rawbridge convert --filter`.
 
 ### Centroiding profile spectra (`peak_picking`)
 

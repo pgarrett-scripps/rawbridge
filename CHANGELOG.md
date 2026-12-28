@@ -16,6 +16,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: the quadrupole range of every peak** of combined Waters SONAR and Bruker Synchro-PASEF frames,
   `Spectrum::quadrupole_range`, also after centroiding (not with `cwt`). It was lost without a word.
 
+- **Library: basic denoising,** `Settings::denoise`, off by default: rules by MS level for centroided spectra, by
+  absolute or relative intensity, the most intense peaks, or the most intense of every m/z window.
+
 ### Changed
 
 - **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by

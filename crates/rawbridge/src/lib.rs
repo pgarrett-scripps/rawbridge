@@ -26,6 +26,7 @@
 //! SCIEX, Agilent or Shimadzu.
 
 mod chromatogram;
+mod denoise;
 mod detect;
 mod error;
 mod report;
@@ -42,6 +43,7 @@ pub mod adapters;
 mod thermo;
 
 pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromatograms};
+pub use denoise::{DenoiseRule, TopNPerWindow};
 pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 pub use report::ReadReport;
@@ -103,6 +105,8 @@ pub(crate) struct Remarks {
     pub(crate) profile: bool,
     /// The m/z array holds wavelengths (a diode array detector).
     pub(crate) wavelengths: bool,
+    /// Peaks removed by the denoising rules.
+    pub(crate) denoised: usize,
 }
 
 /// How a run reads its spectra.
@@ -134,6 +138,9 @@ pub struct Run {
     settings: Settings,
     backend: Box<dyn Backend>,
     recorder: Recorder,
+    denoiser: denoise::Denoiser,
+    /// Set when the warning about profile spectra and `denoiser` was given.
+    profile_not_denoised: std::sync::Once,
     /// Opened at the first call of [`Run::chromatograms`].
     chromatograms: std::sync::OnceLock<Box<dyn chromatogram::Source>>,
     /// Spectrum indices ordered by native id, for [`Run::find`]. Built at its first call.
@@ -161,6 +168,12 @@ pub fn open(path: impl AsRef<Path>) -> Result<Run> {
 pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     let format = detect(path.as_ref())?;
     let path = detect::normalise(path.as_ref());
+    let denoiser =
+        denoise::Denoiser::new(&settings.denoise).map_err(|reason| Error::Unsupported {
+            path: path.clone(),
+            format: Some(format),
+            reason,
+        })?;
     let (backend, warnings) = with_warnings(|| backend(&path, format, settings));
     let backend = backend?;
     let mut report = ReadReport {
@@ -196,6 +209,8 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         settings: settings.clone(),
         backend,
         recorder: Recorder::new(report),
+        denoiser,
+        profile_not_denoised: std::sync::Once::new(),
         chromatograms: std::sync::OnceLock::new(),
         by_native_id: std::sync::OnceLock::new(),
         #[cfg(feature = "bruker-frames")]
@@ -313,8 +328,9 @@ impl Run {
     /// Finish a spectrum for the caller and count it in the read report.
     fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
-            Ok((mut s, remarks)) => {
+            Ok((mut s, mut remarks)) => {
                 s.sort_by_mz();
+                remarks.denoised = self.denoise(&mut s);
                 if self.recorder.ok(&s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
                 }
@@ -325,6 +341,20 @@ impl Run {
                 Err(e)
             }
         }
+    }
+
+    /// Apply the denoising rules; the number of peaks removed.
+    fn denoise(&self, s: &mut Spectrum) -> usize {
+        if s.is_empty() || !self.denoiser.applies_to(s.ms_level) {
+            return 0;
+        }
+        if s.centroided {
+            return self.denoiser.apply(s);
+        }
+        self.profile_not_denoised.call_once(|| {
+            self.warn("the denoise rules are for centroided spectra; profile spectra are left as they are (peak_picking.enabled = true centroids them)");
+        });
+        0
     }
 
     /// Print a warning of the library itself and add it to the read report.
@@ -490,6 +520,8 @@ mod tests {
             settings: Settings::default(),
             backend: Box::new(Warning),
             recorder: Recorder::new(report),
+            denoiser: crate::denoise::Denoiser::default(),
+            profile_not_denoised: std::sync::Once::new(),
             chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
@@ -567,6 +599,8 @@ mod tests {
             settings: super::Settings::default(),
             backend: Box::new(backend),
             recorder: super::Recorder::new(super::ReadReport::default()),
+            denoiser: crate::denoise::Denoiser::default(),
+            profile_not_denoised: std::sync::Once::new(),
             chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]

@@ -10,7 +10,7 @@
 mod require_fixtures;
 
 use rawbridge::{ChromatogramKind, ChromatogramUnit, PeakPickingAlgorithm, Run, Settings};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The first of `relative` that exists under the home directory.
@@ -100,7 +100,11 @@ fn one_setting_for_every_vendor() {
     assert!(!off.combine_ion_mobility_spectra);
     for vendor in ["bruker", "waters", "agilent", "mobilion"] {
         let old = format!(r#"{{"{vendor}": {{"combine_ion_mobility_spectra": true}}}}"#);
-        assert!(read(&old).is_err(), "{vendor}");
+        let error = read(&old).unwrap_err().to_string();
+        assert!(
+            error.contains("beside the vendor sections"),
+            "{vendor}: {error}"
+        );
     }
 }
 
@@ -327,6 +331,32 @@ fn a_profile_is_not_denoised() {
             .iter()
             .any(|n| n.contains("denoise"))
     );
+}
+
+/// The most intense peaks of every 100 m/z, on a combined timsTOF frame.
+#[test]
+fn a_timstof_frame_is_denoised_per_window() {
+    let path = slice("PXD036594_prm_frames_3204-3224").unwrap();
+    let settings = rule(r#"{"top_n_per_window": {"n": 7}}"#);
+    let frame = rawbridge::open_with(&path, &settings)
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert!(frame.centroided && frame.ion_mobility.is_some());
+    let whole = rawbridge::open(&path).unwrap().get(0).unwrap();
+    let windows = |s: &rawbridge::Spectrum| {
+        let mut windows = BTreeMap::<u64, Vec<f32>>::new();
+        for (mz, i) in s.mz.iter().zip(&s.intensity) {
+            windows.entry((mz / 100.0) as u64).or_default().push(*i);
+        }
+        for w in windows.values_mut() {
+            w.sort_by(|a, b| b.total_cmp(a));
+            w.truncate(7);
+        }
+        windows
+    };
+    assert!(whole.len() > 50_000 && frame.len() <= 7 * windows(&whole).len());
+    assert_eq!(windows(&frame), windows(&whole));
 }
 
 #[test]

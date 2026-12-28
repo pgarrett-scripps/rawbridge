@@ -376,6 +376,25 @@ impl Spectrum {
         mobility.chain(quadrupole.flat_map(|q| [&mut q.lower, &mut q.upper]))
     }
 
+    /// Whether every per-peak array has one value per peak.
+    pub(crate) fn is_parallel(&mut self) -> bool {
+        let points = self.mz.len();
+        self.intensity.len() == points && self.per_peak().all(|array| array.len() == points)
+    }
+
+    /// Make the peaks at `positions` the peaks of the spectrum, in that order. The arrays must be
+    /// [parallel](Self::is_parallel).
+    pub(crate) fn select(&mut self, positions: &[usize]) {
+        fn pick<T: Copy>(values: &mut Vec<T>, positions: &[usize]) {
+            *values = positions.iter().map(|&i| values[i]).collect();
+        }
+        pick(&mut self.mz, positions);
+        pick(&mut self.intensity, positions);
+        for array in self.per_peak() {
+            pick(array, positions);
+        }
+    }
+
     /// Remove the points of zero intensity, with their m/z, ion mobility and quadrupole range. Profile data
     /// and spectra centroided by msconvert's peak picking can hold many of them; Bruker BAF files
     /// more than 99% of the points.
@@ -384,8 +403,7 @@ impl Spectrum {
     /// intensity, and the metadata (`tic`, base peak). In profile data the zeros mark where the
     /// signal ends, so remove them after centroiding, not before.
     pub fn drop_zero_intensity(&mut self) {
-        let points = self.mz.len();
-        if self.intensity.len() != points || self.per_peak().any(|array| array.len() != points) {
+        if !self.is_parallel() {
             return; // not parallel, so there is no telling which values belong together
         }
         if !self.intensity.contains(&0.0) {
@@ -409,24 +427,12 @@ impl Spectrum {
     /// Put the peaks in m/z order, as [`Spectrum::mz`] says.
     pub(crate) fn sort_by_mz(&mut self) {
         let sorted = self.mz.windows(2).all(|pair| pair[0] <= pair[1]);
-        let points = self.mz.len();
-        if sorted
-            || self.ion_mobility.is_some()
-            || self.intensity.len() != points
-            || self.per_peak().any(|array| array.len() != points)
-        {
+        if sorted || self.ion_mobility.is_some() || !self.is_parallel() {
             return;
         }
-        let mut order: Vec<usize> = (0..points).collect();
+        let mut order: Vec<usize> = (0..self.mz.len()).collect();
         order.sort_by(|&a, &b| self.mz[a].total_cmp(&self.mz[b])); // stable
-        fn reorder<T: Copy>(values: &mut Vec<T>, order: &[usize]) {
-            *values = order.iter().map(|&i| values[i]).collect();
-        }
-        reorder(&mut self.mz, &order);
-        reorder(&mut self.intensity, &order);
-        for array in self.per_peak() {
-            reorder(array, &order);
-        }
+        self.select(&order);
     }
 
     /// Retention time in minutes.
