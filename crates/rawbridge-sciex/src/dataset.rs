@@ -1572,8 +1572,8 @@ fn mrm_groups(sample: &Sample, exp: &Experiment, i: usize) -> Vec<Vec<u32>> {
 }
 
 impl SciexDataset {
-    /// Instrument, software, start time and acquisition type, as the file states them. A file
-    /// with several samples gives those of the first.
+    /// Instrument, software, start time and acquisition type, as the file states them. Describes
+    /// the first sample only: the others of a file with several samples can differ.
     pub fn info(&self) -> RunInfo {
         let sample = self.samples.first();
         let mut info = RunInfo::default();
