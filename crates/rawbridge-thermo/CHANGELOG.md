@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `RawFileReader::read_scan_parameters`: the trailer record of one scan, read from the file when asked for. Nothing is kept, whatever `OpenOptions` says.
+- **Breaking (Rust):** the labels in `GenericRecord::values` and `GenericDataDescriptor::label` are `Arc<str>`, shared by all records of a file. Each record had its own copy of every label, which was most of the memory of `OpenOptions::with_records`.
+
 ## [0.1.0] - 2026-12-28
 
 - `PrecursorInfo::target_mz` includes the "MS2 Isolation Offset:" of the scan trailer where msconvert adds it: MS2 scans whose monoisotopic m/z is further from the reported m/z than the isolation width plus the offset (218 of 31697 MS2 scans of PRIDE PXD003558, 0.3 m/z too low before). New `ScanTrailer::isolation_center_mz`, `isolation_offset_mz` and `has_scan_description`.

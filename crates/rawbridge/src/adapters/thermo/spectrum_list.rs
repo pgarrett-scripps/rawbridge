@@ -1394,3 +1394,37 @@ mod tests {
         assert!(c.find(11).is_some());
     }
 }
+
+#[cfg(test)]
+mod trailer_memory_tests {
+    use super::*;
+    use crate::adapters::thermo::chromatogram_list::ChromatogramListThermo;
+    use rawbridge_msdata::model::ChromatogramList;
+
+    /// Indexing a run and reading all its spectra and chromatograms keeps no trailer record: they
+    /// were 7.8 KB a scan, 2.7 GB on a run of 353,359 scans.
+    #[test]
+    #[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs"]
+    fn no_trailer_record_is_kept() {
+        let cache = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+            .join(".cache/msconvert-rs/fixtures/Reader_Thermo_Test.data");
+        let path = cache.join("090701-LTQVelos-unittest-01.raw");
+        let raw = Arc::new(RawFile::open(&path).expect("open"));
+        let config = ReaderConfig::default();
+        let spectra = SpectrumListThermo::new(raw.clone(), &config).expect("spectra");
+        let chromatograms = ChromatogramListThermo::new(raw.clone(), &config).expect("chrom");
+        for i in 0..spectra.size() {
+            spectra.spectrum(i, true).expect("spectrum");
+        }
+        for i in 0..chromatograms.size() {
+            chromatograms.chromatogram(i, true).expect("chromatogram");
+        }
+        assert!(spectra.size() > 1);
+        assert!(raw.trailer(raw.first_scan()).expect("trailer").is_some());
+        assert_eq!(
+            raw.raw.scan_parameters.capacity(),
+            0,
+            "trailer records kept"
+        );
+    }
+}

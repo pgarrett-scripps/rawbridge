@@ -336,7 +336,8 @@ fn srm_windows(event: &ScanEvent) -> Vec<(f32, f32)> {
 /// them: the values it reads are taken out while the file is opened and kept
 /// in [`RawFileReader::scan_trailers`], 160 bytes a scan.
 ///
-/// A caller that wants the records asks for them with
+/// [`RawFileReader::read_scan_parameters`] reads one scan's trailer record from
+/// the file when it is needed. A caller that wants all of them at hand asks with
 /// [`OpenOptions::with_records`] (or one of the two narrower builders). The
 /// accessors do not quietly report an absent field when they were not kept:
 /// [`RawFileReader::scan_params`] and [`RawFileReader::status_log_entry`]
@@ -1276,6 +1277,37 @@ impl RawFileReader {
             .checked_sub(first)
             .and_then(|idx| self.scan_parameters.get(idx as usize))
             .ok_or(Error::InvalidScanNumber(scan_number))
+    }
+
+    /// Read the scan-parameter record of one scan from `source`, the file this
+    /// reader was opened on. Nothing is kept, so this works whatever
+    /// [`OpenOptions::keep_scan_parameters`] says and costs no memory per scan.
+    /// Wrap the record in [`ScanParams`] for the typed fields.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidScanNumber`] when the file has no scan-parameter
+    /// stream, or `scan_number` is outside the valid range; read errors of `source`.
+    pub fn read_scan_parameters<R: Read + Seek>(
+        &self,
+        source: &mut R,
+        scan_number: u32,
+    ) -> Result<GenericRecord> {
+        let first = self.run_header.sample_info.first_scan_number;
+        let idx = scan_number
+            .checked_sub(first)
+            .filter(|&idx| (idx as usize) < self.scan_trailers.len())
+            .ok_or(Error::InvalidScanNumber(scan_number))?;
+        // The records have one size and start at `scan_params_addr`; that they fit in the
+        // file was checked when it was opened.
+        let header = &self.scan_parameters_header;
+        let size = header.fixed_record_size() as u64;
+        let at = self
+            .run_header
+            .scan_params_addr
+            .saturating_add(u64::from(idx).saturating_mul(size));
+        source.seek(SeekFrom::Start(at))?;
+        GenericRecord::read(&mut BinaryReader::at(source, at, self.file_len), header)
     }
 
     /// Return a typed view of the scan-parameter record for a given scan.
