@@ -323,8 +323,8 @@ class TdfReader:
     def frames(self, *, ms_level: int | None = None) -> TdfFrames:
         """Iterate over the frames by id, or over those of one MS level."""
     def frame_table(self) -> dict[str, NDArray[Any]]:
-        """Return the `Frames` table: `id`, `rt` in seconds, `msms_type`, `ms_level`, `polarity` (1 or
-        -1), `scan_count`, `peak_count`, `max_intensity`, `summed_intensities`,
+        """Return the `Frames` table: `id`, `rt` in seconds, `msms_type`, `ms_level`, `polarity`
+        (1 or -1), `scan_count`, `peak_count`, `max_intensity`, `summed_intensities`,
         `accumulation_time_ms` and `ramp_time_ms`.
         """
     def pasef_windows(self) -> dict[str, NDArray[Any]]:
@@ -348,8 +348,8 @@ class TdfReader:
         """Return the MS2 spectra of a ddaPASEF run, merged per precursor over its frames.
 
         The points of equal TOF index are summed, every sum gets those up to `smoothing_window` TOF
-        indices away added, and of two peaks up to `centroiding_window` apart the more intense one is
-        kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
+        indices away added, and of two peaks up to `centroiding_window` apart the more intense one
+        is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
         """
 
 @final
