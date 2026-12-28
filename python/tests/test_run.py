@@ -241,7 +241,7 @@ def test_stubs_name_what_is_there() -> None:
     package = Path(rawbridge.__file__).parent
     stub = ast.parse((package / "_rawbridge.pyi").read_text("utf-8"))
     classes = [node for node in stub.body if isinstance(node, ast.ClassDef)]
-    assert len(classes) == 8
+    assert len(classes) == 13
     for node in classes:
         described = {m.name for m in node.body if isinstance(m, ast.FunctionDef)}
         members = vars(getattr(rawbridge, node.name))

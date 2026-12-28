@@ -3,6 +3,7 @@
 //! Every read runs without the GIL. A panic becomes a `rawbridge.Error`, never an interpreter crash.
 
 mod guard;
+mod tdf;
 
 use numpy::{PyArray1, PyArrayMethods};
 use pyo3::exceptions::{PyIndexError, PyValueError};
@@ -597,6 +598,10 @@ impl Run {
         Self::iterate(run, What::Headers)
     }
 
+    fn tdf(run: Bound<'_, Self>) -> PyResult<tdf::TdfReader> {
+        tdf::TdfReader::new(run)
+    }
+
     fn find(&self, py: Python<'_>, native_id: &str) -> PyResult<Option<usize>> {
         self.read(py, |run| Ok(run.find(native_id)))
     }
@@ -753,6 +758,11 @@ fn _rawbridge(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<IonMobilityArray>()?;
     m.add_class::<MassAnalyzer>()?;
     m.add_class::<ReadReport>()?;
+    m.add_class::<tdf::TdfReader>()?;
+    m.add_class::<tdf::TdfFrames>()?;
+    m.add_class::<tdf::TdfFrame>()?;
+    m.add_class::<tdf::PrecursorSpectra>()?;
+    m.add_class::<tdf::PrecursorSpectrum>()?;
     m.add_function(wrap_pyfunction!(open, m)?)?;
     m.add_function(wrap_pyfunction!(detect, m)?)
 }

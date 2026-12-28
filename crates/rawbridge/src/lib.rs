@@ -61,10 +61,9 @@ use std::path::{Path, PathBuf};
 /// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`, formerly sage-plus-tdf),
 /// re-exported whole. `TdfReader` is `Send + Sync` and reads frames through `&self`.
 ///
-/// sage-plus builds its spectra from these frames with its own `BrukerProcessingConfig`
-/// (ddaPASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding, calibrated or
-/// linear 1/K0, optional dnoise), so this module returns frames and PASEF/diaPASEF metadata as
-/// stored and does not process them.
+/// Frames and PASEF/diaPASEF metadata are returned as stored. The one thing computed from them is the MS2
+/// spectrum of a ddaPASEF precursor, summed over its frames ([`bruker::TdfReader::precursor_spectra`]).
+/// Window splitting, MS1 centroiding and denoising are the caller's.
 #[cfg(feature = "bruker-frames")]
 pub mod bruker {
     pub use rawbridge_bruker::tdf;

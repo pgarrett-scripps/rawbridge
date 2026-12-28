@@ -5,6 +5,9 @@ histories follow, unchanged, below the merge.
 
 ## [Unreleased]
 
+- `TdfReader::precursor_spectra`: the MS2 spectra of a ddaPASEF run merged per precursor, in TOF indices and stored
+  counts, with the 1/K0 of every peak.
+
 ## [0.1.0] - 2026-12-28
 
 - BAF: a spectrum whose segment has another delay than the first spectrum's is read (it was refused): its own delay, with

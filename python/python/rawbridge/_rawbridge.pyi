@@ -6,7 +6,7 @@ from types import TracebackType
 from typing import Any, Literal, Self, SupportsIndex, final
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 __version__: str
 
@@ -64,6 +64,8 @@ class Run:
         """
     def headers(self) -> Spectra:
         """Iterate over the metadata of every spectrum, without peaks."""
+    def tdf(self) -> TdfReader:
+        """Return the frames and tables of a timsTOF run. `UnsupportedError` for other formats."""
     def find(self, native_id: str) -> int | None:
         """Return the index of the spectrum with this native id, `None` when there is none.
 
@@ -299,3 +301,157 @@ class ReadReport:
     @property
     def notes(self) -> list[str]:
         """How the file was read, and every warning once."""
+
+@final
+class TdfReader:
+    """The timsTOF frames and tables of a run, as stored. Made by `Run.tdf`.
+
+    It reads through the run: once that is closed, reading is a `ValueError`. Scans count from 0 and
+    scan ranges leave their end out. Tables are dictionaries of numpy columns, ready for a data
+    frame, with the names of the Rust structs. A column whose values can be missing is float64, with
+    NaN for a missing one.
+    """
+
+    @property
+    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "unknown"]:
+        """The acquisition type, from the MS/MS types of the frames."""
+    @property
+    def metadata(self) -> dict[str, int | float | str | bytes | None]:
+        """The `GlobalMetadata` table."""
+    def frame(self, id: int) -> TdfFrame:
+        """Read the frame with this `Frames.Id`. `KeyError` when the run has none."""
+    def frames(self, *, ms_level: int | None = None) -> TdfFrames:
+        """Iterate over the frames by id, or over those of one MS level."""
+    def frame_table(self) -> dict[str, NDArray[Any]]:
+        """Return the `Frames` table: `id`, `rt` in seconds, `msms_type`, `ms_level`, `polarity` (1 or
+        -1), `scan_count`, `peak_count`, `max_intensity`, `summed_intensities`,
+        `accumulation_time_ms` and `ramp_time_ms`.
+        """
+    def pasef_windows(self) -> dict[str, NDArray[Any]]:
+        """Return `PasefFrameMsMsInfo`, the isolations of a ddaPASEF run: `frame`, `scan_num_begin`,
+        `scan_num_end`, `isolation_mz`, `isolation_width`, `collision_energy` and `precursor`.
+        """
+    def precursors(self) -> dict[str, NDArray[Any]]:
+        """Return `Precursors` of a ddaPASEF run: `id`, `largest_peak_mz`, `average_mz`,
+        `monoisotopic_mz`, `charge`, `scan_number` (the apex, with a fraction), `intensity` and
+        `parent`, the survey frame.
+        """
+    def dia_frames(self) -> dict[str, NDArray[Any]]:
+        """Return `DiaFrameMsMsInfo` of a diaPASEF run: `frame` and `window_group`."""
+    def dia_windows(self) -> dict[str, NDArray[Any]]:
+        """Return `DiaFrameMsMsWindows` of a diaPASEF run: `window_group`, `scan_num_begin`,
+        `scan_num_end`, `isolation_mz`, `isolation_width` and `collision_energy`.
+        """
+    def precursor_spectra(
+        self, *, smoothing_window: int = 1, centroiding_window: int = 1
+    ) -> PrecursorSpectra:
+        """Return the MS2 spectra of a ddaPASEF run, merged per precursor over its frames.
+
+        The points of equal TOF index are summed, every sum gets those up to `smoothing_window` TOF
+        indices away added, and of two peaks up to `centroiding_window` apart the more intense one is
+        kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
+        """
+
+@final
+class TdfFrames:
+    """An iterator over the frames of a run, one in memory at a time."""
+
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> TdfFrame: ...
+
+@final
+class TdfFrame:
+    """One timsTOF frame. The arrays belong to it and outlive the run.
+
+    The points of scan `i` are `scan_offsets[i]:scan_offsets[i + 1]`.
+    """
+
+    @property
+    def id(self) -> int:
+        """`Frames.Id`."""
+    @property
+    def rt(self) -> float:
+        """Retention time in seconds."""
+    @property
+    def ms_level(self) -> int | None:
+        """1, or 2 for a ddaPASEF or diaPASEF frame; `None` for other MS/MS types."""
+    @property
+    def accumulation_time_ms(self) -> float | None:
+        """Accumulation time in milliseconds."""
+    @property
+    def scan_offsets(self) -> NDArray[np.uintp]:
+        """Where each scan starts in the point arrays; one entry more than there are scans."""
+    @property
+    def tof_indices(self) -> NDArray[np.uint32]:
+        """The TOF index of every point, ascending within a scan."""
+    @property
+    def intensities(self) -> NDArray[np.uint32]:
+        """The counts of every point as stored, not normalized to an accumulation time."""
+    def scan_indices(self) -> NDArray[np.uint32]:
+        """Return the scan of every point."""
+    def mz(self, tof_indices: ArrayLike | None = None) -> NDArray[np.float64]:
+        """Return the calibrated m/z of TOF indices, by default of every point of the frame."""
+    def one_over_k0(self, scans: ArrayLike | None = None) -> NDArray[np.float64]:
+        """Return the calibrated 1/K0 of scans in V·s/cm², by default of every scan of the frame.
+
+        `frame.one_over_k0()[frame.scan_indices()]` has one value per point.
+        """
+    def tof_index(self, mz: ArrayLike) -> NDArray[np.float64]:
+        """Return the TOF indices, with a fraction, of m/z values."""
+    def scan_number(self, one_over_k0: ArrayLike) -> NDArray[np.float64]:
+        """Return the scans, with a fraction, of 1/K0 values."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+
+@final
+class PrecursorSpectra:
+    """The merged MS2 spectra of a ddaPASEF run, by precursor id. Each is read when asked for."""
+
+    @property
+    def precursor_ids(self) -> NDArray[np.uint64]:
+        """`Precursors.Id` of every spectrum."""
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: SupportsIndex, /) -> PrecursorSpectrum: ...
+
+@final
+class PrecursorSpectrum:
+    """The MS2 spectrum of one ddaPASEF precursor, merged over its frames."""
+
+    @property
+    def precursor_id(self) -> int:
+        """`Precursors.Id`."""
+    @property
+    def monoisotopic_mz(self) -> float | None:
+        """The precursor's monoisotopic m/z as recorded, when it was found."""
+    @property
+    def charge(self) -> int | None:
+        """The precursor's charge state, when known."""
+    @property
+    def scan_number(self) -> float | None:
+        """The scan of the precursor's apex, with a fraction."""
+    @property
+    def precursor_intensity(self) -> float:
+        """The precursor's intensity in the survey frame."""
+    @property
+    def parent(self) -> int | None:
+        """The survey frame."""
+    @property
+    def windows(self) -> dict[str, NDArray[Any]]:
+        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`."""
+    @property
+    def frames(self) -> NDArray[np.uint64]:
+        """The frame of each isolation, without the frames that have no points."""
+    @property
+    def tof_indices(self) -> NDArray[np.uint32]:
+        """The TOF index of every peak, ascending."""
+    @property
+    def intensities(self) -> NDArray[np.uint64]:
+        """The summed counts of every peak, not normalized to an accumulation time."""
+    @property
+    def mz(self) -> NDArray[np.float64]:
+        """The calibrated m/z of every peak."""
+    @property
+    def one_over_k0(self) -> NDArray[np.float64]:
+        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
