@@ -249,3 +249,103 @@ fn scanning_quadrupole_runs_keep_the_range_of_every_peak() {
         }
     }
 }
+
+fn rule(json: &str) -> Settings {
+    serde_json::from_str(&format!(r#"{{"denoise": [{json}]}}"#)).unwrap()
+}
+
+/// Off by default; on, it takes peaks away and changes none, at the MS levels it names, and the
+/// per-peak arrays stay with their peaks.
+#[test]
+fn denoising_only_removes_peaks() {
+    let runs = [
+        pwiz("Thermo", "090701-LTQVelos-unittest-01.raw"),
+        slice("PXD036594_prm_frames_3204-3224"),
+        slice("PXD037766_SyS_frames_601-611"),
+    ];
+    for path in runs.into_iter().flatten() {
+        let name = path.display();
+        assert!(Settings::default().denoise.is_empty());
+        let before = rawbridge::open(&path).unwrap();
+        let settings = rule(r#"{"ms_levels": "2", "min_relative_intensity": 0.05, "top_n": 20}"#);
+        let after = rawbridge::open_with(&path, &settings).unwrap();
+        let mut removed = 0;
+        for (a, b) in before.spectra().zip(after.spectra()) {
+            let (a, b) = (a.unwrap(), b.unwrap());
+            if a.ms_level != 2 {
+                assert_eq!(a, b, "{name}");
+                continue;
+            }
+            removed += a.len() - b.len();
+            assert!(b.len() <= 20, "{name}");
+            let base = a.intensity.iter().copied().fold(0.0, f32::max);
+            assert!(b.intensity.iter().all(|i| *i >= 0.05 * base), "{name}");
+            let peaks = |s: &rawbridge::Spectrum| -> Vec<[u64; 5]> {
+                (0..s.len())
+                    .map(|i| {
+                        let k = s.ion_mobility.as_ref().map_or(0.0, |m| m.values[i]);
+                        let q = s.quadrupole_range.as_ref();
+                        let q = q.map_or((0.0, 0.0), |q| (q.lower[i], q.upper[i]));
+                        [s.mz[i], s.intensity[i].into(), k, q.0, q.1].map(f64::to_bits)
+                    })
+                    .collect()
+            };
+            // a subsequence: the peaks left are peaks of the spectrum, in its order
+            let all = peaks(&a);
+            let mut rest = all.iter();
+            assert!(peaks(&b).iter().all(|p| rest.any(|q| q == p)), "{name}");
+            assert_eq!((a.tic, a.base_peak_mz), (b.tic, b.base_peak_mz), "{name}");
+        }
+        assert!(removed > 0, "{name}");
+        assert_eq!(after.read_report().denoised_peaks, removed, "{name}");
+        assert_eq!(before.read_report().denoised_peaks, 0);
+    }
+}
+
+/// Denoising needs centroids: a profile spectrum is left alone, with one warning.
+#[test]
+fn a_profile_is_not_denoised() {
+    let Some(path) = pwiz("Waters", "MSe_Short.raw") else {
+        return;
+    };
+    let mut settings = rule(r#"{"top_n": 10}"#);
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    let profile: Vec<_> = run.spectra().map(Result::unwrap).collect();
+    assert!(profile.iter().all(|s| !s.centroided && s.len() > 10));
+    let notes = run.read_report().notes;
+    assert_eq!(
+        notes.iter().filter(|n| n.contains("denoise")).count(),
+        1,
+        "{notes:?}"
+    );
+    settings.peak_picking.enabled = true;
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    assert!(run.spectra().all(|s| s.unwrap().len() == 10));
+    assert!(
+        !run.read_report()
+            .notes
+            .iter()
+            .any(|n| n.contains("denoise"))
+    );
+}
+
+#[test]
+fn a_bad_denoising_rule_is_refused_at_open() {
+    let path = slice("PXD036594_prm_frames_3204-3224").unwrap();
+    for (json, what) in [
+        (r#"{"ms_levels": "two", "top_n": 5}"#, "ms_levels"),
+        (
+            r#"{"min_relative_intensity": 5.0}"#,
+            "min_relative_intensity",
+        ),
+        (r#"{"min_intensity": -1.0}"#, "min_intensity"),
+        (
+            r#"{"top_n_per_window": {"n": 5, "width": 0.0}}"#,
+            "top_n_per_window",
+        ),
+        (r#"{"ms_levels": "2"}"#, "does nothing"),
+    ] {
+        let error = rawbridge::open_with(&path, &rule(json)).unwrap_err();
+        assert!(error.to_string().contains(what), "{json}: {error}");
+    }
+}
