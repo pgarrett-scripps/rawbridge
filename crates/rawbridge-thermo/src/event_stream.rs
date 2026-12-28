@@ -17,6 +17,9 @@
 //! to dozens of reactions). The layout is accepted only when the whole stream
 //! decodes and ends exactly at the next stream's address. Otherwise the
 //! caller falls back to the legacy fixed-size heuristics.
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use crate::scan_event::{FractionCollector, Reaction, ScanEvent, ScanEventPreamble};
 
 /// Largest plausible list length in one event; guards against reading a
@@ -63,13 +66,30 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
+/// The distinct preambles of a stream. A run has a few, one per kind of scan (2 on an Exploris 480
+/// run of 353,359 scans), so its events share them.
+#[derive(Default)]
+struct Preambles(HashSet<Arc<[u8]>>);
+
+impl Preambles {
+    fn shared(&mut self, bytes: &[u8]) -> Arc<[u8]> {
+        if let Some(known) = self.0.get(bytes) {
+            return known.clone();
+        }
+        let new: Arc<[u8]> = bytes.into();
+        self.0.insert(new.clone());
+        new
+    }
+}
+
 fn decode_event(
     c: &mut Cursor<'_>,
+    preambles: &mut Preambles,
     preamble_size: usize,
     reaction_size: usize,
     text: bool,
 ) -> Option<ScanEvent> {
-    let preamble = c.take(preamble_size)?.to_vec();
+    let preamble = preambles.shared(c.take(preamble_size)?);
     let n = c.count(reaction_size)?;
     let mut reactions = Vec::with_capacity(n);
     for _ in 0..n {
@@ -137,6 +157,7 @@ fn reaction_sizes(version: u32) -> &'static [usize] {
 /// plausible and every event must decode.
 pub(crate) fn decode_templates(bytes: &[u8], version: u32) -> Option<Vec<Vec<ScanEvent>>> {
     let preamble_size = ScanEventPreamble::size_for_version(version);
+    let mut preambles = Preambles::default();
     let text = version >= 66;
     'layout: for &reaction_size in reaction_sizes(version) {
         let mut c = Cursor { bytes, pos: 0 };
@@ -151,7 +172,7 @@ pub(crate) fn decode_templates(bytes: &[u8], version: u32) -> Option<Vec<Vec<Sca
             };
             let mut events = Vec::with_capacity(n);
             for _ in 0..n {
-                match decode_event(&mut c, preamble_size, reaction_size, text) {
+                match decode_event(&mut c, &mut preambles, preamble_size, reaction_size, text) {
                     Some(e) => events.push(e),
                     None => continue 'layout,
                 }
@@ -167,6 +188,7 @@ pub(crate) fn decode_templates(bytes: &[u8], version: u32) -> Option<Vec<Vec<Sca
 /// Returns `None` when no known layout fits.
 pub(crate) fn decode(stream: &[u8], version: u32, count: u32) -> Option<Vec<ScanEvent>> {
     let preamble_size = ScanEventPreamble::size_for_version(version);
+    let mut preambles = Preambles::default();
     let text = version >= 66;
     'layout: for &reaction_size in reaction_sizes(version) {
         let mut c = Cursor {
@@ -179,7 +201,7 @@ pub(crate) fn decode(stream: &[u8], version: u32, count: u32) -> Option<Vec<Scan
         }
         let mut events = Vec::with_capacity(count as usize);
         for _ in 0..count {
-            match decode_event(&mut c, preamble_size, reaction_size, text) {
+            match decode_event(&mut c, &mut preambles, preamble_size, reaction_size, text) {
                 Some(event) => events.push(event),
                 None => continue 'layout,
             }
@@ -240,6 +262,12 @@ mod tests {
         assert!(events[1].coefficients.is_empty());
         assert_eq!(events[2].reactions.len(), 2);
         assert_eq!(events[3].preamble.bytes[6], 3);
+        // equal preambles are one allocation, whatever the number of scans
+        let shared = |a: usize, b: usize| {
+            let bytes = |i: usize| &events[i].preamble.bytes;
+            Arc::ptr_eq(bytes(a), bytes(b)) == (bytes(a) == bytes(b))
+        };
+        assert!((0..events.len()).all(|a| (0..events.len()).all(|b| shared(a, b))));
         assert_eq!(events[3].reactions[1].precursor_mz, 300.0);
         assert_eq!(events[4].reactions[3].precursor_mz, 430.0);
         assert_eq!(events[4].fraction_collectors[0].high_mz, 1500.0);

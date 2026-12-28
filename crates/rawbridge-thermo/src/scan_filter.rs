@@ -311,6 +311,7 @@ mod tests {
     use super::*;
     use crate::scan_event::{FractionCollector, Reaction, ScanEvent, ScanEventPreamble};
     use crate::scan_index::ScanIndexEntry;
+    use std::sync::Arc;
 
     fn make_preamble(
         polarity: u8,
@@ -325,7 +326,9 @@ mod tests {
         bytes[7] = scan_type;
         bytes[11] = 5; // NSI
         bytes[40] = 4; // FTMS
-        ScanEventPreamble { bytes }
+        ScanEventPreamble {
+            bytes: bytes.into(),
+        }
     }
 
     fn make_index(low: f64, high: f64) -> ScanIndexEntry {
@@ -393,8 +396,8 @@ mod tests {
     #[test]
     fn ms2_centroid_hcd_scan_params() {
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[24] = 1; // HCD (code 1)
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[24] = 1; // HCD (code 1)
         let ev = ScanEvent {
             preamble: pre,
             reactions: vec![],
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(Analyzer::from_byte(7), Some(Analyzer::ASTMS));
         assert_eq!(Analyzer::from_byte(6), None);
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[40] = 7;
+        Arc::make_mut(&mut pre.bytes)[40] = 7;
         let ev = ScanEvent {
             preamble: pre,
             reactions: vec![],
@@ -432,9 +435,9 @@ mod tests {
     #[test]
     fn ms2_reactions_chain() {
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[40] = 0; // ITMS
-        pre.bytes[24] = 4; // CID
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
+        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
         let rxn = Reaction {
             precursor_mz: 440.254,
             unknown_double: 1.0,
@@ -461,9 +464,9 @@ mod tests {
     #[test]
     fn ms3_chain() {
         let mut pre = make_preamble(1, 0, 3, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[40] = 0; // ITMS
-        pre.bytes[24] = 4; // CID
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
+        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
         let ev = ScanEvent {
             preamble: pre,
             reactions: vec![
@@ -500,9 +503,9 @@ mod tests {
     #[test]
     fn ethcd_filter() {
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[40] = 4; // FTMS
-        pre.bytes[24] = 12; // EThcD
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[40] = 4; // FTMS
+        Arc::make_mut(&mut pre.bytes)[24] = 12; // EThcD
         let ev = ScanEvent {
             preamble: pre,
             reactions: vec![],
@@ -522,10 +525,10 @@ mod tests {
     /// code at byte 24, and the supplemental activation flag at byte 120.
     fn etd_preamble(analyzer: u8) -> ScanEventPreamble {
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[40] = analyzer;
-        pre.bytes[24] = 4; // named code, identical on MS1 and MS2 events
-        pre.bytes[120] = 1; // supplemental activation
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[40] = analyzer;
+        Arc::make_mut(&mut pre.bytes)[24] = 4; // named code, identical on MS1 and MS2 events
+        Arc::make_mut(&mut pre.bytes)[120] = 1; // supplemental activation
         pre
     }
 
@@ -574,8 +577,10 @@ mod tests {
         for (version, length) in [(63, 128), (64, 128), (66, 136)] {
             for (flag, expected) in [(0, Activation::ETD), (1, Activation::ETciD)] {
                 let mut pre = etd_preamble(4);
-                pre.bytes.resize(length, 0);
-                pre.bytes[120] = flag;
+                let mut bytes = pre.bytes.to_vec();
+                bytes.resize(length, 0);
+                pre.bytes = bytes.into();
+                Arc::make_mut(&mut pre.bytes)[120] = flag;
                 let ev = event(pre, vec![reaction(467.1021, 9)]);
                 assert_eq!(ev.qualified_activation(version), Some(expected));
             }
@@ -596,8 +601,8 @@ mod tests {
         // MTBLS4938 scan 2: msconvert's filter is `FTMS - p ESI Full ms2 1200.0000@hcd25.00 [...]`
         let tagged = |ms_power: u8, tag: u32, count: usize| {
             let mut pre = etd_preamble(4);
-            pre.bytes[6] = ms_power;
-            pre.bytes[120] = 2;
+            Arc::make_mut(&mut pre.bytes)[6] = ms_power;
+            Arc::make_mut(&mut pre.bytes)[120] = 2;
             let reactions = (0..count).map(|_| Reaction {
                 unknown_long2: 1,
                 ..reaction(1200.0, tag)
@@ -669,7 +674,7 @@ mod tests {
         // Every other shape keeps its previous answer.
         // No supplemental activation flag: unresolved.
         let mut pre = etd_preamble(4);
-        pre.bytes[120] = 0;
+        Arc::make_mut(&mut pre.bytes)[120] = 0;
         assert_eq!(
             event(pre, vec![rx(9, 150.0), rx(11, 27.0)]).qualified_activation(66),
             None
@@ -720,21 +725,23 @@ mod tests {
         let reactions = || vec![reaction(467.1021, 0)];
         // Version 63 and 64 preambles are not read for the flag.
         let mut pre = etd_preamble(0);
-        pre.bytes.truncate(128);
+        let mut bytes = pre.bytes.to_vec();
+        bytes.truncate(128);
+        pre.bytes = bytes.into();
         assert_eq!(event(pre, reactions()).qualified_activation(66), None);
         // MS1 event.
         let mut pre = etd_preamble(0);
-        pre.bytes[6] = 1;
+        Arc::make_mut(&mut pre.bytes)[6] = 1;
         assert_eq!(event(pre, reactions()).qualified_activation(66), None);
         // Byte 24 zero or out of range, as on misread scan events.
         for code in [0u8, 11, 200] {
             let mut pre = etd_preamble(0);
-            pre.bytes[24] = code;
+            Arc::make_mut(&mut pre.bytes)[24] = code;
             assert_eq!(event(pre, reactions()).qualified_activation(66), None);
         }
         // Byte 120 = 2 (Q Exactive, Exploris, Astral) is not electron transfer.
         let mut pre = etd_preamble(0);
-        pre.bytes[120] = 2;
+        Arc::make_mut(&mut pre.bytes)[120] = 2;
         assert_eq!(event(pre, reactions()).qualified_activation(66), None);
         // A pre-v66 file is not read for the flag either.
         assert_eq!(
@@ -757,7 +764,7 @@ mod tests {
             assert_eq!(decoded.unwrap().as_str(), "unknown");
             assert!(!decoded.unwrap().is_named_code());
             let mut pre = etd_preamble(4);
-            pre.bytes[24] = code;
+            Arc::make_mut(&mut pre.bytes)[24] = code;
             let ev = event(pre, vec![reaction(467.1021, 0)]);
             assert_eq!(ev.qualified_activation(66), None);
         }
@@ -769,9 +776,9 @@ mod tests {
         // The renderer omits the clause rather than writing the raw byte.
         let idx = make_index(150.0, 2000.0);
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[40] = 4; // FTMS
-        pre.bytes[24] = 12;
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[40] = 4; // FTMS
+        Arc::make_mut(&mut pre.bytes)[24] = 12;
         let ev = ScanEvent {
             preamble: pre,
             reactions: vec![],
@@ -810,7 +817,7 @@ mod tests {
         for (tag, expected) in [(11u32, Activation::HCD), (9, Activation::ETD)] {
             for flag in [0u8, 1, 2] {
                 let mut pre = etd_preamble(4);
-                pre.bytes[120] = flag;
+                Arc::make_mut(&mut pre.bytes)[120] = flag;
                 let ev = event(pre, vec![reaction(507.8661, tag), reaction(0.0, tag)]);
                 assert_eq!(ev.qualified_activation(66), Some(expected));
             }
@@ -822,7 +829,7 @@ mod tests {
         let idx = make_index(110.0, 1026.0);
         let render = |flag: u8, tag: u32, analyzer: u8| {
             let mut pre = etd_preamble(analyzer);
-            pre.bytes[120] = flag;
+            Arc::make_mut(&mut pre.bytes)[120] = flag;
             let ev = event(pre, vec![reaction(507.8661, tag)]);
             build_filter_with_activation(
                 &ev,
@@ -883,8 +890,8 @@ mod tests {
         };
 
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1; // dependent
-        pre.bytes[24] = 1; // HCD
+        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
+        Arc::make_mut(&mut pre.bytes)[24] = 1; // HCD
         let ms2 = ScanEvent {
             preamble: pre,
             reactions: vec![reaction(645.8311)],
@@ -894,9 +901,9 @@ mod tests {
         };
 
         let mut pre = make_preamble(1, 0, 3, 0);
-        pre.bytes[10] = 1;
-        pre.bytes[24] = 4; // CID
-        pre.bytes[40] = 0; // ITMS
+        Arc::make_mut(&mut pre.bytes)[10] = 1;
+        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
+        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
         let ms3 = ScanEvent {
             preamble: pre,
             reactions: vec![reaction(810.50), reaction(265.27)],
@@ -906,9 +913,9 @@ mod tests {
         };
 
         let mut pre = make_preamble(1, 0, 2, 0);
-        pre.bytes[10] = 1;
-        pre.bytes[24] = 4;
-        pre.bytes[120] = 1; // supplemental activation
+        Arc::make_mut(&mut pre.bytes)[10] = 1;
+        Arc::make_mut(&mut pre.bytes)[24] = 4;
+        Arc::make_mut(&mut pre.bytes)[120] = 1; // supplemental activation
         let ethcd = ScanEvent {
             preamble: pre,
             reactions: vec![reaction(507.8661), reaction(0.0)],
@@ -918,7 +925,7 @@ mod tests {
         };
 
         let mut pre = make_preamble(0, 0, 2, 2); // negative, SIM
-        pre.bytes[11] = 4; // APCI
+        Arc::make_mut(&mut pre.bytes)[11] = 4; // APCI
         let fallback = ScanEvent {
             preamble: pre,
             reactions: vec![],

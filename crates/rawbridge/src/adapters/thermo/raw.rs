@@ -1668,7 +1668,7 @@ mod tests {
         let mut bytes = vec![0u8; 41];
         bytes[40] = 6;
         let mut event = ScanEvent::default();
-        event.preamble.bytes = bytes;
+        event.preamble.bytes = bytes.into();
         for t in [ScanType::Full, ScanType::Sim, ScanType::Zoom, ScanType::Crm] {
             assert!(check_analyzer_byte(&event, t, false, 3).is_err(), "{t:?}");
         }
@@ -1779,7 +1779,7 @@ mod tests {
             let mut bytes = vec![0u8; 41];
             bytes[32] = b32;
             let mut event = ScanEvent::default();
-            event.preamble.bytes = bytes;
+            event.preamble.bytes = bytes.into();
             event
         };
         for b32 in [0, 1, 2] {

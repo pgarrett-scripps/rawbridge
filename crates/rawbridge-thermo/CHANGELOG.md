@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Breaking (Rust):** `ScanEventPreamble::bytes` is an `Arc<[u8]>`, shared by scans with equal preambles: 50 MB less on a run of 353,359 scans, which has two.
 - New `read_run_info`: instrument, software and start time from the file head and run headers alone, without the scan index, events or trailers.
 
 ## [0.1.0] - 2026-12-28

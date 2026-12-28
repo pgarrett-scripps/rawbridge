@@ -90,7 +90,7 @@ fn unknown_activation_tags_stay_unknown() {
         .is_none());
     assert!(!raw.scan_filter(1).unwrap().contains('@'));
     raw.scan_events[0].reactions[0].unknown_long1 = 11;
-    raw.scan_events[0].preamble.bytes[6] = 3;
+    std::sync::Arc::make_mut(&mut raw.scan_events[0].preamble.bytes)[6] = 3;
     let meta = rawbridge_thermo::scan_metadata(&raw, 0).unwrap();
     assert_eq!(meta.ms_level, 3);
     assert!(meta.precursor.is_some());
