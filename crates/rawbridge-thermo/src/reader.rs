@@ -132,8 +132,8 @@ fn read_status_log<R: Read + Seek>(
 }
 
 /// Model strings from the InstID block that follows the MS controller's
-/// RunHeader (`docs/docs/format/03-raw-file-info.md` section 11), most
-/// specific first: `model[2]` always names the model, while `model[1]` is
+/// RunHeader, most specific
+/// first: `model[2]` always names the model, while `model[1]` is
 /// sometimes empty or a longer label.
 fn read_inst_id_models<R: Read + Seek>(r: &mut BinaryReader<R>, addr: u64) -> Result<Vec<String>> {
     // Model names are short; a larger count means this is not an InstID block.

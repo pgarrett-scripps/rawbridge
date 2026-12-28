@@ -1,7 +1,7 @@
 //! Byte layouts of the streams of a legacy Sciex `.wiff` compound file and of the scan data in
 //! its `.wiff.scan` companion. Every accessor is bounds-checked; malformed input yields `None`,
 //! an empty list or an error string, never a panic.
-//! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
 use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32, utf16le, utf16le_units};
 use rawbridge_core::cfb::Cfb;

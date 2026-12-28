@@ -22,7 +22,6 @@ println!("MS{} at {:?} s: {} points", spectrum.ms_level, spectrum.rt_s, spectrum
 
 - `src/lib.rs`, `src/dataset.rs`, `src/layout.rs`: the SCIEX reader, as upstream's `crates/openreadout-sciex`.
 - `rawbridge-core`: the parts of `openreadout-core` the reader uses.
-- `MAINTAINING.md`: upstream's maintainer notes for the reader (paths in it refer to the OpenReadout repository).
 
 ## Relation to upstream
 

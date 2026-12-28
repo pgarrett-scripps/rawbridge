@@ -1,6 +1,6 @@
 //! An open Sciex `.wiff` (+ `.wiff.scan`): method, sample and scan index read from the compound
 //! file at open, scan data read lazily from `.wiff.scan`.
-//! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -290,7 +290,7 @@ fn sample_start(table: &[u8], n: u32) -> Option<u32> {
 
 /// The acquisition computer's UTC offset (seconds, a whole quarter hour), from the first
 /// sample's start. `SampleTable` holds the local clock stored as seconds since 1970 as if it
-/// were UTC (`docs/provenance/sciex-wiff.md`). The compound file's storages carry
+/// were UTC (OpenReadout's provenance log). The compound file's storages carry
 /// creation times in UTC ([MS-CFB]); the earliest is within a second of the first start, so
 /// their difference, rounded to a quarter hour, is the offset. Later samples start after the
 /// file was created and use this same offset.
@@ -1448,9 +1448,8 @@ impl SciexDataset {
 }
 
 /// Windows of a scheduled MRM experiment whose sample stores none (`sMRMPro_adw_Times` absent):
-/// each transition's expected retention time ± half the method's detection window, in ms
-/// (docs/provenance/sciex-wiff.md); a transition whose expected time is 0 is not
-/// scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
+/// each transition's expected retention time ± half the method's detection window, in ms.
+/// A transition whose expected time is 0 is not scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
 /// experiment. Analyst judges a window at each transition's own time within the cycle, which the
 /// file does not give us, so a cycle at a window's edge may be kept or left out differently.
 #[allow(clippy::float_cmp)] // 0.0 is the stored value of an unscheduled transition
