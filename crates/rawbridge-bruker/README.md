@@ -95,6 +95,6 @@ kept; see `NOTICE.md`.
 No Bruker SDK code or binaries are included. rawbridge is not affiliated with or endorsed by
 Bruker or any other instrument vendor.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
-[`fuzz/README.md`](fuzz/README.md), [RELEASING.md](RELEASING.md) and
+See [CONTRIBUTING.md](https://github.com/pgarrett-scripps/rawbridge/blob/main/CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md), [`fuzz/README.md`](fuzz/README.md) and
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

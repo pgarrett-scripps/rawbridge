@@ -4,7 +4,7 @@
 #   scripts/bench/s6_perf.sh CHUNK [REPEATS]
 #
 # CHUNK is one of: startup, open, vendor-small, vendor-large, combineims, filters (see cells_for below).
-# Run each chunk as an exclusive ajs job (see docs/clone/PERFORMANCE.md). Results are appended as TSV rows to
+# Run each chunk as an exclusive ajs job. Results are appended as TSV rows to
 # $S6_OUT/runs.tsv (default ~/.cache/msconvert-rs/s6-perf); conversion outputs are deleted after each run.
 #
 # Candidate: $S6_BIN (default target/release/msconvert, built with

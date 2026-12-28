@@ -19,7 +19,7 @@
 //! | `MZTolerance` | [`MzTolerance`] |
 //! | `parseKeyValuePair` | [`args::parse_key_value_pair`] |
 //!
-//! How to add a filter: docs/clone/FILTERS-HOWTO.md.
+//! To add a filter: write its module with an `ENTRY` and list that in [`registry`].
 
 #![warn(missing_docs)]
 

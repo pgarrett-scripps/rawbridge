@@ -28,7 +28,7 @@
 //! (BSD-3-Clause-style licence) and zlib are built from the bundled sources, so the build
 //! needs CMake and a C compiler. `hdf5-pure` 0.48 cannot write compound types with
 //! variable-length members, and given such data it writes dangling heap references instead
-//! of failing (docs/rawbridge/C-DEPS.md). With the feature on, the C library also serves as
+//! of failing. With the feature on, the C library also serves as
 //! the independent reader in the round-trip tests ([`verify`]). All C calls are serialised on
 //! `hdf5_metno_sys::LOCK` (the bundled build is not thread-safe).
 //!

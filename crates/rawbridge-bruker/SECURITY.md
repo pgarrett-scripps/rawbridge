@@ -18,4 +18,4 @@ Frame and metadata limits reduce accidental resource exhaustion. The Turso SQLit
 
 ## Release pipeline
 
-CI runs with read-only repository permissions. Only the tag-triggered release workflow can publish, through crates.io Trusted Publishing (short-lived OIDC tokens) or a repository secret used for the first release; see [RELEASING.md](RELEASING.md).
+CI runs with read-only repository permissions. Only the tag-triggered release workflow can publish, through crates.io Trusted Publishing (short-lived OIDC tokens) or a repository secret used for the first release.
