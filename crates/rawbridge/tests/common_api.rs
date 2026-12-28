@@ -9,7 +9,8 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
-use rawbridge::{ChromatogramKind, ChromatogramUnit, Run, Settings};
+use rawbridge::{ChromatogramKind, ChromatogramUnit, PeakPickingAlgorithm, Run, Settings};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The first of `relative` that exists under the home directory.
@@ -184,4 +185,67 @@ fn mgf_has_no_chromatograms() {
     let run = rawbridge::open(&path).unwrap();
     assert!(run.chromatograms().unwrap().is_empty());
     std::fs::remove_file(&path).unwrap();
+}
+
+/// A scanning quadrupole (Waters SONAR, Bruker Synchro-PASEF) gives every peak the m/z range it passed,
+/// which stays with the peak through centroiding.
+#[test]
+fn scanning_quadrupole_runs_keep_the_range_of_every_peak() {
+    let picked = |algorithm| {
+        let mut settings = Settings::default();
+        settings.peak_picking.enabled = true;
+        settings.peak_picking.algorithm = algorithm;
+        settings
+    };
+    let runs = [
+        (pwiz("Waters", "SONAR_Short.raw"), true),
+        (slice("PXD037766_SyS_frames_601-611"), false),
+    ];
+    for (path, profile) in runs {
+        let Some(path) = path else { continue };
+        let name = path.display();
+        let all = [
+            Settings::default(),
+            picked(PeakPickingAlgorithm::LocalMaximum),
+            picked(PeakPickingAlgorithm::Gaussian),
+        ];
+        for settings in all {
+            let run = rawbridge::open_with(&path, &settings).unwrap();
+            let mut ranges = BTreeSet::new();
+            for s in run.spectra().map(Result::unwrap) {
+                let Some(q) = &s.quadrupole_range else {
+                    assert!(s.is_empty() || s.ms_level == 1, "{name} {}", s.native_id);
+                    continue;
+                };
+                assert_eq!((q.lower.len(), q.upper.len()), (s.len(), s.len()), "{name}");
+                for (low, high) in q.lower.iter().zip(&q.upper) {
+                    assert!(
+                        0.0 < *low && low < high && high - low < 100.0,
+                        "{low} {high}"
+                    );
+                    ranges.insert((low.to_bits(), high.to_bits()));
+                }
+                if s.ion_mobility.is_none() {
+                    assert!(s.mz.is_sorted(), "{name} {}", s.native_id);
+                }
+                let mut dropped = s.clone();
+                dropped.drop_zero_intensity();
+                assert_eq!(
+                    dropped.quadrupole_range.unwrap().lower.len(),
+                    dropped.mz.len()
+                );
+            }
+            assert!(ranges.len() > 50, "{name}: {} ranges", ranges.len());
+        }
+        let run = rawbridge::open_with(&path, &picked(PeakPickingAlgorithm::Cwt)).unwrap();
+        if profile {
+            // it adds up all scans before it picks, and says what that loses
+            assert!(run.spectra().all(|s| s.unwrap().quadrupole_range.is_none()));
+            let notes = run.read_report().notes;
+            assert!(
+                notes.iter().any(|n| n.contains("have no quadrupole range")),
+                "{notes:?}"
+            );
+        }
+    }
 }
