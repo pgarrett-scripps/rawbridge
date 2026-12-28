@@ -6,7 +6,7 @@
       "kind": "local-existing-acquisition",
       "source": "Previously supplied local release acceptance fixture. Original acquisition provenance not independently verified.",
       "license_status": "Not established. Do not redistribute.",
-      "reference_origin": "Previously pinned ProteoWizard reference described in docs/instrument-qualification-2026-09-25.json. Bruker conservation checked against raw detector metadata.",
+      "reference_origin": "Previously pinned ProteoWizard reference. Bruker conservation checked against raw detector metadata.",
       "files": [
         {
           "path": "angiotensin.raw",
@@ -20,7 +20,7 @@
       "kind": "local-existing-acquisition",
       "source": "Previously supplied local release acceptance fixture. Original acquisition provenance not independently verified.",
       "license_status": "Not established. Do not redistribute.",
-      "reference_origin": "Previously pinned ProteoWizard reference described in docs/instrument-qualification-2026-09-25.json. Bruker conservation checked against raw detector metadata.",
+      "reference_origin": "Previously pinned ProteoWizard reference. Bruker conservation checked against raw detector metadata.",
       "files": [
         {
           "path": "large-vendor.raw",
@@ -34,7 +34,7 @@
       "kind": "local-existing-acquisition",
       "source": "Previously supplied local release acceptance fixture. Original acquisition provenance not independently verified.",
       "license_status": "Not established. Do not redistribute.",
-      "reference_origin": "Previously pinned ProteoWizard reference described in docs/instrument-qualification-2026-09-25.json. Bruker conservation checked against raw detector metadata.",
+      "reference_origin": "Previously pinned ProteoWizard reference. Bruker conservation checked against raw detector metadata.",
       "files": [
         {
           "path": "example-dda.d/analysis.tdf",

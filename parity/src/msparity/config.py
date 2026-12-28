@@ -23,7 +23,7 @@ RESULTS_DIR = Path(os.environ.get("MSPARITY_RESULTS", CACHE_ROOT / "parity" / "r
 ORACLE_IMAGE = "proteowizard/pwiz-skyline-i-agree-to-the-vendor-licenses:3.0.26121-ed8dc8a"
 ORACLE_VERSION = "3.0.26121"
 
-# Inputs above this size are run through ajs (see docs/clone/CONVENTIONS.md).
+# Inputs above this size are run through ajs.
 HEAVY_INPUT_BYTES = 50 * 1024 * 1024
 
 # pwiz vendor test harness precision (diffPrecision in Reader_*_Test.cpp).

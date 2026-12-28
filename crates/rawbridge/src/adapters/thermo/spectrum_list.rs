@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Thermo/SpectrumList_Thermo.cpp and
 // SpectrumList_Thermo.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 //
-// The RawFileReader calls of the original are mapped to `crate::adapters::thermo::raw` (sage-plus-raw based).
+// The RawFileReader calls of the original are mapped to `crate::adapters::thermo::raw` (rawbridge-thermo based).
 
 //! Lazy spectrum list over a Thermo RAW file.
 

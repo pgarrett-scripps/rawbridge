@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/msdata/Serializer_mzXML.cpp, SpectrumList_mzXML.cpp and
 // DefaultReaderList.cpp (Reader_mzXML) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! mzXML reader and writer (owner: S2-mzxml).
+//! mzXML reader and writer.
 //!
 //! | pwiz | here |
 //! | --- | --- |

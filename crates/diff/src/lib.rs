@@ -57,7 +57,7 @@ pub struct DiffConfig {
     pub ignore_chromatograms: bool,
     /// Do not compare data processing.
     pub ignore_data_processing: bool,
-    /// msconvert-rs extension, not in pwiz: stricter equality for parity tier A.
+    /// rawbridge extension, not in pwiz: stricter equality for parity tier A.
     ///
     /// - Floating values (array elements and numeric cvParam values, parsed as
     ///   f64 at any magnitude) differ when `|a-b| > strict_absolute_tolerance`

@@ -1,10 +1,10 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/ABI/Reader_ABI.cpp and Reader_ABI.hpp at
 // ed8dc8a (Apache-2.0). See NOTICE.
 
-//! SCIEX WIFF reader (owner: S4-sciex).
+//! SCIEX WIFF reader.
 //!
 //! A port of pwiz `Reader_ABI`, `SpectrumList_ABI` and `ChromatogramList_ABI` at ed8dc8a onto
-//! the open decoder `sage-plus-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
+//! the open decoder `rawbridge-sciex` (a fork of OpenReadout `openreadout-sciex`, MIT OR Apache-2.0). pwiz answers its
 //! vendor-API calls with the SCIEX WIFF SDK; `wiff` reconstructs those answers from the file's
 //! streams and from black-box comparison with msconvert output, for the acquisitions verified
 //! against oracle fixtures only: single-period, single-experiment, positive MRM from Analyst
@@ -24,6 +24,7 @@ mod wiff;
 pub use chromatogram_list::ChromatogramListABI;
 pub use spectrum_list::SpectrumListABI;
 
+use crate::adapters::pwiz_conversion;
 use detail::{InstrumentModel, IonSourceType, translate_as_instrument_configuration};
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
@@ -313,20 +314,7 @@ fn fill_in_metadata(
     let acquisition_software = Arc::new(acquisition_software);
     msd.software_ptrs.push(acquisition_software.clone());
 
-    let mut software_pwiz = Software::new("pwiz_Reader_ABI");
-    software_pwiz.set_cv(MS_pwiz);
-    software_pwiz.version = "3.0.26121".into();
-    let software_pwiz = Arc::new(software_pwiz);
-    msd.software_ptrs.push(software_pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_ABI_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(software_pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(msd, "pwiz_Reader_ABI", "Reader_ABI");
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);
 

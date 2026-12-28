@@ -271,7 +271,7 @@ fn qtof_index_and_detail_levels() {
 
 /// The oracle's `--filter "peakPicking vendor msLevel=1-"` conversion (64-bit arrays), if the
 /// parity harness has cached one: vendor-centroided spectra diffed in full against it. The
-/// cell is not in the committed manifest (msconvert-rs has no vendor peak picking wired yet);
+/// cell is not in the committed manifest;
 /// see docs/differences/reader-shimadzu.md for how it was produced.
 #[test]
 fn qtof_vendor_centroid_oracle() {

@@ -29,7 +29,7 @@ pub fn readers() -> ReaderList {
     list.push(Box::new(rawbridge::adapters::waters::ReaderWaters));
     list.push(Box::new(rawbridge::adapters::bruker_baf::ReaderBrukerBaf));
     list.push(Box::new(rawbridge::adapters::bruker::ReaderBruker));
-    // msconvert-rs extra (not in pwiz): last, so it only sees inputs no pwiz reader accepts
+    // rawbridge extra (not in pwiz): last, so it only sees inputs no pwiz reader accepts
     list.push(Box::new(rawbridge_formats::mzpeak::ReaderMzPeak));
     list
 }
@@ -49,7 +49,7 @@ pub fn writers() -> Vec<Box<dyn Writer>> {
     // mzMLb is written by hdf5-pure (HDF5 1.10 format, a note on stderr)
     list.push(Box::new(rawbridge_formats::hdf5fmt::Mz5Writer));
     list.push(Box::new(rawbridge_formats::hdf5fmt::MzMLbWriter));
-    // msconvert-rs extra (experimental, not in pwiz): --mzPeak
+    // rawbridge extra (experimental, not in pwiz): --mzPeak
     list.push(Box::new(rawbridge_formats::mzpeak::MzPeakWriter));
     list
 }

@@ -1,4 +1,4 @@
-# Parity fixture manifest for the msconvert-rs clone (owner: S0-parity). See parity/README.md.
+# Parity fixture manifest. See parity/README.md.
 #
 # Fixtures are never committed. Paths may use ${PWIZ} (= ~/.cache/msconvert-rs/pwiz, the pwiz checkout at
 # ed8dc8a), ${FIXTURES} (= ~/.cache/msconvert-rs/fixtures, where tarballs are extracted) and ~.
@@ -577,7 +577,7 @@ licence = "Apache-2.0 (ProteoWizard repo at ed8dc8a); data contributed by labs/v
 cellsets = ["precursor"]
 tags = ["pwiz-corpus"]
 
-# S5-demux fixtures (pwiz SpectrumList_DemuxTest.data at ed8dc8a), from ~/.cache/msconvert-rs/s5-demux/manifest.toml
+# Demultiplex fixtures (pwiz SpectrumList_DemuxTest.data at ed8dc8a), from ~/.cache/msconvert-rs/s5-demux/manifest.toml
 [[fixture]]
 id = "pwiz-demux-msx"
 path = "${PWIZ}/pwiz/analysis/spectrum_processing/SpectrumList_DemuxTest.data/MsxTest.mzML"
@@ -604,7 +604,7 @@ cellsets = ["demux-common", "demux-overlap"]
 precision = 1e-6
 tags = ["pwiz-corpus"]
 
-# S5-mzrefiner fixture: pwiz SpectrumList_MZRefinerTest.data pair plus an idconvert pepXML and modified copies
+# mzRefiner fixture: pwiz SpectrumList_MZRefinerTest.data pair plus an idconvert pepXML and modified copies
 # (mods/, cterm/) in the same input directory, which mzRefiner reads as in/<file>. The cache key covers only
 # the mzML: if the identification files change, re-seed with --force. See docs/differences/filters-mzrefiner.md.
 [[fixture]]
@@ -666,7 +666,7 @@ cells = [
   { id = "precursorRecalculation+precursorRefine", kind = "filter", args = ["--filter", "precursorRecalculation", "--filter", "precursorRefine"] },
 ]
 
-# S5-demux cells (demultiplex filter)
+# Demultiplex cells (demultiplex filter)
 [cellset.demux-common]
 cells = [
   { id = "demux-default", kind = "filter", args = ["--filter", "demultiplex"] },
@@ -705,7 +705,7 @@ cells = [
   { id = "demux-overlap-edges-default", kind = "filter", args = ["--filter", "demultiplex removeNonOverlappingEdges=true"] },
 ]
 
-# mzRefiner (S5-mzrefiner): 8 conversions + 6 error cells; the .mzRefinement.tsv side output is compared byte-exact.
+# mzRefiner: 8 conversions + 6 error cells; the .mzRefinement.tsv side output is compared byte-exact.
 [cellset.mzrefiner]
 cells = [
   { id = "mzrefiner-default", kind = "filter", args = ["--filter", "mzRefiner in/JD_06232014_sample4_C.mzid"] },
@@ -823,7 +823,7 @@ cells = [
   { id = "chromatogramFilter-index", kind = "filter", args = ["--chromatogramFilter", "index 0"] },
 ]
 
-# S3-F1 argument-form cells (threshold, mzWindow, mzShift, mzPresent); proposal in docs/differences/filters-f1.md.
+# Argument-form cells (threshold, mzWindow, mzShift, mzPresent); proposal in docs/differences/filters-f1.md.
 [cellset.filters-s3f1]
 cells = [
   { id = "f1-mzPresent-bad-type", kind = "filter", args = ["--filter", "mzPresent [100] type=bogus"] },
@@ -842,7 +842,7 @@ cells = [
   { id = "f1-threshold-ticcut-ms1", kind = "filter", args = ["--filter", "threshold tic-cutoff 0.9 most-intense 1"] },
 ]
 
-# S3-F2 argument-form cells (titleMaker tokens, zeroSamples, ETDFilter, MS2Denoise); args recovered from the oracle cache meta.json.
+# Argument-form cells (titleMaker tokens, zeroSamples, ETDFilter, MS2Denoise); args recovered from the oracle cache meta.json.
 [cellset.filters-s3f2]
 cells = [
   { id = "f2-ETDFilter-bad", kind = "filter", args = ["--filter", "ETDFilter 1 1 1 1 5 furlongs"] },
@@ -860,7 +860,7 @@ cells = [
   { id = "f2-zeroSamples-removeExtra-ms2", kind = "filter", args = ["--filter", "zeroSamples removeExtra 2"] },
 ]
 
-# S3-F4 cells (MS2Deisotope, chargeStatePredictor, scanSumming), from docs/differences/filters-f4.md.
+# Cells (MS2Deisotope, chargeStatePredictor, scanSumming), from docs/differences/filters-f4.md.
 [cellset.filters-s3f4]
 cells = [
   { id = "f4-MS2Deisotope", kind = "filter", args = ["--filter", "MS2Deisotope"] },

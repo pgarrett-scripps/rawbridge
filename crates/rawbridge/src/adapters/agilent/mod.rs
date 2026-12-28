@@ -2,10 +2,10 @@
 // Reader_Agilent.hpp (identify, read, fillInMetadata, initializeInstrumentConfigurationPtrs) at
 // ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Agilent MassHunter `.d` reader (owner: S4-agilent).
+//! Agilent MassHunter `.d` reader.
 //!
 //! A port of pwiz `Reader_Agilent`, `SpectrumList_Agilent` and `ChromatogramList_Agilent` at
-//! ed8dc8a onto the open decoder sage-plus-agilent, a fork of openreadout-agilent-ms (MIT OR Apache-2.0). pwiz answers
+//! ed8dc8a onto the open decoder rawbridge-agilent, a fork of openreadout-agilent-ms (MIT OR Apache-2.0). pwiz answers
 //! the vendor-API calls with Agilent's MassHunter Data Access library; `data` reconstructs those
 //! answers from the decoder and from black-box study of msconvert output, and fails closed on
 //! everything the oracle fixtures do not verify (docs/differences/reader-agilent.md). The
@@ -19,6 +19,7 @@ mod spectrum_list;
 pub use chromatogram_list::ChromatogramListAgilent;
 pub use spectrum_list::SpectrumListAgilent;
 
+use crate::adapters::pwiz_conversion;
 use data::{MassHunterData, find_ci};
 use detail::*;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
@@ -207,20 +208,7 @@ fn fill_in_metadata(
     let mass_hunter = Arc::new(mass_hunter);
     msd.software_ptrs.push(mass_hunter.clone());
 
-    let mut pwiz = Software::new("pwiz");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Agilent_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(pm);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(&mut msd, "pwiz", "Reader_Agilent");
     sl.set_data_processing_ptr(dp.clone());
     cl.set_data_processing_ptr(dp);
 

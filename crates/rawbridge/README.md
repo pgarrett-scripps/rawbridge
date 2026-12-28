@@ -183,8 +183,7 @@ model (rawbridge-msdata, rawbridge-cv with the PSI-MS term table) and rawbridge-
 picking); no CLI is linked, and of rawbridge-formats only the formats named (mzML/MGF readers share
 a module with their writers).
 
-The vendor adapters (pwiz `Reader_*` semantics over the decoder crates; formerly the crates
-`rawbridge-msc-reader-*`) are the module `adapters`, behind the vendor features. It is public only
+The vendor adapters (pwiz `Reader_*` semantics over the decoder crates) are the module `adapters`, behind the vendor features. It is public only
 for rawbridge-cli and the workspace tests, hidden from the docs and not covered by semver.
 
 ## Settings
@@ -282,7 +281,7 @@ ms_levels = "2-"   # optional; "1-" (all levels) by default
 With `precursors = "reader"`, Thermo returns the reader's precursor as is: `selected_mz` is the
 selected (monoisotopic) m/z, else the isolation target; a charge of 0 is `None`. sage-plus's
 plausibility filter (50 to 20,000 m/z) and its MS3 reporter-ion rule stay in sage-plus. Where the
-Thermo defaults differ from msconvert, and why, is measured in `docs/rawbridge/PHASE3.md`.
+Thermo defaults differ from msconvert, and why, is measured in `docs/differences/reader-thermo.md`.
 
 `selected_mz` is `None` when no ion was selected: all-ion fragmentation (Waters MSe, HDMSe and SONAR,
 Agilent All Ions, Mobilion, Bruker bbCID), UIMF, and constant neutral loss scans. msconvert writes a

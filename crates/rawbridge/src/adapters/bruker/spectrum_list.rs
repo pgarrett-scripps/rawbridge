@@ -1,6 +1,6 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Bruker/SpectrumList_Bruker.cpp at ed8dc8a (Apache-2.0).
 // See NOTICE. Only the TDF and TSF code paths are ported; the vendor-API calls are answered by
-// crate::adapters::bruker::tims (reconstructed on sage-plus-tdf).
+// crate::adapters::bruker::tims (reconstructed on rawbridge-bruker).
 
 //! `SpectrumList_Bruker` for TDF and TSF.
 

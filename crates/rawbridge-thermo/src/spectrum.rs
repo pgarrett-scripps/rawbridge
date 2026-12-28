@@ -520,8 +520,7 @@ impl MasterScanCheck {
 /// earlier scan of the run; it derives the master scan from the events then.
 ///
 /// A number of 0 or below means no master scan. A master of the same MS level is right: an ETD scan
-/// triggered by an HCD scan of the same precursor names that HCD scan (PRIDE PXD007058, 6300 scans).
-/// Of 796 local files, only copies of three one-scan files cut out of longer runs have such a scan.
+/// triggered by an HCD scan of the same precursor names that HCD scan (PRIDE PXD007058).
 pub fn check_master_scans(raw: &RawFileReader) -> MasterScanCheck {
     if raw.scan_format.is_flat() {
         return MasterScanCheck::default();
@@ -778,8 +777,8 @@ fn fill_scan_arrays<R: Read + Seek, I: PeakIntensity>(
 }
 
 /// How far below the centroid before it a stored centroid may lie. Orbitrap Astral lists have
-/// neighbours out of order by up to 0.057 m/z (1932 scans of 31 PRIDE PXD066701 files), which
-/// msconvert writes in stored order; no other list among 24.4 million local scans is out of order.
+/// neighbours out of order by up to 0.057 m/z (PRIDE PXD066701), which
+/// msconvert writes in stored order.
 const MAX_CENTROID_STEP_BACK: f64 = 1.0;
 
 /// Refuse a centroid list whose m/z order shows damaged data. Two scans of a damaged copy of PRIDE

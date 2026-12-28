@@ -19,6 +19,7 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListMobilion;
 pub use spectrum_list::SpectrumListMobilion;
 
+use crate::adapters::pwiz_conversion;
 use data::MbiFile;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::*;
@@ -111,20 +112,7 @@ fn read_file(path: &Path, file: Arc<MbiFile>, config: &ReaderConfig) -> Result<M
     acquisition.version = file.software_version.clone();
     msd.software_ptrs.push(Arc::new(acquisition));
 
-    let mut pwiz = Software::new("pwiz_Reader_Mobilion");
-    pwiz.set_cv(MS_pwiz);
-    pwiz.version = "3.0.26121".into();
-    let pwiz = Arc::new(pwiz);
-    msd.software_ptrs.push(pwiz.clone());
-
-    let mut dp = DataProcessing::new("pwiz_Reader_Mobilion_conversion");
-    let mut method = ProcessingMethod {
-        software_ptr: Some(pwiz),
-        ..Default::default()
-    };
-    method.set_cv(MS_Conversion_to_mzML);
-    dp.processing_methods.push(method);
-    let dp = Arc::new(dp);
+    let dp = pwiz_conversion(&mut msd, "pwiz_Reader_Mobilion", "Reader_Mobilion");
 
     let mut ic = InstrumentConfiguration::new("IC");
     ic.set_cv(MS_Agilent_instrument_model);

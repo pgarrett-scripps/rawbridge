@@ -199,7 +199,7 @@ pub fn mapping(name_term: CVID, path: &str) -> Value {
     })
 }
 
-/// Column mapping of an msconvert-rs `opt_` column (no CV term).
+/// Column mapping of a rawbridge `opt_` column (no CV term).
 pub fn opt_mapping(path: &str, description: &str) -> Value {
     json!({ "name": description, "path": path })
 }

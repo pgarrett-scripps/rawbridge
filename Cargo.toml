@@ -9,7 +9,7 @@ members = [
     # Unpublished, test-only: msdiff port, and the msconvert command line with a stub engine.
     "crates/diff",
     "crates/cli-contract",
-    # rawbridge readers (docs/rawbridge/PHASE2.md): one crate per vendor plus the shared core.
+    # rawbridge readers: one crate per vendor plus the shared core.
     "crates/rawbridge-core",
     "crates/rawbridge-thermo",
     # Bruker TDF/TSF/miniTDF (module `tdf`) and BAF (module `baf`) in one crate.
@@ -18,7 +18,7 @@ members = [
     "crates/rawbridge-sciex",
     "crates/rawbridge-agilent",
     "crates/rawbridge-shimadzu",
-    # The umbrella spectra API (docs/rawbridge/PHASE3.md), with the msconvert vendor adapters.
+    # The umbrella spectra API, with the msconvert vendor adapters.
     "crates/rawbridge",
     # Mutation (truncate / overwrite) robustness tests over every vendor reader.
     "crates/rawbridge-robustness",

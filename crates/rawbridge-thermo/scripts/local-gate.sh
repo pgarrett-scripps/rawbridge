@@ -29,7 +29,7 @@ mkdir -p "$CARGO_TARGET_DIR"
 # Keep these in sync with .github/workflows/ci.yml.
 rust_msrv=1.85.0
 fuzz_nightly=nightly-2026-09-26
-fuzz_manifest=crates/sage-plus-raw/fuzz/Cargo.toml
+fuzz_manifest=crates/rawbridge-thermo/fuzz/Cargo.toml
 python="${PYTHON:-python3}"
 
 labels=()
@@ -113,15 +113,15 @@ fi
 # package: the licence files the published crate carries must match the
 # repository root, and the dry run must build the packaged sources.
 check_licences() {
-    cmp LICENSE crates/sage-plus-raw/LICENSE || return 1
-    cmp NOTICE crates/sage-plus-raw/NOTICE || return 1
-    echo "LICENSE and NOTICE match crates/sage-plus-raw/"
+    cmp LICENSE crates/rawbridge-thermo/LICENSE || return 1
+    cmp NOTICE crates/rawbridge-thermo/NOTICE || return 1
+    echo "LICENSE and NOTICE match crates/rawbridge-thermo/"
 }
 
 package_files="$CARGO_TARGET_DIR/package-files.txt"
 check_package() {
     cargo package --locked -p sage-plus-raw --list >"$package_files" || return 1
-    # `include` in crates/sage-plus-raw/Cargo.toml decides this list: the two
+    # `include` in crates/rawbridge-thermo/Cargo.toml decides this list: the two
     # licence files, the README it copies in from the root, the sources, the
     # examples and the integration tests. CHANGELOG.md is not packaged.
     local required
@@ -160,7 +160,7 @@ run "fuzz workspace compiles" "fuzz smoke" \
     env CARGO_TARGET_DIR="$CARGO_TARGET_DIR/fuzz" \
     cargo check --locked --all-targets --manifest-path "$fuzz_manifest"
 run "fuzz lock unchanged" "fuzz smoke" \
-    git diff --exit-code -- crates/sage-plus-raw/fuzz/Cargo.lock
+    git diff --exit-code -- crates/rawbridge-thermo/fuzz/Cargo.lock
 run "fuzz corpus seeds" "fuzz smoke" "$python" scripts/seed_fuzz.py
 
 if command -v cargo-fuzz >/dev/null 2>&1; then
