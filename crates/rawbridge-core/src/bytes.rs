@@ -48,7 +48,7 @@ pub fn latin1(b: &[u8]) -> String {
 
 /// The little-endian UTF-16 code units of `b`; a trailing odd byte is ignored.
 pub fn utf16le_units(b: &[u8]) -> impl Iterator<Item = u16> + '_ {
-    b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c))
+    b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]))
 }
 
 /// Little-endian UTF-16 text, every code unit kept (NULs included); unpaired surrogates become

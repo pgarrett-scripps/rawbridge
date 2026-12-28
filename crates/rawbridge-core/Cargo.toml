@@ -2,7 +2,7 @@
 name = "rawbridge-core"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.85"
 description = "What the rawbridge readers share: run information, errors, byte sources, compound files."
 license = "MIT OR Apache-2.0"
 authors = ["The OpenReadout Authors <openreadout@gmail.com>", "Sage Plus contributors"]

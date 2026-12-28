@@ -1,4 +1,4 @@
-//! `Dataset` for Waters MassLynx `.raw` directories: text metadata (`_HEADER.TXT`,
+//! The dataset of Waters MassLynx `.raw` directories: text metadata (`_HEADER.TXT`,
 //! `_extern.inf`, `_INLET.INF`), the per-function scan index (`_FUNCnnn.IDX`), full-scan spectra
 //! (12-byte values; 6- and 8-byte values as documented by rainbow), MRM/SIR intensities (4- and
 //! 2-byte values) as tables, per-scan statistics (`_FUNCnnn.STS`) and analog channels
@@ -713,7 +713,7 @@ impl WatersRawDataset {
     /// The points of scan `scan` (0-based) of the function at position `function` in
     /// [`Self::functions`], in storage order: stored mass, calibrated m/z, intensity and the
     /// 12-byte point flags. For callers that apply their own rules (lock-mass correction,
-    /// dropped points, rounding); spectra from [`Dataset::read_spectrum`] are sorted by m/z,
+    /// dropped points, rounding); spectra from [`WatersRawDataset::read_spectrum`] are sorted by m/z,
     /// single precision for 12-byte values and lock-mass corrected on request.
     ///
     /// Errors: [`Error::Usage`] for a function or scan that does not exist; unsupported for

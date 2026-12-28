@@ -2,7 +2,7 @@
 name = "rawbridge-thermo"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.85"
 description = "Pure-Rust reader for Thermo Fisher RAW mass spectrometry files (formerly sage-plus-raw, forked from Sigilweaver OpenTFRaw)."
 authors = ["Nathan Riley <git@nathanriley.com>", "Sage Plus contributors"]
 license = "Apache-2.0"
