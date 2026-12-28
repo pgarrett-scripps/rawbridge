@@ -1,16 +1,16 @@
 # Security policy
 
-This policy applies to the independent `sage-plus-raw` fork maintained in [pgarrett-scripps/sage-plus-raw](https://github.com/pgarrett-scripps/sage-plus-raw). It does not promise support from the upstream OpenTFRaw maintainers.
+This policy applies to the `rawbridge-thermo` crate (formerly `sage-plus-raw`), an independent fork maintained in [pgarrett-scripps/rawbridge](https://github.com/pgarrett-scripps/rawbridge). It does not promise support from the upstream OpenTFRaw maintainers.
 
 ## Reporting
 
-Report vulnerabilities privately through [this repository's security advisories](https://github.com/pgarrett-scripps/sage-plus-raw/security/advisories/new). Do not disclose exploit details in public issues, and do not send private acquisition data without permission.
+Report vulnerabilities privately through [this repository's security advisories](https://github.com/pgarrett-scripps/rawbridge/security/advisories/new). Do not disclose exploit details in public issues, and do not send private acquisition data without permission.
 
 Include the crate version or commit, operating system, Rust version, expected behavior and a minimal reproduction. Prefer synthetic byte sequences over sensitive RAW files. Maintainers will coordinate disclosure and attribution with the reporter. This is a volunteer-maintained project, so no acknowledgment or remediation deadline is guaranteed.
 
 ## Supported versions
 
-Security fixes are made on the latest published release of `sage-plus-raw` on crates.io and on `main`. Earlier releases and upstream OpenTFRaw releases are outside this fork's support commitment.
+Security fixes are made on the latest published release of `rawbridge-thermo` on crates.io and on `main`. Earlier releases and upstream OpenTFRaw releases are outside this fork's support commitment.
 
 ## Scope
 

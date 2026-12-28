@@ -1,33 +1,28 @@
-# sage-plus-raw
-
-[![CI](https://github.com/pgarrett-scripps/sage-plus-raw/actions/workflows/ci.yml/badge.svg)](https://github.com/pgarrett-scripps/sage-plus-raw/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/sage-plus-raw.svg)](https://crates.io/crates/sage-plus-raw)
-[![docs.rs](https://img.shields.io/docsrs/sage-plus-raw)](https://docs.rs/sage-plus-raw)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+# rawbridge-thermo
 
 Fork of Sigilweaver OpenTFRaw by Nathan Riley and contributors; not affiliated with Sigilweaver or Thermo Fisher Scientific.
 
-Native Rust Thermo RAW reading for [Sage Plus](https://github.com/pgarrett-scripps/sage-plus), without .NET or vendor DLLs. The package is `sage-plus-raw` and the library is `sage_plus_raw`. The minimum supported Rust version is 1.85.
+Native Rust Thermo RAW reading for [rawbridge](https://github.com/pgarrett-scripps/rawbridge), without .NET or vendor DLLs. Formerly the crate `sage-plus-raw`. The minimum supported Rust version is 1.85.
 
 Upstream copyright and Apache-2.0 licensing are retained. See [LICENSE](LICENSE), [NOTICE](NOTICE), [ATTRIBUTION.md](ATTRIBUTION.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## Install
 
 ```sh
-cargo add sage-plus-raw
+cargo add rawbridge-thermo
 ```
 
 or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-sage-plus-raw = "0.2"
+rawbridge-thermo = "0.1"
 ```
 
 ## Usage
 
 ```rust,no_run
-use sage_plus_raw::{try_iter_spectra, RawFileReader};
+use rawbridge_thermo::{try_iter_spectra, RawFileReader};
 use std::{fs::File, io::BufReader};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -48,7 +43,7 @@ Open with `RawFileReader::open_path`. Use `try_iter_spectra` for a stream of `Re
 A reader keeps only what decoding reads of a file's per-scan trailer: the ten values in `RawFileReader::scan_trailers`, 136 bytes a scan. To read any other trailer or instrument-log field through `scan_params` or `status_log_entry`, open the file with `RawFileReader::open_path_with(path, OpenOptions::with_records())`, which keeps the records themselves (on a 136k-scan Orbitrap file, 550 MiB and 10 million allocations more). Without them those accessors say so rather than report a missing field.
 
 ```sh
-cargo run --locked -p sage-plus-raw --example strict_read -- acquisition.raw
+cargo run --locked -p rawbridge-thermo --example strict_read -- acquisition.raw
 ```
 
 - Scan events are decoded from their self-describing layout (counted reactions, mass ranges, calibrators, source fragmentation lists and, in v66, a label string). The layout is accepted only when the stream ends exactly. Otherwise the file is refused; event sizes are never guessed.
@@ -62,7 +57,7 @@ cargo run --locked -p sage-plus-raw --example strict_read -- acquisition.raw
 
 ## Examples
 
-Six programs in `crates/sage-plus-raw/examples`, each taking a path to a `.raw` file. Run one with `cargo run --release --locked -p sage-plus-raw --example <name> -- <args>`.
+Six programs in `crates/rawbridge-thermo/examples`, each taking a path to a `.raw` file. Run one with `cargo run --release --locked -p rawbridge-thermo --example <name> -- <args>`.
 
 - `dump <file.raw> [--max-scans N]` prints the file header, instrument, sequence row, run header, the first scan index entries and scan events, scan 1's parameters, the error log and the first scans' peaks: the quickest look at what a file contains.
 - `strict_read <file.raw>` streams every spectrum and stops at the first decoding error, printing scan number, MS level and peak count per scan.
@@ -77,15 +72,15 @@ Six programs in `crates/sage-plus-raw/examples`, each taking a path to a `.raw` 
 
 ```sh
 cargo fmt --all --check
-cargo clippy --locked -p sage-plus-raw --all-targets -- -D warnings
-cargo test --locked -p sage-plus-raw
+cargo clippy --locked -p rawbridge-thermo --all-targets -- -D warnings
+cargo test --locked -p rawbridge-thermo
 python3 scripts/fetch_public_fixtures.py
 python3 scripts/prepare_reference_arrays.py
-THERMO_PUBLIC_CORPUS=corpus/public cargo test --locked -p sage-plus-raw --test public_fixtures -- --ignored
+THERMO_PUBLIC_CORPUS=corpus/public cargo test --locked -p rawbridge-thermo --test public_fixtures -- --ignored
 ```
 
 The public fixtures are ProteoWizard RAW files and reference mzML, hash-checked on download. The larger evaluation corpus is described in [CORPUS.md](CORPUS.md) and fetched with `scripts/fetch_corpus.py`. Private acquisitions are never committed.
 
-Fuzz targets live in `crates/sage-plus-raw/fuzz`. Seed them with `python scripts/seed_fuzz.py`, then run for example `cargo +nightly fuzz run strict_decode -- -max_total_time=20` from `crates/sage-plus-raw`.
+Fuzz targets live in `crates/rawbridge-thermo/fuzz`. Seed them with `python scripts/seed_fuzz.py`, then run for example `cargo +nightly fuzz run strict_decode -- -max_total_time=20` from `crates/rawbridge-thermo`.
 
-`cargo run --release --locked -p sage-plus-raw --example reader_benchmark -- acquisition.raw 3 42` prints JSON timings for open, sequential and shuffled reads.
+`cargo run --release --locked -p rawbridge-thermo --example reader_benchmark -- acquisition.raw 3 42` prints JSON timings for open, sequential and shuffled reads.

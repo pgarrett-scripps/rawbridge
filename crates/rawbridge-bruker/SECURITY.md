@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-Only the latest published release of `sage-plus-tdf` receives fixes, on `main`. This project has no guaranteed response time or long-term support commitment.
+Only the latest published release of `rawbridge-bruker` receives fixes, on `main`. This project has no guaranteed response time or long-term support commitment.
 
 ## Reporting a vulnerability
 
-Report suspected security problems privately through GitHub's [private vulnerability reporting](https://github.com/pgarrett-scripps/sage-plus-tdf/security/advisories/new) for this repository. Do not open a public issue containing an exploit, credentials or confidential acquisition data. If private reporting is unavailable, open a public issue that only asks for a private contact, without details.
+Report suspected security problems privately through GitHub's [private vulnerability reporting](https://github.com/pgarrett-scripps/rawbridge/security/advisories/new) for this repository. Do not open a public issue containing an exploit, credentials or confidential acquisition data. If private reporting is unavailable, open a public issue that only asks for a private contact, without details.
 
 Provide the crate version or revision, operating system, Rust version, resource-limit settings and a minimal synthetic reproducer when possible. Describe whether a problem involves unexpected writes, unbounded resource use, a panic or incorrect decoded data.
 

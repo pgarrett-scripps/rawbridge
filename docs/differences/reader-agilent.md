@@ -334,7 +334,7 @@ From MassIVE (downloaded 2026-12-22): MSV000090781 `210923_BlankMeOH_1_10uL_75-1
 (`updates/2022-11-24_YHI_I_bfaba124/raw/`, MSProfile.bin 589 MB), G6520B Q-TOF DDA, positive, profiles only
 (no centroid block, no MSPeak.bin, no writer in Contents.xml), recalibrated in MassHunter, profiles deflate-compressed
 (MSScan.bin header word at byte 100 = 128; LZF files have 512): matches (2714 spectra).
-Profile-only records of any other model, writer or polarity are refused.
+Profile-only records of any other model, writer or polarity are read with a warning.
 Not found as small public files: 6545 peptide DDA with a complete `.d` (PXD066660 ships the AcqData files
 flattened, without Devices.xml or Contents.xml), and a Q-TOF peptide DDA profile acquisition other than
 3T3-L1_LD.d (every small 6550 file found stores centroids only).
