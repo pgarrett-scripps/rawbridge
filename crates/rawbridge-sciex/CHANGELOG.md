@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2026-12-28
 
-- Forked from OpenReadout v0.5.0 (f529b57): `openreadout-sciex`, with the `openreadout-core` modules it needs as the crate `rawbridge-core`, re-exported as `rawbridge_sciex::openreadout_core`.
+- `SciexDataset` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
+  number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. The native calls stay
+  (`read_spectrum`, `find_spectrum`, `read_trace`), with `runs` and `traces` listing what they take.
+  The imaging traits `Dataset` and `FormatReader`, their other methods and the re-exported core are gone.
+- Forked from OpenReadout v0.5.0 (f529b57): `openreadout-sciex`, with the `openreadout-core` modules it needs as the crate `rawbridge-core`.
 - An unscheduled MRM experiment in the `MassRangeEx` layout reports each transition's 4th value as the `dwell_ms` parameter, not as `expected_rt_min`: it is the dwell time (PressureTrace1.wiff: 33 transitions x (20 ms + 5 ms pause) = the measured 0.825 s cycle). Scheduled experiments are unchanged. The older `MassRange` layout keeps upstream's `dwell_ms` reading, which the cycle time also confirms (Enolase_repeats: 6 x (100 + 5) ms = 0.630 s); ProteoWizard reports that value as a target time.
 - Every sample of a multi-sample `.wiff` has its acquisition start (`started_at`, `acquired_at`), read from its own `SampleTable` record and written with the UTC offset found from sample 1; upstream set it for sample 1 only.
 - Public fixture tests (`tests/public_fixtures.rs`) on two ProteoWizard SCIEX acquisitions, fetched and SHA-256 checked by `scripts/fetch_public_fixtures.py`.

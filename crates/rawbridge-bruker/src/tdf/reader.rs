@@ -6,6 +6,7 @@ use crate::tdf::{
     MzCalibration, MzModel, PasefFrameMsMsInfo, Precursor, Result, TimsCalibration, compression,
     invalid, limit, recalibration::no_linear_scale, schema::TdfMetadata,
 };
+use rawbridge_core::RunInfo;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -77,6 +78,44 @@ impl TdfReader {
             limits,
             state,
         })
+    }
+
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        let mut info = self.global.run_info();
+        let mut types = self
+            .frames
+            .values()
+            .map(|f| f.msms_type)
+            .filter(|&t| t != 0);
+        if let Some(first) = types.next()
+            && types.all(|t| t == first)
+        {
+            info.acquisition = match first {
+                8 => rawbridge_core::AcquisitionType::Dda,
+                9 => rawbridge_core::AcquisitionType::Dia,
+                10 => rawbridge_core::AcquisitionType::Prm,
+                _ => rawbridge_core::AcquisitionType::Unknown,
+            };
+        }
+        info
+    }
+
+    /// Number of frames, readable by their ids in [`frames`](Self::frames). This counts native
+    /// reads, not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// True when the acquisition has no frame.
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open. Always
+    /// empty: this reader refuses what it cannot read.
+    pub fn warnings(&self) -> &[String] {
+        &[]
     }
 
     pub fn directory(&self) -> &Path {

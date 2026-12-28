@@ -121,13 +121,8 @@ impl Cfb {
                 break;
             }
             let b = read_range(f, path, sector_offset(sector_size, difat_next), sector_size)?;
-            for i in 0..per - 1 {
-                if let Some(s) = le_u32(&b, 4 * i)
-                    && s != FREE
-                {
-                    fat_sectors.push(s);
-                }
-            }
+            let sectors = (0..per - 1).filter_map(|i| le_u32(&b, 4 * i));
+            fat_sectors.extend(sectors.filter(|&s| s != FREE));
             difat_next = le_u32(&b, 4 * (per - 1)).unwrap_or(END_OF_CHAIN);
         }
         fat_sectors.truncate(n_fat);

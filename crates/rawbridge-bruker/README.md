@@ -23,13 +23,10 @@ The minimum supported Rust version is 1.97 (edition 2024).
 
 ```rust,no_run
 fn main() -> Result<(), rawbridge_bruker::Error> {
-    match rawbridge_bruker::open("acquisition.d")? {
-        rawbridge_bruker::Reader::Tdf(reader) => println!("{} frames", reader.frames().count()),
-        rawbridge_bruker::Reader::Tsf(reader) => println!("{} TSF frames", reader.frames().count()),
-        rawbridge_bruker::Reader::Baf(run) => {
-            println!("{} spectra", run.info()?.spectra[0].scan_count)
-        }
-        _ => {}
+    let reader = rawbridge_bruker::open("acquisition.d")?;
+    println!("{:?}: {} reads", reader.info().instrument_model, reader.len());
+    if let rawbridge_bruker::Reader::Tdf(tdf) = &reader {
+        println!("{:?}", tdf.acquisition_type());
     }
     Ok(())
 }
@@ -72,8 +69,7 @@ The BAF decoder of [OpenReadout](https://github.com/openreadout/openreadout) v0.
 (`openreadout-bruker-tims`, module `baf`), with the parts of `openreadout-core` it uses. The
 supported API is what `rawbridge_bruker::baf` re-exports; the parser modules
 (`baf::baf::records`, `spectrum`, `calibration`) are public but may change in any release.
-Format notes: `docs/formats/bruker-baf.md`; provenance: `docs/provenance/bruker-baf.md`;
-`baf::KNOWN_GAPS` lists what the reader does not do.
+Format notes: `docs/formats/bruker-baf.md`; provenance: `docs/provenance/bruker-baf.md`.
 
 ## Tests
 

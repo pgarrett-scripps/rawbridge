@@ -13,7 +13,6 @@
 use crate::adapters::sciex::detail::{InstrumentModel, Polarity};
 use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32};
 use rawbridge_core::cfb::Cfb;
-use rawbridge_core::reader::Dataset;
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_sciex::SciexDataset;

@@ -5,8 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawbridge_sciex::SciexWiffReader;
-use rawbridge_sciex::openreadout_core::FormatReader;
+use rawbridge_sciex::SciexDataset;
 use serde_json::Value;
 
 fn corpus(name: &str) -> PathBuf {
@@ -15,7 +14,7 @@ fn corpus(name: &str) -> PathBuf {
 }
 
 fn vendor(name: &str) -> Value {
-    let ds = SciexWiffReader.open(&corpus(name)).unwrap();
+    let ds = SciexDataset::open(corpus(name)).unwrap();
     ds.vendor_metadata().unwrap()
 }
 
@@ -25,9 +24,9 @@ fn mass_ranges(v: &Value) -> &Vec<Value> {
 
 /// Mean seconds per cycle of sample 1: the index time span over the number of cycles.
 fn cycle_s(name: &str) -> f64 {
-    let ds = SciexWiffReader.open(&corpus(name)).unwrap();
-    let info = ds.info().unwrap();
-    let run = &info.spectra[0];
+    let ds = SciexDataset::open(corpus(name)).unwrap();
+    let runs = ds.runs();
+    let run = &runs[0];
     let [start, end] = run.rt_range_s.unwrap();
     let cycles = run.extra["cycles"].as_f64().unwrap();
     (end - start) / (cycles - 1.0)

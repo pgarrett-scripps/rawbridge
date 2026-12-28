@@ -16,6 +16,7 @@ exclude = ["tests/", "fuzz/", "scripts/", "benchmarks/", "CLAUDE.md", "rustfmt.t
 unsafe_code = "forbid"
 
 [dependencies]
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 # OLE2 compound-file container of .lcd files (MIT, https://github.com/mdsteele/rust-cfb).
 cfb = "0.16"
 # zlib blocks of triple-quadrupole `TLM Raw Data` (pure Rust, MIT OR Zlib OR Apache-2.0).

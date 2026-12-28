@@ -7,6 +7,9 @@ histories follow, unchanged, below the merge.
 
 ## [0.1.0] - 2026-12-28
 
+- `Reader`, `TdfReader`, `TsfReader` and `BafDataset` have the methods every rawbridge reader has: `open`, `info` (a
+  `RunInfo`: instrument, serial number, start time, software, acquisition type), `len`, `is_empty` and `warnings`.
+  BAF: `BafDataset::open` takes a path (`BrukerBafReader` is gone) and `runs` lists the run.
 - BAF: a spectrum whose segment has another delay than the first spectrum's is read (it was refused): its own delay, with
   the other constants of its calibration or of `Calibrator.ami`, as msconvert has it (MSV000095122). Still refused for the
   other polarity, and with a calibration per spectrum or a `calibration.sqlite`.
@@ -15,7 +18,7 @@ histories follow, unchanged, below the merge.
 - Merge `rawbridge-bruker-tdf` and `rawbridge-bruker-baf` into this crate, which until now only
   re-exported them. The TDF/TSF/miniTDF decoder is the module `rawbridge_bruker::tdf` (feature
   `tdf`, default; `minitdf` implies `tdf`) and the BAF decoder the module `rawbridge_bruker::baf`
-  (feature `baf`, default), each with the old crate root's public API, so
+  (feature `baf`, default); so
   `rawbridge_bruker_tdf::X` is now `rawbridge_bruker::tdf::X` and `rawbridge_bruker_baf::X` is
   `rawbridge_bruker::baf::X` (the BAF parser modules are `rawbridge_bruker::baf::baf::*`).
   Dependencies one side alone uses are optional behind its feature. The package licence is

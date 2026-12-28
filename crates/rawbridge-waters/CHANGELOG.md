@@ -6,6 +6,14 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ## [0.1.0] - 2026-12-28
 
+### Changed
+
+- `WatersRawDataset` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
+  number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. The native calls stay
+  (`read_spectrum`, `find_spectrum`, `read_trace`), with `runs` and `traces` listing what they take.
+  The imaging traits `Dataset` and `FormatReader`, their other methods and the re-exported core are gone. So is
+  `set_lock_mass`; msconvert's lock mass correction is in the `rawbridge` crate.
+
 ### Fixed
 
 - Drift bins: points stored with intensity 0 are left out, and a drift-summed intensity above 2^21 may be rounded to 21

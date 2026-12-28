@@ -46,6 +46,7 @@ pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromat
 pub use denoise::{DenoiseRule, TopNPerWindow};
 pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
+pub use rawbridge_core::{AcquisitionType, RunInfo, Software};
 pub use report::ReadReport;
 pub use settings::{
     AgilentSettings, BrukerSettings, PeakPickingAlgorithm, PeakPickingSettings, SciexSettings,

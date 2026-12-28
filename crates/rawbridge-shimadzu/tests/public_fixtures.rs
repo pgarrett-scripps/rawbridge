@@ -116,7 +116,7 @@ fn assert_bits(what: &str, ours: &[f64], reference: &[f32]) {
 }
 
 fn open_qtof() -> LcdFile {
-    LcdFile::open(&corpus().join(format!("{QTOF}.lcd"))).expect("open fixture")
+    LcdFile::open(corpus().join(format!("{QTOF}.lcd"))).expect("open fixture")
 }
 
 #[test]
@@ -124,8 +124,8 @@ fn open_qtof() -> LcdFile {
 fn profile_spectra_match_pwiz_reference() {
     let lcd = open_qtof();
     let spectra = elements(&reference(&format!("{QTOF}.mzML")), "spectrum");
-    assert_eq!(lcd.scan_count(), 150);
-    assert_eq!(spectra.len(), lcd.scan_count());
+    assert_eq!(lcd.len(), 150);
+    assert_eq!(spectra.len(), lcd.len());
     assert_eq!(lcd.ms_levels(), vec![1]);
     for (i, r) in spectra.iter().enumerate() {
         let scan = i + 1;
@@ -177,7 +177,7 @@ fn profile_spectra_match_pwiz_reference() {
 fn centroid_spectra_match_pwiz_vendor_centroiding() {
     let lcd = open_qtof();
     let spectra = elements(&reference(&format!("{QTOF}-centroid.mzML")), "spectrum");
-    assert_eq!(spectra.len(), lcd.scan_count());
+    assert_eq!(spectra.len(), lcd.len());
     for (i, r) in spectra.iter().enumerate() {
         let s = lcd.spectrum(i + 1).unwrap();
         assert_bits(
@@ -208,7 +208,7 @@ fn tic_matches_pwiz_reference() {
 #[test]
 #[ignore = "needs the public fixtures: python scripts/fetch_public_fixtures.py"]
 fn triple_quadrupole_srm_fails_closed() {
-    match LcdFile::open(&corpus().join(format!("{SRM}.lcd"))) {
+    match LcdFile::open(corpus().join(format!("{SRM}.lcd"))) {
         Err(Error::Unsupported(m)) => assert!(m.contains("quadrupole"), "{m}"),
         Err(e) => panic!("expected Unsupported, got {e}"),
         Ok(_) => panic!("expected Unsupported, the SRM file opened"),

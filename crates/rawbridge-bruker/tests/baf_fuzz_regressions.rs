@@ -8,24 +8,18 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
-use rawbridge_bruker::baf::{BrukerBafReader, Error, SpectrumView};
+use rawbridge_bruker::baf::{BafDataset, Error, SpectrumView};
 
 const BUNDLE_SEP: &[u8] = b"\n=====FUZZ-NEXT-FILE=====\n";
 
 fn exercise(dir: &std::path::Path) -> Vec<Error> {
-    let _ = BrukerBafReader.sniff(dir);
-    let mut ds = match BrukerBafReader.open(dir) {
+    let mut ds = match BafDataset::open(dir) {
         Ok(ds) => ds,
         Err(e) => return vec![e],
     };
     let mut errs = Vec::new();
-    if let Ok(info) = ds.info() {
-        let _ = serde_json::to_string(&info);
-    }
+    let _ = serde_json::to_string(&(ds.info(), ds.runs(), ds.warnings()));
     errs.extend(ds.vendor_metadata().err());
-    let _ = ds.provenance();
-    errs.extend(ds.entries().err());
-    errs.extend(ds.check().err());
     errs.extend(ds.read_spectrum(0, 0).err());
     errs.extend(ds.read_spectrum_view(0, 0, SpectrumView::Centroid).err());
     errs

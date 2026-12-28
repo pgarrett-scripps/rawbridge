@@ -19,7 +19,7 @@ use rawbridge_agilent::layout::{
     dad_values, decode_file_profile, decode_quad_profile, frame_layout_from_xsd, parse_dad_index,
     scan_file_header, signal_block, signal_directory,
 };
-use rawbridge_core::reader::{Dataset, SpectrumView};
+use rawbridge_core::SpectrumView;
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::model::{
     CVID, MS_absorption_chromatogram, MS_flow_rate_chromatogram, MS_pressure_chromatogram,

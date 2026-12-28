@@ -1,6 +1,7 @@
 //! Typed rows of the TDF metadata tables. Values are as stored; nothing is
 //! summed, filtered or renumbered.
 use crate::tdf::{Error, Result, SqlValue, field, invalid};
+use rawbridge_core::{RunInfo, Software};
 
 /// The sign of the ion source voltage a frame was acquired with, from
 /// `Frames.Polarity`.
@@ -269,6 +270,20 @@ impl GlobalMetadata {
     /// A text value. Numbers are not converted.
     pub fn text(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(SqlValue::as_str)
+    }
+
+    /// The keys that describe the run.
+    pub(crate) fn run_info(&self) -> RunInfo {
+        let text = |key| self.text(key).map(str::trim).filter(|v| !v.is_empty());
+        let mut info = RunInfo::default();
+        info.instrument_model = text("InstrumentName").map(str::to_string);
+        info.serial_number = text("InstrumentSerialNumber").map(str::to_string);
+        info.start_time = text("AcquisitionDateTime").map(str::to_string);
+        info.software = text("AcquisitionSoftware")
+            .map(|name| Software::new(name, text("AcquisitionSoftwareVersion").map(str::to_string)))
+            .into_iter()
+            .collect();
+        info
     }
 
     /// A number stored as text (as Bruker does) or as a SQLite number.

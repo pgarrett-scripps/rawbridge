@@ -1,4 +1,4 @@
-//! `Dataset` for Waters MassLynx `.raw` directories: text metadata (`_HEADER.TXT`,
+//! The dataset of Waters MassLynx `.raw` directories: text metadata (`_HEADER.TXT`,
 //! `_extern.inf`, `_INLET.INF`), the per-function scan index (`_FUNCnnn.IDX`), full-scan spectra
 //! (12-byte values; 6- and 8-byte values as documented by rainbow), MRM/SIR intensities (4- and
 //! 2-byte values) as tables, per-scan statistics (`_FUNCnnn.STS`) and analog channels
@@ -9,26 +9,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use rawbridge_core::bytes::{latin1, le_f32, le_u16, le_u32, read_range};
-use rawbridge_core::model::{
-    CheckReport, ColumnInfo, FileInfo, Finding, InstrumentInfo, LsEntry, SignalChannelInfo,
-    SpectraInfo, Spectrum, Table, TableInfo, Trace, TraceInfo,
-};
-use rawbridge_core::provenance::{ProvenanceMap, Source};
-use rawbridge_core::reader::{Dataset, FormatReader, PlaneIndex};
 use rawbridge_core::source::{Fs, Input};
-use rawbridge_core::{Error, Plane, Result};
+use rawbridge_core::{
+    AcquisitionType, Error, Result, RunInfo, SignalChannelInfo, Software, SpectraInfo, Spectrum,
+    Trace, TraceInfo,
+};
 use serde_json::{Value, json};
 
+use crate::WATERS_ID;
 use crate::drift::{DriftIndex, decode_drift_scan, is_stored_sum, parse_drift_index, sum_bins};
 use crate::layout::{
-    CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_BLOCK, FUNCTION_DAUGHTER,
+    CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_DAUGHTER, FUNCTION_MRM,
     FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS, FUNCTION_TOF_MSMS,
     FunctionBlock, ScanIndex, StatsLayout, decode_packed16, decode_packed32, decode_value6,
     decode_value8, decode_value12, header_datetime, idx_record_len_for, parse_chroms, parse_extern,
     parse_functions, parse_header_txt, parse_idx, parse_stats_layout, value8_has_unknown_bits,
     value12_has_unknown_bits,
 };
-use crate::{WATERS_ID, WatersRawReader};
 
 /// Largest `.INF`/`.TXT` sidecar of a `.raw` folder that is read (they are a few KB).
 const MAX_SIDECAR: u64 = 16 << 20;
@@ -169,6 +166,12 @@ impl WatersFunction {
                 .as_deref()
                 .is_some_and(|k| k.to_ascii_uppercase().contains("REFERENCE"))
     }
+    /// A multiple reaction monitoring function.
+    fn is_mrm(&self) -> bool {
+        self.block
+            .as_ref()
+            .is_some_and(|b| b.function_type() == FUNCTION_MRM)
+    }
     /// Values stored already calibrated (flag 0x100 on the index records).
     fn stored_calibrated(&self) -> bool {
         self.scans
@@ -228,18 +231,14 @@ pub struct WatersRawDataset {
     /// Where the directory is read from.
     fs: Fs,
     files: Vec<(String, u64)>,
-    total_size: u64,
     header: Vec<(String, String)>,
-    extern_inf: Option<String>,
     extern_info: ExternInfo,
-    inlet_inf: Option<String>,
     functions: Vec<WatersFunction>,
     /// What was left out at open, and why.
     warnings: Vec<String>,
     /// Lock mass reference functions left out at open: number and scans.
     left_out_references: Vec<(u32, usize)>,
     analog: Vec<AnalogChannel>,
-    functions_inf_len: Option<u64>,
     /// Spectral scans merged by retention time: (function position, scan position).
     order: Vec<(usize, usize)>,
     /// The scans of `order` whose function has drift data, in the same order: (function
@@ -248,96 +247,6 @@ pub struct WatersRawDataset {
     drift_order: Vec<(usize, usize, u64, u64)>,
     /// The last scan whose drift bins were decoded: (function, scan) → per bin (m/z, intensity).
     drift_cache: Option<((usize, usize), DriftSpectra)>,
-    /// Lock-mass correction requested with `set_lock_mass`, applied to the spectra read after.
-    lock: Option<LockCorrection>,
-}
-
-/// A lock-mass correction: the reference m/z and, per lock-spray scan that holds the lock peak,
-/// its retention time (s) and its factor reference / measured.
-#[derive(Debug, Clone)]
-struct LockCorrection {
-    reference_mz: f64,
-    points: Vec<(f64, f64)>,
-}
-
-/// Lock-spray scans within this many seconds of a scan are averaged into its factor.
-const LOCK_AVERAGE_S: f64 = 60.0;
-/// Half width of the window searched for the lock peak, relative to the reference m/z.
-const LOCK_WINDOW_PPM: f64 = 500.0;
-/// A local maximum smaller than this fraction of the window's largest point is not a lock peak.
-const LOCK_MIN_FRACTION: f32 = 0.1;
-
-impl LockCorrection {
-    /// The factor at retention time `t` (s): the mean factor of the lock-spray scans within
-    /// `LOCK_AVERAGE_S` of it, or the nearest scan's when none is that close.
-    fn factor(&self, t: f64) -> f64 {
-        let near: Vec<f64> = self
-            .points
-            .iter()
-            .filter(|p| (p.0 - t).abs() <= LOCK_AVERAGE_S)
-            .map(|p| p.1)
-            .collect();
-        if near.is_empty() {
-            self.points
-                .iter()
-                .min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()))
-                .map_or(1.0, |p| p.1)
-        } else {
-            near.iter().sum::<f64>() / near.len() as f64
-        }
-    }
-}
-
-/// The measured m/z of the lock peak near `reference` in one lock-spray scan: the point
-/// flagged as the lock peak when there is one (nearest the reference); else, of the local
-/// maxima within `LOCK_WINDOW_PPM` of the reference at least `LOCK_MIN_FRACTION` of the
-/// largest, the one nearest the reference, as the intensity-weighted centroid of the contiguous
-/// points above half its height.
-fn measure_lock_peak(
-    mz: &[f64],
-    intensity: &[f32],
-    flagged: &[f64],
-    reference: f64,
-) -> Option<f64> {
-    let half = (reference * LOCK_WINDOW_PPM * 1e-6).max(0.05);
-    if let Some(m) = flagged
-        .iter()
-        .copied()
-        .filter(|m| (m - reference).abs() <= half)
-        .min_by(|a, b| (a - reference).abs().total_cmp(&(b - reference).abs()))
-    {
-        return Some(m);
-    }
-    let lo = mz.partition_point(|&m| m < reference - half);
-    let hi = mz.partition_point(|&m| m <= reference + half);
-    let largest = (lo..hi).map(|k| intensity[k]).fold(0.0f32, f32::max);
-    if largest <= 0.0 {
-        return None;
-    }
-    let is_max = |k: usize| {
-        let v = intensity[k];
-        v >= largest * LOCK_MIN_FRACTION
-            && (k == 0 || intensity[k - 1] <= v)
-            && intensity.get(k + 1).is_none_or(|&n| n < v)
-    };
-    let k = (lo..hi).filter(|&k| is_max(k)).min_by(|&a, &b| {
-        (mz[a] - reference)
-            .abs()
-            .total_cmp(&(mz[b] - reference).abs())
-    })?;
-    let apex = intensity[k];
-    let (mut a, mut b) = (k, k);
-    while a > lo && intensity[a - 1] > apex / 2.0 {
-        a -= 1;
-    }
-    while b + 1 < hi && intensity[b + 1] > apex / 2.0 {
-        b += 1;
-    }
-    let (num, den) = (a..=b).fold((0.0, 0.0), |(n, d), j| {
-        let w = f64::from(intensity[j]);
-        (n + mz[j] * w, d + w)
-    });
-    (den > 0.0).then_some(num / den)
 }
 
 /// One scan's drift bins as spectra: per bin, m/z and intensity arrays.
@@ -565,8 +474,8 @@ fn read_capped(fs: &Fs, path: &Path, what: &str) -> Result<Vec<u8>> {
 
 impl WatersRawDataset {
     /// Open a `.raw` directory.
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::open_input(&Input::local(path))
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_input(&Input::local(path.as_ref()))
     }
 
     /// Open an [`Input`]: a local `.raw` directory, or one held in memory or by the host.
@@ -589,7 +498,6 @@ impl WatersRawDataset {
             })
             .collect();
         files.sort();
-        let total_size = files.iter().map(|(_, s)| s).sum();
         let header = find(&files, "_HEADER.TXT")
             .map(|n| read_text(fs, &path.join(n)))
             .transpose()?
@@ -603,7 +511,6 @@ impl WatersRawDataset {
                 .ok()
         });
         let extern_info = extern_inf.as_deref().map(parse_extern).unwrap_or_default();
-        let inlet_inf = find(&files, "_INLET.INF").and_then(|n| read_text(fs, &path.join(n)).ok());
         let functions_inf = find(&files, "_FUNCTNS.INF");
         let blocks = functions_inf
             .as_ref()
@@ -611,9 +518,6 @@ impl WatersRawDataset {
             .transpose()?
             .map(|b| parse_functions(&b))
             .unwrap_or_default();
-        let functions_inf_len = functions_inf
-            .as_ref()
-            .and_then(|n| files.iter().find(|(f, _)| f == n).map(|(_, s)| *s));
         let cal_lines: BTreeMap<u32, &str> = header
             .iter()
             .filter_map(|(k, v)| {
@@ -776,20 +680,15 @@ impl WatersRawDataset {
         Ok(WatersRawDataset {
             drift_order,
             drift_cache: None,
-            lock: None,
             path: path.to_path_buf(),
             fs: fs.clone(),
             files,
-            total_size,
             header,
-            extern_inf,
             extern_info,
-            inlet_inf,
             functions,
             warnings,
             left_out_references,
             analog,
-            functions_inf_len,
             order,
         })
     }
@@ -814,7 +713,7 @@ impl WatersRawDataset {
     /// The points of scan `scan` (0-based) of the function at position `function` in
     /// [`Self::functions`], in storage order: stored mass, calibrated m/z, intensity and the
     /// 12-byte point flags. For callers that apply their own rules (lock-mass correction,
-    /// dropped points, rounding); spectra from [`Dataset::read_spectrum`] are sorted by m/z,
+    /// dropped points, rounding); spectra from [`WatersRawDataset::read_spectrum`] are sorted by m/z,
     /// single precision for 12-byte values and lock-mass corrected on request.
     ///
     /// Errors: [`Error::Usage`] for a function or scan that does not exist; unsupported for
@@ -865,6 +764,22 @@ impl WatersRawDataset {
             .filter(|v| !v.is_empty())
     }
 
+    /// Model and serial number: `Instrument` is `MODEL#SERIAL` on Xevo and SYNAPT systems
+    /// (`XEVO-TQS#WAA049`); `NotSet` is the software's placeholder for a serial never entered.
+    fn instrument(&self) -> (Option<String>, Option<String>) {
+        let text = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let Some(value) = self.header_value("Instrument") else {
+            return (None, None);
+        };
+        match value.split_once('#') {
+            Some((model, serial)) => (
+                text(model),
+                text(serial).filter(|s| !s.eq_ignore_ascii_case("notset")),
+            ),
+            None => (text(&value), None),
+        }
+    }
+
     fn base_extra(&self) -> BTreeMap<String, Value> {
         let mut m = BTreeMap::new();
         for (key, ours) in [
@@ -872,7 +787,6 @@ impl WatersRawDataset {
             ("Sample Description", "description"),
             ("SampleID", "sample_id"),
             ("User Name", "operator"),
-            ("Instrument", "instrument"),
             ("Job Code", "job_code"),
             ("Bottle Number", "vial"),
             ("MS Method", "method"),
@@ -884,18 +798,10 @@ impl WatersRawDataset {
                 m.insert(ours.into(), json!(v));
             }
         }
-        // `Instrument` is `MODEL#SERIAL` on Xevo/SYNAPT systems (e.g. `XEVO-TQS#WAA049`).
-        if let Some((model, serial)) = m
-            .get("instrument")
-            .and_then(Value::as_str)
-            .and_then(|s| s.split_once('#'))
-            .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
-            .filter(|(a, b)| !a.is_empty() && !b.is_empty())
-        {
-            m.insert("instrument".into(), json!(model));
-            // `NotSet` is the software's placeholder when no serial was configured.
-            if !serial.eq_ignore_ascii_case("notset") {
-                m.insert("instrument_serial".into(), json!(serial));
+        let (model, serial) = self.instrument();
+        for (key, v) in [("instrument", model), ("instrument_serial", serial)] {
+            if let Some(v) = v {
+                m.insert(key.into(), json!(v));
             }
         }
         if let Some(iso) = self.acquired_at() {
@@ -1172,69 +1078,6 @@ impl WatersRawDataset {
         Ok(channels)
     }
 
-    fn function_table(&self, index: u32, f: &WatersFunction) -> TableInfo {
-        let mut columns = vec![
-            ColumnInfo {
-                index: 0,
-                name: "rt_min".into(),
-                dtype: "float32".into(),
-                unit: Some("min".into()),
-                ..ColumnInfo::default()
-            },
-            ColumnInfo {
-                index: 1,
-                name: "tic_stored".into(),
-                dtype: "float32".into(),
-                unit: Some("counts".into()),
-                ..ColumnInfo::default()
-            },
-        ];
-        if f.decodable()
-            && let Some(names) = f.value_names()
-        {
-            for (i, n) in names.into_iter().enumerate() {
-                columns.push(ColumnInfo {
-                    index: i as u32 + 2,
-                    name: n,
-                    dtype: if f.bytes_per_value == Some(2) {
-                        "uint16"
-                    } else {
-                        "uint32"
-                    }
-                    .into(),
-                    unit: Some("counts".into()),
-                    ..ColumnInfo::default()
-                });
-            }
-        }
-        // Header fields (sample, instrument, operator, date) as on traces, so an MRM-only run
-        // without an evenly spaced trace still carries them.
-        let mut extra = self.base_extra();
-        extra.insert("function".into(), json!(f.number));
-        if let Some(p) = &f.polarity {
-            extra.insert("polarity".into(), json!(p));
-        }
-        if let Some(b) = f.bytes_per_value {
-            extra.insert("bytes_per_value".into(), json!(b));
-        }
-        if let Some(k) = &f.kind {
-            extra.insert("function_kind".into(), json!(k));
-        }
-        if f.is_spectral() {
-            extra.insert(
-                "spectra".into(),
-                json!("this function's scans are spectra of run 0 (openreadout scans)"),
-            );
-        }
-        TableInfo {
-            index,
-            name: Some(f.label()),
-            row_count: f.scans.len() as u64,
-            columns,
-            extra,
-        }
-    }
-
     /// Trace index → what it reads: uniformly sampled functions, analog channels, then TIC and
     /// BPC over all spectra.
     fn trace_map(&self) -> Vec<TraceKind> {
@@ -1446,14 +1289,6 @@ impl WatersRawDataset {
         })
     }
 
-    /// Header of spectrum `index`: [`Self::meta_at`] with the TIC the index stores for the scan.
-    fn header_at(&self, index: u64) -> Result<rawbridge_core::ScanHeader> {
-        let (fi, si) = self.locate(index)?;
-        let mut h = rawbridge_core::ScanHeader::from(self.meta_at(index)?);
-        h.total_ion_current = Some(f64::from(self.functions[fi].scans[si].stored_tic));
-        Ok(h)
-    }
-
     fn spectrum_at(&self, index: u64) -> Result<Spectrum> {
         let (fi, si) = self.locate(index)?;
         let mut sp = self.meta_at(index)?;
@@ -1468,31 +1303,14 @@ impl WatersRawDataset {
         // The 12-byte layout is validated bit for bit with the calibrated mass rounded to single
         // precision; the 6- and 8-byte layouts keep double precision.
         let round32 = f.bytes_per_value == Some(12);
-        // A requested lock-mass correction multiplies every m/z of the scan by one factor.
-        let lock = self
-            .lock
-            .as_ref()
-            .map(|l| (l.reference_mz, l.factor(f64::from(s.rt_min) * 60.0)));
-        let k = lock.map_or(1.0, |l| l.1);
         let mut pts: Vec<(f64, f32)> = pairs
             .iter()
             .map(|&(m, i)| {
-                let m = cal.map_or(m, |c| c.apply(m)) * k;
+                let m = cal.map_or(m, |c| c.apply(m));
                 let m = if round32 { f64::from(m as f32) } else { m };
                 (m, i as f32)
             })
             .collect();
-        if let Some((reference, factor)) = lock {
-            sp.extra.insert(
-                "lock_mass_correction".into(),
-                json!({
-                    "reference_mz": reference,
-                    "factor": factor,
-                    "ppm": (factor - 1.0) * 1e6,
-                    "rule": "reference / lock peak measured in each lock-spray scan, mean over the lock-spray scans within 60 s (else the nearest)",
-                }),
-            );
-        }
         // Flagged points: the lock-mass peak of a reference scan (0x40), others counted.
         let lock_peaks: Vec<f64> = flags
             .iter()
@@ -1809,14 +1627,6 @@ impl WatersRawDataset {
                 "mixed"
             }),
         );
-        let instrument = self.header_value("Instrument");
-        let (model, serial) = match instrument.as_deref().and_then(|i| i.split_once('#')) {
-            Some((m, s)) => (Some(m.trim().to_string()), Some(s.trim().to_string())),
-            None => (instrument.clone(), None),
-        };
-        if let Some(s) = serial.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NotSet")) {
-            extra.insert("instrument_serial".into(), json!(s));
-        }
         extra.insert(
             "method_summary".into(),
             json!({
@@ -1834,22 +1644,63 @@ impl WatersRawDataset {
             scan_count: self.order.len() as u64,
             ms_levels: levels.into_iter().collect(),
             rt_range_s,
-            instrument: Some(InstrumentInfo {
-                manufacturer: Some("Waters".into()),
-                model,
-                software: Some("MassLynx".into()),
-                software_version: self.extern_info.software_version.clone(),
-                detector: None,
-            }),
             extra,
         }
     }
 }
 
-impl Dataset for WatersRawDataset {
-    fn info(&self) -> Result<FileInfo> {
-        let traces: Vec<TraceInfo> = self
-            .trace_map()
+impl WatersRawDataset {
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        let (instrument_model, serial_number) = self.instrument();
+        let mass: Vec<&WatersFunction> = self
+            .functions
+            .iter()
+            .filter(|f| !f.is_reference() && !f.is_pda())
+            .collect();
+        let mut info = RunInfo::default();
+        info.instrument_model = instrument_model;
+        info.serial_number = serial_number;
+        info.start_time = self.acquired_at();
+        info.software = vec![Software::new(
+            "MassLynx",
+            self.extern_info.software_version.clone(),
+        )];
+        if !mass.is_empty() && mass.iter().all(|f| f.is_mrm()) {
+            info.acquisition = AcquisitionType::Srm;
+        }
+        info
+    }
+
+    /// Number of spectra [`read_spectrum`](Self::read_spectrum) gives in run 0 (the drift bins of run 1 are the
+    /// same data, split). This counts native reads,
+    /// not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// True when there is no spectrum to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Run 0, the spectra of the scanning functions merged by time, and run 1, their drift bins
+    /// when the data are drift-resolved. Empty when no function is a scanning one.
+    pub fn runs(&self) -> Vec<SpectraInfo> {
+        let mut runs = Vec::new();
+        if !self.order.is_empty() {
+            runs.push(self.spectra_info());
+            if self.drift_count() > 0 {
+                runs.push(self.drift_spectra_info());
+            }
+        }
+        runs
+    }
+
+    /// The sampled signals: functions with evenly spaced scans, analog channels, photodiode
+    /// arrays, and TIC and base peak over run 0.
+    pub fn traces(&self) -> Vec<TraceInfo> {
+        self.trace_map()
             .iter()
             .enumerate()
             .filter_map(|(t, k)| match *k {
@@ -1859,235 +1710,12 @@ impl Dataset for WatersRawDataset {
                 TraceKind::Tic => Some(self.ms_trace(t as u32, false)),
                 TraceKind::Bpc => Some(self.ms_trace(t as u32, true)),
             })
-            .collect();
-        let mut notes = vec![
-            "one table per function (retention time, stored TIC from _FUNCnnn.IDX, and one column per MRM transition or SIR mass when the 4- or 2-byte value layout is recognised); the same as a trace when the scan times are evenly spaced; one trace per analog channel (_CHROnnn.DAT)".to_string(),
-        ];
-        if !self.order.is_empty() {
-            notes.push(format!(
-                "{} spectra from the scanning functions, merged by retention time into run 0 (native ids function=F process=0 scan=S); TIC and BPC traces over all of them",
-                self.order.len()
-            ));
-        }
-        if self.drift_count() > 0 {
-            notes.push(format!(
-                "{} drift-bin spectra in run 1: each drift-resolved scan of run 0 split into its bins (_funcNNN.cdt), numbered per bin as the vendor does (scan = (S - 1) x bins + bin + 1)",
-                self.drift_count()
-            ));
-        }
-        let undecoded: Vec<String> = self
-            .functions
-            .iter()
-            .filter(|f| !f.decodable() && !f.is_spectral())
-            .map(|f| {
-                format!(
-                    "{} ({} bytes per value)",
-                    f.label(),
-                    f.bytes_per_value.map_or("?".into(), |b| b.to_string())
-                )
-            })
-            .collect();
-        if !undecoded.is_empty() {
-            notes.push(format!(
-                "scan values not decoded (only the stored TIC and times are read): {}",
-                undecoded.join(", ")
-            ));
-        }
-        let expected = self.functions.len() + self.analog.len();
-        let skipped = expected
-            - traces
-                .iter()
-                .filter(|t| t.name.as_deref() != Some("TIC") && t.name.as_deref() != Some("BPC"))
-                .count()
-                .min(expected);
-        if skipped > 0 {
-            notes.push(format!(
-                "{skipped} functions/analog channels have unevenly spaced times: read them as tables (exact retention times), not traces"
-            ));
-        }
-        Ok(FileInfo {
-            path: self.path.display().to_string(),
-            size_bytes: self.total_size,
-            format: WatersRawReader.descriptor(),
-            format_version: self.header_value("Version"),
-            images: Vec::new(),
-            tables: self
-                .functions
-                .iter()
-                .enumerate()
-                .map(|(i, f)| self.function_table(i as u32, f))
-                .collect(),
-            spectra: if self.order.is_empty() {
-                Vec::new()
-            } else if self.drift_count() > 0 {
-                vec![self.spectra_info(), self.drift_spectra_info()]
-            } else {
-                vec![self.spectra_info()]
-            },
-            traces,
-            plane_count: 0,
-            notes,
-        })
+            .collect()
     }
 
-    fn vendor_metadata(&self) -> Result<Value> {
-        let header: serde_json::Map<String, Value> = self
-            .header
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            .collect();
-        let funcs: Vec<Value> = self
-            .functions
-            .iter()
-            .map(|f| {
-                json!({
-                    "function": f.number,
-                    "kind": f.kind,
-                    "data_format": f.data_format,
-                    "scans": f.scans.len(),
-                    "idx_bytes": f.idx_len,
-                    "idx_record_bytes": f.idx_record_len,
-                    "index_flags": f.scans.first().map(|s| s.flags),
-                    "dat_bytes": f.dat_len,
-                    "bytes_per_value": f.bytes_per_value,
-                    "polarity": f.polarity,
-                    "calibration": f.calibration.as_ref().map(|c| json!({
-                        "coefficients": c.coefficients,
-                        "kind": match c.kind {
-                            crate::layout::CalibrationKind::Linear => "T0",
-                            crate::layout::CalibrationKind::SquareRoot => "T1",
-                        },
-                    })),
-                    "stored_calibrated": f.stored_calibrated(),
-                    "rt_min": [f.scans.first().map(|s| s.rt_min), f.scans.last().map(|s| s.rt_min)],
-                    "block": f.block.as_ref().map(|b| json!({
-                        "code": format!("0x{:04X}", b.code),
-                        "start_min": b.start_min,
-                        "end_min": b.end_min,
-                        "set_mz": b.set_mz,
-                        "second_mz": b.second_mz,
-                    })),
-                    "statistics_fields": f.stats_layout.as_ref().map(|l| l.fields.iter().map(|x| x.name.clone()).collect::<Vec<_>>()),
-                })
-            })
-            .collect();
-        let analog: Vec<Value> = self
-            .analog
-            .iter()
-            .map(|a| json!({"channel": a.number, "file": a.file, "description": a.description, "unit": a.unit, "conversion": a.conversion, "points": a.points.len()}))
-            .collect();
-        Ok(json!({
-            "header": header,
-            "functions": funcs,
-            "analog_channels": analog,
-            "extern_inf": self.extern_inf,
-            "inlet_inf": self.inlet_inf,
-            "files": self.files.iter().map(|(n, s)| json!({"name": n, "size": s})).collect::<Vec<_>>(),
-        }))
-    }
-
-    fn provenance(&self) -> ProvenanceMap {
-        let mut p = ProvenanceMap::new();
-        for (k, s) in [
-            ("format_version", Source::Inferred),
-            ("traces[].extra.sample_name", Source::Inferred),
-            ("traces[].extra.acquired_at", Source::Inferred),
-            ("traces[].sample_count", Source::PriorArt),
-            ("traces[].sample_rate_hz", Source::PriorArt),
-            ("traces[].channels[].unit", Source::Inferred),
-            ("tables[].row_count", Source::PriorArt),
-            ("tables[].columns[].name", Source::Inferred),
-            ("tables[].extra.polarity", Source::Inferred),
-        ] {
-            p.insert(k.into(), s);
-        }
-        if !self.order.is_empty() {
-            for k in [
-                "spectra[0].scan_count",
-                "spectra[0].ms_levels",
-                "spectra[0].rt_range_s",
-                "spectra[0].instrument.model",
-                "spectra[0].instrument.software_version",
-                "spectra[0].extra.sample_name",
-                "spectra[0].extra.acquired_at",
-                "spectra[0].extra.polarities",
-            ] {
-                p.insert(k.into(), Source::Inferred);
-            }
-        }
-        p
-    }
-
-    fn entries(&self) -> Result<Vec<LsEntry>> {
-        let mut out = Vec::new();
-        for (name, size) in &self.files {
-            let u = name.to_ascii_uppercase();
-            let (kind, details) = if let Some(n) = number_in(name, "_FUNC", ".IDX") {
-                let f = self.functions.iter().find(|f| f.number == n);
-                (
-                    "scan-index",
-                    json!({"function": n, "scans": f.map(|f| f.scans.len()), "record_bytes": f.map(|f| f.idx_record_len)}),
-                )
-            } else if let Some(n) = number_in(name, "_FUNC", ".DAT") {
-                let f = self.functions.iter().find(|f| f.number == n);
-                (
-                    "scan-data",
-                    json!({"function": n, "bytes_per_value": f.and_then(|f| f.bytes_per_value), "kind": f.and_then(|f| f.kind.clone())}),
-                )
-            } else if let Some(n) = number_in(name, "_FUNC", ".STS") {
-                let f = self.functions.iter().find(|f| f.number == n);
-                (
-                    "scan-statistics",
-                    json!({"function": n, "fields": f.and_then(|f| f.stats_layout.as_ref()).map(|l| l.fields.len())}),
-                )
-            } else if let Some(n) = number_in(name, "_CHRO", ".DAT") {
-                let a = self.analog.iter().find(|a| a.number == n);
-                (
-                    "analog",
-                    json!({"channel": n, "description": a.and_then(|a| a.description.clone()), "points": a.map(|a| a.points.len())}),
-                )
-            } else if Path::new(&u)
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("txt") || x.eq_ignore_ascii_case("inf"))
-            {
-                ("metadata", json!({}))
-            } else {
-                ("file", json!({}))
-            };
-            out.push(LsEntry {
-                kind: kind.into(),
-                name: name.clone(),
-                offset: None,
-                size: Some(*size),
-                image: None,
-                details,
-            });
-        }
-        if !self.order.is_empty() {
-            out.push(LsEntry {
-                kind: "run".into(),
-                name: "MS run".into(),
-                offset: None,
-                size: None,
-                image: None,
-                details: json!({
-                    "spectra": self.order.len(),
-                    "functions": self.functions.iter().filter(|f| f.is_spectral()).map(|f| f.number).collect::<Vec<_>>(),
-                }),
-            });
-        }
-        Ok(out)
-    }
-
-    fn read_plane(&mut self, _image: u32, _index: PlaneIndex) -> Result<Plane> {
-        Err(Error::unsupported(
-            WATERS_ID,
-            "image planes",
-            "Waters .raw directories hold spectra and chromatograms: use `openreadout scans` or `openreadout trace`.",
-        ))
-    }
-
-    fn read_trace(
+    /// Samples `first_sample..` (at most `max_samples`) of trace `index` of [`traces`](Self::traces);
+    /// `sweep` is 0. The first channel is the time in seconds where a trace has one.
+    pub fn read_trace(
         &mut self,
         index: u32,
         sweep: u32,
@@ -2173,118 +1801,8 @@ impl Dataset for WatersRawDataset {
         })
     }
 
-    fn read_table(&mut self, index: u32, first_row: u64, max_rows: u64) -> Result<Table> {
-        let f = self.functions.get(index as usize).cloned().ok_or_else(|| {
-            Error::Usage(format!(
-                "table {index} out of range ({} functions)",
-                self.functions.len()
-            ))
-        })?;
-        let total = f.scans.len() as u64;
-        if first_row > total {
-            return Err(Error::Usage(format!(
-                "first row {first_row} past the end ({total} scans)"
-            )));
-        }
-        let n = max_rows.min(total - first_row) as usize;
-        let a = first_row as usize;
-        let mut columns = vec![
-            f.scans[a..a + n]
-                .iter()
-                .map(|s| f64::from(s.rt_min))
-                .collect(),
-        ];
-        columns.extend(self.function_values(&f, a, n)?);
-        Ok(Table {
-            table: index,
-            first_row,
-            columns,
-        })
-    }
-
-    fn visit_scan_headers(
-        &mut self,
-        run: u32,
-        first: u64,
-        visit: &mut dyn FnMut(rawbridge_core::ScanHeader) -> bool,
-    ) -> Result<bool> {
-        if run == 1 && self.drift_count() > 0 {
-            for k in first..self.drift_count() {
-                let h = rawbridge_core::ScanHeader::from(self.drift_meta(k)?);
-                if !visit(h) {
-                    break;
-                }
-            }
-            return Ok(true);
-        }
-        if run != 0 {
-            return Err(Error::Usage(format!(
-                "run {run} out of range (this MassLynx .raw holds {} runs)",
-                if self.drift_count() > 0 { 2 } else { 1 }
-            )));
-        }
-        for i in first..self.order.len() as u64 {
-            if !visit(self.header_at(i)?) {
-                break;
-            }
-        }
-        Ok(true)
-    }
-
-    fn set_lock_mass(&mut self, reference_mz: Option<f64>) -> Result<bool> {
-        let refs: Vec<u64> = self
-            .order
-            .iter()
-            .enumerate()
-            .filter(|(_, (fi, _))| self.functions[*fi].is_reference())
-            .map(|(k, _)| k as u64)
-            .collect();
-        if refs.is_empty() {
-            return Ok(false);
-        }
-        let reference = reference_mz
-            .or(self.extern_info.lock_mass)
-            .filter(|m| m.is_finite() && *m > 0.0)
-            .ok_or_else(|| {
-                Error::Usage(
-                    "this file records no Lock Mass: give the lock compound's m/z (--lock-mass MZ)"
-                        .into(),
-                )
-            })?;
-        self.lock = None;
-        let mut measured = Vec::new();
-        for k in refs {
-            let sp = self.spectrum_at(k)?;
-            let flagged: Vec<f64> = sp
-                .extra
-                .get("lock_mass_peak_mz")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_f64).collect())
-                .unwrap_or_default();
-            if let (Some(t), Some(m)) = (
-                sp.rt_s,
-                measure_lock_peak(&sp.mz, &sp.intensity, &flagged, reference),
-            ) {
-                measured.push((t, reference / m));
-            }
-        }
-        if measured.is_empty() {
-            return Err(Error::unsupported(
-                WATERS_ID,
-                format!("lock-mass correction at m/z {reference}"),
-                format!(
-                    "No lock-spray scan holds a peak within {LOCK_WINDOW_PPM} ppm of {reference}; check the lock compound's m/z."
-                ),
-            ));
-        }
-        self.lock = Some(LockCorrection {
-            reference_mz: reference,
-            points: measured,
-        });
-        Ok(true)
-    }
-
-    fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
+    /// Spectrum `spectrum` (0-based) of run `index` of [`runs`](Self::runs).
+    pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         if index == 1 && self.drift_count() > 0 {
             return self.drift_spectrum(spectrum);
         }
@@ -2300,7 +1818,8 @@ impl Dataset for WatersRawDataset {
         self.spectrum_at(spectrum)
     }
 
-    fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
+    /// Index of the spectrum with scan number `scan_number` in run `run`.
+    pub fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
         if run == 1 {
             // Per-bin scan numbers count within a function; the lowest-numbered one wins.
             let Some(&(first, ..)) = self
@@ -2336,219 +1855,5 @@ impl Dataset for WatersRawDataset {
             .iter()
             .position(|&(f, s)| f == first && s as u64 + 1 == scan_number)
             .map(|i| i as u64))
-    }
-
-    fn check(&mut self) -> Result<CheckReport> {
-        let mut r = CheckReport::new(self.path.display().to_string(), WATERS_ID);
-        r.performed("_HEADER.TXT present and parsed ($$ key: value lines)");
-        r.performed("_FUNCnnn.IDX: whole 22- or 30-byte records; scan offsets/counts inside _FUNCnnn.DAT; retention times non-decreasing");
-        r.performed("_FUNCTNS.INF holds one 416-byte block per function");
-        r.performed("4-byte MRM values: each scan's decoded values sum to the stored TIC");
-        r.performed("_CHROnnn.DAT: whole (time, value) pairs after the 128-byte header");
-        if self.header.is_empty() {
-            r.push(Finding::warning(
-                "missing_header",
-                "_HEADER.TXT is missing or has no $$ lines",
-            ));
-        }
-        if let Some(len) = self.functions_inf_len {
-            if len % FUNCTION_BLOCK as u64 != 0 {
-                r.push(Finding::warning(
-                    "bad_functions_inf",
-                    format!("_FUNCTNS.INF is {len} bytes, not a multiple of {FUNCTION_BLOCK}"),
-                ));
-            } else if len / FUNCTION_BLOCK as u64 != self.functions.len() as u64 {
-                r.push(Finding::warning(
-                    "function_count_mismatch",
-                    format!(
-                        "_FUNCTNS.INF describes {} functions, {} _FUNCnnn.IDX files found",
-                        len / FUNCTION_BLOCK as u64,
-                        self.functions.len()
-                    ),
-                ));
-            }
-        }
-        for f in self.functions.clone() {
-            let name = f.label();
-            if f.idx_len % f.idx_record_len as u64 != 0 {
-                r.push(Finding::error(
-                    "truncated",
-                    format!(
-                        "_{name}.IDX is {} bytes, not whole {}-byte records",
-                        f.idx_len, f.idx_record_len
-                    ),
-                ));
-            }
-            let Some(dat_len) = f.dat_len else {
-                r.push(Finding::error(
-                    "missing_file",
-                    format!("_{name}.DAT is missing"),
-                ));
-                continue;
-            };
-            let bpv = f.bytes_per_value.unwrap_or(0);
-            let mut outside = 0;
-            for s in &f.scans {
-                let end = s
-                    .offset
-                    .saturating_add(u64::from(s.count).saturating_mul(bpv.max(1)));
-                if end > dat_len {
-                    outside += 1;
-                }
-            }
-            let total: u64 = f.scans.iter().map(|s| u64::from(s.count)).sum();
-            if (f.bytes_per_value.is_none() || (total > 0 && dat_len % total != 0))
-                && !f.scans.is_empty()
-                && outside == 0
-            {
-                r.push(Finding::error(
-                    "truncated",
-                    format!("_{name}.DAT is {dat_len} bytes, not a whole number of bytes for the {total} values the index lists"),
-                ));
-            } else if outside > 0 {
-                r.push(Finding::error(
-                    "truncated",
-                    format!("{outside} scans of {name} point past the end of _{name}.DAT"),
-                ));
-            }
-            if f.scans.windows(2).any(|w| w[1].rt_min < w[0].rt_min) {
-                r.push(Finding::warning(
-                    "time_not_monotonic",
-                    format!("{name}: retention times decrease somewhere"),
-                ));
-            }
-            if let Some(l) = &f.stats_layout {
-                let n = l.record_count(f.stats.len());
-                if n != f.scans.len() {
-                    r.push(Finding::warning(
-                        "statistics_count_mismatch",
-                        format!("_{name}.STS holds {n} records for {} scans", f.scans.len()),
-                    ));
-                }
-            }
-            if f.decodable() && bpv == 4 && outside == 0 {
-                let path = self.dat_path(f.number);
-                if let Ok(mut h) = self.fs.open(&path) {
-                    let bytes = read_range(&mut h, &path, 0, dat_len)?;
-                    let mut bad = 0u64;
-                    for s in &f.scans {
-                        let sum: f64 = (0..s.count as usize)
-                            .filter_map(|c| le_u32(&bytes, s.offset as usize + 4 * c))
-                            .map(decode_packed32)
-                            .sum();
-                        let t = f64::from(s.stored_tic);
-                        if (sum - t).abs() > 1e-5 * t.abs().max(1.0) {
-                            bad += 1;
-                        }
-                    }
-                    if bad > 0 {
-                        r.push(Finding::warning("tic_mismatch", format!("{name}: {bad} scans whose decoded values do not sum to the stored TIC")));
-                    }
-                }
-            }
-        }
-        if !self.order.is_empty() {
-            r.performed("spectra: decoded the first and last spectrum of every scanning function");
-            let mut probes = Vec::new();
-            for (fi, f) in self.functions.iter().enumerate() {
-                if !f.is_spectral() || f.scans.is_empty() {
-                    continue;
-                }
-                for si in [0, f.scans.len() - 1] {
-                    if let Some(i) = self.order.iter().position(|&x| x == (fi, si)) {
-                        probes.push(i as u64);
-                    }
-                }
-            }
-            for i in probes {
-                if let Err(e) = self.spectrum_at(i) {
-                    r.push(Finding::error("undecodable", format!("spectrum {i}: {e}")));
-                }
-            }
-        }
-        if self.drift_count() > 0 {
-            r.performed("drift bins (_funcNNN.cdt): decoded the first and last scan of every drift-resolved function and checked that its bins sum to the stored drift-summed spectrum");
-            let mut probes = Vec::new();
-            for (fi, f) in self.functions.iter().enumerate() {
-                let Some((ix, _)) = &f.drift else { continue };
-                if ix.trailing != 0 {
-                    r.push(Finding::error(
-                        "truncated",
-                        format!(
-                            "_func{:03}.ind: {} bytes after the last whole scan block",
-                            f.number, ix.trailing
-                        ),
-                    ));
-                }
-                let scans: Vec<(usize, u64)> = self
-                    .drift_order
-                    .iter()
-                    .filter(|e| e.0 == fi)
-                    .map(|e| (e.1, e.3))
-                    .collect();
-                if let (Some(&a), Some(&b)) = (scans.first(), scans.last()) {
-                    probes.push((fi, a.0, a.1));
-                    if b != a {
-                        probes.push((fi, b.0, b.1));
-                    }
-                }
-            }
-            for (fi, si, run0) in probes {
-                if let Err(e) = self.decode_drift(fi, si, run0) {
-                    r.push(Finding::error("drift_undecodable", e.to_string()));
-                }
-            }
-        }
-        for a in &self.analog {
-            if a.trailing != 0 {
-                r.push(Finding::error(
-                    "truncated",
-                    format!(
-                        "{}: {} bytes after the last whole (time, value) pair",
-                        a.file, a.trailing
-                    ),
-                ));
-            }
-        }
-        Ok(r)
-    }
-}
-
-#[cfg(test)]
-mod lock_tests {
-    use super::*;
-
-    /// The first lock-spray scan of `ATEHLSTLSEK_profile.raw`: a weak lock peak at 684.369 next
-    /// to a stronger unrelated one at 684.209; the lock peak is the significant maximum nearest
-    /// the reference.
-    #[test]
-    fn lock_peak_is_the_nearest_significant_maximum() {
-        let mz = [
-            684.186, 684.198, 684.209, 684.221, 684.358, 684.369, 684.380,
-        ];
-        let it = [52.0f32, 111.0, 231.0, 176.0, 10.0, 35.0, 18.0];
-        let m = measure_lock_peak(&mz, &it, &[], 684.3469).unwrap();
-        assert!((m - 684.3727).abs() < 0.001, "{m}");
-        // a flagged lock peak wins; nothing near the reference gives none
-        assert_eq!(
-            measure_lock_peak(&mz, &it, &[684.35], 684.3469),
-            Some(684.35)
-        );
-        assert_eq!(measure_lock_peak(&mz, &it, &[], 600.0), None);
-    }
-
-    #[test]
-    fn factor_averages_nearby_lock_scans() {
-        let l = LockCorrection {
-            reference_mz: 554.2615,
-            points: vec![(1.5, 0.9), (100.0, 1.0), (130.0, 1.2), (1000.0, 2.0)],
-        };
-        assert!((l.factor(110.0) - 1.1).abs() < 1e-12);
-        assert!((l.factor(30.0) - 0.9).abs() < 1e-12);
-        assert!(
-            (l.factor(500.0) - 1.2).abs() < 1e-12,
-            "nearest when none within 60 s"
-        );
-        assert!((l.factor(5000.0) - 2.0).abs() < 1e-12);
     }
 }
