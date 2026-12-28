@@ -31,6 +31,7 @@
 //! # }
 //! ```
 
+mod container;
 mod error;
 pub mod lcd;
 pub mod quad;
@@ -68,9 +69,7 @@ pub enum LcdKind {
 /// public files carry empty ones of other kinds (MTBLS1960, single quadrupole, has an empty
 /// `TLM Raw Data`; PXD080316 and PXD080393, SRM, have an empty `QTFL RawData`).
 pub fn kind(path: &std::path::Path) -> Result<LcdKind> {
-    let mut c = cfb::open(path).map_err(|e| {
-        Error::Malformed(format!("[Reader_Shimadzu] not an OLE2 compound file ({e})"))
-    })?;
+    let mut c = container::Container::open(path)?;
     Ok(if c.is_stream("/QTFL RawData/Mass Parameters") {
         LcdKind::Qtof
     } else if c.is_stream("/TLM Raw Data/MS Raw Data") {

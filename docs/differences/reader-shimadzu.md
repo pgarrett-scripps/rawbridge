@@ -6,7 +6,7 @@ pwiz reads `.lcd` files through Shimadzu's Windows SDK. The pwiz glue (`Reader_S
 `SpectrumList_Shimadzu`, `ChromatogramList_Shimadzu`, `Reader_Shimadzu_Detail`) is ported line by line.
 The SDK is replaced by `crate::lcd`, a clean-room decoder written from the fixture's data streams next to the
 oracle's output. No vendor binary, SDK, DLL or vendor API source was opened, and no code was taken from
-another reader. The OLE2 container is read with the `cfb` crate (MIT, crates.io).
+another reader. The OLE2 container is read with `rawbridge-core` (MS-CFB specification).
 
 ## Decoder choice
 

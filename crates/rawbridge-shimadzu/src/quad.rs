@@ -15,9 +15,10 @@
 //! TIC, scan time, polarity and scan window matches.
 
 use crate::Result;
+use crate::container::Container;
 use crate::lcd::{
-    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at,
-    u32_at, u64_at, unsupported,
+    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, u16_at, u32_at,
+    u64_at, unsupported,
 };
 use rawbridge_core::{AcquisitionType, RunInfo};
 use std::path::Path;
@@ -134,8 +135,7 @@ impl QuadFile {
     /// against the verified layout.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut c =
-            cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
+        let mut c = Container::open(path)?;
         if !c.is_stream("/Mass Raw Data/MS Raw Data") {
             return Err(unsupported(
                 "no Mass Raw Data/MS Raw Data stream (not single-quadrupole data)",
@@ -146,7 +146,7 @@ impl QuadFile {
         // itself, whose size and intensity sum are checked. Models other than the LCMS-2020
         // keep their method elsewhere.
         let events = if c.exists(method) {
-            read_stream(&mut c, method).and_then(|b| parse_method_events(&b))
+            c.read(method).and_then(|b| parse_method_events(&b))
         } else {
             Err(unsupported(format!(
                 "no {method}; only the LCMS-2020 method layout is known"
@@ -157,10 +157,10 @@ impl QuadFile {
             warnings.push(format!("scan windows left out: {e}"));
             Vec::new()
         });
-        let raw = read_stream(&mut c, "/Mass Raw Data/MS Raw Data")?;
-        let idx = read_stream(&mut c, "/Mass Raw Data/Spectrum Index")?;
-        let rt = read_stream(&mut c, "/Mass Raw Data/Retention Time")?;
-        let tic = read_stream(&mut c, "/Mass Raw Data/TIC Data")?;
+        let raw = c.read("/Mass Raw Data/MS Raw Data")?;
+        let idx = c.read("/Mass Raw Data/Spectrum Index")?;
+        let rt = c.read("/Mass Raw Data/Retention Time")?;
+        let tic = c.read("/Mass Raw Data/TIC Data")?;
         if !idx.len().is_multiple_of(4) || idx.is_empty() {
             return Err(malformed(
                 "Mass Raw Data/Spectrum Index is not a list of u32 offsets",
@@ -235,17 +235,14 @@ impl QuadFile {
             });
         }
         let system_name = if c.exists("/GUMM_Information/GUMMSubStg/SystemInformation") {
-            parse_system_name(&read_stream(
-                &mut c,
-                "/GUMM_Information/GUMMSubStg/SystemInformation",
-            )?)
+            parse_system_name(&c.read("/GUMM_Information/GUMMSubStg/SystemInformation")?)
         } else {
             None
         }
         // empty is an unknown instrument, like a name without a known model
         .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
-            parse_analysis_date(&read_stream(&mut c, "/File Property")?)
+            parse_analysis_date(&c.read("/File Property")?)
         } else {
             None
         };
