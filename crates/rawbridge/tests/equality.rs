@@ -1,6 +1,6 @@
 //! The API's spectra equal msconvert's conversion of the same file.
 //!
-//! For each vendor fixture: msconvert-rs reads the file with the same reader settings and
+//! For each vendor fixture: `rawbridge convert` reads the file with the same reader settings and
 //! writes mzML (its default encoding: 64-bit m/z, 32-bit intensity) to a temporary file;
 //! rawbridge then opens both the vendor file and that mzML, and every spectrum must agree on
 //! native id, MS level, RT, m/z, intensity and precursors (selected m/z, charge, intensity,
@@ -61,7 +61,7 @@ fn scratch(name: &str) -> PathBuf {
     dir.join(name)
 }
 
-/// msconvert-rs's conversion of `path` to mzML, with the reader config `settings` mean.
+/// `rawbridge convert`'s conversion of `path` to mzML, with the reader config `settings` mean.
 #[cfg(all(
     feature = "mzml",
     any(
@@ -310,7 +310,7 @@ fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
     None
 }
 
-/// Open `path` and the msconvert-rs mzML of it through rawbridge and compare every spectrum.
+/// Open `path` and the `rawbridge convert` mzML of it through rawbridge and compare every spectrum.
 #[cfg(all(
     feature = "mzml",
     any(
@@ -345,7 +345,7 @@ fn assert_equal(
 #[test]
 fn thermo_equals_msconvert() {
     // msconvert writes profile scans as stored unless asked to peak-pick, so compare with
-    // centroid = false; the centroid default is checked against sage-plus-raw separately.
+    // centroid = false; the centroid default is checked against rawbridge-thermo separately.
     let settings = Settings {
         thermo: rawbridge::ThermoSettings {
             centroid: false,
@@ -355,8 +355,8 @@ fn thermo_equals_msconvert() {
         },
         ..Settings::default()
     };
-    // IT-HCD-SPS.raw is left out: msconvert-rs refuses it (turbo scan rate, a fail-closed
-    // gate), while rawbridge reads it as sage-plus-raw does.
+    // IT-HCD-SPS.raw is left out: `rawbridge convert` refuses it (turbo scan rate, a fail-closed
+    // gate), while the library reads it.
     for name in [
         "BSA-FT-HCD.raw",
         "FT-HCD-MSX.raw",
@@ -402,13 +402,13 @@ fn thermo_equals_msconvert() {
 /// The default `centroid = true` against msconvert's `peakPicking vendor` for Thermo
 /// (`SpectrumList_Thermo::spectrum_centroided`), compared in memory. msconvert refuses vendor
 /// centroiding of an ion-trap profile scan (no stored centroids); those scans are counted, not
-/// compared. source_cid_test_3scans.raw and IT-HCD-SPS.raw are refused by msconvert-rs as a whole
+/// compared. source_cid_test_3scans.raw and IT-HCD-SPS.raw are refused by `rawbridge convert` as a whole
 /// (turbo scan rate, a fail-closed gate), so they are not here.
 #[cfg(feature = "thermo-msconvert")]
 #[test]
 fn thermo_centroid_equals_msconvert_vendor_peak_picking() {
-    // IT-HCD-SPS.raw is left out: msconvert-rs refuses it (turbo scan rate, a fail-closed
-    // gate), while rawbridge reads it as sage-plus-raw does.
+    // IT-HCD-SPS.raw is left out: `rawbridge convert` refuses it (turbo scan rate, a fail-closed
+    // gate), while the library reads it.
     for name in [
         "BSA-FT-HCD.raw",
         "FT-HCD-MSX.raw",
@@ -471,7 +471,7 @@ fn thermo_centroid_equals_msconvert_vendor_peak_picking() {
 }
 
 /// With the default `precursors = "reader"`, MSX (multiplexed) scans differ from msconvert:
-/// msconvert lists one precursor per isolation window; rawbridge, like sage-plus-raw, reports the
+/// msconvert lists one precursor per isolation window; rawbridge, like rawbridge-thermo, reports the
 /// reader's single precursor. Everything else must match, and the one precursor must be one of
 /// msconvert's windows. (`precursors = "msconvert"` matches exactly: see the tests above, and
 /// FT-HCD-MSX.raw in them.)
@@ -657,7 +657,7 @@ fn shimadzu_equals_msconvert() {
     }
 }
 
-/// MGF written by msconvert-rs reads back with the same MS2 peaks and precursors.
+/// MGF written by `rawbridge convert` reads back with the same MS2 peaks and precursors.
 #[cfg(all(feature = "thermo-msconvert", feature = "mgf"))]
 #[test]
 fn mgf_round_trip() {
@@ -718,7 +718,7 @@ fn mgf_round_trip() {
     let _ = std::fs::remove_file(out);
 }
 
-/// mzMLb written by msconvert-rs reads back equal to the vendor file (feature `mzmlb`).
+/// mzMLb written by `rawbridge convert` reads back equal to the vendor file (feature `mzmlb`).
 #[cfg(all(feature = "thermo-msconvert", feature = "mzmlb"))]
 #[test]
 fn mzmlb_round_trip() {
@@ -1132,7 +1132,7 @@ fn peak_picking_rejects_bad_ms_levels() {
     }
 }
 
-/// With `peak_picking` on, the Waters and Agilent profile fixtures equal msconvert-rs's
+/// With `peak_picking` on, the Waters and Agilent profile fixtures equal `rawbridge convert`'s
 /// conversion with the same `--filter` (Settings::peak_picking's msconvert_filter).
 #[cfg(all(feature = "waters", feature = "agilent", feature = "mzml"))]
 #[test]
@@ -1321,7 +1321,7 @@ fn assert_analyzer_matches_reference(run: &rawbridge::Run, reference: &Path) -> 
 
 /// `Spectrum::mass_analyzer` per vendor: the last analyzer of the instrument configuration
 /// msconvert assigns each scan. Pinned per fixture, and checked against ProteoWizard's reference
-/// mzML where the fixture has one (the `*_equals_msconvert` tests check it against msconvert-rs's
+/// mzML where the fixture has one (the `*_equals_msconvert` tests check it against `rawbridge convert`'s
 /// mzML for every spectrum).
 #[cfg(all(
     feature = "thermo",
@@ -1483,7 +1483,7 @@ fn mass_analyzer_per_vendor() {
     }
 }
 
-/// The analyzer terms rawbridge names are the PSI-MS terms msconvert-rs's CV has.
+/// The analyzer terms rawbridge names are the PSI-MS terms `rawbridge convert`'s CV has.
 #[cfg(feature = "msc")]
 #[test]
 fn mass_analyzer_terms_are_psi_ms() {

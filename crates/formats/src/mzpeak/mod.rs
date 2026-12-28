@@ -1,4 +1,4 @@
-//! Experimental mzPeak writer and reader (an msconvert-rs extra; ProteoWizard has no mzPeak).
+//! Experimental mzPeak writer and reader (a rawbridge extra; ProteoWizard has no mzPeak).
 //!
 //! mzPeak is the HUPO-PSI columnar format for mass spectrometry data: Parquet tables in a
 //! stored ZIP archive, indexed by `mzpeak_index.json`. This crate implements the draft

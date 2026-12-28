@@ -10,10 +10,7 @@ Pure-Rust readers for Bruker `.d` acquisitions, part of
 | `minitdf` | no (implies `tdf`) | `rawbridge_bruker::tdf::MiniTdfReader` | ProteoScape miniTDF spectra (Parquet; builds the C `zstd` library) |
 | `baf` | yes | `rawbridge_bruker::baf` | BAF acquisitions (`analysis.baf`: maXis, impact, micrOTOF, solariX, apex) |
 
-This crate merges rawbridge-bruker-tdf (formerly sage-plus-tdf) and rawbridge-bruker-baf
-(formerly sage-plus-baf). Each module keeps its old crate root's API:
-`rawbridge_bruker_tdf::X` is `rawbridge_bruker::tdf::X` and `rawbridge_bruker_baf::X` is
-`rawbridge_bruker::baf::X`.
+The modules were the crates `sage-plus-tdf` and `sage-plus-baf`.
 
 The minimum supported Rust version is 1.97 (edition 2024).
 
@@ -98,6 +95,6 @@ kept; see `NOTICE.md`.
 No Bruker SDK code or binaries are included. rawbridge is not affiliated with or endorsed by
 Bruker or any other instrument vendor.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
-[`fuzz/README.md`](fuzz/README.md), [RELEASING.md](RELEASING.md) and
+See [CONTRIBUTING.md](https://github.com/pgarrett-scripps/rawbridge/blob/main/CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md), [`fuzz/README.md`](fuzz/README.md) and
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

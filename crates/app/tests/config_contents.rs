@@ -414,7 +414,7 @@ fn parse_err(base: &Path, args: &[&str]) -> String {
     }
 }
 
-/// `--mzPeak` (an msconvert-rs extra): selects the format and `.mzpeak`, counts as a format
+/// `--mzPeak` (a rawbridge extra): selects the format and `.mzpeak`, counts as a format
 /// flag, and matches only its exact name, so pwiz's abbreviation handling is unchanged.
 #[test]
 fn mzpeak_extra() {

@@ -91,7 +91,7 @@ pub enum Format {
     Mz5,
     /// `--mzMLb`
     MzMLb,
-    /// `--mzPeak`: an msconvert-rs extra (not in pwiz), experimental.
+    /// `--mzPeak`: a rawbridge extra (not in pwiz), experimental.
     MzPeak,
 }
 

@@ -11,7 +11,7 @@
 //! [`DENY_BYTES`] (the process then aborts with "memory allocation of N bytes failed").
 //!
 //! The fixtures are the pwiz vendor-reader test data under `~/.cache/msconvert-rs` (and, for
-//! mzMLb and mz5, pwiz's and msconvert-rs's outputs in `~/.cache/msconvert-rs/oracle-hdf5`); a
+//! mzMLb and mz5, pwiz's and `rawbridge convert`'s outputs in `~/.cache/msconvert-rs/oracle-hdf5`); a
 //! test whose fixture is absent prints "skipped" and passes. `ROBUSTNESS_CASES=N` changes the cases per
 //! fixture (default per test, sized to run in about 20 s in a debug build);
 //! `ROBUSTNESS_TRACE=1` prints each case before it runs; `ROBUSTNESS_SEED=S` changes the random positions.
@@ -132,7 +132,7 @@ fn fixture(vendor: &str, name: &str) -> Option<PathBuf> {
 }
 
 /// An HDF5 file (mzMLb or mz5) from the HDF5 oracle cache: `out/` holds pwiz's files,
-/// `candidate/` msconvert-rs's (written by hdf5-pure).
+/// `candidate/` `rawbridge convert`'s (written by hdf5-pure).
 fn hdf5_fixture(kind: &str, name: &str, cell: &str, ext: &str) -> Option<PathBuf> {
     let dir = home()?
         .join(".cache/msconvert-rs/oracle-hdf5")
@@ -579,8 +579,8 @@ fn thermo_raw_isolation_offsets() {
     );
 }
 
-/// A public Thermo RAW file under ~/Data/public/rawbridge/thermo (fetched for Thermo round 2,
-/// SHA-256 in rawbridge's thermo_public_data.rs).
+/// A public Thermo RAW file under ~/Data/public/rawbridge/thermo (SHA-256 in
+/// rawbridge's thermo_public_data.rs).
 fn public_thermo(dataset: &str, name: &str) -> Option<PathBuf> {
     let path = home()?.join(format!("Data/public/rawbridge/thermo/{dataset}/{name}"));
     if path.exists() {
@@ -622,7 +622,7 @@ fn thermo_raw_pda_and_cad() {
     }
 }
 
-/// Source CID scans (read since Thermo round 2): the scan events' source fragmentation values.
+/// Source CID scans: the scan events' source fragmentation values.
 #[test]
 fn thermo_raw_source_cid() {
     mutate("Thermo", "source_cid_test_3scans.raw", &[""], 160);
@@ -1182,7 +1182,7 @@ fn hdf5_mz5_pwiz() {
     }
 }
 
-/// mzMLb written by msconvert-rs (hdf5-pure: version 3 superblock, extensible arrays).
+/// mzMLb written by `rawbridge convert` (hdf5-pure: version 3 superblock, extensible arrays).
 #[test]
 fn hdf5_mzmlb_hdf5_pure() {
     if let Some(p) = hdf5_fixture("candidate", "DDA_IsolationWindow", "mzmlb", "mzMLb") {

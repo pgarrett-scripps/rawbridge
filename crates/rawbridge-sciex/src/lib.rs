@@ -2,13 +2,13 @@
 //! acquisition method (experiments, MRM transitions with their scheduling windows), sample
 //! information, the scan index, MRM intensities and TripleTOF time-of-flight scans with the
 //! per-scan calibration and data-dependent precursors. `.wiff2` files are recognised and
-//! refused: they are encrypted (see `docs/legal/clean-room-policy.md`).
+//! refused: they are encrypted (see OpenReadout's `docs/legal/clean-room-policy.md`).
 //!
 //! Derived from public MetaboLights data sets compared against the depositors' own
 //! conversions. The `.wiff` container is read with `openreadout-core`'s compound-file reader.
-//! No vendor library is used, linked or consulted; see `docs/provenance/sciex-wiff.md`.
+//! No vendor library is used, linked or consulted; see OpenReadout's `docs/provenance/sciex-wiff.md`.
 //!
-//! Layout and vocabulary: `docs/formats/sciex-wiff.md`.
+//! Layout and vocabulary: OpenReadout's `docs/formats/sciex-wiff.md`.
 //!
 //! # Example
 //!

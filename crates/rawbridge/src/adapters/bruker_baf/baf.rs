@@ -1,5 +1,5 @@
 // What pwiz's vendor API (BAF2SQL through pwiz_aux CompassData) reports for a BAF acquisition,
-// reconstructed on the open BAF decoder `sage-plus-baf` (a fork of OpenReadout
+// reconstructed on the open BAF decoder `rawbridge-bruker` (a fork of OpenReadout
 // `openreadout-bruker-tims`, MIT OR Apache-2.0; module `baf`, layout in its
 // docs/formats/bruker-baf.md). No vendor binary or vendor API source was consulted; every rule
 // below that is not a direct decoder value was observed against msconvert 3.0.26121 output on
@@ -11,6 +11,7 @@
 //! fixture verified.
 
 use super::self_check::SelfCheck;
+use crate::adapters::bruker::common::find_ci;
 use rawbridge_bruker::baf::baf::calibration::{Calibration, parse_payload};
 use rawbridge_bruker::baf::baf::dataset::BafDataset;
 use rawbridge_bruker::baf::baf::records::{
@@ -26,7 +27,7 @@ use rawbridge_msdata::warning;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 /// The writer id of the FT-ICR BAF verified against oracle output (fixture CsI_Pos_0_G1_000003.d).
@@ -49,9 +50,7 @@ pub(crate) const SOLARIX_WRITER: &str = "AIDA4.7.436.6";
 const TAG_INSTRUMENT: u32 = 0xBFA0_0024;
 /// First bytes of the HyStar LC trace file `<name>.u2` beside analysis.baf. pwiz reads a BAF+U2
 /// acquisition's spectra from the BAF only: msconvert 3.0.26121 writes no spectrum or
-/// chromatogram from the `.u2`, whether it is the empty 7168-byte file (compact PXD073886,
-/// impact II PXD071586, maXis MTBLS7727 and maXis 4G PXD013039) or a 14 MB UV trace (micrOTOF-Q
-/// II MTBLS2). A `.u2` without this header fails closed.
+/// chromatogram from the `.u2`, whether it is the empty 7168-byte file or a UV trace. A `.u2` without this header fails closed.
 pub(crate) const U2_MAGIC: &[u8] = b"#BFALCCHROM#";
 
 /// Scan mode (scan-type byte 2) of broad-band CID on Q-TOFs.
@@ -566,9 +565,7 @@ pub(crate) fn solarix_serial(rec: &[u8]) -> Result<String> {
 }
 
 /// `getInstrumentSource` of a Q-TOF from `Source_Type` in the segment variable lists (the
-/// decoder's vendor metadata): 1 is ESI (maXis plus PXD078006, impact II PXD071586, maXis
-/// MTBLS7727, micrOTOF-Q II MTBLS2), 9 is nano-ESI (maXis 4G PXD013039), 11 is
-/// nano-ESI (compact PXD073886). Other values, or lists that disagree, fail closed.
+/// decoder's vendor metadata): 1 is ESI, 9 and 11 are nano-ESI. Other values, or lists that disagree, fail closed.
 pub(crate) fn qtof_source(meta: &serde_json::Value) -> Result<IonSource> {
     let mut values = Vec::new();
     for seg in meta["segments"].as_array().into_iter().flatten() {
@@ -1186,23 +1183,6 @@ impl BafData {
         }
         Ok((sp.mz, sp.intensity.into_iter().map(f64::from).collect()))
     }
-}
-
-/// `dir/name`, matching the name case-insensitively.
-pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
-    if exact.is_file() {
-        return Some(exact);
-    }
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| {
-            p.is_file()
-                && p.file_name()
-                    .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
-        })
 }
 
 #[cfg(test)]

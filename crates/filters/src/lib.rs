@@ -2,7 +2,6 @@
 //!
 //! Ported from ProteoWizard pwiz/analysis/spectrum_processing/SpectrumListFactory.cpp and
 //! pwiz/analysis/chromatogram_processing/ChromatogramListFactory.cpp at ed8dc8a (Apache-2.0).
-//! Owner of the framework and registry: S1-filters.
 //!
 //! | pwiz | here |
 //! | --- | --- |
@@ -20,7 +19,7 @@
 //! | `MZTolerance` | [`MzTolerance`] |
 //! | `parseKeyValuePair` | [`args::parse_key_value_pair`] |
 //!
-//! How to add a filter: docs/clone/FILTERS-HOWTO.md.
+//! To add a filter: write its module with an `ENTRY` and list that in [`registry`].
 
 #![warn(missing_docs)]
 

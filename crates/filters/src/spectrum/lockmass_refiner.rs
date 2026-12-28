@@ -11,22 +11,20 @@
 //! this wrapper's data processing (so mzML spectra gain a
 //! `dataProcessingRef`).
 //!
-//! # Hook for the Waters reader (S4-waters)
+//! # Hook for the Waters reader
 //!
-//! No Waters raw reader exists in this build yet, so every list takes the
-//! non-Waters path, exactly as pwiz does for non-Waters input. The Waters
-//! reader plugs in through two pieces defined here:
+//! The Waters reader is in another crate and plugs in through two pieces
+//! defined here:
 //!
-//! 1. implement [`WatersLockmassSpectrumList`] for its spectrum list type
+//! 1. it implements [`WatersLockmassSpectrumList`] for its spectrum list type
 //!    (pwiz `SpectrumList_Waters::spectrum(index, detailLevel, mzPos, mzNeg,
 //!    tolerance, msLevelsToCentroid)`);
-//! 2. register a downcast with [`register_waters_lockmass_downcast`] once at
+//! 2. it registers a downcast with [`register_waters_lockmass_downcast`] once at
 //!    start-up (pwiz's `dynamic_cast`), e.g.
 //!    `|l| l.downcast_ref::<SpectrumListWaters>().map(|w| w as _)`.
 //!
-//! A reader may register the downcast before it implements the correction:
-//! the trait's default method fails closed with a precise runtime error
-//! instead of emitting uncorrected spectra.
+//! The trait's default method is an error, so that a list without the
+//! correction never gives uncorrected spectra.
 
 use crate::args;
 use crate::error::{FilterError, Result};

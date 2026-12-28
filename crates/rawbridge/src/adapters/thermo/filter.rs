@@ -1,4 +1,4 @@
-// Original work for msconvert-rs (Apache-2.0). Reimplements, from oracle output, the scan
+// Original work (Apache-2.0). Reimplements, from oracle output, the scan
 // filter text that pwiz copies from Thermo's RawFileReader (`ScanInfo::filter`); no pwiz or
 // vendor code is ported here. pwiz's own filter parser (ScanFilter.cpp) is LGPL and not used.
 

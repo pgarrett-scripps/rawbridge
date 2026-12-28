@@ -530,7 +530,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   identical, compressed bytes and `encodedLength` can differ. A default `cargo install rawbridge-cli`
   therefore builds neither HDF5 nor C zlib; libzstd remains (zstd writing, mzPeak/miniTDF Parquet).
   zstd arrays are read with ruzstd (pure Rust, values equal to libzstd's on every fixture), and the
-  `rawbridge` library's default features build no C. See docs/rawbridge/C-DEPS.md.
+  `rawbridge` library's default features build no C.
 
 - **Local maximum peak picking is faster on spectra with many gaps.** Filling in missing zero samples now
   takes time linear in the number of samples, not quadratic. The output is the same bit for bit.

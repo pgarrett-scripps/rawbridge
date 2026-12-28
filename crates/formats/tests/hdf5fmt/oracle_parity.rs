@@ -24,8 +24,7 @@
 //! no mz5 writer).
 //!
 //! Normalised before comparing: source file locations, SHA-1 checksums and the
-//! MS:1001885 command line (they encode paths), as `docs/clone/research/output-formats.md`
-//! prescribes. The test passes vacuously when no oracle cache exists.
+//! MS:1001885 command line (they encode paths). The test passes vacuously when no oracle cache exists.
 
 #[path = "../../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;

@@ -135,7 +135,7 @@ fn source_cid_matches_oracle() {
 #[test]
 #[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
 fn ltqvelos_sim_chromatograms_and_ion_trap_profiles_match_oracle() {
-    // multi-range SIM scans (sage-plus-raw 0.3.0) and ion-trap profile bin positions
+    // multi-range SIM scans and ion-trap profile bin positions
     let path = fixture("090701-LTQVelos-unittest-01.raw");
     let msd = ReaderThermo
         .read(&path, &[], 0, &ReaderConfig::default())

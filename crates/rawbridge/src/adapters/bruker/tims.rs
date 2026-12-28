@@ -7,7 +7,7 @@
 //! `TsfData` classes play for `SpectrumList_Bruker` and `ChromatogramList_Bruker`.
 //!
 //! pwiz gets the decoded data from Bruker's timsdata SDK; here it comes from the open
-//! sage-plus-tdf reader (rawbridge-bruker). Rules pwiz's own vendor_api code applies on top
+//! rawbridge-bruker reader. Rules pwiz's own vendor_api code applies on top
 //! (listed above) are ported from it; everything the SDK itself decides was reconstructed from
 //! the TDF/TSF tables and from black-box study of msconvert 3.0.26121 output. No vendor binary,
 //! SDK header or vendor-authored source was consulted. Each rule names its oracle evidence in
@@ -1619,9 +1619,9 @@ mod tests {
         }
     }
 
-    /// A crafted table (huge group count and MAX(NumScans)) used to make the reader allocate
-    /// 2 * groups * (max_scans + 1) f64 values and abort; now the work is bounded by the window
-    /// rows, and rows covering too many scans are refused before anything is allocated.
+    /// A crafted table (huge group count and MAX(NumScans)) does not make the reader
+    /// allocate 2 * groups * (max_scans + 1) values: the work is bounded by the window rows, and
+    /// rows covering too many scans are refused before anything is allocated.
     #[test]
     fn whole_frame_scans_is_bounded_by_the_window_rows() {
         let rows = vec![(7u32, window(0, 3, 500.0)), (7, window(3, 5, 510.0))];
@@ -1650,7 +1650,7 @@ mod tests {
     }
 
     /// Merging a frame's diaPASEF windows is linear: 200000 distinct windows (a crafted table)
-    /// used to take quadratic time.
+    /// must not take quadratic time.
     #[test]
     fn merge_dia_windows_is_linear() {
         let windows: Vec<Window> = (0..200_000u32)

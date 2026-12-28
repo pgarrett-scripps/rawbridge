@@ -514,8 +514,7 @@ fn one_handle_decodes_what_two_handles_do() {
 /// The instrument status log of every public fixture decodes, and each scan
 /// sees the last record written at or before its own start time.
 ///
-/// The header used to be looked for at the record address, where there is no
-/// header, so the log never decoded at all (upstream OpenTFRaw e5f4aff).
+/// The header is not at the record address (upstream OpenTFRaw e5f4aff).
 #[test]
 #[ignore = "requires downloaded public fixtures, run by CI"]
 fn the_instrument_status_log_decodes_on_every_public_fixture() {

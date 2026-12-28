@@ -1,6 +1,6 @@
 //! An open Sciex `.wiff` (+ `.wiff.scan`): method, sample and scan index read from the compound
 //! file at open, scan data read lazily from `.wiff.scan`.
-//! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -275,7 +275,7 @@ fn scan_file(fs: &Fs, wiff: &Path) -> Option<PathBuf> {
 /// Sample `n`'s acquisition start in `SampleTable`: one 30-byte record per sample from 0x30
 /// (u16 sample count at 0x2A), each starting with its u16 sample number, the start as a u32 at
 /// +0x0E. A record whose number is not `n` is not used, except that sample 1 keeps upstream's
-/// fixed read at 0x3E (sage-plus: upstream reads sample 1 only; checked on all ten samples of
+/// fixed read at 0x3E (upstream reads sample 1 only; checked on all ten samples of
 /// Enolase_repeats_AQv1.4.2.wiff against ProteoWizard).
 fn sample_start(table: &[u8], n: u32) -> Option<u32> {
     const FIRST: usize = 0x30;
@@ -290,7 +290,7 @@ fn sample_start(table: &[u8], n: u32) -> Option<u32> {
 
 /// The acquisition computer's UTC offset (seconds, a whole quarter hour), from the first
 /// sample's start. `SampleTable` holds the local clock stored as seconds since 1970 as if it
-/// were UTC (`docs/provenance/sciex-wiff.md`, 2026-09-26). The compound file's storages carry
+/// were UTC (OpenReadout's provenance log). The compound file's storages carry
 /// creation times in UTC ([MS-CFB]); the earliest is within a second of the first start, so
 /// their difference, rounded to a quarter hour, is the offset. Later samples start after the
 /// file was created and use this same offset.
@@ -358,7 +358,7 @@ impl SciexDataset {
         Self::open_input_method(input, 1)
     }
 
-    /// sage-plus: [`SciexDataset::open`] describing acquisition method `method` (1-based,
+    /// [`SciexDataset::open`] describing acquisition method `method` (1-based,
     /// `MethodSubtree/Method<method>`) instead of the first. A `.wiff` may hold several methods,
     /// each sample naming its own in `SampleSubtree/SampleTable`.
     pub fn open_method(path: &Path, method: u32) -> Result<Self> {
@@ -447,7 +447,7 @@ impl SciexDataset {
                 .map_or(0, |b| tdc_step(&b));
             let scheduled_window_s = read_stream(&cfb, &mut f, &path, &format!("{dir}/sMRM"))
                 .and_then(|b| parse_smrm_window_s(&b));
-            // sage-plus: an MRM experiment that is not scheduled stores each transition's dwell
+            // an MRM experiment that is not scheduled stores each transition's dwell
             // time (ms) where a scheduled one stores its expected retention time. Checked on
             // PressureTrace1.wiff (Analyst 1.7.0, `sMRM` flag 0): 33 transitions of 20 ms plus a
             // 5 ms pause each make the measured 0.825 s cycle.
@@ -1448,9 +1448,8 @@ impl SciexDataset {
 }
 
 /// Windows of a scheduled MRM experiment whose sample stores none (`sMRMPro_adw_Times` absent):
-/// each transition's expected retention time ± half the method's detection window, in ms
-/// (docs/provenance/sciex-wiff.md, 2026-10-06); a transition whose expected time is 0 is not
-/// scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
+/// each transition's expected retention time ± half the method's detection window, in ms.
+/// A transition whose expected time is 0 is not scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
 /// experiment. Analyst judges a window at each transition's own time within the cycle, which the
 /// file does not give us, so a cycle at a window's edge may be kept or left out differently.
 #[allow(clippy::float_cmp)] // 0.0 is the stored value of an unscheduled transition

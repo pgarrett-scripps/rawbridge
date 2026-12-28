@@ -1,6 +1,6 @@
 //! pwiz's SpectrumList_LockmassRefinerTest.cpp needs Waters raw data and the
 //! vendor library (it compares against SpectrumList_LockmassRefinerTest.data);
-//! it moves to the Waters reader unit (S4-waters). These tests cover the
+//! that comparison is in the Waters reader's tests. These tests cover the
 //! factory, the non-Waters path pwiz takes for every other input, and the
 //! Waters hook with a stand-in list.
 
