@@ -178,6 +178,55 @@ pub struct BrukerSettings {
     /// diaPASEF: pass each whole frame instead of one spectrum per isolation window. Default
     /// `false` (msconvert's default).
     pub pass_entire_dia_pasef_frame: bool,
+    /// The MS2 spectra of a ddaPASEF run: one per frame and precursor (default), or one per
+    /// precursor. No effect on other acquisitions, which the read report notes.
+    pub ddapasef_ms2: DdaPasefMs2,
+}
+
+/// See [`BrukerSettings::ddapasef_ms2`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DdaPasefMs2 {
+    /// One spectrum for each frame a precursor was isolated in, as msconvert writes them.
+    #[default]
+    PerFrame,
+    /// One spectrum per precursor, the sum over all frames it was isolated in, with native id
+    /// `precursor=N` (`Precursors.Id`). It follows its survey frame, and
+    /// [`rt`](crate::Spectrum::rt) is that of the **survey frame**, not of the MS2 frames.
+    ///
+    /// The peaks are centroids with calibrated m/z, in m/z order. Intensities are normalized to an
+    /// accumulation time of 100 ms like those of the other timsTOF spectra, frame by frame.
+    /// [`ion_mobility`](crate::Spectrum::ion_mobility) is the intensity-weighted mean 1/K0 of the
+    /// points in a peak. [`tic`](crate::Spectrum::tic) is the sum of the points before smoothing.
+    ///
+    /// [`crate::PeakPickingSettings`] does not apply to these spectra. MS/MS frames without a
+    /// precursor stay as they are, and so do MS1 frames. It needs
+    /// [`BrukerSettings::combine_ion_mobility_spectra`]; opening is an error without.
+    ///
+    /// `Run::tdf()?.precursor_spectra(..)` gives the same spectra in TOF indices and stored counts.
+    PerPrecursor(PrecursorMergingSettings),
+}
+
+/// How the points of a precursor's frames become peaks. Windows are in TOF indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrecursorMergingSettings {
+    /// Add to every point the intensities of the points up to this many TOF indices away. 0 does
+    /// not smooth. Default 1.
+    pub smoothing_window: u32,
+    /// Of two points up to this many TOF indices apart keep the more intense one. 0 keeps every
+    /// point; the spectra are then not marked as centroided. Default 1.
+    pub centroiding_window: u32,
+}
+
+impl Default for PrecursorMergingSettings {
+    fn default() -> Self {
+        PrecursorMergingSettings {
+            smoothing_window: 1,
+            centroiding_window: 1,
+        }
+    }
 }
 
 impl Default for BrukerSettings {
@@ -185,6 +234,7 @@ impl Default for BrukerSettings {
         BrukerSettings {
             combine_ion_mobility_spectra: true,
             pass_entire_dia_pasef_frame: false,
+            ddapasef_ms2: DdaPasefMs2::PerFrame,
         }
     }
 }

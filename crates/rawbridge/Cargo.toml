@@ -131,6 +131,10 @@ name = "tims_mobility"
 required-features = ["bruker", "bruker-frames"]
 
 [[test]]
+name = "ddapasef"
+required-features = ["bruker"]
+
+[[test]]
 name = "bruker_public_slices"
 required-features = ["bruker"]
 

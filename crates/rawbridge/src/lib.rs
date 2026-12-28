@@ -37,6 +37,8 @@ mod msc;
 #[cfg(feature = "msc")]
 #[doc(hidden)]
 pub mod adapters;
+#[cfg(feature = "bruker")]
+mod ddapasef;
 #[cfg(feature = "thermo")]
 mod thermo;
 
@@ -44,8 +46,9 @@ pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 pub use report::ReadReport;
 pub use settings::{
-    AgilentSettings, BrukerSettings, MobilionSettings, PeakPickingAlgorithm, PeakPickingSettings,
-    SciexSettings, Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
+    AgilentSettings, BrukerSettings, DdaPasefMs2, MobilionSettings, PeakPickingAlgorithm,
+    PeakPickingSettings, PrecursorMergingSettings, SciexSettings, Settings, ShimadzuSettings,
+    ThermoPrecursors, ThermoSettings, WatersSettings,
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
@@ -67,8 +70,8 @@ pub mod bruker {
     pub use rawbridge_bruker::tdf;
     pub use rawbridge_bruker::tdf::{
         AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, Frame,
-        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor, TdfReader,
-        TsfReader,
+        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor,
+        PrecursorMerging, PrecursorSpectra, PrecursorSpectrum, TdfReader, TsfReader,
     };
     #[cfg(feature = "bruker-minitdf")]
     pub use rawbridge_bruker::tdf::{MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum};
@@ -221,6 +224,22 @@ fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn B
     }
     #[cfg(feature = "msc")]
     if msc::supports(format) {
+        #[cfg(feature = "bruker")]
+        if let (DdaPasefMs2::PerPrecursor(merging), Some("bruker")) =
+            (settings.bruker.ddapasef_ms2, format.vendor())
+        {
+            if !settings.bruker.combine_ion_mobility_spectra {
+                return Err(Error::Unsupported {
+                    path: path.to_path_buf(),
+                    format: Some(format),
+                    reason: "bruker.ddapasef_ms2 = per_precursor needs \
+                             bruker.combine_ion_mobility_spectra = true"
+                        .into(),
+                });
+            }
+            let per_frame = msc::MscBackend::open(path, format, settings)?;
+            return ddapasef::per_precursor(per_frame, merging);
+        }
         return Ok(Box::new(msc::MscBackend::open(path, format, settings)?));
     }
     Err(Error::FeatureDisabled {
