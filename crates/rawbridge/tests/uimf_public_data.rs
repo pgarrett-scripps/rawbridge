@@ -259,7 +259,9 @@ fn open_detects_uimf() {
     let format = rawbridge::detect(&copy);
     std::fs::remove_file(&copy).unwrap();
     assert_eq!(format.unwrap(), rawbridge::Format::Uimf);
-    let run = rawbridge::open(&path).unwrap();
+    let mut per_scan = rawbridge::Settings::default();
+    per_scan.combine_ion_mobility_spectra = false;
+    let run = rawbridge::open_with(&path, &per_scan).unwrap();
     assert_eq!(run.len(), 547);
 }
 
