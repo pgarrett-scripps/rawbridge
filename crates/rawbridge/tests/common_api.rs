@@ -9,7 +9,7 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
-use rawbridge::{Run, Settings};
+use rawbridge::{ChromatogramKind, ChromatogramUnit, Run, Settings};
 use std::path::{Path, PathBuf};
 
 /// The first of `relative` that exists under the home directory.
@@ -101,4 +101,85 @@ fn one_setting_for_every_vendor() {
         let old = format!(r#"{{"{vendor}": {{"combine_ion_mobility_spectra": true}}}}"#);
         assert!(read(&old).is_err(), "{vendor}");
     }
+}
+
+fn count(run: &Run, kind: &ChromatogramKind) -> usize {
+    let all = run.chromatograms().unwrap();
+    all.iter()
+        .filter(|c| c.as_ref().unwrap().kind == *kind)
+        .count()
+}
+
+/// An SRM run has no spectra by default, and says where its data are.
+#[test]
+fn srm_transitions_are_chromatograms() {
+    let runs = [
+        (public("waters/PXD045304/A_1043.raw"), 212),
+        (pwiz("ABI", "Enolase_repeats_AQv1.4.2.wiff"), 162),
+    ];
+    for (path, transitions) in runs {
+        let Some(path) = path else { continue };
+        let name = path.display();
+        let run = rawbridge::open(&path).unwrap();
+        assert!(run.is_empty(), "{name}");
+        let notes = run.read_report().notes;
+        assert!(notes.iter().any(|n| n.contains("Run::chromatograms")));
+        assert_eq!(count(&run, &ChromatogramKind::Tic), 1, "{name}");
+        assert_eq!(count(&run, &ChromatogramKind::Srm), transitions, "{name}");
+        for c in run.chromatograms().unwrap().iter().map(Result::unwrap) {
+            assert_eq!(c.time.len(), c.values.len(), "{name} {}", c.native_id);
+            assert!(c.time.is_sorted(), "{name} {}", c.native_id);
+            assert_eq!(c.unit, Some(ChromatogramUnit::Counts));
+            let transition = c.kind == ChromatogramKind::Srm;
+            assert_eq!(c.precursor_mz.is_some(), transition);
+            assert_eq!(c.product_mz.is_some(), transition);
+        }
+    }
+}
+
+/// The times are seconds whatever the file has: the TIC spans the retention times of the spectra.
+#[test]
+fn chromatogram_times_are_seconds() {
+    let runs = [
+        pwiz("Thermo", "090701-LTQVelos-unittest-01.raw"),
+        pwiz("Waters", "MSe_Short.raw"),
+        pwiz("Agilent", "ImsSynthCCS.d"),
+        pwiz("Bruker", "CsI_Pos_0_G1_000003.d"),
+        pwiz("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd"),
+        slice("PXD036594_prm_frames_3204-3224"),
+        public("mobilion/ccs.mbi"),
+        public("uimf/BSA_10ugml_CID.UIMF"),
+    ];
+    for path in runs.into_iter().flatten() {
+        let name = path.display();
+        let run = rawbridge::open(&path).unwrap();
+        let chromatograms = run.chromatograms().unwrap();
+        let tic = chromatograms.get(0).unwrap();
+        assert_eq!(
+            (tic.index, &tic.kind),
+            (0, &ChromatogramKind::Tic),
+            "{name}"
+        );
+        assert_eq!(tic.native_id, "TIC", "{name}");
+        assert!(!tic.time.is_empty(), "{name}");
+        let last = run.get_metadata(run.len() - 1).unwrap().rt;
+        let end = *tic.time.last().unwrap();
+        assert!(
+            (end - last).abs() < 5.0,
+            "{name}: TIC to {end} s, spectra to {last} s"
+        );
+        let past = chromatograms.len();
+        let error = chromatograms.get(past).unwrap_err();
+        assert!(matches!(error, rawbridge::Error::IndexOutOfRange { .. }));
+    }
+}
+
+/// A run without chromatograms has an empty list.
+#[test]
+fn mgf_has_no_chromatograms() {
+    let path = std::env::temp_dir().join(format!("rawbridge-api-{}.mgf", std::process::id()));
+    std::fs::write(&path, "BEGIN IONS\nPEPMASS=500.5\n100.1 5\nEND IONS\n").unwrap();
+    let run = rawbridge::open(&path).unwrap();
+    assert!(run.chromatograms().unwrap().is_empty());
+    std::fs::remove_file(&path).unwrap();
 }
