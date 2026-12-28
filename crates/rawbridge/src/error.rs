@@ -87,12 +87,22 @@ pub enum Error {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
-    /// `Run::get` was given an index past the end.
-    #[error("spectrum index {index} is out of range: the run has {len} spectra")]
+    /// A chromatogram could not be read.
+    #[error("{}: chromatogram {index}: {message}", path.display())]
+    Chromatogram {
+        /// The path.
+        path: PathBuf,
+        /// The chromatogram index.
+        index: usize,
+        /// The reader's message.
+        message: String,
+    },
+    /// An index past the end of the spectra or chromatograms of a run.
+    #[error("index {index} is out of range: the run has {len}")]
     IndexOutOfRange {
         /// The index asked for.
         index: usize,
-        /// The number of spectra.
+        /// How many there are.
         len: usize,
     },
 }
@@ -126,7 +136,9 @@ impl Error {
             | Error::Unsupported { .. } => ErrorKind::Unsupported,
             Error::Decode { kind, .. } => *kind,
             Error::IndexOutOfRange { .. } => ErrorKind::InvalidInput,
-            Error::Reader { .. } | Error::Spectrum { .. } => ErrorKind::Other,
+            Error::Reader { .. } | Error::Spectrum { .. } | Error::Chromatogram { .. } => {
+                ErrorKind::Other
+            }
         }
     }
 }

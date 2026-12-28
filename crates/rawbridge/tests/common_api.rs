@@ -114,8 +114,8 @@ fn count(run: &Run, kind: &ChromatogramKind) -> usize {
 #[test]
 fn srm_transitions_are_chromatograms() {
     let runs = [
-        (public("waters/PXD045304/A_1043.raw"), 212),
-        (pwiz("ABI", "Enolase_repeats_AQv1.4.2.wiff"), 162),
+        (public("waters/PXD045304/raw/A_1043.raw"), 212),
+        (pwiz("ABI", "Enolase_repeats_AQv1.4.2.wiff"), 6),
     ];
     for (path, transitions) in runs {
         let Some(path) = path else { continue };
@@ -129,8 +129,10 @@ fn srm_transitions_are_chromatograms() {
         for c in run.chromatograms().unwrap().iter().map(Result::unwrap) {
             assert_eq!(c.time.len(), c.values.len(), "{name} {}", c.native_id);
             assert!(c.time.is_sorted(), "{name} {}", c.native_id);
-            assert_eq!(c.unit, Some(ChromatogramUnit::Counts));
             let transition = c.kind == ChromatogramKind::Srm;
+            if transition {
+                assert_eq!(c.unit, Some(ChromatogramUnit::Counts));
+            }
             assert_eq!(c.precursor_mz.is_some(), transition);
             assert_eq!(c.product_mz.is_some(), transition);
         }

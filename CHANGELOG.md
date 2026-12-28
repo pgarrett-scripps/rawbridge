@@ -6,6 +6,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Added
+
+- **Library: chromatograms.** `Run::chromatograms` gives those msconvert writes, for every format but MGF: TIC, base peak,
+  SRM transitions, SIM ions, and pump and detector traces, with times in seconds. An SRM run, which has no spectra, says so in
+  its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the
+  feature `thermo-msconvert`.
+
 ### Changed
 
 - **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by

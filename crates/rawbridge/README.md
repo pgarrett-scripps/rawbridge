@@ -85,6 +85,23 @@ Small lossless helpers on the values:
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |
 | `metadata_only` | `bool` | peaks deliberately not decoded (`get_metadata`, Thermo `decode_ms1 = false`) |
 
+`Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and
+`iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set, so an SRM run can have no
+spectra at all.
+
+```rust,no_run
+let run = rawbridge::open("srm.raw")?;
+for c in run.chromatograms()?.iter() {
+    let c = c?;
+    println!("{} {:?} {} points", c.native_id, c.kind, c.time.len());
+}
+# Ok::<(), rawbridge::Error>(())
+```
+
+`Chromatogram` has `kind` (`Tic`, `BasePeak`, `Srm`, `Sim`, `Absorption`, `Emission`, `Pressure`, `FlowRate`,
+`Temperature`, `Other`), `time` in **seconds**, `values` with their `unit`, `polarity`, `precursor_mz` (Q1),
+`product_mz` (Q3) and `collision_energy`. MGF has none. Thermo needs the feature `thermo-msconvert`.
+
 `MassAnalyzer` is a PSI-MS mass analyzer type with `accession()` and `name()`: `Orbitrap`
 (MS:1000484), `Fticr` (MS:1000079), `Tof` (MS:1000084), `Astral` (MS:1003379), `Quadrupole`
 (MS:1000081), `QuadrupoleIonTrap` (MS:1000082), `RadialEjectionLinearIonTrap` (MS:1000083),

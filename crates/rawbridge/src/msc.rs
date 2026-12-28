@@ -4,30 +4,37 @@
 //! and the list is `Send + Sync`), and this module turns its PSI-MS terms into a
 //! [`Spectrum`]. Nothing is converted twice: the values are exactly those msconvert writes.
 
+use crate::chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Source};
 use crate::spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
     Precursor, Spectrum,
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
-    CVID, CVParam, DetailLevel, MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_Vs_cm_2,
-    MS_absorption_spectrum, MS_base_peak_intensity, MS_base_peak_m_z,
+    CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DetailLevel, MS_EMR_spectrum,
+    MS_FAIMS_compensation_voltage, MS_Vs_cm_2, MS_absorption_chromatogram, MS_absorption_spectrum,
+    MS_base_peak_intensity, MS_base_peak_m_z, MS_basepeak_chromatogram,
     MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum, MS_charge_state,
-    MS_collision_energy, MS_collision_induced_dissociation, MS_constant_neutral_loss_spectrum,
-    MS_deconvoluted_inverse_reduced_ion_mobility_array,
+    MS_chromatogram_type, MS_collision_energy, MS_collision_induced_dissociation,
+    MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
-    MS_electron_transfer_dissociation, MS_emission_spectrum, MS_filter_string, MS_intensity_array,
+    MS_electron_transfer_dissociation, MS_emission_chromatogram, MS_emission_spectrum,
+    MS_filter_string, MS_flow_rate_chromatogram, MS_intensity_array,
     MS_inverse_reduced_ion_mobility, MS_ion_injection_time, MS_ion_mobility_array,
     MS_ion_mobility_drift_time, MS_isolation_window_lower_offset, MS_isolation_window_target_m_z,
     MS_isolation_window_upper_offset, MS_mass_analyzer_type,
     MS_mean_inverse_reduced_ion_mobility_array, MS_mean_ion_mobility_drift_time_array, MS_ms_level,
-    MS_negative_scan, MS_peak_intensity, MS_positive_scan,
-    MS_raw_inverse_reduced_ion_mobility_array, MS_raw_ion_mobility_drift_time_array,
-    MS_scan_start_time, MS_scan_window_lower_limit, MS_scan_window_upper_limit,
-    MS_selected_ion_m_z, MS_supplemental_beam_type_collision_induced_dissociation,
-    MS_supplemental_collision_induced_dissociation, MS_total_ion_current,
-    MS_volt_second_per_square_centimeter, ParamContainer, ScanWindow, SpectrumListPtr,
-    UO_millisecond, cv_is_a, cv_term_info,
+    MS_negative_scan, MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan,
+    MS_pressure_chromatogram, MS_raw_inverse_reduced_ion_mobility_array,
+    MS_raw_ion_mobility_drift_time_array, MS_scan_start_time, MS_scan_window_lower_limit,
+    MS_scan_window_upper_limit, MS_selected_ion_m_z, MS_selected_ion_monitoring_chromatogram,
+    MS_selected_reaction_monitoring_chromatogram,
+    MS_supplemental_beam_type_collision_induced_dissociation,
+    MS_supplemental_collision_induced_dissociation, MS_temperature_chromatogram, MS_time_array,
+    MS_total_ion_current, MS_total_ion_current_chromatogram, MS_volt_second_per_square_centimeter,
+    ParamContainer, ScanWindow, SpectrumListPtr, UO_absorbance_unit, UO_bar, UO_degree_Celsius,
+    UO_microliters_per_minute, UO_millisecond, UO_pascal, UO_percent, UO_pounds_per_square_inch,
+    UO_second, cv_is_a, cv_term_info,
 };
 use std::path::{Path, PathBuf};
 
@@ -37,6 +44,7 @@ pub(crate) struct MscBackend {
     /// The reader's own list, without the peak picking filter: it gives the MS level of a spectrum
     /// without reading the rest.
     unfiltered: SpectrumListPtr,
+    chromatograms: MscChromatograms,
     /// What the file holds that is not a spectrum of this run, and why (for the read report).
     excluded: Vec<(String, usize)>,
     notes: Vec<String>,
@@ -174,6 +182,12 @@ impl MscBackend {
             path: path.to_path_buf(),
             list,
             unfiltered,
+            chromatograms: MscChromatograms {
+                path: path.to_path_buf(),
+                list: msd.run.chromatogram_list_ptr.clone(),
+                // msconvert labels the seconds of the Mobilion TIC as minutes
+                time_unit: (format == Format::Mobilion).then_some(UO_second),
+            },
             excluded,
             notes,
         })
@@ -389,6 +403,16 @@ impl Backend for MscBackend {
             *report.excluded.entry(why.clone()).or_default() += n;
         }
         report.notes.extend(self.notes.iter().cloned());
+        let chromatograms = self.chromatograms.len();
+        if self.list.size() == 0 && chromatograms > 0 {
+            report.notes.push(format!(
+                "the run has no spectra; its {chromatograms} chromatograms are in Run::chromatograms"
+            ));
+        }
+    }
+
+    fn chromatograms(&self) -> Result<Box<dyn Source>> {
+        Ok(Box::new(self.chromatograms.clone()))
     }
 
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
@@ -423,6 +447,125 @@ impl Backend for MscBackend {
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let identity = self.list.spectrum_identity(index).ok()?;
         Some(identity.id.as_str().into())
+    }
+}
+
+/// The chromatograms of a msconvert list.
+#[derive(Clone)]
+struct MscChromatograms {
+    path: PathBuf,
+    list: Option<ChromatogramListPtr>,
+    /// The unit of the times, where msconvert states a wrong one.
+    time_unit: Option<CVID>,
+}
+
+impl Source for MscChromatograms {
+    fn len(&self) -> usize {
+        self.list.as_ref().map_or(0, |list| list.size())
+    }
+
+    fn get(&self, index: usize) -> Result<Chromatogram> {
+        let error = |message: String| Error::Chromatogram {
+            path: self.path.clone(),
+            index,
+            message,
+        };
+        let Some(list) = &self.list else {
+            return Err(Error::IndexOutOfRange { index, len: 0 });
+        };
+        let c = list
+            .chromatogram(index, true)
+            .map_err(|e| error(e.to_string()))?;
+        convert_chromatogram(index, &c, self.time_unit).map_err(error)
+    }
+}
+
+/// A msconvert chromatogram as a rawbridge [`Chromatogram`].
+fn convert_chromatogram(
+    index: usize,
+    c: &rawbridge_msdata::model::Chromatogram,
+    time_unit: Option<CVID>,
+) -> std::result::Result<Chromatogram, String> {
+    let name = |cvid: CVID| cv_term_info(cvid).name.to_string();
+    let kind = match c.params.cv_param_child_ref(MS_chromatogram_type) {
+        None => ChromatogramKind::Other("chromatogram".into()),
+        Some(term) => match term.cvid {
+            x if x == MS_total_ion_current_chromatogram => ChromatogramKind::Tic,
+            x if x == MS_basepeak_chromatogram => ChromatogramKind::BasePeak,
+            x if x == MS_selected_reaction_monitoring_chromatogram => ChromatogramKind::Srm,
+            x if x == MS_selected_ion_monitoring_chromatogram => ChromatogramKind::Sim,
+            x if x == MS_absorption_chromatogram => ChromatogramKind::Absorption,
+            x if x == MS_emission_chromatogram => ChromatogramKind::Emission,
+            x if x == MS_pressure_chromatogram => ChromatogramKind::Pressure,
+            x if x == MS_flow_rate_chromatogram => ChromatogramKind::FlowRate,
+            x if x == MS_temperature_chromatogram => ChromatogramKind::Temperature,
+            other => ChromatogramKind::Other(name(other)),
+        },
+    };
+    let (mut time, mut values, mut unit) = (Vec::new(), Vec::new(), None);
+    if let (Some(times), Some(intensities)) = (c.get_time_array(), c.get_intensity_array()) {
+        let term = times.params.cv_param_ref(MS_time_array);
+        let mut factor = CVParam::with_value(MS_time_array, 1.0);
+        factor.units = time_unit.or(term.map(|t| t.units)).unwrap_or(CVID_Unknown);
+        let seconds = if times.data.is_empty() {
+            1.0
+        } else {
+            factor
+                .time_in_seconds()
+                .ok()
+                .filter(|s| *s > 0.0)
+                .ok_or("the times have no unit of time")?
+        };
+        if times.data.len() != intensities.data.len() {
+            return Err(format!(
+                "{} times for {} values",
+                times.data.len(),
+                intensities.data.len()
+            ));
+        }
+        time = times.data.iter().map(|t| t * seconds).collect();
+        values.clone_from(&intensities.data);
+        let term = intensities.params.cv_param_ref(MS_intensity_array);
+        unit = term.and_then(|t| match t.units {
+            x if x == CVID_Unknown => None,
+            x if x == MS_number_of_detector_counts => Some(ChromatogramUnit::Counts),
+            x if x == UO_absorbance_unit => Some(ChromatogramUnit::AbsorbanceUnit),
+            x if x == UO_pascal => Some(ChromatogramUnit::Pascal),
+            x if x == UO_bar => Some(ChromatogramUnit::Bar),
+            x if x == UO_pounds_per_square_inch => Some(ChromatogramUnit::Psi),
+            x if x == UO_microliters_per_minute => Some(ChromatogramUnit::MicrolitersPerMinute),
+            x if x == UO_degree_Celsius => Some(ChromatogramUnit::DegreeCelsius),
+            x if x == UO_percent => Some(ChromatogramUnit::Percent),
+            other => Some(ChromatogramUnit::Other(name(other))),
+        });
+    }
+    // Waters: the unit of a trace msconvert has no term for, which it writes as counts
+    if let Some(stated) = c.params.user_params.iter().find(|p| p.name == "units") {
+        let stated = stated.value.trim();
+        unit = (!stated.is_empty()).then(|| ChromatogramUnit::Other(stated.to_string()));
+    }
+    let target = |w: &ParamContainer| f64_of(w, MS_isolation_window_target_m_z);
+    Ok(Chromatogram {
+        index,
+        native_id: c.id().to_string(),
+        kind,
+        time,
+        values,
+        unit,
+        polarity: polarity(&c.params),
+        precursor_mz: target(&c.precursor.isolation_window.params),
+        product_mz: target(&c.product.isolation_window.params),
+        collision_energy: f64_of(&c.precursor.activation.params, MS_collision_energy),
+    })
+}
+
+fn polarity(c: &ParamContainer) -> Polarity {
+    if c.has_cv_param(MS_positive_scan) {
+        Polarity::Positive
+    } else if c.has_cv_param(MS_negative_scan) {
+        Polarity::Negative
+    } else {
+        Polarity::Unknown
     }
 }
 
@@ -552,13 +695,6 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         .and_then(|sp| sp.cv_param_ref(MS_scan_start_time))
         .and_then(|c| c.time_in_seconds().ok())
         .unwrap_or(0.0);
-    let polarity = if p.has_cv_param(MS_positive_scan) {
-        Polarity::Positive
-    } else if p.has_cv_param(MS_negative_scan) {
-        Polarity::Negative
-    } else {
-        Polarity::Unknown
-    };
     let mz = s.get_mz_array().map(|a| a.data.clone()).unwrap_or_default();
     let intensity: Vec<f32> = s
         .get_array_by_cvid(MS_intensity_array, false)
@@ -631,7 +767,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         native_id: s.id().to_string(),
         ms_level: stated_ms_level(s).unwrap_or(1),
         rt,
-        polarity,
+        polarity: polarity(p),
         centroided: p.has_cv_param(MS_centroid_spectrum),
         mz,
         intensity,

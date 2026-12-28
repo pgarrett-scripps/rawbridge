@@ -25,6 +25,7 @@
 //! rawbridge is not affiliated with or endorsed by Thermo Fisher Scientific, Bruker, Waters,
 //! SCIEX, Agilent or Shimadzu.
 
+mod chromatogram;
 mod detect;
 mod error;
 mod report;
@@ -40,6 +41,7 @@ pub mod adapters;
 #[cfg(feature = "thermo")]
 mod thermo;
 
+pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromatograms};
 pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 pub use report::ReadReport;
@@ -115,6 +117,8 @@ pub(crate) trait Backend: Send + Sync {
     fn ms_level(&self, _index: usize) -> Option<u8> {
         None
     }
+    /// The run's chromatograms. Asked for once.
+    fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>>;
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
     /// The warning for spectra returned with [`Remarks::profile`], asked for at the first one.
@@ -130,6 +134,8 @@ pub struct Run {
     settings: Settings,
     backend: Box<dyn Backend>,
     recorder: Recorder,
+    /// Opened at the first call of [`Run::chromatograms`].
+    chromatograms: std::sync::OnceLock<Box<dyn chromatogram::Source>>,
     /// Spectrum indices ordered by native id, for [`Run::find`]. Built at its first call.
     by_native_id: std::sync::OnceLock<Vec<usize>>,
     #[cfg(feature = "bruker-frames")]
@@ -190,6 +196,7 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         settings: settings.clone(),
         backend,
         recorder: Recorder::new(report),
+        chromatograms: std::sync::OnceLock::new(),
         by_native_id: std::sync::OnceLock::new(),
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
@@ -275,9 +282,32 @@ impl Run {
     /// The spectrum at `index < len` and what to report about it, not counted in the read
     /// report.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
-        let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
+        self.collecting_warnings(|| self.backend.get(index, peaks))
+    }
+
+    /// Run `f` and add the warnings the readers printed meanwhile to the read report.
+    pub(crate) fn collecting_warnings<T>(&self, f: impl FnOnce() -> T) -> T {
+        let (out, warnings) = with_warnings(f);
         self.recorder.warnings(warnings);
-        spectrum
+        out
+    }
+
+    /// The chromatograms of the run, the ones msconvert writes: the total ion current, SRM transitions
+    /// and SIM ions, and the traces of pumps and detectors the file has.
+    ///
+    /// SRM/MRM and SIM data are chromatograms and not spectra unless a setting of the vendor says
+    /// otherwise, so such a run can have no spectra at all. MGF has no chromatograms.
+    ///
+    /// Thermo needs the cargo feature `thermo-msconvert`, and the first call opens the file a second
+    /// time; without the feature this is [`Error::FeatureDisabled`].
+    pub fn chromatograms(&self) -> Result<Chromatograms<'_>> {
+        if self.chromatograms.get().is_none() {
+            let source = self.collecting_warnings(|| self.backend.chromatograms())?;
+            // another thread may have been first; its list is the same
+            let _ = self.chromatograms.set(source);
+        }
+        let source = self.chromatograms.get().expect("just set").as_ref();
+        Ok(Chromatograms { run: self, source })
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
@@ -448,6 +478,9 @@ mod tests {
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
             }
+            fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>> {
+                unreachable!()
+            }
         }
         let mut report = ReadReport::default();
         report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
@@ -457,6 +490,7 @@ mod tests {
             settings: Settings::default(),
             backend: Box::new(Warning),
             recorder: Recorder::new(report),
+            chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
             tdf: std::sync::OnceLock::new(),
@@ -483,6 +517,9 @@ mod tests {
     }
 
     impl super::Backend for Levels {
+        fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
+            unreachable!()
+        }
         fn len(&self) -> usize {
             6
         }
@@ -530,6 +567,7 @@ mod tests {
             settings: super::Settings::default(),
             backend: Box::new(backend),
             recorder: super::Recorder::new(super::ReadReport::default()),
+            chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
             tdf: std::sync::OnceLock::new(),
@@ -561,6 +599,9 @@ mod tests {
     struct ProfileOnly;
 
     impl super::Backend for ProfileOnly {
+        fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
+            unreachable!()
+        }
         fn len(&self) -> usize {
             4
         }

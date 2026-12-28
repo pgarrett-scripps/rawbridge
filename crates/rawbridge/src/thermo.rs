@@ -321,6 +321,13 @@ impl Backend for ThermoBackend {
         Ok((s, remarks))
     }
 
+    fn chromatograms(&self) -> Result<Box<dyn crate::chromatogram::Source>> {
+        #[cfg(feature = "thermo-msconvert")]
+        return msconvert_backend(&self.path)?.chromatograms();
+        #[cfg(not(feature = "thermo-msconvert"))]
+        Err(msconvert_disabled(&self.path))
+    }
+
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let first = self.raw.run_header.sample_info.first_scan_number;
         Some(native_id(first.checked_add(*self.scans.get(index)?)?).into())
@@ -540,24 +547,34 @@ fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
     }
 }
 
+/// msconvert-rs's Thermo adapter.
 #[cfg(feature = "thermo-msconvert")]
-fn msconvert_list(path: &Path) -> Result<rawbridge_msdata::model::SpectrumListPtr> {
-    let backend = crate::msc::MscBackend::open_with_reader(
+fn msconvert_backend(path: &Path) -> Result<crate::msc::MscBackend> {
+    crate::msc::MscBackend::open_with_reader(
         path,
         crate::Format::Thermo,
         &crate::adapters::thermo::ReaderThermo,
         &rawbridge_msdata::io::ReaderConfig::default(),
         0,
         None,
-    )?;
-    Ok(backend.into_list())
+    )
+}
+
+#[cfg(feature = "thermo-msconvert")]
+fn msconvert_list(path: &Path) -> Result<rawbridge_msdata::model::SpectrumListPtr> {
+    Ok(msconvert_backend(path)?.into_list())
+}
+
+#[cfg(not(feature = "thermo-msconvert"))]
+fn msconvert_disabled(path: &Path) -> Error {
+    Error::FeatureDisabled {
+        path: path.to_path_buf(),
+        format: crate::Format::Thermo,
+        feature: "thermo-msconvert",
+    }
 }
 
 #[cfg(not(feature = "thermo-msconvert"))]
 fn msconvert_list(path: &Path) -> Result<()> {
-    Err(Error::FeatureDisabled {
-        path: path.to_path_buf(),
-        format: crate::Format::Thermo,
-        feature: "thermo-msconvert",
-    })
+    Err(msconvert_disabled(path))
 }
