@@ -23,8 +23,8 @@ use crate::mzml::write::xml::{
 use rawbridge_msdata::io::{Error, Progress, Result, WriteConfig};
 use rawbridge_msdata::model::cv::{
     CVID_Unknown, MS_binary_data_array, MS_external_HDF5_dataset, MS_external_array_length,
-    MS_external_offset, MS_instrument_model, MS_intensity_array, MS_m_z_array, MS_time_array,
-    cv_term_info, cv_term_info_by_id,
+    MS_external_offset, MS_intensity_array, MS_m_z_array, MS_time_array, cv_term_info,
+    cv_term_info_by_id,
 };
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::numcodec::mzmlb::{TypedArray, truncate_and_predict};
@@ -32,7 +32,6 @@ use rawbridge_msdata::numcodec::{Config as CodecConfig, Numpress};
 use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
-use std::sync::Arc;
 
 const EMPTY: EmptyElementTag = EmptyElementTag::Empty;
 const NOT_EMPTY: EmptyElementTag = EmptyElementTag::NotEmpty;
@@ -451,26 +450,6 @@ fn write_chromatogram_list(
     Ok(())
 }
 
-/// `writeList`.
-fn write_list<T>(
-    w: &mut XmlWriter,
-    objects: &[Arc<T>],
-    label: &str,
-    f: impl Fn(&mut XmlWriter, &T) -> Result<()>,
-) -> Result<()> {
-    if objects.is_empty() {
-        return Ok(());
-    }
-    let mut a = Attributes::new();
-    a.add("count", objects.len());
-    w.start_element(label, &a, NOT_EMPTY)?;
-    for o in objects {
-        f(w, o)?;
-    }
-    w.end_element()?;
-    Ok(())
-}
-
 /// `write(MSData, ...)`: the `<mzML>` element, with run and lists.
 fn write_msdata(
     w: &mut XmlWriter,
@@ -481,93 +460,9 @@ fn write_msdata(
     chromatogram_positions: &mut Vec<i64>,
     st: &mut ListState,
 ) -> Result<()> {
-    let mut a = Attributes::new();
-    a.add("xmlns", "http://psi.hupo.org/ms/mzml");
-    a.add("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance");
-    a.add(
-        "xsi:schemaLocation",
-        format!(
-            "http://psi.hupo.org/ms/mzml http://psidev.info/files/ms/mzML/xsd/mzML{}.xsd",
-            msd.version()
-        ),
-    );
-    if !msd.accession.is_empty() {
-        a.add("accession", &msd.accession);
-    }
-    a.add("id", &msd.id); // not an XML:ID
-    a.add("version", msd.version());
-    w.start_element("mzML", &a, NOT_EMPTY)?;
-
-    if !msd.cvs.is_empty() {
-        let mut a = Attributes::new();
-        a.add("count", msd.cvs.len());
-        w.start_element("cvList", &a, NOT_EMPTY)?;
-        for cv in &msd.cvs {
-            mio::write_cv(w, cv)?;
-        }
-        w.end_element()?;
-    }
-    mio::write_file_description(w, &msd.file_description)?;
-    write_list(
-        w,
-        &msd.param_group_ptrs,
-        "referenceableParamGroupList",
-        mio::write_param_group,
-    )?;
-    write_list(w, &msd.sample_ptrs, "sampleList", mio::write_sample)?;
-    write_list(w, &msd.software_ptrs, "softwareList", mio::write_software)?;
-    write_list(
-        w,
-        &msd.scan_settings_ptrs,
-        "scanSettingsList",
-        mio::write_scan_settings,
-    )?;
-    if msd.instrument_configuration_ptrs.is_empty() {
-        let mut ic = InstrumentConfiguration::new("IC");
-        ic.set_cv(MS_instrument_model);
-        write_list(
-            w,
-            &[Arc::new(ic)],
-            "instrumentConfigurationList",
-            mio::write_instrument_configuration,
-        )?;
-    } else {
-        write_list(
-            w,
-            &msd.instrument_configuration_ptrs,
-            "instrumentConfigurationList",
-            mio::write_instrument_configuration,
-        )?;
-    }
-    write_list(
-        w,
-        &msd.all_data_processing_ptrs(),
-        "dataProcessingList",
-        mio::write_data_processing,
-    )?;
-
-    // write(Run)
+    mio::start_msdata(w, msd)?;
+    mio::start_run(w, msd)?;
     let run = &msd.run;
-    let mut a = Attributes::new();
-    a.add("id", id(&run.id)?);
-    if let Some(ic) = &run.default_instrument_configuration_ptr {
-        a.add("defaultInstrumentConfigurationRef", id(&ic.id)?);
-    } else if let Some(ic) = msd.instrument_configuration_ptrs.first() {
-        a.add("defaultInstrumentConfigurationRef", id(&ic.id)?);
-    } else {
-        a.add("defaultInstrumentConfigurationRef", "IC");
-    }
-    if let Some(s) = &run.sample_ptr {
-        a.add("sampleRef", id(&s.id)?);
-    }
-    if !run.start_time_stamp.is_empty() {
-        a.add("startTimeStamp", &run.start_time_stamp);
-    }
-    if let Some(sf) = &run.default_source_file_ptr {
-        a.add("defaultSourceFileRef", id(&sf.id)?);
-    }
-    w.start_element("run", &a, NOT_EMPTY)?;
-    mio::write_param_container(w, &run.params)?;
     if let Some(sl) = run.spectrum_list_ptr.as_ref().filter(|l| l.size() > 0) {
         write_spectrum_list(w, conn, sl.as_ref(), msd, config, spectrum_positions, st)?;
     }

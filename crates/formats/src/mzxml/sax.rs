@@ -1,31 +1,22 @@
 // Ported from ProteoWizard pwiz/utility/minimxml/SAXParser.cpp and SAXParser.hpp at ed8dc8a
-// (Apache-2.0). See NOTICE. The tokenizer is adapted from the msconvert-rs mzML reader's port
-// of the same file (crates/formats/src/mzml/read/sax.rs on clone/s1-mzml-read).
+// (Apache-2.0). See NOTICE.
 
-//! Pull-style XML events with pwiz `SAXParser` semantics, plus the random-access byte
-//! source the mzXML reader parses from.
+//! Pull-style events over the mzML reader's tokenizer ([`XmlReader`]), plus the random-access
+//! byte source the mzXML reader parses from.
 //!
-//! pwiz parses from an `istream` position: text up to the next `<` (trimmed of `" \n\r\t"`)
-//! is a characters event, a tag is read up to the `>` outside quotes, a self-closing tag
-//! gives a start then an end event, and the parse stops when a handler returns `Done` or
-//! when the root handler's outermost element closes. `Walker` reproduces that: it checks
-//! that end tags match (`Illegal end tag`) and reports `Ev::Finished` once the first
-//! element it saw has closed. Positions are byte offsets of a tag's `<`.
-//!
-//! Differences from pwiz, all fail-closed: attribute syntax is checked strictly, a tag left
-//! open at end of input is an error, and names and values must be UTF-8.
+//! pwiz parses from an `istream` position and stops when a handler returns `Done` or when the
+//! root handler's outermost element closes. [`Walker`] reproduces that: it checks that end tags
+//! match (`Illegal end tag`) and reports [`Ev::Finished`] once the first element it saw has
+//! closed. Positions are byte offsets of a tag's `<`.
 
+use crate::mzml::read::io_error;
+use crate::mzml::read::sax::{self, Event, XmlReader};
 use rawbridge_msdata::io::{Error, Result};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::sync::Arc;
 
 fn err(msg: impl Into<String>) -> Error {
     Error::Malformed(msg.into())
-}
-
-/// pwiz whitespace set `" \n\r\t"`.
-fn is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\n' | b'\r' | b'\t')
 }
 
 // ---------------------------------------------------------------------------
@@ -152,25 +143,24 @@ impl Read for At<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// tags and escapes
+// tags
 // ---------------------------------------------------------------------------
 
-/// A parsed start tag. Attribute values are kept raw and unescaped on access, as pwiz does.
+/// A start tag, with pwiz's lenient attribute conversions and this reader's error type.
 #[derive(Clone, Debug)]
-pub(crate) struct Tag {
-    pub name: String,
-    attrs: Vec<(String, Vec<u8>)>,
-    pub empty: bool,
-    pub pos: u64,
+pub(crate) struct Tag(sax::Tag);
+
+impl std::ops::Deref for Tag {
+    type Target = sax::Tag;
+    fn deref(&self) -> &sax::Tag {
+        &self.0
+    }
 }
 
 impl Tag {
     /// Unescaped value, or `None` if absent (pwiz `findValueByName`, XMLUnescapeDefault).
     pub fn get(&self, name: &str) -> Result<Option<String>> {
-        match self.attrs.iter().find(|(n, _)| n == name) {
-            None => Ok(None),
-            Some((_, v)) => Ok(Some(to_utf8(unescape_xml(v)?, name)?)),
-        }
+        self.0.get(name).map_err(io_error)
     }
 
     /// pwiz `getAttribute(attributes, name, string&)`: "" if absent.
@@ -205,303 +195,9 @@ impl Tag {
     }
 }
 
-fn to_utf8(v: Vec<u8>, what: &str) -> Result<String> {
-    String::from_utf8(v).map_err(|_| err(format!("[SAXParser] {what}: text is not valid UTF-8")))
-}
-
 /// Text as UTF-8 (characters events are passed raw, as pwiz's handlers here ask).
 pub(crate) fn text_utf8(v: &[u8]) -> Result<&str> {
     std::str::from_utf8(v).map_err(|_| err("[SAXParser] text is not valid UTF-8"))
-}
-
-/// pwiz `unescapeXML`: `&lt; &gt; &amp; &quot; &apos;` and numeric entities 0..127.
-pub(crate) fn unescape_xml(s: &[u8]) -> Result<Vec<u8>> {
-    if !s.contains(&b'&') {
-        return Ok(s.to_vec());
-    }
-    let invalid = || err("[SAXParser::unescapeXML] Invalid escape sequence.");
-    let mut out = Vec::with_capacity(s.len());
-    let end = s.len();
-    let mut i = 0;
-    while i < end {
-        if s[i] != b'&' {
-            out.push(s[i]);
-            i += 1;
-            continue;
-        }
-        if i + 3 >= end {
-            return Err(invalid());
-        }
-        let rest = &s[i + 1..];
-        let (ch, adjust) = if rest.starts_with(b"lt;") {
-            (b'<', 3)
-        } else if rest.starts_with(b"gt;") {
-            (b'>', 3)
-        } else if rest.starts_with(b"amp;") {
-            (b'&', 4)
-        } else if rest.starts_with(b"quot;") {
-            (b'"', 5)
-        } else if rest.starts_with(b"apos;") {
-            (b'\'', 5)
-        } else if rest[0] == b'#' {
-            let Some(semi) = rest.iter().take(6).position(|&b| b == b';') else {
-                return Err(invalid());
-            };
-            let body = &rest[1..semi];
-            let (digits, base) = match body.first() {
-                Some(b'x') => (&body[1..], 16),
-                _ => (body, 10),
-            };
-            let s = std::str::from_utf8(digits).map_err(|_| invalid())?;
-            let value = u32::from_str_radix(s, base).map_err(|_| invalid())?;
-            if value > 127 {
-                return Err(invalid());
-            }
-            (value as u8, semi)
-        } else {
-            return Err(invalid());
-        };
-        out.push(ch);
-        i += adjust + 1;
-    }
-    Ok(out)
-}
-
-/// pwiz `xml_root_element(fileheader)`: the root element name in the first bytes of a file.
-/// The header is cut at the first NUL and non-ASCII bytes are dropped, as pwiz does, then
-/// matched like `(?:<\?xml.*?>)?.*?<([^?!]\S+?)[\s>]`.
-pub fn xml_root_element(head: &[u8]) -> Option<String> {
-    let cut = head.iter().position(|&b| b == 0).unwrap_or(head.len());
-    let s: Vec<u8> = head[..cut].iter().copied().filter(|&b| b < 0x80).collect();
-    let space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
-    for i in 0..s.len() {
-        if s[i] != b'<' || i + 2 >= s.len() {
-            continue;
-        }
-        if s[i + 1] == b'?' || s[i + 1] == b'!' || space(s[i + 2]) {
-            continue;
-        }
-        let mut m = i + 3;
-        while m < s.len() && !(space(s[m]) || s[m] == b'>') {
-            m += 1;
-        }
-        if m < s.len() {
-            return Some(String::from_utf8_lossy(&s[i + 1..m]).into_owned());
-        }
-    }
-    None
-}
-
-// ---------------------------------------------------------------------------
-// tokenizer
-// ---------------------------------------------------------------------------
-
-enum Token {
-    Start(Tag),
-    End(String, u64),
-    Text(Vec<u8>),
-    Eof,
-}
-
-struct Tokenizer<R: BufRead> {
-    r: R,
-    pos: u64,
-    pending_tag: Option<u64>,
-}
-
-impl<R: BufRead> Tokenizer<R> {
-    fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<bool> {
-        let n = self.r.read_until(delim, out)?;
-        self.pos += n as u64;
-        Ok(n > 0 && out.last() == Some(&delim))
-    }
-
-    fn read_through(&mut self, terminator: &[u8], out: &mut Vec<u8>) -> Result<bool> {
-        let last = *terminator.last().expect("non-empty terminator");
-        loop {
-            if !self.read_until(last, out)? {
-                return Ok(false);
-            }
-            if out.ends_with(terminator) {
-                return Ok(true);
-            }
-        }
-    }
-
-    fn next(&mut self) -> Result<Token> {
-        loop {
-            if let Some(tag_pos) = self.pending_tag.take() {
-                if let Some(t) = self.read_tag(tag_pos)? {
-                    return Ok(t);
-                }
-                continue;
-            }
-            let mut text = Vec::new();
-            if !self.read_until(b'<', &mut text)? {
-                return Ok(Token::Eof); // pwiz drops trailing text at end of input
-            }
-            text.pop();
-            self.pending_tag = Some(self.pos - 1);
-            let lead = text.iter().take_while(|&&b| is_ws(b)).count();
-            let trail = text[lead..].iter().rev().take_while(|&&b| is_ws(b)).count();
-            if text.len() > lead + trail {
-                let t = text[lead..text.len() - trail].to_vec();
-                return Ok(Token::Text(t));
-            }
-        }
-    }
-
-    fn read_tag(&mut self, pos: u64) -> Result<Option<Token>> {
-        let unterminated = || {
-            err(format!(
-                "[SAXParser::parse()] Unterminated tag at offset {pos}."
-            ))
-        };
-        let mut t = Vec::new();
-        let first = self.r.fill_buf()?.first().copied();
-        match first {
-            None => Err(unterminated()),
-            Some(b'!') => {
-                if !self.read_until(b'>', &mut t)? {
-                    return Err(unterminated());
-                }
-                if t.starts_with(b"!--") {
-                    if !t.ends_with(b"-->") && !self.read_through(b"-->", &mut t)? {
-                        return Err(unterminated());
-                    }
-                    Ok(None)
-                } else if t.starts_with(b"![CDATA[") {
-                    if !t.ends_with(b"]]>") && !self.read_through(b"]]>", &mut t)? {
-                        return Err(unterminated());
-                    }
-                    Ok(Some(Token::Text(t[8..t.len() - 3].to_vec())))
-                } else if t.starts_with(b"!DOCTYPE") {
-                    if t.contains(&b'[')
-                        && !t.ends_with(b"]>")
-                        && !self.read_through(b"]>", &mut t)?
-                    {
-                        return Err(unterminated());
-                    }
-                    Ok(None)
-                } else {
-                    Err(err(format!(
-                        "[SAXParser::parse()] Illegal comment \"{}\" at offset {pos}.",
-                        String::from_utf8_lossy(&t[..t.len() - 1])
-                    )))
-                }
-            }
-            Some(b'?') => {
-                if self.read_through(b"?>", &mut t)? {
-                    Ok(None)
-                } else {
-                    Err(unterminated())
-                }
-            }
-            Some(_) => self.read_element_tag(pos, t).map(Some),
-        }
-    }
-
-    fn read_element_tag(&mut self, pos: u64, mut t: Vec<u8>) -> Result<Token> {
-        // read to '>' outside quotes
-        let mut quote: Option<u8> = None;
-        let mut scanned = 0;
-        loop {
-            if !self.read_until(b'>', &mut t)? {
-                return Err(err(format!(
-                    "[SAXParser::parse()] Unterminated tag at offset {pos}."
-                )));
-            }
-            for &b in &t[scanned..t.len() - 1] {
-                match quote {
-                    Some(q) if b == q => quote = None,
-                    None if b == b'"' || b == b'\'' => quote = Some(b),
-                    _ => {}
-                }
-            }
-            if quote.is_none() {
-                break;
-            }
-            scanned = t.len();
-        }
-        t.pop(); // '>'
-        while t.last().is_some_and(|&b| is_ws(b)) {
-            t.pop();
-        }
-        if t.is_empty() {
-            return Err(err(format!(
-                "[SAXParser::parse()] Empty tag at offset {pos}."
-            )));
-        }
-        if t[0] == b'/' {
-            let name = to_utf8(t[1..].to_vec(), "end tag")?;
-            return Ok(Token::End(name, pos));
-        }
-        let empty = t.last() == Some(&b'/');
-        let body: &[u8] = if empty { &t[..t.len() - 1] } else { &t[..] };
-        let name_end = body
-            .iter()
-            .position(|&b| is_ws(b) || b == b'/')
-            .unwrap_or(body.len());
-        let name = to_utf8(body[..name_end].to_vec(), "element name")?;
-        let attrs = parse_attributes(&body[name_end..], &name, pos)?;
-        Ok(Token::Start(Tag {
-            name,
-            attrs,
-            empty,
-            pos,
-        }))
-    }
-}
-
-fn parse_attributes(s: &[u8], element: &str, pos: u64) -> Result<Vec<(String, Vec<u8>)>> {
-    let bad = || {
-        err(format!(
-            "[SAXParser::parseAttribute()] Malformed attributes in <{element}> at offset {pos}: {}",
-            String::from_utf8_lossy(s)
-        ))
-    };
-    let mut attrs = Vec::new();
-    let mut i = 0;
-    loop {
-        while i < s.len() && is_ws(s[i]) {
-            i += 1;
-        }
-        if i >= s.len() {
-            return Ok(attrs);
-        }
-        let name_start = i;
-        while i < s.len() && s[i] != b'=' && !is_ws(s[i]) {
-            i += 1;
-        }
-        let name = to_utf8(s[name_start..i].to_vec(), "attribute name")?;
-        while i < s.len() && is_ws(s[i]) {
-            i += 1;
-        }
-        if name.is_empty() || i >= s.len() || s[i] != b'=' {
-            return Err(bad());
-        }
-        i += 1;
-        while i < s.len() && is_ws(s[i]) {
-            i += 1;
-        }
-        if i >= s.len() || (s[i] != b'"' && s[i] != b'\'') {
-            return Err(bad());
-        }
-        let q = s[i];
-        i += 1;
-        let v_start = i;
-        while i < s.len() && s[i] != q {
-            i += 1;
-        }
-        if i >= s.len() {
-            return Err(bad());
-        }
-        attrs.push((name, s[v_start..i].to_vec()));
-        i += 1;
-        if i < s.len() && !is_ws(s[i]) {
-            return Err(bad());
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -522,7 +218,7 @@ pub(crate) enum Ev {
 
 /// pwiz `SAXParser::parse` from an offset, as an event stream.
 pub(crate) struct Walker<'a> {
-    tok: Tokenizer<BufReader<At<'a>>>,
+    tok: XmlReader<BufReader<At<'a>>>,
     names: Vec<String>,
     pending_end: Option<String>,
     finished: bool,
@@ -532,11 +228,7 @@ impl<'a> Walker<'a> {
     /// Starts parsing `src` at byte `offset`, reading `capacity` bytes at a time.
     pub fn new(src: &'a Source, offset: u64, capacity: usize) -> Self {
         Walker {
-            tok: Tokenizer {
-                r: src.reader_at(offset, capacity),
-                pos: offset,
-                pending_tag: None,
-            },
+            tok: XmlReader::new(src.reader_at(offset, capacity), offset),
             names: Vec::new(),
             pending_end: None,
             finished: false,
@@ -564,21 +256,21 @@ impl<'a> Walker<'a> {
         if self.finished {
             return Ok(Ev::Finished);
         }
-        match self.tok.next()? {
-            Token::Eof => {
+        match self.tok.next().map_err(io_error)? {
+            Event::Eof => {
                 self.finished = true;
                 Ok(Ev::Finished)
             }
-            Token::Text(t) => Ok(Ev::Text(t)),
-            Token::Start(tag) => {
+            Event::Text(t, _) => Ok(Ev::Text(t)),
+            Event::Start(tag) => {
                 if tag.empty {
                     self.pending_end = Some(tag.name.clone());
                 } else {
                     self.names.push(tag.name.clone());
                 }
-                Ok(Ev::Start(tag))
+                Ok(Ev::Start(Tag(tag)))
             }
-            Token::End(name, pos) => {
+            Event::End(name, pos) => {
                 if self.names.last() != Some(&name) {
                     return Err(err(format!(
                         "[SAXParser::ParserWrangler::elementEnd()] Illegal end tag \"{name}\" at offset {pos}."
@@ -628,15 +320,5 @@ mod tests {
         assert!(matches!(w.next().unwrap(), Ev::Start(_)));
         assert!(matches!(w.next().unwrap(), Ev::Start(_)));
         assert!(w.next().is_err());
-    }
-
-    #[test]
-    fn root_element() {
-        assert_eq!(
-            xml_root_element(b"<?xml version=\"1.0\"?>\n<mzXML xmlns=\"x\">").as_deref(),
-            Some("mzXML")
-        );
-        assert_eq!(xml_root_element(b"<msRun>").as_deref(), Some("msRun"));
-        assert_eq!(xml_root_element(b"BEGIN IONS"), None);
     }
 }

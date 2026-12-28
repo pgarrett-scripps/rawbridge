@@ -15,13 +15,14 @@
 //! later renamed in place). Here the header is built in a `HeaderBuilder` that refers to
 //! software by index, and turned into `Arc`s once complete.
 
+use crate::mzml::read::xml_root_element;
 use crate::mzxml::common::{
     cv_translator, filename, longest_common_prefix, parent_path,
     translate_parent_filename_to_source_file_type, translate_source_file_type_to_native_id_format,
     translate_source_file_type_to_run_id,
 };
 use crate::mzxml::list::SpectrumListMzXML;
-use crate::mzxml::sax::{Ev, Source, Tag, Walker, xml_root_element};
+use crate::mzxml::sax::{Ev, Source, Tag, Walker};
 use rawbridge_cv::*;
 use rawbridge_msdata::io::{Error, Reader, ReaderConfig, Result};
 use rawbridge_msdata::model::{
