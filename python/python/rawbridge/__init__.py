@@ -16,10 +16,14 @@ from rawbridge._errors import (
     UnsupportedError,
 )
 from rawbridge._rawbridge import (
+    Chromatogram,
+    ChromatogramIterator,
+    Chromatograms,
     IonMobility,
     IonMobilityArray,
     MassAnalyzer,
     Precursor,
+    QuadrupoleRangeArray,
     ReadReport,
     Run,
     Spectra,
@@ -30,6 +34,9 @@ from rawbridge._rawbridge import (
 )
 
 __all__ = [
+    "Chromatogram",
+    "ChromatogramIterator",
+    "Chromatograms",
     "CorruptError",
     "Error",
     "InvalidInputError",
@@ -39,6 +46,7 @@ __all__ = [
     "MassAnalyzer",
     "MissingFileError",
     "Precursor",
+    "QuadrupoleRangeArray",
     "ReadReport",
     "ReaderWarning",
     "Run",

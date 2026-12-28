@@ -1,6 +1,6 @@
 //! Every spectrum of a run as the Rust library gives it, for `tests/test_equality.py`:
 //! `dump FILE SETTINGS_JSON OUT` writes `OUT.json` (one line per spectrum: its fields without the
-//! arrays, their lengths, or the error) and `OUT.bin` (the arrays, little-endian, in that order).
+//! arrays, their lengths, or the error; then the chromatograms) and `OUT.bin` (the arrays, little-endian, in that order).
 
 use std::io::{BufWriter, Write};
 
@@ -33,11 +33,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for v in mobility.into_iter().flat_map(|array| array.values) {
             arrays.write_all(&v.to_le_bytes())?;
         }
+        let quadrupole = s.quadrupole_range.take();
+        let ranges = quadrupole.is_some();
+        for v in quadrupole
+            .into_iter()
+            .flat_map(|q| [q.lower, q.upper])
+            .flatten()
+        {
+            arrays.write_all(&v.to_le_bytes())?;
+        }
         let analyzer = s.mass_analyzer.take();
         let analyzer = analyzer.map(|a| (a.accession().to_string(), a.name().to_string()));
         let line = serde_json::json!({
             "spectrum": s, "peaks": peaks, "mobility_unit": unit, "mass_analyzer": analyzer,
+            "quadrupole_range": ranges,
         });
+        writeln!(lines, "{line}")?;
+    }
+    for chromatogram in run.chromatograms()?.iter() {
+        let mut c = chromatogram?;
+        let points = c.time.len();
+        for v in std::mem::take(&mut c.time)
+            .into_iter()
+            .chain(std::mem::take(&mut c.values))
+        {
+            arrays.write_all(&v.to_le_bytes())?;
+        }
+        let line = serde_json::json!({ "chromatogram": c, "points": points });
         writeln!(lines, "{line}")?;
     }
     let report = serde_json::json!({ "report": run.read_report() });

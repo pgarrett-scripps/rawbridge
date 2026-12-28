@@ -27,6 +27,7 @@ CASES: list[tuple[str, Path | tuple[str, str], dict[str, Any]]] = [
     ("mzML", MZML, {}),
     ("Bruker TDF", TIMSTOF, {}),
     ("Bruker TDF", TIMSTOF, PER_SCAN),
+    ("Bruker TDF", TIMSTOF, {"denoise": [{"top_n_per_window": {"n": 5}}]}),
 ]
 
 
@@ -37,7 +38,9 @@ def vendor_cases() -> Iterator[tuple[str, tuple[str, str], dict[str, Any]]]:
     yield "Bruker BAF", ("Bruker", "CsI_Pos_0_G1_000003.d"), {}
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), {}
     yield "Waters RAW", ("Waters", "MSe_Short.raw"), PICKED
+    yield "Waters RAW", ("Waters", "SONAR_Short.raw"), PICKED
     yield "SCIEX WIFF", ("ABI", "Enolase_repeats_AQv1.4.2.wiff"), SRM
+    yield "SCIEX WIFF", ("ABI", "Enolase_repeats_AQv1.4.2.wiff"), {}
     yield "Waters RAW", ("Waters", "QC_LCMS2-2_23_268-1-1.raw"), {}
     yield "Agilent MassHunter", ("Agilent", "RS080806_APCI_PIscan_CE35.d"), {}
     yield "Shimadzu LCD", ("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd"), {}
@@ -64,6 +67,7 @@ def fields(s: rawbridge.Spectrum) -> dict[str, Any]:
         "mz": [],
         "intensity": [],
         "ion_mobility": None,
+        "quadrupole_range": None,
         "scan_ion_mobility": mobility(s.scan_ion_mobility),
         "ion_mobility_range": s.ion_mobility_range and list(s.ion_mobility_range),
         "faims_cv": s.faims_cv,
@@ -91,6 +95,22 @@ def fields(s: rawbridge.Spectrum) -> dict[str, Any]:
             for p in s.precursors
         ],
         "metadata_only": s.metadata_only,
+    }
+
+
+def chromatogram_fields(c: rawbridge.Chromatogram) -> dict[str, Any]:
+    """Return the fields of a chromatogram as serde writes the Rust one, without the arrays."""
+    return {
+        "index": c.index,
+        "native_id": c.native_id,
+        "kind": c.kind,
+        "time": [],
+        "values": [],
+        "unit": c.unit,
+        "polarity": c.polarity,
+        "precursor_mz": c.precursor_mz,
+        "product_mz": c.product_mz,
+        "collision_energy": c.collision_energy,
     }
 
 
@@ -150,11 +170,24 @@ def compare(fmt: str, path: Path, settings: dict[str, Any], tmp_path: Path) -> N
             return array.dtype == np.dtype(dtype) and array.astype(dtype).tobytes() == block
 
         assert run.format == fmt
+        chromatograms = run.chromatograms()
+        seen: list[str] = []
         for line in lines:
             rust = json.loads(line)
             if "report" in rust:
                 report = rust["report"]
                 break
+            if "chromatogram" in rust:
+                c = chromatograms[len(seen)]
+                expected = rust["chromatogram"]
+                for key in ("kind", "unit"):  # serde writes another kind as {"other": name}
+                    if isinstance(expected[key], dict):
+                        expected[key] = expected[key]["other"]
+                assert finite(chromatogram_fields(c)) == expected
+                assert matches(c.time, "<f8", rust["points"])
+                assert matches(c.values, "<f8", rust["points"])
+                seen.append(c.native_id)
+                continue
             spectra += 1
             if "error" in rust:
                 with pytest.raises(rawbridge.Error) as raised:
@@ -171,11 +204,17 @@ def compare(fmt: str, path: Path, settings: dict[str, Any], tmp_path: Path) -> N
             assert (s.ion_mobility and s.ion_mobility.unit) == rust["mobility_unit"]
             if s.ion_mobility:
                 assert matches(s.ion_mobility.values, "<f8", len(s))
+            assert (s.quadrupole_range is not None) == rust["quadrupole_range"]
+            if s.quadrupole_range:
+                assert matches(s.quadrupole_range.lower, "<f8", len(s))
+                assert matches(s.quadrupole_range.upper, "<f8", len(s))
             peaks += len(s)
         assert arrays.read(1) == b""
-        assert len(run) == spectra > 0
+        assert len(seen) == len(chromatograms)
+        assert len(run) == spectra
+        assert spectra or seen
         python = run.read_report()
-    assert peaks > 0
+    assert peaks > 0 or not spectra
     assert python.by_ms_level == {int(k): n for k, n in report.pop("by_ms_level").items()}
     del report["format"]
     for name, value in report.items():

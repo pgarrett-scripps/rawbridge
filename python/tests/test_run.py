@@ -241,13 +241,52 @@ def test_stubs_name_what_is_there() -> None:
     package = Path(rawbridge.__file__).parent
     stub = ast.parse((package / "_rawbridge.pyi").read_text("utf-8"))
     classes = [node for node in stub.body if isinstance(node, ast.ClassDef)]
-    assert len(classes) == 8
+    assert len(classes) == 12
     for node in classes:
         described = {m.name for m in node.body if isinstance(m, ast.FunctionDef)}
         members = vars(getattr(rawbridge, node.name))
         public = {name for name in members if not name.startswith("_")}
         assert {name for name in described if not name.startswith("_")} == public, node.name
         assert described <= set(members), node.name
+
+
+def test_chromatograms(timstof: Path) -> None:
+    run = rawbridge.open(timstof)
+    chromatograms = run.chromatograms()
+    assert len(chromatograms) == len(list(chromatograms)) > 0
+    tic = chromatograms[0]
+    assert (tic.kind, tic.unit, tic.native_id) == ("tic", "counts", "TIC")
+    assert tic.time.dtype == tic.values.dtype == np.float64
+    assert len(tic) == len(tic.time) == len(tic.values) > 0
+    assert tic.precursor_mz is None
+    assert "tic" in repr(tic)
+    assert chromatograms[-1].index == len(chromatograms) - 1
+    with pytest.raises(IndexError, match="chromatogram index"):
+        chromatograms[len(chromatograms)]
+
+
+def test_srm_run_has_chromatograms() -> None:
+    run = rawbridge.open(vendor_file("ABI", "Enolase_repeats_AQv1.4.2.wiff"))
+    assert len(run) == 0
+    srm = [c for c in run.chromatograms() if c.kind == "srm"]
+    assert len(srm) == 6
+    assert (srm[0].precursor_mz, srm[0].product_mz) == (580.31, 674.41)
+
+
+def test_quadrupole_range_stays_with_its_peaks() -> None:
+    run = rawbridge.open(vendor_file("Waters", "SONAR_Short.raw"))
+    s = next(s for s in run if len(s))
+    assert s.quadrupole_range is not None
+    assert len(s.quadrupole_range.lower) == len(s.quadrupole_range.upper) == len(s)
+    dropped = s.drop_zero_intensity()
+    assert dropped.quadrupole_range is not None
+    assert len(dropped.quadrupole_range.lower) == len(dropped) < len(s)
+
+
+def test_denoise(timstof: Path) -> None:
+    run = rawbridge.open(timstof, settings={"denoise": [{"ms_levels": "1", "top_n": 5}]})
+    assert len(run[0]) == 5
+    assert run.read_report().denoised_peaks > 0
 
 
 def test_repr(timstof: Path) -> None:
