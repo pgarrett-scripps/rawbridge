@@ -7,7 +7,7 @@
 use crate::chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Source};
 use crate::spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum,
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
@@ -27,8 +27,9 @@ use rawbridge_msdata::model::{
     MS_negative_scan, MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan,
     MS_pressure_chromatogram, MS_raw_inverse_reduced_ion_mobility_array,
     MS_raw_ion_mobility_drift_time_array, MS_scan_start_time, MS_scan_window_lower_limit,
-    MS_scan_window_upper_limit, MS_selected_ion_m_z, MS_selected_ion_monitoring_chromatogram,
-    MS_selected_reaction_monitoring_chromatogram,
+    MS_scan_window_upper_limit, MS_scanning_quadrupole_position_lower_bound_m_z_array,
+    MS_scanning_quadrupole_position_upper_bound_m_z_array, MS_selected_ion_m_z,
+    MS_selected_ion_monitoring_chromatogram, MS_selected_reaction_monitoring_chromatogram,
     MS_supplemental_beam_type_collision_induced_dissociation,
     MS_supplemental_collision_induced_dissociation, MS_temperature_chromatogram, MS_time_array,
     MS_total_ion_current, MS_total_ion_current_chromatogram, MS_volt_second_per_square_centimeter,
@@ -711,6 +712,10 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             unit,
         })
     });
+    let array = |term| s.get_array_by_cvid(term, false).map(|a| a.data.clone());
+    let quadrupole_range = array(MS_scanning_quadrupole_position_lower_bound_m_z_array)
+        .zip(array(MS_scanning_quadrupole_position_upper_bound_m_z_array))
+        .map(|(lower, upper)| QuadrupoleRangeArray { lower, upper });
     let scan_window = scan.and_then(|sc| sc.scan_windows.first()).and_then(|w| {
         Some((
             f64_of(&w.params, MS_scan_window_lower_limit)?,
@@ -777,6 +782,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             scan_params.and_then(mobility)
         },
         ion_mobility,
+        quadrupole_range,
         ion_mobility_range: mobility_range(p),
         faims_cv: from_scan_or_spectrum(MS_FAIMS_compensation_voltage),
         injection_time_ms: from_scan_or_spectrum(MS_ion_injection_time),

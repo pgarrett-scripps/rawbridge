@@ -13,6 +13,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the
   feature `thermo-msconvert`.
 
+- **Library: the quadrupole range of every peak** of combined Waters SONAR and Bruker Synchro-PASEF frames,
+  `Spectrum::quadrupole_range`, also after centroiding (not with `cwt`). It was lost without a word.
+
 ### Changed
 
 - **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by

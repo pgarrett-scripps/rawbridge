@@ -60,8 +60,8 @@ read report says how many were read. (Thermo diode array data are not returned a
 
 Small lossless helpers on the values:
 
-- `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z and
-  per-peak ion mobility.
+- `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z,
+  ion mobility and quadrupole range.
 - `Precursor::mz()` is the selected m/z, else the isolation target.
 - `Precursor::isolation_window()` is the window as an m/z range, `None` when the file does not give the
   target and both offsets, or gives a window without width.
@@ -78,6 +78,7 @@ Small lossless helpers on the values:
 | `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | wavelengths in nm for spectra of a diode array detector |
 | `ion_mobility` | `Option<IonMobilityArray>` | per-peak values with their unit: 1/K0 in V·s/cm², or drift time in ms. Combined frames keep them through `peak_picking`, and are then in m/z order; `cwt` picks across scans and returns none, with a warning |
 | `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility, when the spectrum is one mobility scan; `None` for a combined frame |
+| `quadrupole_range` | `Option<QuadrupoleRangeArray>` | the m/z range (`lower`, `upper`) a scanning quadrupole passed for each peak: combined Waters SONAR and Bruker Synchro-PASEF frames. Kept through `peak_picking` as `ion_mobility` |
 | `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
 | `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |

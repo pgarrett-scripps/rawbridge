@@ -44,6 +44,17 @@ pub struct IonMobilityArray {
     pub unit: IonMobilityUnit,
 }
 
+/// The m/z range a scanning quadrupole passed when each peak was recorded, parallel to
+/// [`Spectrum::mz`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct QuadrupoleRangeArray {
+    /// Lower end of the range, in m/z, one per peak.
+    pub lower: Vec<f64>,
+    /// Upper end of the range, in m/z, one per peak.
+    pub upper: Vec<f64>,
+}
+
 /// A dissociation method applied to a precursor.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -307,6 +318,12 @@ pub struct Spectrum {
     /// scans before it picks, so its peaks have none: `None`, with a warning once per run, also in
     /// [`ReadReport::notes`](crate::ReadReport::notes).
     pub ion_mobility: Option<IonMobilityArray>,
+    /// The m/z range the quadrupole passed for each peak, when it scanned while the frame was
+    /// recorded: combined Waters SONAR and Bruker Synchro-PASEF frames. The isolation window of
+    /// [`precursors`](Self::precursors) is then the whole range scanned. Centroiding treats it as
+    /// `ion_mobility`.
+    #[serde(default)]
+    pub quadrupole_range: Option<QuadrupoleRangeArray>,
     /// Ion mobility of the whole scan, when the spectrum is a single mobility scan. `None` for a
     /// combined frame, whose peaks have their own ([`ion_mobility`](Self::ion_mobility)).
     pub scan_ion_mobility: Option<IonMobility>,
@@ -352,7 +369,14 @@ impl Spectrum {
         self.mz.is_empty()
     }
 
-    /// Remove the points of zero intensity, with their m/z and per-peak ion mobility. Profile data
+    /// The per-peak arrays beside m/z and intensity.
+    fn per_peak(&mut self) -> impl Iterator<Item = &mut Vec<f64>> {
+        let mobility = self.ion_mobility.iter_mut().map(|a| &mut a.values);
+        let quadrupole = self.quadrupole_range.iter_mut();
+        mobility.chain(quadrupole.flat_map(|q| [&mut q.lower, &mut q.upper]))
+    }
+
+    /// Remove the points of zero intensity, with their m/z, ion mobility and quadrupole range. Profile data
     /// and spectra centroided by msconvert's peak picking can hold many of them; Bruker BAF files
     /// more than 99% of the points.
     ///
@@ -361,8 +385,7 @@ impl Spectrum {
     /// signal ends, so remove them after centroiding, not before.
     pub fn drop_zero_intensity(&mut self) {
         let points = self.mz.len();
-        let mobilities = self.ion_mobility.as_ref().map(|array| array.values.len());
-        if self.intensity.len() != points || mobilities.is_some_and(|n| n != points) {
+        if self.intensity.len() != points || self.per_peak().any(|array| array.len() != points) {
             return; // not parallel, so there is no telling which values belong together
         }
         if !self.intensity.contains(&0.0) {
@@ -373,26 +396,37 @@ impl Spectrum {
             values.retain(|_| of_point.next().is_some_and(|i| *i != 0.0));
             values.shrink_to_fit();
         }
-        keep(&mut self.mz, &self.intensity);
-        if let Some(array) = &mut self.ion_mobility {
-            keep(&mut array.values, &self.intensity);
+        let mut intensity = std::mem::take(&mut self.intensity);
+        keep(&mut self.mz, &intensity);
+        for array in self.per_peak() {
+            keep(array, &intensity);
         }
-        self.intensity.retain(|i| *i != 0.0);
-        self.intensity.shrink_to_fit();
+        intensity.retain(|i| *i != 0.0);
+        intensity.shrink_to_fit();
+        self.intensity = intensity;
     }
 
     /// Put the peaks in m/z order, as [`Spectrum::mz`] says.
     pub(crate) fn sort_by_mz(&mut self) {
         let sorted = self.mz.windows(2).all(|pair| pair[0] <= pair[1]);
-        if sorted || self.ion_mobility.is_some() || self.intensity.len() != self.mz.len() {
+        let points = self.mz.len();
+        if sorted
+            || self.ion_mobility.is_some()
+            || self.intensity.len() != points
+            || self.per_peak().any(|array| array.len() != points)
+        {
             return;
         }
-        let mut peaks: Vec<(f64, f32)> = std::mem::take(&mut self.mz)
-            .into_iter()
-            .zip(std::mem::take(&mut self.intensity))
-            .collect();
-        peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
-        (self.mz, self.intensity) = peaks.into_iter().unzip();
+        let mut order: Vec<usize> = (0..points).collect();
+        order.sort_by(|&a, &b| self.mz[a].total_cmp(&self.mz[b])); // stable
+        fn reorder<T: Copy>(values: &mut Vec<T>, order: &[usize]) {
+            *values = order.iter().map(|&i| values[i]).collect();
+        }
+        reorder(&mut self.mz, &order);
+        reorder(&mut self.intensity, &order);
+        for array in self.per_peak() {
+            reorder(array, &order);
+        }
     }
 
     /// Retention time in minutes.

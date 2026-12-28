@@ -51,7 +51,7 @@ pub use settings::{
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum,
 };
 
 use report::Recorder;
