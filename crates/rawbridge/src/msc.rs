@@ -149,6 +149,14 @@ impl MscBackend {
             format,
             message: "the reader produced no spectrum list".into(),
         };
+        #[cfg(feature = "uimf")]
+        if config.combine_ion_mobility_spectra && format == Format::Uimf {
+            // msconvert has no such form of UIMF, so its reader ignores the setting
+            let scans = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
+            if let Some(frames) = crate::adapters::uimf::combined::FramesUimf::new(scans) {
+                msd.run.spectrum_list_ptr = Some(std::sync::Arc::new(frames));
+            }
+        }
         let unfiltered = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
         if let Some(filter) = filter {
             apply_filter(path, format, &mut msd, filter)?;

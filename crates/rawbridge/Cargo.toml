@@ -15,7 +15,8 @@ exclude = ["tests/", "compare-sage-plus/"]
 # Lean default: the formats a search engine reads today. Thermo and timsTOF frames come straight
 # from the reader crates; everything else goes through the parity-tested msconvert adapters
 # (module `adapters`, formerly the crates rawbridge-msc-reader-*).
-default = ["thermo", "bruker", "mzml", "mgf"]
+# thermo-msconvert: the chromatograms of Thermo runs. The msconvert layer is there anyway.
+default = ["thermo", "thermo-msconvert", "bruker", "mzml", "mgf"]
 # Thermo .raw, read directly through rawbridge-thermo (no msconvert model).
 thermo = ["dep:rawbridge-thermo"]
 # Lets ThermoSettings.precursors = "msconvert" take precursors from the Thermo adapter

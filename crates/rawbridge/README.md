@@ -160,7 +160,7 @@ From content, not the extension:
 | Feature | Default | Reads | Pulls in |
 |---|---|---|---|
 | `thermo` | yes | Thermo `.raw`, directly | rawbridge-thermo |
-| `thermo-msconvert` | no | lets `thermo.precursors = "msconvert"` take precursors from the msconvert Thermo adapter | Thermo adapter (module `adapters::thermo`) |
+| `thermo-msconvert` | yes | Thermo chromatograms (`Run::chromatograms`); lets `thermo.precursors = "msconvert"` take precursors from the msconvert Thermo adapter | Thermo adapter (module `adapters::thermo`) |
 | `bruker` | yes | Bruker `.d` spectra (TDF, TSF, BAF) + timsTOF frames | `bruker-frames` + the Bruker adapters (rawbridge-bruker `baf` too) |
 | `bruker-frames` | via `bruker` | timsTOF frames only (`Run::tdf`, `bruker::open_tdf`, `bruker::TsfReader`) | rawbridge-bruker (TDF) |
 | `bruker-minitdf` | no | ProteoScape miniTDF spectra (`bruker::MiniTdfReader`) | Parquet |
@@ -186,12 +186,13 @@ for rawbridge-cli and the workspace tests, hidden from the docs and not covered 
 
 `Settings` has what applies to every format, and one serde struct per vendor
 (`#[serde(default, deny_unknown_fields)]`, so a config names only what it changes). In Rust, assign to
-the fields of `Settings::default()`: the structs are `#[non_exhaustive]`, so fields can be added. `Run::settings_used()` returns the whole struct as applied; only the
-detected vendor's section matters (`Format::vendor()`).
+the fields of `Settings::default()`: the structs are `#[non_exhaustive]`, so fields can be added.
+`Run::settings_used()` returns the whole struct as applied; only the detected vendor's section
+matters (`Format::vendor()`).
 
 | Section | Field | Default | Why this default |
 |---|---|---|---|
-| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent and Mobilion. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. Frames of `Run::tdf` are never affected. |
+| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent, Mobilion and UIMF. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. msconvert has no combined UIMF frames; their native id here is `frame=N frameType=T`. Frames of `Run::tdf` are never affected. |
 | `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. Scans stored without centroids: see `peak_picking`. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
 | `thermo` | `decode_ms1` | `true` | sage-plus sets it from `requires_ms1`; `false` returns MS1 as metadata only (dated, no peaks), as sage-plus does for MS2-only searches. |
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |

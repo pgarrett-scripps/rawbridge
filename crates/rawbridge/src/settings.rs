@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// One spectrum per scan or frame, with the ion mobility of every peak
     /// ([`crate::Spectrum::ion_mobility`]); on timsTOF one per precursor or isolation window of a
-    /// PASEF frame. Default `true`, for every vendor: Bruker timsTOF, Waters, Agilent and
-    /// Mobilion. `false` gives one spectrum per mobility scan, as msconvert does without
+    /// PASEF frame. Default `true`, for every vendor: Bruker timsTOF, Waters, Agilent,
+    /// Mobilion and UIMF. `false` gives one spectrum per mobility scan, as msconvert does without
     /// `--combineIonMobilitySpectra`: millions of spectra on a real run.
     pub combine_ion_mobility_spectra: bool,
     /// Thermo `.raw`.
@@ -61,15 +61,21 @@ pub struct Settings {
     /// ```
     pub denoise: Vec<crate::DenoiseRule>,
     /// A section without a setting now.
-    #[serde(rename = "mobilion", skip_serializing, deserialize_with = "moved")]
-    former_mobilion: (),
+    #[serde(rename = "mobilion", skip_serializing)]
+    former_mobilion: Moved,
 }
 
-/// Refuses the former place of [`Settings::combine_ion_mobility_spectra`] and names the new one.
-fn moved<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
-    Err(serde::de::Error::custom(
-        "combine_ion_mobility_spectra is no longer a setting of one vendor: set it beside the vendor sections, for every format",
-    ))
+/// The former place of [`Settings::combine_ion_mobility_spectra`]. Reading it from a config file is an
+/// error that names the new one.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Moved;
+
+impl<'de> Deserialize<'de> for Moved {
+    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+        Err(serde::de::Error::custom(
+            "combine_ion_mobility_spectra is no longer a setting of one vendor: set it beside the vendor sections, for every format",
+        ))
+    }
 }
 
 impl Default for Settings {
@@ -84,7 +90,7 @@ impl Default for Settings {
             shimadzu: ShimadzuSettings::default(),
             peak_picking: PeakPickingSettings::default(),
             denoise: Vec::new(),
-            former_mobilion: (),
+            former_mobilion: Moved,
         }
     }
 }
@@ -231,12 +237,8 @@ pub struct BrukerSettings {
     /// `false` (msconvert's default).
     pub pass_entire_dia_pasef_frame: bool,
     /// Its former place.
-    #[serde(
-        rename = "combine_ion_mobility_spectra",
-        skip_serializing,
-        deserialize_with = "moved"
-    )]
-    former_combine: (),
+    #[serde(rename = "combine_ion_mobility_spectra", skip_serializing)]
+    former_combine: Moved,
 }
 
 /// Waters `.raw`. Defaults are msconvert's.
@@ -251,12 +253,8 @@ pub struct WatersSettings {
     /// MS1 quantification (extracted ion chromatograms, TIC) should leave them out.
     pub ignore_calibration_scans: bool,
     /// Its former place.
-    #[serde(
-        rename = "combine_ion_mobility_spectra",
-        skip_serializing,
-        deserialize_with = "moved"
-    )]
-    former_combine: (),
+    #[serde(rename = "combine_ion_mobility_spectra", skip_serializing)]
+    former_combine: Moved,
 }
 
 /// SCIEX `.wiff`. Defaults are msconvert's.
@@ -286,12 +284,8 @@ pub struct AgilentSettings {
     /// Report SRM/MRM transitions as spectra. Default `false`.
     pub srm_as_spectra: bool,
     /// Its former place.
-    #[serde(
-        rename = "combine_ion_mobility_spectra",
-        skip_serializing,
-        deserialize_with = "moved"
-    )]
-    former_combine: (),
+    #[serde(rename = "combine_ion_mobility_spectra", skip_serializing)]
+    former_combine: Moved,
 }
 
 /// Shimadzu `.lcd`. Defaults are msconvert's.

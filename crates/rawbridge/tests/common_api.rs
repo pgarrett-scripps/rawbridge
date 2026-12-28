@@ -54,6 +54,7 @@ fn an_ion_mobility_frame_is_one_spectrum() {
         (pwiz("Waters", "HDMSe_Short_noLM.raw"), 2, 400),
         (pwiz("Agilent", "ImsSynthAllIons.d"), 97, 1192),
         (public("mobilion/ccs.mbi"), 15, 11773),
+        (public("uimf/BSA_10ugml_CID.UIMF"), 100, 547),
     ];
     for (path, frames, scans) in runs {
         let Some(path) = path else { continue };

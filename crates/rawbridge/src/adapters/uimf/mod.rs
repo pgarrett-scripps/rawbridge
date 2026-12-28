@@ -14,6 +14,7 @@
 //! what is refused, is in `docs/differences/reader-uimf.md`.
 
 pub mod chromatogram_list;
+pub(crate) mod combined;
 pub mod data;
 pub mod spectrum_list;
 

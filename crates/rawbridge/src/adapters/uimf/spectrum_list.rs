@@ -51,6 +51,23 @@ impl SpectrumListUimf {
         })
     }
 
+    /// The indices of each frame's scans, and the id `frame=N frameType=T`.
+    pub(crate) fn frames(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        let mut end = 0;
+        let index = self.file.index();
+        index
+            .chunk_by(|a, b| a.frame == b.frame)
+            .map(|scans| {
+                let start = end;
+                end += scans.len();
+                // `new` found the type of every frame
+                let id = &self.identities[start].id;
+                let id = id.replace(&format!(" scan={}", scans[0].scan), "");
+                (start..end, id)
+            })
+            .collect()
+    }
+
     fn build(
         &self,
         index: usize,
