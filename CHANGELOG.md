@@ -14,6 +14,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
   copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
 
+### Changed
+
+- **timsTOF: `convert` uses its worker threads** for one spectrum per TIMS scan. Spectra are handed over in batches,
+  worker threads write their XML, and each thread keeps one zlib encoder. The output is the same bytes.
+- **Bruker: the library opens a run without hashing its files.** It read all of `analysis.tdf_bin` for a SHA-1 only
+  `convert` writes.
+
 ## [0.1.0] - 2026-12-28
 
 ### Fixed
