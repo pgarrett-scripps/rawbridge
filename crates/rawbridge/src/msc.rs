@@ -40,18 +40,18 @@ use rawbridge_msdata::model::{
 use std::path::{Path, PathBuf};
 
 pub(crate) struct MscBackend {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     list: SpectrumListPtr,
     /// The reader's own list, without the peak picking filter: it gives the MS level of a spectrum
     /// without reading the rest.
-    unfiltered: SpectrumListPtr,
+    pub(crate) unfiltered: SpectrumListPtr,
     chromatograms: MscChromatograms,
     format: Format,
     /// The instrument, software and start time msconvert writes.
     metadata: rawbridge_msdata::model::MSData,
     /// What the file holds that is not a spectrum of this run, and why (for the read report).
     excluded: Vec<(String, usize)>,
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
 }
 
 /// The msconvert reader for `format`, when its feature is compiled in.

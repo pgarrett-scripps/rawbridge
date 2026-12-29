@@ -49,6 +49,7 @@ mod minitdf;
 mod minitdf_blob;
 #[allow(missing_docs)]
 mod mobility;
+mod precursor_spectra;
 #[allow(missing_docs)]
 mod reader;
 #[allow(missing_docs)]
@@ -69,6 +70,7 @@ pub use mass::{LinearMzScale, MzCalibration, MzModel};
 #[cfg(feature = "minitdf")]
 pub use minitdf::{MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum};
 pub use mobility::{LinearMobilityScale, MobilityModel};
+pub use precursor_spectra::{PrecursorMerging, PrecursorSpectra, PrecursorSpectrum};
 pub use reader::TdfReader;
 pub use recalibration::CalibrationState;
 pub use tables::{

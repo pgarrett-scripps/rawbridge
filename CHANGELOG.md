@@ -23,6 +23,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: basic denoising,** `Settings::denoise`, off by default: rules by MS level for centroided spectra, by
   absolute or relative intensity, the most intense peaks, or the most intense of every m/z window.
 
+- **timsTOF: one MS2 spectrum per ddaPASEF precursor**, summed over its frames, with the mobility of every
+  peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
+  `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.
+- **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
+  copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
+
 ### Changed
 
 - **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by
