@@ -83,7 +83,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.
 - **SCIEX: TOF samples after one with an incomplete last cycle are read.** The spectra of every later sample of the file
   were refused.
-- **mzMLb and mzPeak input could give a spectrum the peaks of another one** when several threads read it, which
+- **mzMLb and mzPeak input could give a spectrum the peaks of another one, or fail,** when several threads read it, which
   `rawbridge convert` does by default on a machine with several cores. All threads moved one shared position in the file; now each read has its own.
 - **`--report PATH` no longer overwrites other files.** With the path of an input, also through a link, it emptied that input.
   An existing file is replaced only if it is an earlier report or empty, and a path inside an input folder is refused.
@@ -101,7 +101,6 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: `Spectrum::mass_analyzer` of Thermo TSQ and LCQ files** is the quadrupole and the ion trap. It was `None`.
 - **Library: a normalized collision energy is marked as one** with `thermo.precursors = "msconvert"` too
   (`collision_energy_is_normalized`). It read as electronvolts.
-
 - **Library: drift and injection times of an mzML file are converted to milliseconds.** A time stated in seconds was passed on
   as milliseconds. A time whose unit is no unit of time is left out.
 - **Library: ion mobility arrays and dissociation methods named in a `referenceableParamGroup`** of an mzML file are read. The

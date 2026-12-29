@@ -335,7 +335,8 @@ pub struct Spectrum {
     pub rt: f64,
     /// Polarity.
     pub polarity: Polarity,
-    /// True when the peaks are centroids, false for profile data.
+    /// True when the peaks are centroids, false for profile data. In a read without peaks it says
+    /// how the file stores the spectrum, not what peak picking would return.
     pub centroided: bool,
     /// m/z values, ascending. A few files store peaks out of order (Orbitrap Astral MS2, by up to
     /// 0.06 m/z) and msconvert writes them so; here they are sorted, with `intensity`.
