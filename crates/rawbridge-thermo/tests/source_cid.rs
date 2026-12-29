@@ -95,7 +95,7 @@ fn public_source_cid_method_and_trailer_precedence() {
         ],
     ] {
         raw.scan_parameters[0] = GenericRecord {
-            values: ids.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            values: ids.into_iter().map(|(k, v)| (k.into(), v)).collect(),
         };
         reextract_trailer(&mut raw);
         assert_eq!(raw.source_cid_energy_ev(first), None);

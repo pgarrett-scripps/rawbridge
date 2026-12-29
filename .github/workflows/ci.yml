@@ -1,8 +1,13 @@
 name: Native converter checks
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+# A new commit on a pull request cancels the run of the one before it. Other runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

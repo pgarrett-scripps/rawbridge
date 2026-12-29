@@ -39,6 +39,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   measured value.
 - **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
 
+### Fixed
+
+- **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
+  conversion; now a scan's record is read from the file when the scan is converted. The output is the same.
+
 ## [0.1.0] - 2026-12-28
 
 ### Fixed
