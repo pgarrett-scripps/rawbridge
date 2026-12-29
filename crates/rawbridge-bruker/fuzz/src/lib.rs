@@ -29,21 +29,19 @@ pub fn sqlite(data: &[u8]) {
     thread_local! {
         static DIRECTORY: tempfile::TempDir = tempfile::tempdir().unwrap();
     }
-    let metadata = MetadataLimits {
-        max_rows: 10_000,
-        max_value_bytes: 1 << 20,
-        max_materialized_bytes: 16 << 20,
-        max_pages_read: 10_000,
-        query_timeout: std::time::Duration::from_secs(2),
-        ..Default::default()
-    };
-    let limits = Limits {
-        max_compressed_bytes: 1 << 20,
-        max_decompressed_bytes: 1 << 20,
-        max_peaks: 1 << 16,
-        max_scans: 1 << 12,
-        metadata,
-    };
+    // field by field: other crates cannot write these types as literals
+    let mut metadata = MetadataLimits::default();
+    metadata.max_rows = 10_000;
+    metadata.max_value_bytes = 1 << 20;
+    metadata.max_materialized_bytes = 16 << 20;
+    metadata.max_pages_read = 10_000;
+    metadata.query_timeout = std::time::Duration::from_secs(2);
+    let mut limits = Limits::default();
+    limits.max_compressed_bytes = 1 << 20;
+    limits.max_decompressed_bytes = 1 << 20;
+    limits.max_peaks = 1 << 16;
+    limits.max_scans = 1 << 12;
+    limits.metadata = metadata;
     DIRECTORY.with(|directory| {
         let directory = directory.path();
         for name in ["analysis.tdf", "analysis.tsf", "calibration.sqlite"] {
