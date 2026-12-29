@@ -32,6 +32,7 @@ fn merged(path: &Path, smoothing_window: u32, centroiding_window: u32) -> Run {
     let merging = PrecursorMerging {
         smoothing_window,
         centroiding_window,
+        ..Default::default()
     };
     rawbridge::open_with(path, &settings(DdaPasefMs2::PerPrecursor(merging))).unwrap()
 }
@@ -89,6 +90,7 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
             .precursor_spectra(PrecursorMerging {
                 smoothing_window: 0,
                 centroiding_window: 0,
+                ..Default::default()
             })
             .unwrap();
         assert!(!spectra.is_empty());
@@ -99,10 +101,11 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
             assert_eq!(native.precursor.id, id);
             assert!(native.tof_indices.iter().eq(expected.keys()), "{name} {id}");
             let mz = spectra.mz(&native).unwrap();
+            let k0s = native.one_over_k0.as_ref().unwrap();
             for (peak, (counts, mean_mz, k0)) in expected.values().enumerate() {
                 assert_eq!(native.intensities[peak], *counts, "{name} {id}");
                 assert!(close(mz[peak], *mean_mz), "{name} {id}");
-                assert!(close(native.one_over_k0[peak], *k0), "{name} {id}");
+                assert!(close(k0s[peak], *k0), "{name} {id}");
             }
             // The run has the same spectrum but for the intensity scale.
             let Some(index) = run.find(&format!("precursor={id}")) else {
@@ -111,11 +114,7 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
             };
             let spectrum = run.get(index).unwrap();
             assert_eq!(spectrum.mz, mz, "{name} {id}");
-            assert_eq!(
-                spectrum.ion_mobility.unwrap().values,
-                native.one_over_k0,
-                "{name} {id}"
-            );
+            assert_eq!(&spectrum.ion_mobility.unwrap().values, k0s, "{name} {id}");
         }
     }
 }
@@ -227,6 +226,73 @@ fn merged_spectra_follow_their_survey_frame() {
             assert_eq!((header.rt, header.tic), (s.rt, None));
         }
         assert_eq!(run.read_report().failed, 0);
+    }
+}
+
+/// A copy of the run whose `TimsCalibration.ModelType` is 7, which no reader knows.
+fn with_unknown_mobility_model(run: &Path) -> tempfile::TempDir {
+    let copy = tempfile::tempdir().unwrap();
+    let mut database = std::fs::read(run.join("analysis.tdf")).unwrap();
+    let c2 = TdfReader::open(run).unwrap().tims_calibrations().unwrap()[0].coefficients[2];
+    // The row: ModelType and C0 in a byte each (C0 is 1, which takes none), C1 in two, C2.
+    let row = database.windows(8).position(|w| w == c2.to_be_bytes());
+    let model_type = &mut database[row.unwrap() - 3];
+    assert_eq!(*model_type, 2);
+    *model_type = 7;
+    std::fs::write(copy.path().join("analysis.tdf"), database).unwrap();
+    let frames = "analysis.tdf_bin";
+    std::fs::copy(run.join(frames), copy.path().join(frames)).unwrap();
+    copy
+}
+
+#[test]
+fn spectra_without_mobility_do_not_need_its_calibration() {
+    let supported = slice(DDA[0]);
+    let unknown = with_unknown_mobility_model(&supported);
+    let (supported, unknown) = (
+        TdfReader::open(supported).unwrap(),
+        TdfReader::open(unknown.path()).unwrap(),
+    );
+    let with = PrecursorMerging::default();
+    let without = PrecursorMerging {
+        ion_mobility: false,
+        ..with
+    };
+    let expected = supported.precursor_spectra(with).unwrap();
+    let refused = unknown.precursor_spectra(with).unwrap();
+    let read = unknown.precursor_spectra(without).unwrap();
+    assert_eq!(read.len(), expected.len());
+    for at in 0..read.len() {
+        let expected = expected.get(at).unwrap();
+        let spectrum = read.get(at).unwrap();
+        assert_eq!(spectrum.tof_indices, expected.tof_indices);
+        assert_eq!(spectrum.intensities, expected.intensities);
+        assert_eq!(read.mz(&spectrum).unwrap(), read.mz(&expected).unwrap());
+        assert_eq!(spectrum.one_over_k0, None);
+        if expected.tof_indices.is_empty() {
+            continue;
+        }
+        let error = refused.get(at).unwrap_err();
+        assert_eq!(error.kind(), rawbridge::bruker::tdf::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("ion_mobility"), "{error}");
+    }
+}
+
+#[test]
+fn a_run_can_leave_out_the_mobility_of_merged_peaks() {
+    let merging = PrecursorMerging {
+        ion_mobility: false,
+        ..Default::default()
+    };
+    let path = slice(DDA[0]);
+    let run = rawbridge::open_with(&path, &settings(DdaPasefMs2::PerPrecursor(merging))).unwrap();
+    for (s, with) in run.spectra().zip(merged(&path, 1, 1).spectra()) {
+        let (s, mut with) = (s.unwrap(), with.unwrap());
+        assert!(with.ion_mobility.is_some());
+        if precursor_id(&s).is_some() {
+            with.ion_mobility = None;
+        }
+        assert_eq!(s, with);
     }
 }
 

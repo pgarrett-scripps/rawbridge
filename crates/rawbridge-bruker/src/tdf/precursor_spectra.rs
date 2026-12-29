@@ -6,8 +6,8 @@
 //! Sage Plus; the mobility of the peaks is kept in addition.
 
 use crate::tdf::{
-    AcquisitionType, Error, Frame, MobilityModel, PasefFrameMsMsInfo, Precursor, Result, TdfReader,
-    invalid,
+    AcquisitionType, Error, ErrorKind, Frame, MobilityModel, PasefFrameMsMsInfo, Precursor, Result,
+    TdfReader, invalid,
 };
 use std::{
     borrow::Borrow,
@@ -27,6 +27,9 @@ pub struct PrecursorMerging {
     /// Of two points up to this many TOF indices apart keep the more intense one, the first one of
     /// equals. 0 keeps every point. Default 1.
     pub centroiding_window: u32,
+    /// Give every peak its 1/K0. Default true: a mobility calibration that is not supported is then
+    /// an error. False does not read the calibration, for a caller that has no use for the values.
+    pub ion_mobility: bool,
 }
 
 impl Default for PrecursorMerging {
@@ -34,6 +37,7 @@ impl Default for PrecursorMerging {
         Self {
             smoothing_window: 1,
             centroiding_window: 1,
+            ion_mobility: true,
         }
     }
 }
@@ -53,8 +57,9 @@ pub struct PrecursorSpectrum {
     /// Summed stored counts of every peak, not normalized to an accumulation time.
     pub intensities: Vec<u64>,
     /// 1/K0 of every peak in V·s/cm²: the mean over the points summed into it (by smoothing too),
-    /// weighted by their counts, each with the calibration of its frame.
-    pub one_over_k0: Vec<f64>,
+    /// weighted by their counts, each with the calibration of its frame. `None` without
+    /// [`PrecursorMerging::ion_mobility`].
+    pub one_over_k0: Option<Vec<f64>>,
 }
 
 /// Decoded frames kept for the next precursors. Precursors of one survey frame share their frames.
@@ -171,8 +176,11 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
                 continue;
             }
             frames.push(window.frame);
-            let model = self.reader.borrow().mobility_model(window.frame)?;
-            add_points(&frame, window, &model, &mut scale, &mut points)?;
+            let model = match self.merging.ion_mobility {
+                true => Some(self.mobility_model(window.frame)?),
+                false => None,
+            };
+            add_points(&frame, window, model.as_ref(), &mut scale, &mut points)?;
         }
         let peaks = merge(points, self.merging);
         Ok(PrecursorSpectrum {
@@ -181,10 +189,10 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
             frames,
             tof_indices: peaks.iter().map(|p| p.tof).collect(),
             intensities: peaks.iter().map(|p| p.intensity).collect(),
-            one_over_k0: peaks
-                .iter()
-                .map(|p| p.weighted_k0 / p.weight as f64)
-                .collect(),
+            one_over_k0: self.merging.ion_mobility.then(|| {
+                let mean = |p: &Point| p.weighted_k0 / p.weight as f64;
+                peaks.iter().map(mean).collect()
+            }),
         })
     }
 
@@ -204,6 +212,16 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
             Ok(sum / models.len() as f64)
         };
         spectrum.tof_indices.iter().map(mean).collect()
+    }
+
+    fn mobility_model(&self, frame: u64) -> Result<MobilityModel> {
+        let model = self.reader.borrow().mobility_model(frame);
+        model.map_err(|error| match error.kind() {
+            ErrorKind::Unsupported => Error::Unsupported(format!(
+                "{error}; PrecursorMerging::ion_mobility = false reads the spectra without 1/K0"
+            )),
+            _ => error,
+        })
     }
 
     fn frame(&self, id: u64) -> Result<Arc<Frame>> {
@@ -243,7 +261,7 @@ impl Point {
 fn add_points(
     frame: &Frame,
     window: &PasefFrameMsMsInfo,
-    model: &MobilityModel,
+    model: Option<&MobilityModel>,
     scale: &mut impl FnMut(u64, u32) -> u64,
     points: &mut Vec<Point>,
 ) -> Result<()> {
@@ -260,7 +278,10 @@ fn add_points(
         if range.is_empty() {
             continue;
         }
-        let k0 = model.one_over_k0(scan as f64)?;
+        let k0 = match model {
+            Some(model) => model.one_over_k0(scan as f64)?,
+            None => 0.0, // not returned
+        };
         let tofs = &frame.tof_indices[range.clone()];
         for (&tof, &count) in tofs.iter().zip(&frame.intensities[range]) {
             // A stored zero must not leave a peak without a mobility.
@@ -351,6 +372,7 @@ mod tests {
         let merging = PrecursorMerging {
             smoothing_window: smoothing,
             centroiding_window: centroiding,
+            ..Default::default()
         };
         merge(points, merging)
             .iter()

@@ -467,13 +467,20 @@ class TdfReader:
         `scan_num_end`, `isolation_mz`, `isolation_width` and `collision_energy`.
         """
     def precursor_spectra(
-        self, *, smoothing_window: int = 1, centroiding_window: int = 1
+        self,
+        *,
+        smoothing_window: int = 1,
+        centroiding_window: int = 1,
+        ion_mobility: bool = True,
     ) -> PrecursorSpectra:
         """Return the MS2 spectra of a ddaPASEF run, merged per precursor over its frames.
 
         The points of equal TOF index are summed, every sum gets those up to `smoothing_window` TOF
         indices away added, and of two peaks up to `centroiding_window` apart the more intense one
         is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
+
+        A mobility calibration that is not supported is an `UnsupportedError` when a spectrum is
+        read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` is `None`.
         """
 
 @final
@@ -575,7 +582,10 @@ class PrecursorSpectrum:
     def mz(self) -> NDArray[np.float64]:
         """The calibrated m/z of every peak."""
     @property
-    def one_over_k0(self) -> NDArray[np.float64]:
-        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts."""
+    def one_over_k0(self) -> NDArray[np.float64] | None:
+        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts.
+
+        `None` when read with `ion_mobility=False`.
+        """
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...

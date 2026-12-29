@@ -212,16 +212,18 @@ impl TdfReader {
         })
     }
 
-    #[pyo3(signature = (*, smoothing_window = 1, centroiding_window = 1))]
+    #[pyo3(signature = (*, smoothing_window = 1, centroiding_window = 1, ion_mobility = true))]
     fn precursor_spectra(
         &self,
         py: Python<'_>,
         smoothing_window: u32,
         centroiding_window: u32,
+        ion_mobility: bool,
     ) -> PyResult<PrecursorSpectra> {
         let merging = PrecursorMerging {
             smoothing_window,
             centroiding_window,
+            ion_mobility,
         };
         let open = OpenRun(self.run.get().get_open()?);
         Ok(PrecursorSpectra {
@@ -492,7 +494,7 @@ pub(crate) struct PrecursorSpectrum {
     tof_indices: Py<PyArray1<u32>>,
     intensities: Py<PyArray1<u64>>,
     mz: Py<PyArray1<f64>>,
-    one_over_k0: Py<PyArray1<f64>>,
+    one_over_k0: Option<Py<PyArray1<f64>>>,
 }
 
 impl PrecursorSpectrum {
@@ -510,7 +512,9 @@ impl PrecursorSpectrum {
             tof_indices: PyArray1::from_vec(py, spectrum.tof_indices).unbind(),
             intensities: PyArray1::from_vec(py, spectrum.intensities).unbind(),
             mz: PyArray1::from_vec(py, mz).unbind(),
-            one_over_k0: PyArray1::from_vec(py, spectrum.one_over_k0).unbind(),
+            one_over_k0: spectrum
+                .one_over_k0
+                .map(|k0| PyArray1::from_vec(py, k0).unbind()),
         })
     }
 }

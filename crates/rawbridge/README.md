@@ -243,7 +243,9 @@ for it, with native id `precursor=N`, after its survey frame. The points of equa
 summed over the frames, smoothed over `smoothing_window` TOF indices (default 1) and centroided
 over `centroiding_window` (default 1); 0 turns a step off. m/z is calibrated, intensities are
 normalized to 100 ms as in the per-frame spectra, and `ion_mobility` is the mean 1/K0 of the points
-in a peak, weighted by their counts. `rt` is that of the survey frame.
+in a peak, weighted by their counts. `rt` is that of the survey frame. `ion_mobility = false` leaves the
+peaks without 1/K0; with `precursor_spectra` the mobility calibration is then not read at all, so a run
+whose calibration is not supported still gives its spectra. The run needs it for its other values.
 
 `Run::tdf()?.precursor_spectra(PrecursorMerging::default())` gives the same spectra in TOF indices and
 stored counts, for a caller with its own m/z scale. `rawbridge convert` has no such option.

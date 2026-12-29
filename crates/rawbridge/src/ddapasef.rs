@@ -198,8 +198,8 @@ impl PerPrecursorBackend {
             .max_by_key(|&i| spectrum.intensities[i]);
         out.base_peak_mz = base.map(|i| out.mz[i]);
         out.base_peak_intensity = base.map(|i| spectrum.intensities[i] as f64);
-        out.ion_mobility = Some(IonMobilityArray {
-            values: spectrum.one_over_k0,
+        out.ion_mobility = spectrum.one_over_k0.map(|values| IonMobilityArray {
+            values,
             unit: IonMobilityUnit::InverseK0VsPerCm2,
         });
         Ok(())
