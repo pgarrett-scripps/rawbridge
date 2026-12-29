@@ -516,3 +516,40 @@ fn residual_range_that_is_not_a_number_is_refused() {
         assert_eq!(read_code(&d, 0), 6, "{tag}, Calibrator.ami");
     }
 }
+
+/// An isolation width the file does not record is left out, not taken as 2.
+#[test]
+fn unknown_isolation_width_is_left_out() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = spectrum_record(&baf, 2);
+    let width = at + all(&baf[at..], &3.0f64.to_le_bytes())[0];
+    baf[width..width + 8].fill(0);
+    let mut ds = BafDataset::open(copy("width", &baf, true)).unwrap();
+    let s = ds.read_spectrum(0, 1).unwrap();
+    assert_eq!(s.precursor_mz, Some(300.25));
+    assert_eq!(s.isolation_window_mz, None);
+}
+
+/// Constants that give no m/z for a sample are an error, not NaN among the m/z.
+#[test]
+fn mz_that_is_not_a_number_is_refused() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = spectrum_record(&baf, 1);
+    let payload = at + all(&baf[at..], &0xBFA0_0006u32.to_le_bytes())[0] - 4 + 12;
+    baf[payload + 36..payload + 44].copy_from_slice(&(-1e3f64).to_le_bytes());
+    let mut ds = BafDataset::open(copy("nan", &baf, false)).unwrap();
+    for view in [SpectrumView::Primary, SpectrumView::Centroid] {
+        let e = ds.read_spectrum_view(0, 0, view).map(|s| s.mz[0]);
+        let e = e.expect_err("read").to_string();
+        assert!(e.contains("m/z"), "{e}");
+    }
+}
+
+#[test]
+fn a_scan_number_that_is_not_there_is_not_found() {
+    let mut ds = BafDataset::open(fixture()).unwrap();
+    assert_eq!(ds.find_spectrum(0, 2).unwrap(), Some(1));
+    assert_eq!(ds.find_spectrum(0, 3).unwrap(), None);
+    assert_eq!(ds.find_spectrum(0, u64::MAX).unwrap(), None);
+    assert_eq!(ds.find_spectrum(1, 2).unwrap(), None);
+}
