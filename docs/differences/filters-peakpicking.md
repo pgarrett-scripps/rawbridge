@@ -76,7 +76,8 @@ keeps them:
   zero the picker inserted has that of the point next to it.
 - **`gaussian`**: the ion mobility of the peak's highest point.
 - **`cwt`**: none. It sorts the points of all scans by m/z and adds up equal ones before it picks. One warning per run.
-- SONAR's scanning quadrupole positions are left out by every picker. One warning per run.
+- SONAR's and Synchro-PASEF's quadrupole range of each peak (`Spectrum::quadrupole_range`) is kept and left out as the ion
+  mobility is.
 
 m/z and intensities equal `rawbridge convert`'s. That includes Mobilion's: its combined arrays have no zeros between
 scans, so msconvert loses a peak where two scans meet (140 of 27,338 nonzero peaks of `ccs.mbi`, against picking

@@ -9,7 +9,7 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
-use rawbridge::{BrukerSettings, IonMobilityUnit, Run, Settings, Spectrum};
+use rawbridge::{IonMobilityUnit, Run, Settings, Spectrum};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,12 +19,10 @@ fn slice(name: &str) -> PathBuf {
 }
 
 fn open(path: &Path, combine: bool) -> Run {
-    let settings = Settings {
-        bruker: BrukerSettings {
-            combine_ion_mobility_spectra: combine,
-            ..Default::default()
-        },
-        ..Default::default()
+    let settings = {
+        let mut s = Settings::default();
+        s.combine_ion_mobility_spectra = combine;
+        s
     };
     rawbridge::open_with(path, &settings).unwrap()
 }

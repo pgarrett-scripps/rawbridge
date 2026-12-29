@@ -108,6 +108,10 @@ impl SpectrumList for StatsSpectrumList {
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         self.inner.spectrum_identity(index)
     }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.inner.make_spectrum_identity(index)
+    }
     fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
         let s = self.inner.spectrum(index, get_binary_data)?;
         self.collector.observe(index, &s, get_binary_data);

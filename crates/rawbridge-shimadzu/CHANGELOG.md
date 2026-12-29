@@ -5,6 +5,10 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
+- Opening a file and reading a scan take only the bytes needed. Every scan header read took up to 1 MiB of the
+  file with it: 15 GB for a 101 MB file. The OLE2 container is read with rawbridge-core and no longer with the
+  `cfb` crate.
+
 ## [0.1.0] - 2026-12-28
 
 - `Reader` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial

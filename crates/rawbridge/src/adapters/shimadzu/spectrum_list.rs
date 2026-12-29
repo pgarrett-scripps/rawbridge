@@ -35,6 +35,11 @@ fn runtime(msg: impl Into<String>) -> Error {
 }
 
 impl SpectrumListShimadzu {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        self.rawfile.info()
+    }
+
     /// pwiz constructor plus `createIndex`.
     pub(crate) fn new(rawfile: Arc<RawFile>, _config: &ReaderConfig) -> Self {
         let mut list = SpectrumListShimadzu {

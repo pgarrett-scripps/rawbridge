@@ -588,6 +588,16 @@ pub(crate) fn qtof_source(meta: &serde_json::Value) -> Result<IonSource> {
 }
 
 impl BafData {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        let dataset = self.dataset.lock();
+        let dataset = dataset.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut info = dataset.info();
+        let serial = Some(self.serial_number.trim()).filter(|s| !s.is_empty());
+        info.serial_number = serial.map(str::to_string);
+        info
+    }
+
     /// Open `analysis.baf` in `dir` and check that everything pwiz would report lies inside
     /// what an oracle fixture verified.
     pub(crate) fn open(dir: &Path) -> Result<BafData> {

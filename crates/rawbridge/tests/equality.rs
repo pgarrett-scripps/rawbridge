@@ -346,14 +346,13 @@ fn assert_equal(
 fn thermo_equals_msconvert() {
     // msconvert writes profile scans as stored unless asked to peak-pick, so compare with
     // centroid = false; the centroid default is checked against rawbridge-thermo separately.
-    let settings = Settings {
-        thermo: rawbridge::ThermoSettings {
-            centroid: false,
-            decode_ms1: true,
-            include_sim: false,
-            precursors: rawbridge::ThermoPrecursors::Msconvert,
-        },
-        ..Settings::default()
+    let settings = {
+        let mut s = Settings::default();
+        s.thermo.centroid = false;
+        s.thermo.decode_ms1 = true;
+        s.thermo.include_sim = false;
+        s.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+        s
     };
     // IT-HCD-SPS.raw is left out: `rawbridge convert` refuses it (turbo scan rate, a fail-closed
     // gate), while the library reads it.
@@ -367,16 +366,12 @@ fn thermo_equals_msconvert() {
         if let Some(path) = fixture("Thermo", name) {
             assert_equal(&rawbridge::adapters::thermo::ReaderThermo, &path, &settings);
             // The default (reader) precursors against msconvert's, counted for the record.
-            let reader = rawbridge::open_with(
-                &path,
-                &Settings {
-                    thermo: rawbridge::ThermoSettings {
-                        precursors: rawbridge::ThermoPrecursors::Reader,
-                        ..settings.thermo.clone()
-                    },
-                    ..Settings::default()
-                },
-            )
+            let reader = rawbridge::open_with(&path, &{
+                let mut s = Settings::default();
+                s.thermo = settings.thermo.clone();
+                s.thermo.precursors = rawbridge::ThermoPrecursors::Reader;
+                s
+            })
             .unwrap();
             let msconvert = rawbridge::open_with(&path, &settings).unwrap();
             let differ: Vec<String> = (0..reader.len())
@@ -419,17 +414,12 @@ fn thermo_centroid_equals_msconvert_vendor_peak_picking() {
         let Some(path) = fixture("Thermo", name) else {
             continue;
         };
-        let run = rawbridge::open_with(
-            &path,
-            &Settings {
-                thermo: rawbridge::ThermoSettings {
-                    include_sim: false,
-                    precursors: rawbridge::ThermoPrecursors::Msconvert,
-                    ..Default::default()
-                },
-                ..Settings::default()
-            },
-        )
+        let run = rawbridge::open_with(&path, &{
+            let mut s = Settings::default();
+            s.thermo.include_sim = false;
+            s.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+            s
+        })
         .unwrap();
         let text = path.to_str().unwrap();
         let head = rawbridge_msdata::io::read_head(text, 512).unwrap();
@@ -481,12 +471,10 @@ fn thermo_msx_precursor_is_one_of_msconverts() {
     let Some(path) = fixture("Thermo", "FT-HCD-MSX.raw") else {
         return;
     };
-    let settings = Settings {
-        thermo: rawbridge::ThermoSettings {
-            centroid: false,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let settings = {
+        let mut s = Settings::default();
+        s.thermo.centroid = false;
+        s
     };
     let run = rawbridge::open_with(&path, &settings).unwrap();
     let text = path.to_str().unwrap();
@@ -553,12 +541,10 @@ fn bruker_tdf_equals_msconvert() {
             })
         );
         // Per-scan view too.
-        let per_scan = Settings {
-            bruker: rawbridge::BrukerSettings {
-                combine_ion_mobility_spectra: false,
-                ..Default::default()
-            },
-            ..Settings::default()
+        let per_scan = {
+            let mut s = Settings::default();
+            s.combine_ion_mobility_spectra = false;
+            s
         };
         assert_equal(&rawbridge::adapters::bruker::ReaderBruker, &path, &per_scan);
     }
@@ -594,12 +580,10 @@ fn waters_equals_msconvert() {
     }
     // HDMSe: drift-time arrays with the mobility spectra combined.
     if let Some(path) = fixture("Waters", "HDMSe_Short_noLM.raw") {
-        let combined = Settings {
-            waters: rawbridge::WatersSettings {
-                combine_ion_mobility_spectra: true,
-                ..Default::default()
-            },
-            ..Settings::default()
+        let combined = {
+            let mut s = Settings::default();
+            s.combine_ion_mobility_spectra = true;
+            s
         };
         assert_equal(&rawbridge::adapters::waters::ReaderWaters, &path, &combined);
         let run = rawbridge::open_with(&path, &combined).unwrap();
@@ -622,12 +606,10 @@ fn sciex_equals_msconvert() {
         // An MRM acquisition: by default its transitions are chromatograms (no spectra).
         let run = rawbridge::open(&path).unwrap();
         assert_eq!(run.len(), 0);
-        let srm = Settings {
-            sciex: rawbridge::SciexSettings {
-                srm_as_spectra: true,
-                ..Default::default()
-            },
-            ..Settings::default()
+        let srm = {
+            let mut s = Settings::default();
+            s.sciex.srm_as_spectra = true;
+            s
         };
         assert!(assert_equal(&rawbridge::adapters::sciex::ReaderABI, &path, &srm) > 0);
     }
@@ -690,16 +672,11 @@ fn mgf_round_trip() {
     .unwrap();
     let mgf = rawbridge::open(&out).unwrap();
     assert_eq!(mgf.format(), rawbridge::Format::Mgf);
-    let raw = rawbridge::open_with(
-        &path,
-        &Settings {
-            thermo: rawbridge::ThermoSettings {
-                centroid: false,
-                ..Default::default()
-            },
-            ..Settings::default()
-        },
-    )
+    let raw = rawbridge::open_with(&path, &{
+        let mut s = Settings::default();
+        s.thermo.centroid = false;
+        s
+    })
     .unwrap();
     let ms2: Vec<Spectrum> = raw
         .spectra()
@@ -752,17 +729,12 @@ fn mzmlb_round_trip() {
     drop(file);
     let mzmlb = rawbridge::open(&out).unwrap();
     assert_eq!(mzmlb.format(), rawbridge::Format::MzMLb);
-    let raw = rawbridge::open_with(
-        &path,
-        &Settings {
-            thermo: rawbridge::ThermoSettings {
-                centroid: false,
-                include_sim: false,
-                ..Default::default()
-            },
-            ..Settings::default()
-        },
-    )
+    let raw = rawbridge::open_with(&path, &{
+        let mut s = Settings::default();
+        s.thermo.centroid = false;
+        s.thermo.include_sim = false;
+        s
+    })
     .unwrap();
     assert_eq!(mzmlb.len(), raw.len());
     for i in 0..raw.len() {
@@ -834,12 +806,10 @@ fn read_report_and_metadata_only() {
     let Some(path) = fixture("Thermo", "090701-LTQVelos-unittest-01.raw") else {
         return;
     };
-    let settings = Settings {
-        thermo: rawbridge::ThermoSettings {
-            decode_ms1: false,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let settings = {
+        let mut s = Settings::default();
+        s.thermo.decode_ms1 = false;
+        s
     };
     let run = rawbridge::open_with(&path, &settings).unwrap();
     let all: Vec<Spectrum> = run.spectra().map(Result::unwrap).collect();
@@ -857,12 +827,10 @@ fn read_report_and_metadata_only() {
     assert_eq!(run.settings_used(), &settings);
 
     // msconvert leaves SIM scans out; with include_sim = false so does rawbridge, and says so.
-    let no_sim = Settings {
-        thermo: rawbridge::ThermoSettings {
-            include_sim: false,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let no_sim = {
+        let mut s = Settings::default();
+        s.thermo.include_sim = false;
+        s
     };
     let run = rawbridge::open_with(&path, &no_sim).unwrap();
     let report = run.read_report();
@@ -911,14 +879,12 @@ fn tdf_frames() {
 /// (`peakPicking cwt msLevel=1-`) picker on top of the reader.
 #[cfg(any(feature = "agilent", feature = "thermo-msconvert"))]
 fn peak_picking(algorithm: rawbridge::PeakPickingAlgorithm) -> Settings {
-    Settings {
-        peak_picking: rawbridge::PeakPickingSettings {
-            enabled: true,
-            algorithm,
-            ..Default::default()
-        },
-        ..Settings::default()
-    }
+    let mut s = Settings::default();
+    // as msconvert without --combineIonMobilitySpectra
+    s.combine_ion_mobility_spectra = false;
+    s.peak_picking.enabled = true;
+    s.peak_picking.algorithm = algorithm;
+    s
 }
 
 /// The master scan check: a scan cut out of a longer run (its trailer names scan 1416) gives one
@@ -1335,28 +1301,22 @@ fn assert_analyzer_matches_reference(run: &rawbridge::Run, reference: &Path) -> 
 #[test]
 fn mass_analyzer_per_vendor() {
     use rawbridge::MassAnalyzer;
-    let profile = Settings {
-        thermo: rawbridge::ThermoSettings {
-            centroid: false,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let profile = {
+        let mut s = Settings::default();
+        s.thermo.centroid = false;
+        s
     };
     // Sample 4 of 10 (En_04), the sample pwiz's srmSpectra reference mzML is of.
-    let srm = Settings {
-        sciex: rawbridge::SciexSettings {
-            srm_as_spectra: true,
-            sample: 3,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let srm = {
+        let mut s = Settings::default();
+        s.sciex.srm_as_spectra = true;
+        s.sciex.sample = 3;
+        s
     };
-    let per_scan = Settings {
-        bruker: rawbridge::BrukerSettings {
-            combine_ion_mobility_spectra: false,
-            ..Default::default()
-        },
-        ..Settings::default()
+    let per_scan = {
+        let mut s = Settings::default();
+        s.combine_ion_mobility_spectra = false;
+        s
     };
     let ft_icr = MassAnalyzer::Fticr.name();
     let lit = MassAnalyzer::RadialEjectionLinearIonTrap.name();

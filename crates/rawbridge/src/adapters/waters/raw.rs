@@ -435,6 +435,17 @@ pub(crate) fn scan_stat_value(v: f32) -> f64 {
 }
 
 impl RawData {
+    /// What the decoder reads of the instrument, software, start time and acquisition type.
+    pub(crate) fn info(&self) -> rawbridge_core::RunInfo {
+        self.ds.info()
+    }
+
+    /// Whether `_extern.inf` names a data-dependent function (`TOF FAST DDA FUNCTION`).
+    pub(crate) fn has_dda_function(&self) -> bool {
+        let mut kinds = self.ds.functions().iter().filter_map(|f| f.kind.as_deref());
+        kinds.any(|kind| kind.contains(" DDA "))
+    }
+
     pub(crate) fn open(dir: &Path) -> Result<RawData> {
         let ds = WatersRawDataset::open(dir).map_err(|e| {
             let msg = format!("[Reader_Waters] unable to open {}: {e}", dir.display());

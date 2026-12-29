@@ -89,9 +89,7 @@ fn files() -> Vec<(PathBuf, OpenReader, usize, usize)> {
 
 fn settings(combine: bool, algorithm: Option<PeakPickingAlgorithm>) -> Settings {
     let mut s = Settings::default();
-    s.agilent.combine_ion_mobility_spectra = combine;
-    s.waters.combine_ion_mobility_spectra = combine;
-    s.mobilion.combine_ion_mobility_spectra = combine;
+    s.combine_ion_mobility_spectra = combine;
     s.peak_picking.enabled = algorithm.is_some();
     s.peak_picking.algorithm = algorithm.unwrap_or_default();
     s
@@ -236,7 +234,7 @@ fn what_picking_leaves_out_is_reported_once() {
         let empty = |s: Spectrum| s.is_empty() || s.ion_mobility.is_none();
         let none = run.spectra().map(Result::unwrap).all(empty);
         let notes = run.read_report().notes.into_iter();
-        let ours = |n: &String| n.contains("have no ion mobility") || n.contains("left out of");
+        let ours = |n: &String| n.contains("have no ion mobility");
         (none, notes.filter(ours).collect::<Vec<_>>())
     };
     for (path, ..) in files() {
@@ -246,14 +244,6 @@ fn what_picking_leaves_out_is_reported_once() {
         assert!(found[0].contains("the picked peaks have no ion mobility"));
         for algorithm in [None, Some(LocalMaximum), Some(Gaussian)] {
             assert_eq!(notes(&path, algorithm), (false, vec![]));
-        }
-    }
-    if let Some(path) = waters("SONAR_Short.raw") {
-        for algorithm in [LocalMaximum, Gaussian, Cwt] {
-            let (none, found) = notes(&path, Some(algorithm));
-            assert!(none);
-            assert_eq!(found.len(), 1, "{found:?}");
-            assert!(found[0].contains("scanning quadrupole positions"));
         }
     }
 }

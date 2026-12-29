@@ -215,8 +215,8 @@ pub fn write_mzml_with_log(
             sl.map_or(0, |l| l.size()),
             &spectrum_positions,
             |i| {
-                let s = sl.expect("size > 0").spectrum_identity(i)?;
-                Ok((s.id.clone(), s.spot_id.clone()))
+                let s = sl.expect("size > 0").make_spectrum_identity(i)?;
+                Ok((s.id, s.spot_id))
             },
             "[Serializer_mzML::writeSpectrumIndex()] Sizes differ.",
         )?;

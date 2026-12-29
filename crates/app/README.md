@@ -6,6 +6,7 @@ The `rawbridge` command line: `rawbridge convert`, a native drop-in for ProteoWi
 cargo install rawbridge-cli            # installs the `rawbridge` binary
 rawbridge convert --help
 rawbridge info sample.raw
+rawbridge info --json sample.raw       # instrument, serial number, software, start time
 cargo install rawbridge-cli --features msconvert-bin   # also a binary named `msconvert`
 ```
 

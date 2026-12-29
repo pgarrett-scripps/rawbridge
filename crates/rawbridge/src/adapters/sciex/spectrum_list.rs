@@ -32,6 +32,11 @@ pub struct SpectrumListABI {
 }
 
 impl SpectrumListABI {
+    /// Instrument, software, start time and acquisition type of the sample read from `path`.
+    pub(crate) fn run_info(&self, path: &std::path::Path) -> rawbridge_core::RunInfo {
+        self.wiff.run_info(path, self.sample)
+    }
+
     /// `SpectrumList_ABI` + `createIndex`. `sample` is the 0-based position of the run `wiff` was opened
     /// for.
     pub(crate) fn new(

@@ -1574,7 +1574,12 @@ impl SciexDataset {
     /// Instrument, software, start time and acquisition type, as the file states them. Describes
     /// the first sample only: the others of a file with several samples can differ.
     pub fn info(&self) -> RunInfo {
-        let sample = self.samples.first();
+        self.sample_info(0)
+    }
+
+    /// [`info`](Self::info) of the sample at `index`, counted from 0.
+    pub fn sample_info(&self, index: usize) -> RunInfo {
+        let sample = self.samples.get(index);
         let mut info = RunInfo::default();
         info.instrument_model = sample.and_then(|s| self.log_value(s, "Component ID"));
         info.serial_number = sample.and_then(|s| self.log_value(s, "Serial Number"));

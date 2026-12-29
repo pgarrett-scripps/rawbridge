@@ -13,11 +13,10 @@
 //! `QC_2_1_DDA_pos_P2_pos_047.lcd` / `QC_2_1_DDA_P2_neg_095.lcd` (11 events: MS1 plus 10
 //! dependent MS2 events), called "the DDA runs".
 
+use crate::container::Container;
 use crate::smooth::{SETTINGS_STREAM, Smoothing};
 use crate::{Error, Result};
 use rawbridge_core::{AcquisitionType, RunInfo};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -714,21 +713,18 @@ struct ScanEntry {
 /// (MSV000100201; the 8 bytes more are not interpreted). It follows from the first scan's
 /// payload size and the start of the next scan.
 fn scan_header_size(
-    c: &mut cfb::CompoundFile<File>,
+    c: &mut Container,
     stream: &str,
     mut offsets: impl Iterator<Item = u64>,
 ) -> Result<usize> {
     let Some(first) = offsets.next() else {
         return Ok(SCAN_HEADER_SIZE);
     };
-    let mut s = c
-        .open_stream(stream)
-        .map_err(|e| malformed(format!("cannot open stream {stream}: {e}")))?;
-    let next = offsets.next().unwrap_or(s.len());
-    let mut b = [0u8; SCAN_HEADER_SIZE];
-    s.seek(SeekFrom::Start(first))
-        .and_then(|_| s.read_exact(&mut b))
-        .map_err(|e| malformed(format!("{stream}: no scan header at {first} ({e})")))?;
+    let next = match offsets.next() {
+        Some(next) => next,
+        None => c.stream_len(stream)?,
+    };
+    let b = c.read_at(stream, first, SCAN_HEADER_SIZE)?;
     let size = next
         .checked_sub(first)
         .and_then(|n| n.checked_sub(u64::from(ScanHeader::parse(&b).payload_size)));
@@ -777,7 +773,7 @@ pub struct QtofSpectrum {
 
 /// An open QTFL .lcd file (pwiz `ShimadzuReader`).
 pub struct LcdFile {
-    cfb: Mutex<cfb::CompoundFile<File>>,
+    container: Mutex<Container>,
     system_name: String,
     analysis_date: Option<i64>,
     scans: Vec<ScanEntry>,
@@ -792,16 +788,6 @@ pub struct LcdFile {
     /// Sizes of the scan headers in `Centroid Data` and `Profile Data`.
     centroid_header: usize,
     profile_header: usize,
-}
-
-pub(crate) fn read_stream(c: &mut cfb::CompoundFile<File>, path: &str) -> Result<Vec<u8>> {
-    let mut s = c
-        .open_stream(path)
-        .map_err(|e| malformed(format!("cannot open stream {path}: {e}")))?;
-    let mut b = Vec::new();
-    s.read_to_end(&mut b)
-        .map_err(|e| malformed(format!("cannot read stream {path}: {e}")))?;
-    Ok(b)
 }
 
 fn records(b: &[u8], size: usize, what: &str) -> Result<usize> {
@@ -840,8 +826,7 @@ impl LcdFile {
     /// Opens `path` and checks every precondition the reader was verified under.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut c =
-            cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
+        let mut c = Container::open(path)?;
         if !c.is_stream("/QTFL RawData/Mass Parameters") {
             let variant = if c.is_storage("/TTFL Raw Data") {
                 "IT-TOF (TTFL Raw Data)"
@@ -856,7 +841,7 @@ impl LcdFile {
                 "only LCMS-9030 Q-TOF data (QTFL RawData) is supported; this file holds {variant}"
             )));
         }
-        let events = parse_mass_parameters(&read_stream(&mut c, "/QTFL RawData/Mass Parameters")?)?;
+        let events = parse_mass_parameters(&c.read("/QTFL RawData/Mass Parameters")?)?;
         if !c.is_stream(STATUS) {
             return Err(unsupported(format!(
                 "no {} stream; every verified file has it and the m/z calibration depends on it",
@@ -864,9 +849,9 @@ impl LcdFile {
             )));
         }
         let corrections = if c.is_stream(MASS_CORRECTIONS) {
-            parse_mass_corrections(&read_stream(&mut c, MASS_CORRECTIONS)?)?
+            parse_mass_corrections(&c.read(MASS_CORRECTIONS)?)?
         } else if c.is_stream(CORRECTION_SETTINGS)
-            && !wants_mass_correction(&read_stream(&mut c, CORRECTION_SETTINGS)?)?
+            && !wants_mass_correction(&c.read(CORRECTION_SETTINGS)?)?
         {
             // a file whose masses were never corrected
             (None, None)
@@ -877,9 +862,9 @@ impl LcdFile {
                 &CORRECTION_SETTINGS[1..]
             )));
         };
-        let table = calibration_table(&read_stream(&mut c, STATUS)?)?;
+        let table = calibration_table(&c.read(STATUS)?)?;
         let calibrations = parse_calibrations(
-            &read_stream(&mut c, "/LCMSQTOF Tuning/TOF Calibration Table")?,
+            &c.read("/LCMSQTOF Tuning/TOF Calibration Table")?,
             corrections,
             table,
         )?;
@@ -896,16 +881,16 @@ impl LcdFile {
             }
         }
         let dda = if c.exists("/QTFL RawData/DDA") {
-            parse_dda(&read_stream(&mut c, "/QTFL RawData/DDA")?)?
+            parse_dda(&c.read("/QTFL RawData/DDA")?)?
         } else {
             Vec::new()
         };
 
-        let pidx = read_stream(&mut c, "/QTFL RawData/Profile Index")?;
-        let cidx = read_stream(&mut c, "/QTFL RawData/Centroid Index")?;
-        let rt = read_stream(&mut c, "/QTFL RawData/Retention Time")?;
-        let ptic = read_stream(&mut c, "/QTFL RawData/Profile TIC")?;
-        let sumtic = read_stream(&mut c, "/QTFL RawData/Centroid SumTIC");
+        let pidx = c.read("/QTFL RawData/Profile Index")?;
+        let cidx = c.read("/QTFL RawData/Centroid Index")?;
+        let rt = c.read("/QTFL RawData/Retention Time")?;
+        let ptic = c.read("/QTFL RawData/Profile TIC")?;
+        let sumtic = c.read("/QTFL RawData/Centroid SumTIC");
         let n = records(&cidx, INDEX_RECORD_SIZE, "QTFL RawData/Centroid Index")?;
         let counts = [
             records(&pidx, INDEX_RECORD_SIZE, "QTFL RawData/Profile Index")?,
@@ -1027,23 +1012,20 @@ impl LcdFile {
         // only the TIC needs them
         let smoothing = c
             .is_stream(SETTINGS_STREAM)
-            .then(|| read_stream(&mut c, SETTINGS_STREAM))
+            .then(|| c.read(SETTINGS_STREAM))
             .transpose()
             .and_then(|b| Smoothing::parse(b.as_deref()))
             .map_err(|e| e.to_string());
 
         let system_name = if c.exists("/GUMM_Information/GUMMSubStg/SystemInformation") {
-            parse_system_name(&read_stream(
-                &mut c,
-                "/GUMM_Information/GUMMSubStg/SystemInformation",
-            )?)
+            parse_system_name(&c.read("/GUMM_Information/GUMMSubStg/SystemInformation")?)
         } else {
             None
         }
         // empty is an unknown instrument, like a name without a known model
         .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
-            parse_analysis_date(&read_stream(&mut c, "/File Property")?)
+            parse_analysis_date(&c.read("/File Property")?)
         } else {
             None
         };
@@ -1060,7 +1042,7 @@ impl LcdFile {
         )?;
 
         let file = LcdFile {
-            cfb: Mutex::new(c),
+            container: Mutex::new(c),
             system_name,
             analysis_date,
             scans,
@@ -1158,28 +1140,10 @@ impl LcdFile {
     }
 
     fn read_at(&self, stream: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
-        let mut c = self
-            .cfb
+        self.container
             .lock()
-            .map_err(|_| malformed("compound file lock poisoned"))?;
-        let mut s = c
-            .open_stream(stream)
-            .map_err(|e| malformed(format!("cannot open stream {stream}: {e}")))?;
-        // Check the header's claimed size against the stream before allocating for it.
-        if offset
-            .checked_add(len as u64)
-            .is_none_or(|end| end > s.len())
-        {
-            return Err(malformed(format!(
-                "{stream}: scan record past end of stream ({len} bytes at {offset})"
-            )));
-        }
-        s.seek(SeekFrom::Start(offset))
-            .map_err(|e| malformed(format!("cannot seek in {stream}: {e}")))?;
-        let mut b = vec![0u8; len];
-        s.read_exact(&mut b)
-            .map_err(|e| malformed(format!("{stream}: scan record past end of stream ({e})")))?;
-        Ok(b)
+            .map_err(|_| malformed("compound file lock poisoned"))?
+            .read_at(stream, offset, len)
     }
 
     fn header(&self, stream: &str, offset: u64) -> Result<ScanHeader> {
@@ -1584,7 +1548,7 @@ mod tests {
             std::io::Write::write_all(&mut s, &[7u8; 64]).unwrap();
         }
         let lcd = LcdFile {
-            cfb: Mutex::new(cfb::open(&path).unwrap()),
+            container: Mutex::new(Container::open(&path).unwrap()),
             system_name: String::new(),
             analysis_date: None,
             scans: Vec::new(),

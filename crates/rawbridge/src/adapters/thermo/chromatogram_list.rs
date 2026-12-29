@@ -124,6 +124,10 @@ impl ChromatogramListThermo {
         // 1008.046, which plain string order would not).
         let mut first_use = std::collections::BTreeMap::new();
         for scan in raw.first_scan()..=raw.last_scan() {
+            // only these give chromatograms; the filters of the others can be as many as scans
+            if !matches!(raw.scan_type(scan)?, ScanType::Srm | ScanType::Sim) {
+                continue;
+            }
             let filter = raw.scan_info(scan)?.filter()?;
             first_use.entry(filter).or_insert(scan);
         }

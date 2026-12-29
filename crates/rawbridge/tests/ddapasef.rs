@@ -6,7 +6,7 @@
 #![allow(missing_docs)]
 
 use rawbridge::bruker::TdfReader;
-use rawbridge::{BrukerSettings, DdaPasefMs2, PrecursorMerging, Run, Settings, Spectrum};
+use rawbridge::{DdaPasefMs2, PrecursorMerging, Run, Settings, Spectrum};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -23,13 +23,9 @@ fn slice(name: &str) -> PathBuf {
 }
 
 fn settings(ddapasef_ms2: DdaPasefMs2) -> Settings {
-    Settings {
-        bruker: BrukerSettings {
-            ddapasef_ms2,
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+    let mut settings = Settings::default();
+    settings.bruker.ddapasef_ms2 = ddapasef_ms2;
+    settings
 }
 
 fn merged(path: &Path, smoothing_window: u32, centroiding_window: u32) -> Run {
@@ -190,6 +186,9 @@ fn merged_spectra_follow_their_survey_frame() {
                 .collect()
         };
         assert_eq!(ms1(&run), ms1(&per_frame), "{name}");
+        assert_eq!(run.info().unwrap(), per_frame.info().unwrap());
+        let chromatograms = run.chromatograms().unwrap().len();
+        assert_eq!(chromatograms, per_frame.chromatograms().unwrap().len());
         let mut survey: Option<Spectrum> = None;
         for (index, s) in run.spectra().enumerate() {
             let s = s.unwrap();
@@ -209,6 +208,7 @@ fn merged_spectra_follow_their_survey_frame() {
                 assert_eq!(s.rt, survey.rt);
             }
             assert_eq!(precursor.charge.map(i64::from), row.charge, "{name} {id}");
+            assert_eq!(s.scan_ion_mobility, None);
             let mobility = s.ion_mobility.as_ref().unwrap();
             assert_eq!(mobility.values.len(), s.mz.len());
             assert_eq!(s.intensity.len(), s.mz.len());
@@ -234,7 +234,7 @@ fn merged_spectra_follow_their_survey_frame() {
 fn the_setting_is_refused_or_noted_where_it_cannot_apply() {
     let per_precursor = DdaPasefMs2::PerPrecursor(PrecursorMerging::default());
     let mut per_scan = settings(per_precursor);
-    per_scan.bruker.combine_ion_mobility_spectra = false;
+    per_scan.combine_ion_mobility_spectra = false;
     let error = rawbridge::open_with(slice(DDA[0]), &per_scan).unwrap_err();
     assert!(error.to_string().contains("ddapasef_ms2"), "{error}");
 

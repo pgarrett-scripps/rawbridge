@@ -11,6 +11,8 @@ pub mod agilent;
 pub mod bruker;
 #[cfg(feature = "bruker")]
 pub mod bruker_baf;
+#[cfg(any(feature = "agilent", feature = "thermo-msconvert", feature = "waters"))]
+mod identities;
 #[cfg(feature = "mobilion")]
 pub mod mobilion;
 #[cfg(feature = "sciex")]

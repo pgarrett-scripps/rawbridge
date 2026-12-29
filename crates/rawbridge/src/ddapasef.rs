@@ -298,6 +298,14 @@ impl Backend for PerPrecursorBackend {
         }
     }
 
+    fn info(&self) -> Result<crate::RunInfo> {
+        self.per_frame.info()
+    }
+
+    fn chromatograms(&self) -> Result<Box<dyn crate::chromatogram::Source>> {
+        self.per_frame.chromatograms()
+    }
+
     fn describe(&self, report: &mut crate::ReadReport) {
         self.per_frame.describe(report);
         for (why, n) in self.excluded.iter().filter(|(_, n)| *n > 0) {

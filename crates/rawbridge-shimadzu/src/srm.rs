@@ -15,9 +15,10 @@
 //! polarity, every time and every smoothed intensity match.
 
 use crate::Result;
+use crate::container::Container;
 use crate::lcd::{
-    Polarity, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at, u32_at,
-    u64_at, unsupported,
+    Polarity, malformed, parse_analysis_date, parse_system_name, u16_at, u32_at, u64_at,
+    unsupported,
 };
 use crate::smooth::{SETTINGS_STREAM, Smoothing};
 use rawbridge_core::{AcquisitionType, RunInfo};
@@ -202,11 +203,11 @@ pub(crate) fn parse_mass_parameters(b: &[u8], warnings: &mut Vec<String>) -> Res
 }
 
 /// The mass parameters of the raw data, or in older files of the method.
-pub(crate) fn mass_parameters(c: &mut cfb::CompoundFile<std::fs::File>) -> Result<Vec<u8>> {
+pub(crate) fn mass_parameters(c: &mut Container) -> Result<Vec<u8>> {
     if c.is_stream("/TLM Raw Data/Mass Parameters") {
-        read_stream(c, "/TLM Raw Data/Mass Parameters")
+        c.read("/TLM Raw Data/Mass Parameters")
     } else if c.is_stream(METHOD_STREAM) {
-        method_mass_parameters(&read_stream(c, METHOD_STREAM)?)
+        method_mass_parameters(&c.read(METHOD_STREAM)?)
     } else {
         Err(unsupported(
             "no mass parameters, in the raw data or the method",
@@ -216,7 +217,7 @@ pub(crate) fn mass_parameters(c: &mut cfb::CompoundFile<std::fs::File>) -> Resul
 
 /// Whether some event of the method is a scan and not SRM. False when the method cannot be read:
 /// opening the file then says why.
-pub(crate) fn has_scans(c: &mut cfb::CompoundFile<std::fs::File>) -> bool {
+pub(crate) fn has_scans(c: &mut Container) -> bool {
     mass_parameters(c)
         .and_then(|b| parse_mass_parameters(&b, &mut Vec::new()))
         .is_ok_and(|method| method.values().any(|e| e.mode != SRM_MODE))
@@ -451,8 +452,7 @@ impl SrmFile {
     /// Opens a triple-quadrupole `.lcd` (storage `TLM Raw Data`) and decodes every block.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut c =
-            cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
+        let mut c = Container::open(path)?;
         if !c.is_stream("/TLM Raw Data/MS Raw Data") {
             return Err(unsupported(
                 "no TLM Raw Data/MS Raw Data stream (not triple-quadrupole data)",
@@ -473,8 +473,8 @@ impl SrmFile {
                 e.mode
             )));
         }
-        let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
-        let raw = read_stream(&mut c, "/TLM Raw Data/MS Raw Data")?;
+        let idx = c.read("/TLM Raw Data/Spectrum Index")?;
+        let raw = c.read("/TLM Raw Data/MS Raw Data")?;
         if idx.is_empty() || !idx.len().is_multiple_of(INDEX_RECORD) {
             return Err(malformed(format!(
                 "TLM Raw Data/Spectrum Index size {} is not a multiple of {INDEX_RECORD}",
@@ -579,7 +579,7 @@ impl SrmFile {
         // the SDK's smoothing: each transition, and each event's sum for the TIC
         let settings = c
             .is_stream(SETTINGS_STREAM)
-            .then(|| read_stream(&mut c, SETTINGS_STREAM))
+            .then(|| c.read(SETTINGS_STREAM))
             .transpose()?;
         let smoothed = Smoothing::parse(settings.as_deref())
             .and_then(|smoothing| smooth_all(smoothing, &series, &event_blocks, &tic.1));
@@ -626,17 +626,14 @@ impl SrmFile {
         }
 
         let system_name = if c.exists("/GUMM_Information/GUMMSubStg/SystemInformation") {
-            parse_system_name(&read_stream(
-                &mut c,
-                "/GUMM_Information/GUMMSubStg/SystemInformation",
-            )?)
+            parse_system_name(&c.read("/GUMM_Information/GUMMSubStg/SystemInformation")?)
         } else {
             None
         }
         // empty is an unknown instrument, like a name without a known model
         .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
-            parse_analysis_date(&read_stream(&mut c, "/File Property")?)
+            parse_analysis_date(&c.read("/File Property")?)
         } else {
             None
         };

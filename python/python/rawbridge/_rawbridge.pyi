@@ -16,8 +16,8 @@ def open(path: str | PathLike[str], *, settings: dict[str, Any] | None = None) -
     """Open an acquisition. The format is detected from the content, not the file name.
 
     `settings` has the keys of the Rust `Settings`, for example
-    `{"peak_picking": {"enabled": True}, "thermo": {"include_sim": False}}`. What is not named
-    keeps its default. An unknown key or a wrong value is a `ValueError`.
+    `{"peak_picking": {"enabled": True}, "denoise": [{"ms_levels": "2-", "top_n": 150}]}`.
+    What is not named keeps its default. An unknown key or a wrong value is a `ValueError`.
     """
 
 def detect(path: str | PathLike[str]) -> str:
@@ -36,6 +36,9 @@ class Run:
     @property
     def format(self) -> str:
         """The detected format, such as `"Thermo RAW"`, `"Bruker TDF"` or `"mzML"`."""
+    @property
+    def info(self) -> RunInfo:
+        """What the file says about the run: instrument, software, start time, acquisition type."""
     @property
     def closed(self) -> bool:
         """Whether the run was closed. Reading a closed run is a `ValueError`."""
@@ -64,6 +67,12 @@ class Run:
         """
     def headers(self) -> Spectra:
         """Iterate over the metadata of every spectrum, without peaks."""
+    def chromatograms(self) -> Chromatograms:
+        """Return the chromatograms: TIC, SRM transitions, SIM ions, pump and detector traces.
+
+        SRM data are chromatograms unless a setting of the vendor says otherwise, so such a run
+        can have no spectra at all.
+        """
     def tdf(self) -> TdfReader:
         """Return the frames and tables of a timsTOF run. `UnsupportedError` for other formats."""
     def find(self, native_id: str) -> int | None:
@@ -75,6 +84,41 @@ class Run:
         """Return the settings the run was opened with, defaults included."""
     def read_report(self) -> ReadReport:
         """Return what has been read so far: counts, failures and warnings."""
+
+@final
+class RunInfo:
+    """What a file says about its run. A value it does not hold is `None`, never a stand-in."""
+
+    @property
+    def instrument_model(self) -> str | None:
+        """Instrument model as the file names it."""
+    @property
+    def serial_number(self) -> str | None:
+        """Instrument serial number."""
+    @property
+    def start_time(self) -> str | None:
+        """Start of the acquisition, ISO 8601. It has a time zone only when the file states one."""
+    @property
+    def software(self) -> tuple[Software, ...]:
+        """The acquisition software."""
+    @property
+    def acquisition(self) -> Literal["dda", "dia", "prm", "srm", "unknown"]:
+        """The kind of acquisition, from what the file states.
+
+        Ordinary data-independent runs of Thermo instruments are `"unknown"`: look at the isolation
+        windows of the spectra.
+        """
+
+@final
+class Software:
+    """A program and its version."""
+
+    @property
+    def name(self) -> str:
+        """Name of the program."""
+    @property
+    def version(self) -> str | None:
+        """Version, when the file states one."""
 
 @final
 class Spectra:
@@ -130,7 +174,13 @@ class Spectrum:
         """The ion mobility of every peak, when the spectrum has one."""
     @property
     def scan_ion_mobility(self) -> IonMobility | None:
-        """The ion mobility of the whole scan, when known."""
+        """The ion mobility of the whole scan; `None` for a combined frame."""
+    @property
+    def quadrupole_range(self) -> QuadrupoleRangeArray | None:
+        """The m/z range a scanning quadrupole passed for each peak.
+
+        Combined Waters SONAR and Bruker Synchro-PASEF frames have it.
+        """
     @property
     def ion_mobility_range(self) -> tuple[float, float] | None:
         """The mobility range (lower, upper) a combined timsTOF spectrum covers, as 1/K0 in V·s/cm².
@@ -169,7 +219,7 @@ class Spectrum:
     def drop_zero_intensity(self) -> Spectrum:
         """Return a copy without the points of zero intensity.
 
-        m/z and per-peak ion mobility stay in step. `tic` and the base peak are unchanged.
+        m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
         """
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
@@ -245,6 +295,77 @@ class IonMobilityArray:
         """1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds."""
 
 @final
+class QuadrupoleRangeArray:
+    """The m/z range a scanning quadrupole passed for each peak."""
+
+    @property
+    def lower(self) -> NDArray[np.float64]:
+        """Lower end of the range in m/z, one per peak."""
+    @property
+    def upper(self) -> NDArray[np.float64]:
+        """Upper end of the range in m/z, one per peak."""
+
+@final
+class Chromatograms:
+    """The chromatograms of a run, a sequence that reads each one when asked for."""
+
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: SupportsIndex, /) -> Chromatogram: ...
+    def __iter__(self) -> ChromatogramIterator: ...
+
+@final
+class ChromatogramIterator:
+    """An iterator over chromatograms. One that cannot be read raises; `next` goes on after it."""
+
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> Chromatogram: ...
+
+@final
+class Chromatogram:
+    """One chromatogram. The arrays belong to it and outlive the run."""
+
+    @property
+    def index(self) -> int:
+        """Position in the run, from 0."""
+    @property
+    def native_id(self) -> str:
+        """The id msconvert writes, such as `TIC` or `SRM SIC Q1=500.2 Q3=614.3`."""
+    @property
+    def kind(self) -> str:
+        """What it shows.
+
+        `"tic"`, `"base_peak"`, `"srm"`, `"sim"`, `"absorption"`, `"emission"`, `"pressure"`,
+        `"flow_rate"`, `"temperature"`, or the PSI-MS name of another kind.
+        """
+    @property
+    def time(self) -> NDArray[np.float64]:
+        """Times in seconds."""
+    @property
+    def values(self) -> NDArray[np.float64]:
+        """Intensities or measured values in `unit`, one per time."""
+    @property
+    def unit(self) -> str | None:
+        """The unit of `values` as the file has it, `None` when it does not say.
+
+        `"counts"`, `"absorbance_unit"`, `"pascal"`, `"bar"`, `"psi"`, `"microliters_per_minute"`,
+        `"degree_celsius"`, `"percent"`, or the name of another unit.
+        """
+    @property
+    def polarity(self) -> Literal["positive", "negative", "unknown"]:
+        """The polarity."""
+    @property
+    def precursor_mz(self) -> float | None:
+        """Q1 m/z of an SRM transition, or the m/z of a SIM ion."""
+    @property
+    def product_mz(self) -> float | None:
+        """Q3 m/z of an SRM transition."""
+    @property
+    def collision_energy(self) -> float | None:
+        """Collision energy in eV."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+
+@final
 class MassAnalyzer:
     """A PSI-MS mass analyzer type."""
 
@@ -286,6 +407,9 @@ class ReadReport:
     @property
     def dropped_peaks(self) -> int:
         """Peaks left out for an invalid m/z or intensity."""
+    @property
+    def denoised_peaks(self) -> int:
+        """Peaks removed by the `denoise` rules."""
     @property
     def empty_profile_only(self) -> int:
         """Spectra returned without peaks because the file has only a profile of them (Thermo).

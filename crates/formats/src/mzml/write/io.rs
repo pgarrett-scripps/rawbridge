@@ -758,8 +758,8 @@ pub fn write_spectrum_list(
                     Ok(s) => s,
                     Err(e) if opts.continue_on_error => {
                         let sid = list
-                            .spectrum_identity(i)
-                            .map(|s| s.id.clone())
+                            .make_spectrum_identity(i)
+                            .map(|s| s.id)
                             .unwrap_or_default();
                         (opts.log)(&format!("Skipping spectrum {i} \"{sid}\": {e}"));
                         skipped += 1;

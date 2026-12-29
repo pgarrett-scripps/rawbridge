@@ -232,9 +232,9 @@ impl SpectrumListPeakPicker {
         }
     }
 
-    /// Returns the ion mobility of the picked peaks, where the spectrum has one per point: the
-    /// picked spectrum is then in m/z order, points of equal m/z in the order they had. Warns once
-    /// where it cannot, and for the other per-point arrays of ion mobility and SONAR data.
+    /// Returns the ion mobility and the scanning quadrupole range of the picked peaks, where the
+    /// spectrum has them per point: the picked spectrum is then in m/z order, points of equal m/z in
+    /// the order they had. Warns once where it cannot.
     /// Without this, as in pwiz, all of them are dropped without notice.
     #[must_use]
     pub fn keeping_ion_mobility(mut self, keep: bool) -> Self {
@@ -242,15 +242,15 @@ impl SpectrumListPeakPicker {
         self
     }
 
-    /// [`PeakDetector::detect_samples`] for the per-point ion mobility arrays `mobility`: the
+    /// [`PeakDetector::detect_samples`] for the per-point arrays `per_point`: the
     /// picked peaks in m/z order, with those arrays cut down to them. `None` when the picker
     /// cannot tell.
     #[allow(clippy::type_complexity)]
-    fn detect_with_mobility(
+    fn detect_with_arrays(
         algorithm: &dyn PeakDetector,
         x: &[f64],
         y: &[f64],
-        mobility: &mut [BinaryDataArrayPtr],
+        per_point: &mut [BinaryDataArrayPtr],
     ) -> Option<std::result::Result<(Vec<f64>, Vec<f64>), String>> {
         let (mut xp, mut yp, mut samples) = (Vec::new(), Vec::new(), Vec::new());
         if let Err(e) = algorithm.detect_samples(x, y, &mut xp, &mut yp, &mut samples)? {
@@ -258,7 +258,7 @@ impl SpectrumListPeakPicker {
         }
         let mut order: Vec<usize> = (0..xp.len()).collect();
         order.sort_by(|&a, &b| xp[a].total_cmp(&xp[b])); // stable
-        for array in mobility {
+        for array in per_point {
             let data = order.iter().map(|&i| array.data[samples[i]]).collect();
             Arc::make_mut(array).data = data;
         }
@@ -311,6 +311,13 @@ impl SpectrumList for SpectrumListPeakPicker {
         index: usize,
     ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
         self.base.inner.spectrum_identity(index)
+    }
+
+    fn make_spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<SpectrumIdentity> {
+        self.base.inner.make_spectrum_identity(index)
     }
 
     fn spectrum(
@@ -520,21 +527,25 @@ impl SpectrumList for SpectrumListPeakPicker {
         }
         let mz_arr = arrays[mz_index].clone();
         let int_arr = arrays[int_index].clone();
-        let mut mobility = Vec::new();
-        let mut quadrupole = false;
+        let mut per_point = Vec::new();
+        let (mut mobility, mut quadrupole) = (false, false);
         let mut i = 2;
         while i < spectrum.binary_data_array_ptrs.len() {
             if spectrum.binary_data_array_ptrs[i].data.len() == mz_len {
                 let array = spectrum.binary_data_array_ptrs.remove(i);
                 if self.keep_ion_mobility {
-                    quadrupole |= array
-                        .has_cv_param(MS_scanning_quadrupole_position_lower_bound_m_z_array)
-                        || array
-                            .has_cv_param(MS_scanning_quadrupole_position_upper_bound_m_z_array);
-                    if array.has_cv_param(MS_ion_mobility_array)
-                        || array.has_cv_param_child(MS_ion_mobility_array)
-                    {
-                        mobility.push(array);
+                    let is_quadrupole = [
+                        MS_scanning_quadrupole_position_lower_bound_m_z_array,
+                        MS_scanning_quadrupole_position_upper_bound_m_z_array,
+                    ]
+                    .into_iter()
+                    .any(|term| array.has_cv_param(term));
+                    let is_mobility = array.has_cv_param(MS_ion_mobility_array)
+                        || array.has_cv_param_child(MS_ion_mobility_array);
+                    quadrupole |= is_quadrupole;
+                    mobility |= is_mobility;
+                    if is_quadrupole || is_mobility {
+                        per_point.push(array);
                     }
                 }
             } else {
@@ -542,30 +553,31 @@ impl SpectrumList for SpectrumListPeakPicker {
             }
         }
 
-        if quadrupole {
-            self.warn_once(
-                "[SpectrumList_PeakPicker] the scanning quadrupole positions of the points (SONAR) are left out of the picked spectra",
-            );
-        }
-        let with_mobility = if mobility.is_empty() {
+        let with_arrays = if per_point.is_empty() {
             None
         } else {
-            Self::detect_with_mobility(
+            Self::detect_with_arrays(
                 algorithm.as_ref(),
                 &mz_arr.data,
                 &int_arr.data,
-                &mut mobility,
+                &mut per_point,
             )
         };
-        let (x_peak_values, y_peak_values) = match with_mobility {
+        let (x_peak_values, y_peak_values) = match with_arrays {
             Some(picked) => {
-                spectrum.binary_data_array_ptrs.append(&mut mobility);
+                spectrum.binary_data_array_ptrs.append(&mut per_point);
                 picked.map_err(|e| wrap(&e))?
             }
             None => {
-                if !mobility.is_empty() {
+                let lost = match (mobility, quadrupole) {
+                    (false, false) => None,
+                    (true, false) => Some("ion mobility"),
+                    (false, true) => Some("quadrupole range"),
+                    (true, true) => Some("ion mobility and quadrupole range"),
+                };
+                if let Some(lost) = lost {
                     self.warn_once(&format!(
-                        "[SpectrumList_PeakPicker] the picked peaks have no ion mobility: {} adds up the signal of all ion mobility scans before it picks",
+                        "[SpectrumList_PeakPicker] the picked peaks have no {lost}: {} adds up the signal of all scans of a frame before it picks",
                         algorithm.name()
                     ));
                 }

@@ -989,6 +989,32 @@ const SAMPLE_CHILDREN: &[&str] = &[
 ];
 
 impl WiffFile {
+    /// Instrument, software, start time and acquisition type of a sample of the file at `path`.
+    pub(crate) fn run_info(&self, path: &Path, sample: usize) -> rawbridge_core::RunInfo {
+        use rawbridge_core::AcquisitionType::{Dda, Dia};
+        // The decoder has what msconvert does not write, such as the version of Analyst.
+        let mut info = SciexDataset::open(path)
+            .map(|ds| ds.sample_info(sample))
+            .unwrap_or_else(|e| {
+                warn(&format!(
+                    "[Reader_ABI] the start time and the software are missing from the run information: {e}"
+                ));
+                rawbridge_core::RunInfo::default()
+            });
+        let instrument = &self.sample.instrument;
+        info.instrument_model.clone_from(&instrument.name);
+        info.serial_number.clone_from(&instrument.serial_number);
+        if let Some(tof) = &self.swath {
+            let ms2 = || tof.experiments.iter().filter(|e| e.ms_level == 2);
+            if tof.data_dependent {
+                info.acquisition = Dda;
+            } else if ms2().next().is_some() && ms2().all(|e| e.isolation.is_some()) {
+                info.acquisition = Dia;
+            }
+        }
+        info
+    }
+
     /// The file described by the acquisition method of run `run` (0-based sample position).
     /// A file may hold several methods, each sample naming its own in `SampleTable`
     /// (MTBLS15115: 7 samples over 7 single-experiment methods).
