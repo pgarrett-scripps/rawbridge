@@ -210,7 +210,7 @@ matters (`Format::vendor()`).
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
 | `bruker` | `ddapasef_ms2` | `"per_frame"` | One MS2 spectrum per frame and precursor, as msconvert. `{"per_precursor": {}}`: one per ddaPASEF precursor, summed over its frames (below). |
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
-| `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
+| `sciex` | `srm_as_spectra`; `sample` | `false`; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | (all formats) | `denoise` | `[]` | A list of rules for centroided spectra (timsTOF frames included), below. Off. |

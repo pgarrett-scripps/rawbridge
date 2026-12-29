@@ -802,6 +802,8 @@ pub(crate) struct WiffFile {
     /// The run's sample.
     pub sample: Sample,
     pub sample_count: usize,
+    /// The sample's acquisition method, counted from 1.
+    method: u32,
 }
 
 fn read_stream(cfb: &Cfb, f: &mut std::fs::File, path: &Path, name: &str) -> Option<Vec<u8>> {
@@ -995,7 +997,7 @@ impl WiffFile {
     pub(crate) fn run_info(&self, path: &Path, sample: usize) -> rawbridge_core::RunInfo {
         use rawbridge_core::AcquisitionType::{Dda, Dia};
         // The decoder has what msconvert does not write, such as the version of Analyst.
-        let mut info = SciexDataset::open(path)
+        let mut info = SciexDataset::open_method(path, self.method)
             .map(|ds| ds.sample_info(sample))
             .unwrap_or_else(|e| {
                 warn(&format!(
@@ -1247,6 +1249,7 @@ impl WiffFile {
                 swath,
                 sample,
                 sample_count: names.len(),
+                method,
             });
         };
 
@@ -1307,6 +1310,7 @@ impl WiffFile {
             swath,
             sample,
             sample_count: names.len(),
+            method,
         })
     }
 

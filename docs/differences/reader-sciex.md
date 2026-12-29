@@ -23,7 +23,7 @@ one experiment or several (one record each per cycle, each experiment with its o
 method may switch polarity between experiments), with the `.wiff.scan` beside the `.wiff` (name matched case-insensitively), any number of
 samples. Output: TIC, BPC, one SRM chromatogram per transition, LC pressure and flow-rate traces; with
 `--srmAsSpectra` one SRM spectrum per non-empty cycle; `--simAsSpectra` and `--acceptZeroLengthSpectra`
-(both without effect on these files); `globalChromatogramsAreMs1Only` (pwiz reference only, the 3.0.26121
+(both without effect on these files); `ignoreZeroIntensityPoints` on Q1 and ion trap scans (without effect, with a warning); `globalChromatogramsAreMs1Only` (pwiz reference only, the 3.0.26121
 command line rejects the option).
 
 SWATH (data-independent TOF) acquisitions, positive or negative: one period, experiment 1 TOF MS,
