@@ -24,13 +24,18 @@
 //! ```
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use rawbridge_core::time::wall_clock_to_iso8601;
 use rawbridge_core::{AcquisitionType, RunInfo, Software};
 
+use crate::binary_reader::BinaryReader;
+use crate::controller_data::read_instrument_names;
 use crate::error::{Error, Result};
+use crate::header::FileHeader;
+use crate::raw_file_info::RawFileInfo;
+use crate::reader::{read_controllers, FileHead};
 use crate::spectrum::{SpectrumHeader, SpectrumRecord};
 use crate::RawFileReader;
 
@@ -173,18 +178,50 @@ impl SpectrumReader {
     }
 }
 
-fn run_info(
+/// Instrument, software, start time and acquisition type of an open file; see
+/// [`SpectrumReader::info`]. What cannot be read is added to `warnings`.
+pub fn run_info(
     raw: &RawFileReader,
     source: &mut BufReader<File>,
     warnings: &mut Vec<String>,
 ) -> RunInfo {
+    let mut info = header_info(
+        raw.version,
+        &raw.header,
+        &raw.raw_file_info,
+        source,
+        warnings,
+    );
+    let events = || (0..raw.num_scans as usize).filter_map(|i| raw.scan_event_at(i));
+    if events().any(|e| e.preamble.is_dependent()) {
+        info.acquisition = AcquisitionType::Dda;
+    } else if events().next().is_some()
+        && events().all(|e| e.preamble.scan_type() == Some(crate::ScanType::Srm))
+    {
+        info.acquisition = AcquisitionType::Srm;
+    }
+    if let Some(e) = &raw.status_log_error {
+        warnings.push(format!("the instrument log is left out: {e}"));
+    }
+    info
+}
+
+/// The part of [`run_info`] that the file head and the instrument block hold.
+fn header_info<R: Read + Seek>(
+    version: u32,
+    header: &FileHeader,
+    raw_file_info: &RawFileInfo,
+    source: &mut R,
+    warnings: &mut Vec<String>,
+) -> RunInfo {
     let text = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
     let mut info = RunInfo::default();
-    let instrument = raw.controllers(source).and_then(|controllers| {
+    let mut r = BinaryReader::new(source);
+    let instrument = read_controllers(&mut r, version, raw_file_info).and_then(|controllers| {
         controllers
             .iter()
             .find(|c| c.is_ms_controller)
-            .map(|c| raw.controller_instrument(source, c.index))
+            .map(|c| read_instrument_names(&mut r, version, c.run_header_addr))
             .transpose()
     });
     match instrument {
@@ -200,20 +237,40 @@ fn run_info(
         Err(e) => warnings.push(format!("the instrument block cannot be read: {e}")),
     }
     // A FILETIME of zero reads as 0.
-    let created = raw.header.audit_start.time;
+    let created = header.audit_start.time;
     info.start_time = (created > 0.0).then(|| wall_clock_to_iso8601(created.floor() as i64));
-    let events = || (0..raw.num_scans as usize).filter_map(|i| raw.scan_event_at(i));
-    if events().any(|e| e.preamble.is_dependent()) {
-        info.acquisition = AcquisitionType::Dda;
-    } else if events().next().is_some()
-        && events().all(|e| e.preamble.scan_type() == Some(crate::ScanType::Srm))
-    {
-        info.acquisition = AcquisitionType::Srm;
-    }
-    if let Some(e) = &raw.status_log_error {
-        warnings.push(format!("the instrument log is left out: {e}"));
-    }
     info
+}
+
+/// Instrument, software and start time of the file at `path`, without opening the run: only the
+/// blocks at the start of the file and the run headers are read, so the time and memory do not
+/// grow with the number of scans.
+///
+/// The values are those of [`SpectrumReader::info`], except `acquisition`, which only the scan
+/// events tell: it is always [`AcquisitionType::Unknown`]. A file whose scans cannot be read can
+/// still give its information here. What cannot be read is added to `warnings`.
+///
+/// # Errors
+///
+/// The file cannot be read, or is not a RAW file of a known format.
+pub fn read_run_info(path: impl AsRef<Path>, warnings: &mut Vec<String>) -> Result<RunInfo> {
+    let path = path.as_ref();
+    let result = (|| {
+        let mut source = BufReader::new(File::open(path)?);
+        let head = FileHead::read(&mut BinaryReader::new(&mut source))?;
+        Ok(header_info(
+            head.header.version,
+            &head.header,
+            &head.raw_file_info,
+            &mut source,
+            warnings,
+        ))
+    })();
+    result.map_err(|error: Error| {
+        let mut context = crate::ErrorContext::new(crate::Operation::Open);
+        context.path = Some(path.to_path_buf());
+        error.with_context(context)
+    })
 }
 
 /// Owning iterator over every scan of one file, from

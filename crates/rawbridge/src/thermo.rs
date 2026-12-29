@@ -39,6 +39,17 @@ pub(crate) struct ThermoBackend {
     msconvert: Option<rawbridge_msdata::model::SpectrumListPtr>,
 }
 
+/// See [`crate::read_run_info`].
+pub(crate) fn read_run_info(path: &Path) -> Result<crate::RunInfo> {
+    let mut warnings = Vec::new();
+    let info = rawbridge_thermo::read_run_info(path, &mut warnings)
+        .map_err(|e| thermo_error(path, None, e))?;
+    for warning in warnings {
+        crate::print_warning(&warning);
+    }
+    Ok(info)
+}
+
 /// A rawbridge-thermo error, kept typed: the source to downcast and its category.
 fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -> Error {
     use rawbridge_thermo::ErrorKind as K;
@@ -321,6 +332,24 @@ impl Backend for ThermoBackend {
         Ok((s, remarks))
     }
 
+    fn info(&self) -> Result<crate::RunInfo> {
+        let mut source = self.take_handle()?;
+        let mut warnings = Vec::new();
+        let info = rawbridge_thermo::run_info(&self.raw, &mut source, &mut warnings);
+        self.give_handle(source);
+        for warning in warnings {
+            crate::print_warning(&warning);
+        }
+        Ok(info)
+    }
+
+    fn chromatograms(&self) -> Result<Box<dyn crate::chromatogram::Source>> {
+        #[cfg(feature = "thermo-msconvert")]
+        return msconvert_backend(&self.path)?.chromatograms();
+        #[cfg(not(feature = "thermo-msconvert"))]
+        Err(msconvert_disabled(&self.path))
+    }
+
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let first = self.raw.run_header.sample_info.first_scan_number;
         Some(native_id(first.checked_add(*self.scans.get(index)?)?).into())
@@ -482,6 +511,7 @@ fn from_metadata(m: &ScanMetadata, mode: Option<ScanMode>) -> Spectrum {
         mz: Vec::new(),
         intensity: Vec::new(),
         ion_mobility: None,
+        quadrupole_range: None,
         scan_ion_mobility: None,
         ion_mobility_range: None,
         faims_cv: m.faims_cv,
@@ -540,24 +570,34 @@ fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
     }
 }
 
+/// msconvert-rs's Thermo adapter.
 #[cfg(feature = "thermo-msconvert")]
-fn msconvert_list(path: &Path) -> Result<rawbridge_msdata::model::SpectrumListPtr> {
-    let backend = crate::msc::MscBackend::open_with_reader(
+fn msconvert_backend(path: &Path) -> Result<crate::msc::MscBackend> {
+    crate::msc::MscBackend::open_with_reader(
         path,
         crate::Format::Thermo,
         &crate::adapters::thermo::ReaderThermo,
         &rawbridge_msdata::io::ReaderConfig::default(),
         0,
         None,
-    )?;
-    Ok(backend.into_list())
+    )
+}
+
+#[cfg(feature = "thermo-msconvert")]
+fn msconvert_list(path: &Path) -> Result<rawbridge_msdata::model::SpectrumListPtr> {
+    Ok(msconvert_backend(path)?.into_list())
+}
+
+#[cfg(not(feature = "thermo-msconvert"))]
+fn msconvert_disabled(path: &Path) -> Error {
+    Error::FeatureDisabled {
+        path: path.to_path_buf(),
+        format: crate::Format::Thermo,
+        feature: "thermo-msconvert",
+    }
 }
 
 #[cfg(not(feature = "thermo-msconvert"))]
 fn msconvert_list(path: &Path) -> Result<()> {
-    Err(Error::FeatureDisabled {
-        path: path.to_path_buf(),
-        format: crate::Format::Thermo,
-        feature: "thermo-msconvert",
-    })
+    Err(msconvert_disabled(path))
 }

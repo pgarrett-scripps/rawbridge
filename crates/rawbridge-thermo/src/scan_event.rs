@@ -21,7 +21,8 @@ pub struct FractionCollector {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct ScanEventPreamble {
-    pub bytes: Vec<u8>,
+    /// Shared by the scans of a run whose preambles are equal.
+    pub bytes: std::sync::Arc<[u8]>,
 }
 
 /// Complete scan event.

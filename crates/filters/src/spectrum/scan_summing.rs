@@ -156,7 +156,7 @@ impl SpectrumListScanSummer {
                     "grouping spectra with similar precursor m/z, scan time, and ion mobility",
                 );
             }
-            let identity = inner.spectrum_identity(i)?.clone();
+            let identity = inner.make_spectrum_identity(i)?;
             let s = inner.spectrum(i, false)?;
             let precursor_mz = get_precursor_mz(&s)?;
 

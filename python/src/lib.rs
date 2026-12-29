@@ -3,6 +3,7 @@
 //! Every read runs without the GIL. A panic becomes a `rawbridge.Error`, never an interpreter crash.
 
 mod guard;
+mod tdf;
 
 use numpy::{PyArray1, PyArrayMethods};
 use pyo3::exceptions::{PyIndexError, PyValueError};
@@ -124,6 +125,21 @@ impl IonMobilityArray {
             "IonMobilityArray({n} values, unit='{}')",
             name(self.unit)
         ))
+    }
+}
+
+/// The m/z range a scanning quadrupole passed for each peak.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct QuadrupoleRangeArray {
+    lower: Py<PyArray1<f64>>,
+    upper: Py<PyArray1<f64>>,
+}
+
+#[pymethods]
+impl QuadrupoleRangeArray {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let n = self.lower.bind(py).len()?;
+        Ok(format!("QuadrupoleRangeArray({n} ranges)"))
     }
 }
 
@@ -264,6 +280,8 @@ struct Spectrum {
     #[pyo3(get)]
     ion_mobility: Option<Py<IonMobilityArray>>,
     #[pyo3(get)]
+    quadrupole_range: Option<Py<QuadrupoleRangeArray>>,
+    #[pyo3(get)]
     precursors: Py<PyTuple>,
 }
 
@@ -281,6 +299,15 @@ impl Spectrum {
                 Py::new(py, IonMobilityArray { values, unit })
             })
             .transpose()?;
+        let quadrupole_range = s
+            .quadrupole_range
+            .take()
+            .map(|array| {
+                let lower = PyArray1::from_vec(py, array.lower).unbind();
+                let upper = PyArray1::from_vec(py, array.upper).unbind();
+                Py::new(py, QuadrupoleRangeArray { lower, upper })
+            })
+            .transpose()?;
         let precursors = s
             .precursors
             .iter()
@@ -291,6 +318,7 @@ impl Spectrum {
             mz,
             intensity,
             ion_mobility,
+            quadrupole_range,
             precursors: PyTuple::new(py, precursors)?.unbind(),
         })
     }
@@ -400,6 +428,13 @@ impl Spectrum {
                 unit: array.unit,
             });
         }
+        if let Some(array) = &self.quadrupole_range {
+            let array = array.get();
+            let mut ranges = rawbridge::QuadrupoleRangeArray::default();
+            ranges.lower = array.lower.bind(py).to_vec()?;
+            ranges.upper = array.upper.bind(py).to_vec()?;
+            s.quadrupole_range = Some(ranges);
+        }
         s.drop_zero_intensity();
         Spectrum::new(py, s)
     }
@@ -436,6 +471,7 @@ struct ReadReport {
     failed: usize,
     failures: BTreeMap<String, usize>,
     dropped_peaks: usize,
+    denoised_peaks: usize,
     empty_profile_only: usize,
     msn_without_precursor_mz: usize,
     excluded: BTreeMap<String, usize>,
@@ -505,17 +541,7 @@ impl Run {
 
     /// `index` as Python counts: a negative one from the end.
     fn position(&self, index: isize) -> PyResult<usize> {
-        let len = self.get_open()?.len();
-        let from_start = if index < 0 {
-            len.checked_sub(index.unsigned_abs())
-        } else {
-            Some(index.unsigned_abs())
-        };
-        from_start.filter(|&i| i < len).ok_or_else(|| {
-            PyIndexError::new_err(format!(
-                "spectrum index {index} is out of range: the run has {len} spectra"
-            ))
-        })
+        position(index, self.get_open()?.len(), "spectr", ("um", "a"))
     }
 
     fn iterate(run: Bound<'_, Self>, what: What) -> PyResult<Spectra> {
@@ -538,6 +564,23 @@ impl Run {
     #[getter]
     fn format(&self) -> String {
         self.format.to_string()
+    }
+
+    #[getter]
+    fn info(&self, py: Python<'_>) -> PyResult<RunInfo> {
+        let info = self.read(py, |run| run.info().cloned())?;
+        let software = info.software.into_iter().map(|s| Software {
+            name: s.name,
+            version: s.version,
+        });
+        let software: Vec<_> = software.map(|s| Py::new(py, s)).collect::<PyResult<_>>()?;
+        Ok(RunInfo {
+            instrument_model: info.instrument_model,
+            serial_number: info.serial_number,
+            start_time: info.start_time,
+            software: PyTuple::new(py, software)?.unbind(),
+            acquisition: name(info.acquisition),
+        })
     }
 
     #[getter]
@@ -597,6 +640,20 @@ impl Run {
         Self::iterate(run, What::Headers)
     }
 
+    /// The chromatograms. A run that has none gives an empty sequence.
+    fn chromatograms(run: Bound<'_, Self>) -> PyResult<Chromatograms> {
+        let count = |run: &rawbridge::Run| Ok(run.chromatograms()?.len());
+        let len = run.get().read(run.py(), count)?;
+        Ok(Chromatograms {
+            run: run.unbind(),
+            len,
+        })
+    }
+
+    fn tdf(run: Bound<'_, Self>) -> PyResult<tdf::TdfReader> {
+        tdf::TdfReader::new(run)
+    }
+
     fn find(&self, py: Python<'_>, native_id: &str) -> PyResult<Option<usize>> {
         self.read(py, |run| Ok(run.find(native_id)))
     }
@@ -620,6 +677,7 @@ impl Run {
             failed: report.failed,
             failures: report.failures,
             dropped_peaks: report.dropped_peaks,
+            denoised_peaks: report.denoised_peaks,
             empty_profile_only: report.empty_profile_only,
             msn_without_precursor_mz: report.msn_without_precursor_mz,
             excluded: report.excluded,
@@ -667,13 +725,7 @@ impl Spectra {
         let run = self.run.get();
         loop {
             let len = run.get_open()?.len();
-            // stays at the end, however often it is called after it
-            let next = self
-                .next
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
-                    (i < len).then_some(i + 1)
-                });
-            let Ok(index) = next else {
+            let Some(index) = advance(&self.next, len) else {
                 return Ok(None);
             };
             let what = self.what;
@@ -689,6 +741,211 @@ impl Spectra {
             py.check_signals()?;
         }
     }
+}
+
+/// Instrument, software, start time and acquisition type of a run, as the file states them.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct RunInfo {
+    instrument_model: Option<String>,
+    serial_number: Option<String>,
+    start_time: Option<String>,
+    software: Py<PyTuple>,
+    acquisition: String,
+}
+
+#[pymethods]
+impl RunInfo {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let model = self.instrument_model.as_ref().into_pyobject(py)?.repr()?;
+        let start = self.start_time.as_ref().into_pyobject(py)?.repr()?;
+        Ok(format!(
+            "RunInfo(instrument_model={model}, start_time={start}, acquisition='{}')",
+            self.acquisition
+        ))
+    }
+}
+
+/// A program and its version.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct Software {
+    name: String,
+    version: Option<String>,
+}
+
+#[pymethods]
+impl Software {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let name = PyString::new(py, &self.name);
+        let version = self.version.as_ref().into_pyobject(py)?.repr()?;
+        Ok(format!(
+            "Software(name={}, version={version})",
+            name.repr()?
+        ))
+    }
+}
+
+/// One chromatogram. `meta` has everything but the arrays, which numpy owns.
+#[pyclass(module = "rawbridge", frozen)]
+struct Chromatogram {
+    meta: rawbridge::Chromatogram,
+    #[pyo3(get)]
+    time: Py<PyArray1<f64>>,
+    #[pyo3(get)]
+    values: Py<PyArray1<f64>>,
+}
+
+#[pymethods]
+impl Chromatogram {
+    #[getter]
+    fn index(&self) -> usize {
+        self.meta.index
+    }
+
+    #[getter]
+    fn native_id(&self) -> &str {
+        &self.meta.native_id
+    }
+
+    #[getter]
+    fn kind(&self) -> String {
+        match &self.meta.kind {
+            rawbridge::ChromatogramKind::Other(name) => name.clone(),
+            known => name(known),
+        }
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<String> {
+        self.meta.unit.as_ref().map(|unit| match unit {
+            rawbridge::ChromatogramUnit::Other(name) => name.clone(),
+            known => name(known),
+        })
+    }
+
+    #[getter]
+    fn polarity(&self) -> String {
+        name(self.meta.polarity)
+    }
+
+    #[getter]
+    fn precursor_mz(&self) -> Option<f64> {
+        self.meta.precursor_mz
+    }
+
+    #[getter]
+    fn product_mz(&self) -> Option<f64> {
+        self.meta.product_mz
+    }
+
+    #[getter]
+    fn collision_energy(&self) -> Option<f64> {
+        self.meta.collision_energy
+    }
+
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        self.time.bind(py).len()
+    }
+
+    /// A chromatogram without points is still a chromatogram.
+    fn __bool__(&self) -> bool {
+        true
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "Chromatogram(index={}, native_id={}, kind='{}', {} points)",
+            self.meta.index,
+            PyString::new(py, &self.meta.native_id).repr()?,
+            self.kind(),
+            self.time.bind(py).len()?,
+        ))
+    }
+}
+
+/// The chromatograms of a run, a sequence that reads each when asked for.
+#[pyclass(module = "rawbridge", frozen, sequence)]
+struct Chromatograms {
+    run: Py<Run>,
+    len: usize,
+}
+
+impl Chromatograms {
+    fn read(&self, py: Python<'_>, index: usize) -> PyResult<Chromatogram> {
+        let get = |run: &rawbridge::Run| run.chromatograms()?.get(index);
+        let mut c = self.run.get().read(py, get)?;
+        Ok(Chromatogram {
+            time: PyArray1::from_vec(py, std::mem::take(&mut c.time)).unbind(),
+            values: PyArray1::from_vec(py, std::mem::take(&mut c.values)).unbind(),
+            meta: c,
+        })
+    }
+}
+
+#[pymethods]
+impl Chromatograms {
+    fn __len__(&self) -> usize {
+        self.len
+    }
+
+    fn __getitem__(&self, py: Python<'_>, index: isize) -> PyResult<Chromatogram> {
+        self.read(py, position(index, self.len, "chromatogram", ("", "s"))?)
+    }
+
+    fn __iter__(list: Bound<'_, Self>) -> ChromatogramIterator {
+        ChromatogramIterator {
+            list: list.unbind(),
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<rawbridge.Chromatograms, {}>", self.len)
+    }
+}
+
+/// An iterator over chromatograms. A failed one raises, and the next call goes on after it.
+#[pyclass(module = "rawbridge", frozen)]
+struct ChromatogramIterator {
+    list: Py<Chromatograms>,
+    next: AtomicUsize,
+}
+
+#[pymethods]
+impl ChromatogramIterator {
+    fn __iter__(iterator: Bound<'_, Self>) -> Bound<'_, Self> {
+        iterator
+    }
+
+    fn __next__(&self, py: Python<'_>) -> PyResult<Option<Chromatogram>> {
+        let list = self.list.get();
+        match advance(&self.next, list.len) {
+            Some(index) => list.read(py, index).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+/// `index` as Python counts, a negative one from the end, among `len` items called `stem` with the
+/// singular or plural ending.
+fn position(index: isize, len: usize, stem: &str, ending: (&str, &str)) -> PyResult<usize> {
+    let from_start = if index < 0 {
+        len.checked_sub(index.unsigned_abs())
+    } else {
+        Some(index.unsigned_abs())
+    };
+    let (one, many) = ending;
+    from_start.filter(|&i| i < len).ok_or_else(|| {
+        PyIndexError::new_err(format!(
+            "{stem}{one} index {index} is out of range: the run has {len} {stem}{many}"
+        ))
+    })
+}
+
+/// Take the next index below `len`; it stays at the end, however often it is called after it.
+fn advance(next: &AtomicUsize, len: usize) -> Option<usize> {
+    let step = |i| (i < len).then_some(i + 1);
+    next.try_update(Ordering::Relaxed, Ordering::Relaxed, step)
+        .ok()
 }
 
 /// `settings` (a dictionary) as the Rust settings. An unknown key or a wrong value is a ValueError.
@@ -751,8 +1008,19 @@ fn _rawbridge(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Precursor>()?;
     m.add_class::<IonMobility>()?;
     m.add_class::<IonMobilityArray>()?;
+    m.add_class::<QuadrupoleRangeArray>()?;
+    m.add_class::<RunInfo>()?;
+    m.add_class::<Software>()?;
+    m.add_class::<Chromatogram>()?;
+    m.add_class::<Chromatograms>()?;
+    m.add_class::<ChromatogramIterator>()?;
     m.add_class::<MassAnalyzer>()?;
     m.add_class::<ReadReport>()?;
+    m.add_class::<tdf::TdfReader>()?;
+    m.add_class::<tdf::TdfFrames>()?;
+    m.add_class::<tdf::TdfFrame>()?;
+    m.add_class::<tdf::PrecursorSpectra>()?;
+    m.add_class::<tdf::PrecursorSpectrum>()?;
     m.add_function(wrap_pyfunction!(open, m)?)?;
     m.add_function(wrap_pyfunction!(detect, m)?)
 }

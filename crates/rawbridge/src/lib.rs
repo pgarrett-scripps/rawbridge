@@ -25,6 +25,8 @@
 //! rawbridge is not affiliated with or endorsed by Thermo Fisher Scientific, Bruker, Waters,
 //! SCIEX, Agilent or Shimadzu.
 
+mod chromatogram;
+mod denoise;
 mod detect;
 mod error;
 mod report;
@@ -37,20 +39,26 @@ mod msc;
 #[cfg(feature = "msc")]
 #[doc(hidden)]
 pub mod adapters;
+#[cfg(feature = "bruker")]
+mod ddapasef;
 #[cfg(feature = "thermo")]
 mod thermo;
 
+pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromatograms};
+pub use denoise::{DenoiseRule, TopNPerWindow};
 pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
+#[cfg(feature = "bruker")]
+pub use rawbridge_bruker::tdf::PrecursorMerging;
 pub use rawbridge_core::{AcquisitionType, RunInfo, Software};
 pub use report::ReadReport;
 pub use settings::{
-    AgilentSettings, BrukerSettings, MobilionSettings, PeakPickingAlgorithm, PeakPickingSettings,
+    AgilentSettings, BrukerSettings, DdaPasefMs2, PeakPickingAlgorithm, PeakPickingSettings,
     SciexSettings, Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum,
 };
 
 use report::Recorder;
@@ -59,17 +67,16 @@ use std::path::{Path, PathBuf};
 /// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`, formerly sage-plus-tdf),
 /// re-exported whole. `TdfReader` is `Send + Sync` and reads frames through `&self`.
 ///
-/// sage-plus builds its spectra from these frames with its own `BrukerProcessingConfig`
-/// (ddaPASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding, calibrated or
-/// linear 1/K0, optional dnoise), so this module returns frames and PASEF/diaPASEF metadata as
-/// stored and does not process them.
+/// Frames and PASEF/diaPASEF metadata are returned as stored. The one thing computed from them is the MS2
+/// spectrum of a ddaPASEF precursor, summed over its frames ([`bruker::TdfReader::precursor_spectra`]).
+/// Window splitting, MS1 centroiding and denoising are the caller's.
 #[cfg(feature = "bruker-frames")]
 pub mod bruker {
     pub use rawbridge_bruker::tdf;
     pub use rawbridge_bruker::tdf::{
         AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, Frame,
-        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor, TdfReader,
-        TsfReader,
+        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor,
+        PrecursorMerging, PrecursorSpectra, PrecursorSpectrum, TdfReader, TsfReader,
     };
     #[cfg(feature = "bruker-minitdf")]
     pub use rawbridge_bruker::tdf::{MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum};
@@ -102,6 +109,8 @@ pub(crate) struct Remarks {
     pub(crate) profile: bool,
     /// The m/z array holds wavelengths (a diode array detector).
     pub(crate) wavelengths: bool,
+    /// Peaks removed by the denoising rules.
+    pub(crate) denoised: usize,
 }
 
 /// How a run reads its spectra.
@@ -116,6 +125,10 @@ pub(crate) trait Backend: Send + Sync {
     fn ms_level(&self, _index: usize) -> Option<u8> {
         None
     }
+    /// What the file says about the run. Asked for once.
+    fn info(&self) -> Result<RunInfo>;
+    /// The run's chromatograms. Asked for once.
+    fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>>;
     /// Fill what the backend knows at open: scans left out and why, notes.
     fn describe(&self, _report: &mut ReadReport) {}
     /// The warning for spectra returned with [`Remarks::profile`], asked for at the first one.
@@ -131,6 +144,13 @@ pub struct Run {
     settings: Settings,
     backend: Box<dyn Backend>,
     recorder: Recorder,
+    denoiser: denoise::Denoiser,
+    /// Set when the warning about profile spectra and `denoiser` was given.
+    profile_not_denoised: std::sync::Once,
+    /// Read at the first call of [`Run::info`].
+    info: std::sync::OnceLock<RunInfo>,
+    /// Opened at the first call of [`Run::chromatograms`].
+    chromatograms: std::sync::OnceLock<Box<dyn chromatogram::Source>>,
     /// Spectrum indices ordered by native id, for [`Run::find`]. Built at its first call.
     by_native_id: std::sync::OnceLock<Vec<usize>>,
     #[cfg(feature = "bruker-frames")]
@@ -156,6 +176,12 @@ pub fn open(path: impl AsRef<Path>) -> Result<Run> {
 pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     let format = detect(path.as_ref())?;
     let path = detect::normalise(path.as_ref());
+    let denoiser =
+        denoise::Denoiser::new(&settings.denoise).map_err(|reason| Error::Unsupported {
+            path: path.clone(),
+            format: Some(format),
+            reason,
+        })?;
     let (backend, warnings) = with_warnings(|| backend(&path, format, settings));
     let backend = backend?;
     let mut report = ReadReport {
@@ -191,10 +217,28 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         settings: settings.clone(),
         backend,
         recorder: Recorder::new(report),
+        denoiser,
+        profile_not_denoised: std::sync::Once::new(),
+        info: std::sync::OnceLock::new(),
+        chromatograms: std::sync::OnceLock::new(),
         by_native_id: std::sync::OnceLock::new(),
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
     })
+}
+
+/// Instrument, software and start time of the acquisition at `path`, for a caller that needs no
+/// spectra. The format is detected from the content ([`detect`]).
+///
+/// The values are those of [`Run::info`]. A Thermo file is not opened for this: only its header is
+/// read, in milliseconds whatever its size, so its `acquisition` is always
+/// [`AcquisitionType::Unknown`]; open the run to learn it. Files of every other format are opened.
+pub fn read_run_info(path: impl AsRef<Path>) -> Result<RunInfo> {
+    #[cfg(feature = "thermo")]
+    if detect(path.as_ref())? == Format::Thermo {
+        return thermo::read_run_info(&detect::normalise(path.as_ref()));
+    }
+    open(path)?.info().cloned()
 }
 
 /// Print a warning of the library itself, as the readers print theirs.
@@ -222,6 +266,22 @@ fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn B
     }
     #[cfg(feature = "msc")]
     if msc::supports(format) {
+        #[cfg(feature = "bruker")]
+        if let (DdaPasefMs2::PerPrecursor(merging), Some("bruker")) =
+            (settings.bruker.ddapasef_ms2, format.vendor())
+        {
+            if !settings.combine_ion_mobility_spectra {
+                return Err(Error::Unsupported {
+                    path: path.to_path_buf(),
+                    format: Some(format),
+                    reason: "bruker.ddapasef_ms2 = per_precursor needs \
+                             combine_ion_mobility_spectra = true"
+                        .into(),
+                });
+            }
+            let per_frame = msc::MscBackend::open(path, format, settings)?;
+            return ddapasef::per_precursor(per_frame, merging);
+        }
         return Ok(Box::new(msc::MscBackend::open(path, format, settings)?));
     }
     Err(Error::FeatureDisabled {
@@ -276,16 +336,53 @@ impl Run {
     /// The spectrum at `index < len` and what to report about it, not counted in the read
     /// report.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
-        let (spectrum, warnings) = with_warnings(|| self.backend.get(index, peaks));
+        self.collecting_warnings(|| self.backend.get(index, peaks))
+    }
+
+    /// Run `f` and add the warnings the readers printed meanwhile to the read report.
+    pub(crate) fn collecting_warnings<T>(&self, f: impl FnOnce() -> T) -> T {
+        let (out, warnings) = with_warnings(f);
         self.recorder.warnings(warnings);
-        spectrum
+        out
+    }
+
+    /// Instrument, software, start time and acquisition type, as the file states them; what it does
+    /// not say is `None`. The acquisition type of ordinary data-independent Thermo runs is
+    /// [`AcquisitionType::Unknown`]: look at the isolation windows of their spectra.
+    ///
+    /// Read at the first call.
+    pub fn info(&self) -> Result<&RunInfo> {
+        if self.info.get().is_none() {
+            let info = self.collecting_warnings(|| self.backend.info())?;
+            let _ = self.info.set(info);
+        }
+        Ok(self.info.get().expect("just set"))
+    }
+
+    /// The chromatograms of the run, the ones msconvert writes: the total ion current, SRM transitions
+    /// and SIM ions, and the traces of pumps and detectors the file has.
+    ///
+    /// SRM/MRM and SIM data are chromatograms and not spectra unless a setting of the vendor says
+    /// otherwise, so such a run can have no spectra at all. MGF has no chromatograms.
+    ///
+    /// Thermo needs the cargo feature `thermo-msconvert`, and the first call opens the file a second
+    /// time; without the feature this is [`Error::FeatureDisabled`].
+    pub fn chromatograms(&self) -> Result<Chromatograms<'_>> {
+        if self.chromatograms.get().is_none() {
+            let source = self.collecting_warnings(|| self.backend.chromatograms())?;
+            // another thread may have been first; its list is the same
+            let _ = self.chromatograms.set(source);
+        }
+        let source = self.chromatograms.get().expect("just set").as_ref();
+        Ok(Chromatograms { run: self, source })
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
     fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
-            Ok((mut s, remarks)) => {
+            Ok((mut s, mut remarks)) => {
                 s.sort_by_mz();
+                remarks.denoised = self.denoise(&mut s);
                 if self.recorder.ok(&s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
                 }
@@ -296,6 +393,20 @@ impl Run {
                 Err(e)
             }
         }
+    }
+
+    /// Apply the denoising rules; the number of peaks removed.
+    fn denoise(&self, s: &mut Spectrum) -> usize {
+        if s.is_empty() || !self.denoiser.applies_to(s.ms_level) {
+            return 0;
+        }
+        if s.centroided {
+            return self.denoiser.apply(s);
+        }
+        self.profile_not_denoised.call_once(|| {
+            self.warn("the denoise rules are for centroided spectra; profile spectra are left as they are (peak_picking.enabled = true centroids them)");
+        });
+        0
     }
 
     /// Print a warning of the library itself and add it to the read report.
@@ -449,6 +560,12 @@ mod tests {
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
             }
+            fn info(&self) -> Result<crate::RunInfo> {
+                unreachable!()
+            }
+            fn chromatograms(&self) -> Result<Box<dyn chromatogram::Source>> {
+                unreachable!()
+            }
         }
         let mut report = ReadReport::default();
         report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
@@ -458,6 +575,10 @@ mod tests {
             settings: Settings::default(),
             backend: Box::new(Warning),
             recorder: Recorder::new(report),
+            denoiser: crate::denoise::Denoiser::default(),
+            profile_not_denoised: std::sync::Once::new(),
+            info: std::sync::OnceLock::new(),
+            chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
             tdf: std::sync::OnceLock::new(),
@@ -484,6 +605,12 @@ mod tests {
     }
 
     impl super::Backend for Levels {
+        fn info(&self) -> super::Result<crate::RunInfo> {
+            unreachable!()
+        }
+        fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
+            unreachable!()
+        }
         fn len(&self) -> usize {
             6
         }
@@ -531,6 +658,10 @@ mod tests {
             settings: super::Settings::default(),
             backend: Box::new(backend),
             recorder: super::Recorder::new(super::ReadReport::default()),
+            denoiser: crate::denoise::Denoiser::default(),
+            profile_not_denoised: std::sync::Once::new(),
+            info: std::sync::OnceLock::new(),
+            chromatograms: std::sync::OnceLock::new(),
             by_native_id: std::sync::OnceLock::new(),
             #[cfg(feature = "bruker-frames")]
             tdf: std::sync::OnceLock::new(),
@@ -562,6 +693,12 @@ mod tests {
     struct ProfileOnly;
 
     impl super::Backend for ProfileOnly {
+        fn info(&self) -> super::Result<crate::RunInfo> {
+            unreachable!()
+        }
+        fn chromatograms(&self) -> super::Result<Box<dyn crate::chromatogram::Source>> {
+            unreachable!()
+        }
         fn len(&self) -> usize {
             4
         }

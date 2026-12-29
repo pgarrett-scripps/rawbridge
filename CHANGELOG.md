@@ -6,6 +6,48 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Added
+
+- **`rawbridge info --json FILE...`** and `rawbridge::read_run_info`: instrument model, serial number, acquisition software
+  and start time. Thermo files are not opened for it: only the header is read.
+
+- **Library: chromatograms.** `Run::chromatograms` gives those msconvert writes, for every format but MGF: TIC, base peak,
+  SRM transitions, SIM ions, and pump and detector traces, with times in seconds. An SRM run, which has no spectra, says so in
+  its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the
+  feature `thermo-msconvert`.
+
+- **Library: run information.** `Run::info` gives instrument model, serial number, start time, acquisition software and
+  acquisition type (DDA, DIA, PRM, SRM), for every format, only as the file states them: no value msconvert writes in
+  place of a missing one. Ordinary data-independent Thermo runs state no type.
+
+- **Library: the quadrupole range of every peak** of combined Waters SONAR and Bruker Synchro-PASEF frames,
+  `Spectrum::quadrupole_range`, also after centroiding (not with `cwt`). It was lost without a word.
+
+- **Library: basic denoising,** `Settings::denoise`, off by default: rules by MS level for centroided spectra, by
+  absolute or relative intensity, the most intense peaks, or the most intense of every m/z window.
+
+- **timsTOF: one MS2 spectrum per ddaPASEF precursor**, summed over its frames, with the mobility of every
+  peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
+  `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.
+- **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
+  copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
+
+### Changed
+
+- **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by
+  default, replaces the setting of the same name in the Bruker, Waters, Agilent and Mobilion sections; Waters, Agilent,
+  Mobilion and UIMF gave one spectrum per mobility scan before. The `mobilion` section, now empty, is gone. A config file with a
+  former key is refused. `rawbridge convert` is unchanged.
+- **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
+  measured value.
+- **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
+
+### Fixed
+
+- **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
+  conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
+  twice for every scan. The output is the same.
+
 ## [0.1.0] - 2026-12-28
 
 ### Fixed

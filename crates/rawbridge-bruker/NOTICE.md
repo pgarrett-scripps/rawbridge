@@ -19,6 +19,8 @@ This repository preserves the Git history of MannLabs TimsRust through commit `8
 
 The TDF byte shuffling, scan offsets and TOF reconstruction in `src/tdf/compression.rs` derive from the upstream `crates/timsrust-tdf/src/frame_reader/compression1.rs` and `compression2.rs`. Bounds checks, resource limits and error paths were rewritten for the narrowed reader API.
 
+The ddaPASEF MS2 merging in `src/tdf/precursor_spectra.rs` (sum per TOF index, smoothing, centroiding) comes from Sage Plus `crates/sage-cloudpath/src/tdf_spectra.rs` (MIT), which reproduces the spectrum reader of upstream `crates/timsrust-tdf` 0.6.6 (Apache-2.0). The mobility of the merged peaks was added here.
+
 Mobility equations and the reference fixture come from the local Sage Plus `crates/sage-cloudpath/src/tims_mobility.rs` and `tests/data/bruker/tims_calibration_sdk.json`. The latter records outputs of Bruker `tims_scannum_to_oneoverk0`, including fractional coordinates and boundary continuation. No Bruker SDK code or binaries are included.
 
 The calibration states of `calibration.sqlite` (`src/tdf/recalibration.rs`) were implemented from the tables in public MassIVE files and from ProteoWizard 3.0.26121's output for those files and for edited copies of one. That the file holds the recalibrations, and that its rows carry no temperature term, was learned from the description of OpenMS pull request 11044; no OpenMS code was used.

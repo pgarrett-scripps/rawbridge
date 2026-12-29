@@ -60,8 +60,8 @@ read report says how many were read. (Thermo diode array data are not returned a
 
 Small lossless helpers on the values:
 
-- `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z and
-  per-peak ion mobility.
+- `Spectrum::drop_zero_intensity()` removes the points of zero intensity, with their m/z,
+  ion mobility and quadrupole range.
 - `Precursor::mz()` is the selected m/z, else the isolation target.
 - `Precursor::isolation_window()` is the window as an m/z range, `None` when the file does not give the
   target and both offsets, or gives a window without width.
@@ -77,13 +77,40 @@ Small lossless helpers on the values:
 | `centroided` | `bool` | false for profile data |
 | `mz`, `intensity` | `Vec<f64>`, `Vec<f32>` | wavelengths in nm for spectra of a diode array detector |
 | `ion_mobility` | `Option<IonMobilityArray>` | per-peak values with their unit: 1/K0 in V·s/cm², or drift time in ms. Combined frames keep them through `peak_picking`, and are then in m/z order; `cwt` picks across scans and returns none, with a warning |
-| `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility (one IMS scan) |
+| `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility, when the spectrum is one mobility scan; `None` for a combined frame |
+| `quadrupole_range` | `Option<QuadrupoleRangeArray>` | the m/z range (`lower`, `upper`) a scanning quadrupole passed for each peak: combined Waters SONAR and Bruker Synchro-PASEF frames. Kept through `peak_picking` as `ion_mobility` |
 | `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
 | `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
 | `mass_analyzer` | `Option<MassAnalyzer>` | the analyzer that recorded the spectrum, as msconvert reports it (below); `None` when the file does not say |
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |
 | `metadata_only` | `bool` | peaks deliberately not decoded (`get_metadata`, Thermo `decode_ms1 = false`) |
+
+`Run::info()` gives `RunInfo`: `instrument_model`, `serial_number`, `start_time` (ISO 8601, with a time zone only when the
+file states one), the acquisition `software` and the `acquisition` type (`Dda`, `Dia`, `Prm`, `Srm`), as the file states
+them. What it does not say is `None` or `Unknown`. That includes the type of ordinary data-independent Thermo runs: look at
+the isolation windows of their spectra.
+
+`rawbridge::read_run_info(path)` gives the same without spectra. It reads only the header of a Thermo file, whatever its
+size, so the `acquisition` of a Thermo file is always `Unknown` there; files of other formats are opened. On the command
+line: `rawbridge info --json FILE...`.
+
+`Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and
+`iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set, so an SRM run can have no
+spectra at all.
+
+```rust,no_run
+let run = rawbridge::open("srm.raw")?;
+for c in run.chromatograms()?.iter() {
+    let c = c?;
+    println!("{} {:?} {} points", c.native_id, c.kind, c.time.len());
+}
+# Ok::<(), rawbridge::Error>(())
+```
+
+`Chromatogram` has `kind` (`Tic`, `BasePeak`, `Srm`, `Sim`, `Absorption`, `Emission`, `Pressure`, `FlowRate`,
+`Temperature`, `Other`), `time` in **seconds**, `values` with their `unit`, `polarity`, `precursor_mz` (Q1),
+`product_mz` (Q3) and `collision_energy`. MGF has none. Thermo needs the feature `thermo-msconvert`.
 
 `MassAnalyzer` is a PSI-MS mass analyzer type with `accession()` and `name()`: `Orbitrap`
 (MS:1000484), `Fticr` (MS:1000079), `Tof` (MS:1000084), `Astral` (MS:1003379), `Quadrupole`
@@ -142,7 +169,7 @@ From content, not the extension:
 | Feature | Default | Reads | Pulls in |
 |---|---|---|---|
 | `thermo` | yes | Thermo `.raw`, directly | rawbridge-thermo |
-| `thermo-msconvert` | no | lets `thermo.precursors = "msconvert"` take precursors from the msconvert Thermo adapter | Thermo adapter (module `adapters::thermo`) |
+| `thermo-msconvert` | yes | Thermo chromatograms (`Run::chromatograms`); lets `thermo.precursors = "msconvert"` take precursors from the msconvert Thermo adapter | Thermo adapter (module `adapters::thermo`) |
 | `bruker` | yes | Bruker `.d` spectra (TDF, TSF, BAF) + timsTOF frames | `bruker-frames` + the Bruker adapters (rawbridge-bruker `baf` too) |
 | `bruker-frames` | via `bruker` | timsTOF frames only (`Run::tdf`, `bruker::open_tdf`, `bruker::TsfReader`) | rawbridge-bruker (TDF) |
 | `bruker-minitdf` | no | ProteoScape miniTDF spectra (`bruker::MiniTdfReader`) | Parquet |
@@ -150,7 +177,6 @@ From content, not the extension:
 | `mgf` | yes | MGF | rawbridge-formats (feature `mgf`) |
 | `waters`, `sciex`, `agilent`, `shimadzu` | no | that vendor | the vendor's adapter + rawbridge-<vendor> |
 | `uimf` | no | PNNL UIMF (ion mobility TOF) | rawbridge-bruker (its SQLite reader) |
-| `mobilion` | no | Mobilion `.mbi` (SLIM ion mobility TOF) | hdf5-pure |
 | `mzmlb` | no | mzMLb, mz5 | rawbridge-formats (feature `hdf5fmt`, pure Rust) |
 | `rayon` | no | `Run::par_spectra` | rayon |
 | `all-formats` | no | everything above | |
@@ -166,24 +192,26 @@ for rawbridge-cli and the workspace tests, hidden from the docs and not covered 
 
 ## Settings
 
-One serde struct per vendor, in `Settings` (`#[serde(default, deny_unknown_fields)]`, so a config
-names only what it changes). `Run::settings_used()` returns the whole struct as applied; only the
-detected vendor's section matters (`Format::vendor()`).
+`Settings` has what applies to every format, and one serde struct per vendor
+(`#[serde(default, deny_unknown_fields)]`, so a config names only what it changes). In Rust, assign to
+the fields of `Settings::default()`: the structs are `#[non_exhaustive]`, so fields can be added.
+`Run::settings_used()` returns the whole struct as applied; only the detected vendor's section
+matters (`Format::vendor()`).
 
 | Section | Field | Default | Why this default |
 |---|---|---|---|
+| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent, Mobilion and UIMF. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. msconvert has no combined UIMF frames; their native id here is `frame=N frameType=T`. Frames of `Run::tdf` are never affected. |
 | `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. Scans stored without centroids: see `peak_picking`. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
 | `thermo` | `decode_ms1` | `true` | sage-plus sets it from `requires_ms1`; `false` returns MS1 as metadata only (dated, no peaks), as sage-plus does for MS2-only searches. |
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
-| `bruker` | `combine_ion_mobility_spectra` | `true` | spectra view only: one spectrum per frame / PASEF precursor with a 1/K0 array (msconvert `--combineIonMobilitySpectra`). Frames are never affected. |
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
-| `waters` | `combine_ion_mobility_spectra` | `false` | msconvert's default. |
+| `bruker` | `ddapasef_ms2` | `"per_frame"` | One MS2 spectrum per frame and precursor, as msconvert. `{"per_precursor": {}}`: one per ddaPASEF precursor, summed over its frames (below). |
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
-| `agilent` | `sim_as_spectra`, `srm_as_spectra`, `combine_ion_mobility_spectra` | `false` ×3 | msconvert's defaults. |
+| `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
-| `mobilion` | `combine_ion_mobility_spectra` | `false` | msconvert's default. `true` gives one spectrum per frame with a drift time array; the default gives one per drift scan, over a million on a real run. |
+| (all formats) | `denoise` | `[]` | A list of rules for centroided spectra (timsTOF frames included), below. Off. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |
 | `peak_picking` | `ms_levels` | `"1-"` | MS levels to centroid, a pwiz int_set (`"2-"`: MS2 and up). msconvert's default. |
@@ -191,6 +219,38 @@ detected vendor's section matters (`Format::vendor()`).
 Mobilion `.mbi`: a file with `residual_terms` and no `mz_residual_terms` (older files): the
 residual m/z correction it stores is not applied, as in msconvert, and m/z can be more than 100
 ppm off (up to 137 ppm in the one public file with it). Opening it prints a warning.
+
+### Basic denoising (`denoise`)
+
+Each rule names MS levels and limits; a spectrum goes through every rule of its level, in order, after
+centroiding. The limits of a rule apply in this order:
+
+| Field | Keeps |
+|---|---|
+| `min_intensity` | peaks of at least this intensity |
+| `min_relative_intensity` | peaks of at least this fraction (0 to 1) of the most intense peak |
+| `top_n_per_window` | the `n` most intense peaks of every window of `width` m/z (default 100) |
+| `top_n` | the most intense peaks |
+
+```json
+{"denoise": [{"ms_levels": "2-", "min_relative_intensity": 0.01, "top_n_per_window": {"n": 10}}]}
+```
+
+The rules only remove peaks, with their ion mobility and quadrupole range. Profile spectra are left as
+they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. msconvert's own filters are in
+`rawbridge convert --filter`.
+
+### One MS2 spectrum per ddaPASEF precursor (`bruker.ddapasef_ms2`)
+
+A ddaPASEF precursor is often isolated in several frames. With `per_precursor` the run has one MS2 spectrum
+for it, with native id `precursor=N`, after its survey frame. The points of equal TOF index are
+summed over the frames, smoothed over `smoothing_window` TOF indices (default 1) and centroided
+over `centroiding_window` (default 1); 0 turns a step off. m/z is calibrated, intensities are
+normalized to 100 ms as in the per-frame spectra, and `ion_mobility` is the mean 1/K0 of the points
+in a peak, weighted by their counts. `rt` is that of the survey frame.
+
+`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` gives the same spectra in TOF indices and
+stored counts, for a caller with its own m/z scale. `rawbridge convert` has no such option.
 
 ### Centroiding profile spectra (`peak_picking`)
 
@@ -257,10 +317,9 @@ energy are returned as the file has them.
   decoding.
 - **timsTOF**: frames directly from rawbridge-bruker's `tdf` module (`Run::tdf`, `rawbridge::bruker`), the
   reader sage-plus-tdf became, re-exported whole. sage-plus keeps its own `BrukerProcessingConfig`
-  processing (DDA-PASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding,
-  calibrated vs linear 1/K0, dnoise) on top of these frames: that processing is search-engine
-  policy, it is not what msconvert does, and moving it would change sage-plus's output for no
-  gain. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
+  processing (diaPASEF window splitting, MS1 centroiding, calibrated vs linear scales, dnoise) on
+  top of these frames: that is search-engine policy. Merging ddaPASEF MS2 per precursor is here too
+  (`TdfReader::precursor_spectra`), with the same peaks as sage-plus. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
   with `combine_ion_mobility_spectra`, else per TIMS scan.
 - **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Mobilion, Bruker BAF/TSF, mzML, mzMLb, MGF, and
   the Bruker spectra view): msconvert-rs's `SpectrumList` adapters, which are parity-tested against

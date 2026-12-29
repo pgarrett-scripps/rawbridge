@@ -6,7 +6,7 @@ from types import TracebackType
 from typing import Any, Literal, Self, SupportsIndex, final
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 __version__: str
 
@@ -16,8 +16,8 @@ def open(path: str | PathLike[str], *, settings: dict[str, Any] | None = None) -
     """Open an acquisition. The format is detected from the content, not the file name.
 
     `settings` has the keys of the Rust `Settings`, for example
-    `{"peak_picking": {"enabled": True}, "thermo": {"include_sim": False}}`. What is not named
-    keeps its default. An unknown key or a wrong value is a `ValueError`.
+    `{"peak_picking": {"enabled": True}, "denoise": [{"ms_levels": "2-", "top_n": 150}]}`.
+    What is not named keeps its default. An unknown key or a wrong value is a `ValueError`.
     """
 
 def detect(path: str | PathLike[str]) -> str:
@@ -36,6 +36,9 @@ class Run:
     @property
     def format(self) -> str:
         """The detected format, such as `"Thermo RAW"`, `"Bruker TDF"` or `"mzML"`."""
+    @property
+    def info(self) -> RunInfo:
+        """What the file says about the run: instrument, software, start time, acquisition type."""
     @property
     def closed(self) -> bool:
         """Whether the run was closed. Reading a closed run is a `ValueError`."""
@@ -64,6 +67,14 @@ class Run:
         """
     def headers(self) -> Spectra:
         """Iterate over the metadata of every spectrum, without peaks."""
+    def chromatograms(self) -> Chromatograms:
+        """Return the chromatograms: TIC, SRM transitions, SIM ions, pump and detector traces.
+
+        SRM data are chromatograms unless a setting of the vendor says otherwise, so such a run
+        can have no spectra at all.
+        """
+    def tdf(self) -> TdfReader:
+        """Return the frames and tables of a timsTOF run. `UnsupportedError` for other formats."""
     def find(self, native_id: str) -> int | None:
         """Return the index of the spectrum with this native id, `None` when there is none.
 
@@ -73,6 +84,41 @@ class Run:
         """Return the settings the run was opened with, defaults included."""
     def read_report(self) -> ReadReport:
         """Return what has been read so far: counts, failures and warnings."""
+
+@final
+class RunInfo:
+    """What a file says about its run. A value it does not hold is `None`, never a stand-in."""
+
+    @property
+    def instrument_model(self) -> str | None:
+        """Instrument model as the file names it."""
+    @property
+    def serial_number(self) -> str | None:
+        """Instrument serial number."""
+    @property
+    def start_time(self) -> str | None:
+        """Start of the acquisition, ISO 8601. It has a time zone only when the file states one."""
+    @property
+    def software(self) -> tuple[Software, ...]:
+        """The acquisition software."""
+    @property
+    def acquisition(self) -> Literal["dda", "dia", "prm", "srm", "unknown"]:
+        """The kind of acquisition, from what the file states.
+
+        Ordinary data-independent runs of Thermo instruments are `"unknown"`: look at the isolation
+        windows of the spectra.
+        """
+
+@final
+class Software:
+    """A program and its version."""
+
+    @property
+    def name(self) -> str:
+        """Name of the program."""
+    @property
+    def version(self) -> str | None:
+        """Version, when the file states one."""
 
 @final
 class Spectra:
@@ -128,7 +174,13 @@ class Spectrum:
         """The ion mobility of every peak, when the spectrum has one."""
     @property
     def scan_ion_mobility(self) -> IonMobility | None:
-        """The ion mobility of the whole scan, when known."""
+        """The ion mobility of the whole scan; `None` for a combined frame."""
+    @property
+    def quadrupole_range(self) -> QuadrupoleRangeArray | None:
+        """The m/z range a scanning quadrupole passed for each peak.
+
+        Combined Waters SONAR and Bruker Synchro-PASEF frames have it.
+        """
     @property
     def ion_mobility_range(self) -> tuple[float, float] | None:
         """The mobility range (lower, upper) a combined timsTOF spectrum covers, as 1/K0 in V·s/cm².
@@ -167,7 +219,7 @@ class Spectrum:
     def drop_zero_intensity(self) -> Spectrum:
         """Return a copy without the points of zero intensity.
 
-        m/z and per-peak ion mobility stay in step. `tic` and the base peak are unchanged.
+        m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
         """
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
@@ -243,6 +295,77 @@ class IonMobilityArray:
         """1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds."""
 
 @final
+class QuadrupoleRangeArray:
+    """The m/z range a scanning quadrupole passed for each peak."""
+
+    @property
+    def lower(self) -> NDArray[np.float64]:
+        """Lower end of the range in m/z, one per peak."""
+    @property
+    def upper(self) -> NDArray[np.float64]:
+        """Upper end of the range in m/z, one per peak."""
+
+@final
+class Chromatograms:
+    """The chromatograms of a run, a sequence that reads each one when asked for."""
+
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: SupportsIndex, /) -> Chromatogram: ...
+    def __iter__(self) -> ChromatogramIterator: ...
+
+@final
+class ChromatogramIterator:
+    """An iterator over chromatograms. One that cannot be read raises; `next` goes on after it."""
+
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> Chromatogram: ...
+
+@final
+class Chromatogram:
+    """One chromatogram. The arrays belong to it and outlive the run."""
+
+    @property
+    def index(self) -> int:
+        """Position in the run, from 0."""
+    @property
+    def native_id(self) -> str:
+        """The id msconvert writes, such as `TIC` or `SRM SIC Q1=500.2 Q3=614.3`."""
+    @property
+    def kind(self) -> str:
+        """What it shows.
+
+        `"tic"`, `"base_peak"`, `"srm"`, `"sim"`, `"absorption"`, `"emission"`, `"pressure"`,
+        `"flow_rate"`, `"temperature"`, or the PSI-MS name of another kind.
+        """
+    @property
+    def time(self) -> NDArray[np.float64]:
+        """Times in seconds."""
+    @property
+    def values(self) -> NDArray[np.float64]:
+        """Intensities or measured values in `unit`, one per time."""
+    @property
+    def unit(self) -> str | None:
+        """The unit of `values` as the file has it, `None` when it does not say.
+
+        `"counts"`, `"absorbance_unit"`, `"pascal"`, `"bar"`, `"psi"`, `"microliters_per_minute"`,
+        `"degree_celsius"`, `"percent"`, or the name of another unit.
+        """
+    @property
+    def polarity(self) -> Literal["positive", "negative", "unknown"]:
+        """The polarity."""
+    @property
+    def precursor_mz(self) -> float | None:
+        """Q1 m/z of an SRM transition, or the m/z of a SIM ion."""
+    @property
+    def product_mz(self) -> float | None:
+        """Q3 m/z of an SRM transition."""
+    @property
+    def collision_energy(self) -> float | None:
+        """Collision energy in eV."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+
+@final
 class MassAnalyzer:
     """A PSI-MS mass analyzer type."""
 
@@ -285,6 +408,9 @@ class ReadReport:
     def dropped_peaks(self) -> int:
         """Peaks left out for an invalid m/z or intensity."""
     @property
+    def denoised_peaks(self) -> int:
+        """Peaks removed by the `denoise` rules."""
+    @property
     def empty_profile_only(self) -> int:
         """Spectra returned without peaks because the file has only a profile of them (Thermo).
 
@@ -299,3 +425,157 @@ class ReadReport:
     @property
     def notes(self) -> list[str]:
         """How the file was read, and every warning once."""
+
+@final
+class TdfReader:
+    """The timsTOF frames and tables of a run, as stored. Made by `Run.tdf`.
+
+    It reads through the run: once that is closed, reading is a `ValueError`. Scans count from 0 and
+    scan ranges leave their end out. Tables are dictionaries of numpy columns, ready for a data
+    frame, with the names of the Rust structs. A column whose values can be missing is float64, with
+    NaN for a missing one.
+    """
+
+    @property
+    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "unknown"]:
+        """The acquisition type, from the MS/MS types of the frames."""
+    @property
+    def metadata(self) -> dict[str, int | float | str | bytes | None]:
+        """The `GlobalMetadata` table."""
+    def frame(self, id: int) -> TdfFrame:
+        """Read the frame with this `Frames.Id`. `KeyError` when the run has none."""
+    def frames(self, *, ms_level: int | None = None) -> TdfFrames:
+        """Iterate over the frames by id, or over those of one MS level."""
+    def frame_table(self) -> dict[str, NDArray[Any]]:
+        """Return the `Frames` table: `id`, `rt` in seconds, `msms_type`, `ms_level`, `polarity`
+        (1 or -1), `scan_count`, `peak_count`, `max_intensity`, `summed_intensities`,
+        `accumulation_time_ms` and `ramp_time_ms`.
+        """
+    def pasef_windows(self) -> dict[str, NDArray[Any]]:
+        """Return `PasefFrameMsMsInfo`, the isolations of a ddaPASEF run: `frame`, `scan_num_begin`,
+        `scan_num_end`, `isolation_mz`, `isolation_width`, `collision_energy` and `precursor`.
+        """
+    def precursors(self) -> dict[str, NDArray[Any]]:
+        """Return `Precursors` of a ddaPASEF run: `id`, `largest_peak_mz`, `average_mz`,
+        `monoisotopic_mz`, `charge`, `scan_number` (the apex, with a fraction), `intensity` and
+        `parent`, the survey frame.
+        """
+    def dia_frames(self) -> dict[str, NDArray[Any]]:
+        """Return `DiaFrameMsMsInfo` of a diaPASEF run: `frame` and `window_group`."""
+    def dia_windows(self) -> dict[str, NDArray[Any]]:
+        """Return `DiaFrameMsMsWindows` of a diaPASEF run: `window_group`, `scan_num_begin`,
+        `scan_num_end`, `isolation_mz`, `isolation_width` and `collision_energy`.
+        """
+    def precursor_spectra(
+        self, *, smoothing_window: int = 1, centroiding_window: int = 1
+    ) -> PrecursorSpectra:
+        """Return the MS2 spectra of a ddaPASEF run, merged per precursor over its frames.
+
+        The points of equal TOF index are summed, every sum gets those up to `smoothing_window` TOF
+        indices away added, and of two peaks up to `centroiding_window` apart the more intense one
+        is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
+        """
+
+@final
+class TdfFrames:
+    """An iterator over the frames of a run, one in memory at a time."""
+
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> TdfFrame: ...
+
+@final
+class TdfFrame:
+    """One timsTOF frame. The arrays belong to it and outlive the run.
+
+    The points of scan `i` are `scan_offsets[i]:scan_offsets[i + 1]`.
+    """
+
+    @property
+    def id(self) -> int:
+        """`Frames.Id`."""
+    @property
+    def rt(self) -> float:
+        """Retention time in seconds."""
+    @property
+    def ms_level(self) -> int | None:
+        """1, or 2 for a ddaPASEF or diaPASEF frame; `None` for other MS/MS types."""
+    @property
+    def accumulation_time_ms(self) -> float | None:
+        """Accumulation time in milliseconds."""
+    @property
+    def scan_offsets(self) -> NDArray[np.uintp]:
+        """Where each scan starts in the point arrays; one entry more than there are scans."""
+    @property
+    def tof_indices(self) -> NDArray[np.uint32]:
+        """The TOF index of every point, ascending within a scan."""
+    @property
+    def intensities(self) -> NDArray[np.uint32]:
+        """The counts of every point as stored, not normalized to an accumulation time."""
+    def scan_indices(self) -> NDArray[np.uint32]:
+        """Return the scan of every point."""
+    def mz(self, tof_indices: ArrayLike | None = None) -> NDArray[np.float64]:
+        """Return the calibrated m/z of TOF indices, by default of every point of the frame."""
+    def one_over_k0(self, scans: ArrayLike | None = None) -> NDArray[np.float64]:
+        """Return the calibrated 1/K0 of scans in V·s/cm², by default of every scan of the frame.
+
+        `frame.one_over_k0()[frame.scan_indices()]` has one value per point.
+        """
+    def tof_index(self, mz: ArrayLike) -> NDArray[np.float64]:
+        """Return the TOF indices, with a fraction, of m/z values."""
+    def scan_number(self, one_over_k0: ArrayLike) -> NDArray[np.float64]:
+        """Return the scans, with a fraction, of 1/K0 values."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...
+
+@final
+class PrecursorSpectra:
+    """The merged MS2 spectra of a ddaPASEF run, by precursor id. Each is read when asked for."""
+
+    @property
+    def precursor_ids(self) -> NDArray[np.uint64]:
+        """`Precursors.Id` of every spectrum."""
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: SupportsIndex, /) -> PrecursorSpectrum: ...
+
+@final
+class PrecursorSpectrum:
+    """The MS2 spectrum of one ddaPASEF precursor, merged over its frames."""
+
+    @property
+    def precursor_id(self) -> int:
+        """`Precursors.Id`."""
+    @property
+    def monoisotopic_mz(self) -> float | None:
+        """The precursor's monoisotopic m/z as recorded, when it was found."""
+    @property
+    def charge(self) -> int | None:
+        """The precursor's charge state, when known."""
+    @property
+    def scan_number(self) -> float | None:
+        """The scan of the precursor's apex, with a fraction."""
+    @property
+    def precursor_intensity(self) -> float:
+        """The precursor's intensity in the survey frame."""
+    @property
+    def parent(self) -> int | None:
+        """The survey frame."""
+    @property
+    def windows(self) -> dict[str, NDArray[Any]]:
+        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`."""
+    @property
+    def frames(self) -> NDArray[np.uint64]:
+        """The frame of each isolation, without the frames that have no points."""
+    @property
+    def tof_indices(self) -> NDArray[np.uint32]:
+        """The TOF index of every peak, ascending."""
+    @property
+    def intensities(self) -> NDArray[np.uint64]:
+        """The summed counts of every peak, not normalized to an accumulation time."""
+    @property
+    def mz(self) -> NDArray[np.float64]:
+        """The calibrated m/z of every peak."""
+    @property
+    def one_over_k0(self) -> NDArray[np.float64]:
+        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts."""
+    def __len__(self) -> int: ...
+    def __bool__(self) -> Literal[True]: ...

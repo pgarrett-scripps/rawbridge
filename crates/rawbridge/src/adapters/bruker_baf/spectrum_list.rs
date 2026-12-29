@@ -20,6 +20,11 @@ pub struct SpectrumListBrukerBaf {
 }
 
 impl SpectrumListBrukerBaf {
+    /// Instrument, software, start time and acquisition type.
+    pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
+        self.data.run_info()
+    }
+
     pub(crate) fn new(data: Arc<BafData>, config: ReaderConfig) -> Self {
         // createIndex: scan=1..getMSSpectrumCount()
         let identities = (0..data.spectra.len())

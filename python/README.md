@@ -38,11 +38,43 @@ opening the file.
   memory, not a copy.
 - **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
+- **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,
+  `"dia"`, `"prm"`, `"srm"`, `"unknown"`), as the file states them; `None` where it does not. Ordinary data-independent
+  Thermo runs are `"unknown"`.
+- **`Run.chromatograms()`**: a sequence of `Chromatogram`: `kind` (`"tic"`, `"srm"`, `"pressure"`, ...), `time` in
+  seconds, `values` with their `unit`, and for SRM `precursor_mz` and `product_mz`. An SRM run has its data here and
+  no spectra, unless `srm_as_spectra` is set.
 - **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
   `charge`, `activation`, `collision_energy` and the stored fields.
 
 Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` lists the names; the type
 stubs, which editors show, describe each one.
+
+## timsTOF frames
+
+`run.tdf()` gives the frames and tables of a timsTOF run as stored:
+
+```python
+import numpy as np
+
+tdf = run.tdf()
+for frame in tdf.frames(ms_level=1):
+    frame.scan_offsets, frame.tof_indices, frame.intensities  # the reader's memory, not a copy
+    mz = frame.mz()  # calibrated, one per point
+    k0 = frame.one_over_k0()[frame.scan_indices()]  # 1/K0 per point
+    xic = frame.intensities[np.abs(mz - 622.03) < 0.01].sum()
+
+tdf.frame(17)  # by Frames.Id
+tdf.precursors()  # tables as dictionaries of columns, for example for pandas.DataFrame
+tdf.pasef_windows(), tdf.dia_windows(), tdf.dia_frames(), tdf.frame_table()
+
+for spectrum in tdf.precursor_spectra():  # ddaPASEF MS2, one per precursor
+    print(spectrum.precursor_id, spectrum.charge)
+    spectrum.mz, spectrum.intensities, spectrum.one_over_k0  # one value per peak
+```
+
+Scans count from 0 and scan ranges leave their end out. To get the merged ddaPASEF spectra as ordinary
+spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}`.
 
 ## Settings
 
@@ -54,7 +86,8 @@ run = rawbridge.open(
     "sample.d",
     settings={
         "peak_picking": {"enabled": True, "ms_levels": "2-"},
-        "agilent": {"combine_ion_mobility_spectra": True},
+        "denoise": [{"ms_levels": "2-", "top_n_per_window": {"n": 10, "width": 100}}],
+        "combine_ion_mobility_spectra": False,  # one spectrum per mobility scan
     },
 )
 run.settings_used()  # all of them, defaults included

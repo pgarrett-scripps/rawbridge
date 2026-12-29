@@ -147,6 +147,14 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
     /// Identity of spectrum `index`. pwiz: `spectrumIdentity(index)`.
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity>;
 
+    /// [`spectrum_identity`](Self::spectrum_identity) by value, for a caller that goes through the
+    /// whole list. A list that makes identities when they are asked for has to keep the ones it
+    /// gives a reference to, over 1 GB for 12 million spectra; such a list, and a decorator that
+    /// passes on the identities of its inner list, overrides this to keep none. Not in pwiz.
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.spectrum_identity(index).cloned()
+    }
+
     /// Spectrum `index`; binary data is guaranteed only if `get_binary_data`.
     /// pwiz: `spectrum(size_t index, bool getBinaryData)`.
     fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr>;

@@ -42,6 +42,7 @@ fn present(path: &Path) -> bool {
 fn open(path: &Path, ignore: bool) -> Run {
     let mut settings = Settings::default();
     settings.waters.ignore_calibration_scans = ignore;
+    settings.combine_ion_mobility_spectra = false;
     rawbridge::open_with(path, &settings).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 

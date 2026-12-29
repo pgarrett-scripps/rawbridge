@@ -27,6 +27,9 @@ pub struct ReadReport {
     pub failures: BTreeMap<String, usize>,
     /// Peaks the reader dropped for an invalid m/z or intensity.
     pub dropped_peaks: usize,
+    /// Peaks removed by the rules of [`Settings::denoise`](crate::Settings::denoise).
+    #[serde(default)]
+    pub denoised_peaks: usize,
     /// Spectra returned without peaks although the file has a profile signal for them: Thermo
     /// ion-trap scans, mostly zoom scans, stored without centroids. With
     /// [`PeakPickingSettings::enabled`](crate::PeakPickingSettings::enabled) they are centroided
@@ -96,6 +99,7 @@ impl Recorder {
             }
             *r.by_ms_level.entry(s.ms_level).or_default() += 1;
             r.dropped_peaks += remarks.peaks;
+            r.denoised_peaks += remarks.denoised;
             if remarks.profile {
                 first = r.empty_profile_only == 0;
                 r.empty_profile_only += 1;

@@ -121,8 +121,8 @@ pub fn write_mgf_threaded(
                     Err(e) => {
                         if continue_on_error {
                             let id = sl
-                                .spectrum_identity(i)
-                                .map(|si| si.id.clone())
+                                .make_spectrum_identity(i)
+                                .map(|si| si.id)
                                 .unwrap_or_default();
                             log(&format!("Skipping spectrum {i} \"{id}\": {}", e.what()));
                             continue;

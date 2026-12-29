@@ -90,7 +90,7 @@ fn unknown_activation_tags_stay_unknown() {
         .is_none());
     assert!(!raw.scan_filter(1).unwrap().contains('@'));
     raw.scan_events[0].reactions[0].unknown_long1 = 11;
-    raw.scan_events[0].preamble.bytes[6] = 3;
+    std::sync::Arc::make_mut(&mut raw.scan_events[0].preamble.bytes)[6] = 3;
     let meta = rawbridge_thermo::scan_metadata(&raw, 0).unwrap();
     assert_eq!(meta.ms_level, 3);
     assert!(meta.precursor.is_some());
@@ -305,7 +305,7 @@ fn faims_requires_explicit_enablement_and_preserves_active_zero() {
         (None, -45.0, None),
     ] {
         let params = &mut raw.scan_parameters[0].values;
-        params.retain(|(key, _)| key != "FAIMS CV:" && key != "FAIMS Voltage On:");
+        params.retain(|(key, _)| !matches!(&**key, "FAIMS CV:" | "FAIMS Voltage On:"));
         params.push(("FAIMS CV:".into(), GenericValue::Float64(voltage)));
         if let Some(enabled) = enabled {
             params.push(("FAIMS Voltage On:".into(), enabled));
@@ -658,6 +658,35 @@ fn dropping_the_per_scan_records_decodes_the_same_spectra() {
             kept.scan_parameters_header.fields.len(),
             "{name}"
         );
+
+        // A record read on demand is the kept one, in any order of scans.
+        let mut source = std::io::BufReader::new(File::open(&path).unwrap());
+        for scan_number in (kept.run_header.sample_info.first_scan_number
+            ..=kept.run_header.sample_info.last_scan_number)
+            .rev()
+        {
+            let read = dropped
+                .read_scan_parameters(&mut source, scan_number)
+                .unwrap();
+            let expected = kept.scan_parameters(scan_number).unwrap();
+            let decoded = read.decode().unwrap();
+            assert_eq!(format!("{decoded:?}"), format!("{expected:?}"), "{name}");
+            for (label, _) in &expected.values {
+                let (one, kept) = (read.get(label), expected.get(label));
+                assert_eq!(
+                    format!("{one:?}"),
+                    format!("{:?}", kept.cloned()),
+                    "{label}"
+                );
+            }
+            assert!(read.get("no such field").is_none());
+        }
+        for outside in [first.wrapping_sub(1), first + kept.num_scans, u32::MAX] {
+            assert!(
+                dropped.read_scan_parameters(&mut source, outside).is_err(),
+                "{name} scan {outside}"
+            );
+        }
 
         for scan_number in kept.run_header.sample_info.first_scan_number
             ..=kept.run_header.sample_info.last_scan_number
