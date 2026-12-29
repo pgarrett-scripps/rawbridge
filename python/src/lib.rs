@@ -59,7 +59,11 @@ fn detached<T: Send>(
     f: impl FnOnce() -> rawbridge::Result<T> + Send,
 ) -> (PyResult<T>, Vec<String>) {
     match py.detach(|| guard::guarded(|| rawbridge_msdata::warning::capture(f))) {
-        Ok((result, warnings)) => (result.map_err(|e| exception(&e)), warnings),
+        Ok((result, warnings)) => {
+            let plain = |w: &String| rawbridge_msdata::warning::without_source(w).to_string();
+            let warnings = warnings.iter().map(plain).collect();
+            (result.map_err(|e| exception(&e)), warnings)
+        }
         Err(panic) => {
             let text = format!("rawbridge failed internally, please report this: {panic}");
             (Err(exceptions::Error::new_err(text)), Vec::new())
@@ -315,7 +319,7 @@ fn text(value: Option<impl std::fmt::Display>) -> String {
 struct Spectrum {
     /// Everything but the arrays, which numpy owns.
     meta: rawbridge::Spectrum,
-    /// m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead.
+    /// m/z values, ascending. With `ion_mobility` they are not in m/z order: see `sorted_by_mz`.
     ///
     /// For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
     #[pyo3(get)]
@@ -374,6 +378,28 @@ impl Spectrum {
             precursors: PyTuple::new(py, precursors)?.unbind(),
         })
     }
+
+    /// The spectrum as the library has it, with a copy of the arrays.
+    fn copied(&self, py: Python<'_>) -> PyResult<rawbridge::Spectrum> {
+        let mut s = self.meta.clone();
+        s.mz = self.mz.bind(py).to_vec()?;
+        s.intensity = self.intensity.bind(py).to_vec()?;
+        if let Some(array) = &self.ion_mobility {
+            let array = array.get();
+            s.ion_mobility = Some(rawbridge::IonMobilityArray {
+                values: array.values.bind(py).to_vec()?,
+                unit: array.unit,
+            });
+        }
+        if let Some(array) = &self.quadrupole_range {
+            let array = array.get();
+            let mut ranges = rawbridge::QuadrupoleRangeArray::default();
+            ranges.lower = array.lower.bind(py).to_vec()?;
+            ranges.upper = array.upper.bind(py).to_vec()?;
+            s.quadrupole_range = Some(ranges);
+        }
+        Ok(s)
+    }
 }
 
 #[pymethods]
@@ -393,10 +419,24 @@ impl Spectrum {
     /// The MS level, 1 for a survey spectrum.
     ///
     /// 0 only for what is not a mass spectrum: a spectrum of a diode array detector, whose `mz`
-    /// holds wavelengths. A mass spectrum whose file states no level, or 0, has 1.
+    /// holds wavelengths. A mass spectrum whose file states no level, or 0, has 1. A SIM scan has 1
+    /// too: see `spectrum_type`.
     #[getter]
     fn ms_level(&self) -> u8 {
         self.meta.ms_level
+    }
+
+    /// The PSI-MS spectrum type; `None` when the file does not say.
+    ///
+    /// `"ms1"`, `"msn"`, `"sim"`, `"srm"`, `"crm"`, `"precursor_ion"`, `"constant_neutral_loss"`,
+    /// `"constant_neutral_gain"`, `"calibration"`, `"electromagnetic_radiation"`, `"absorption"`,
+    /// `"emission"`, or the PSI-MS name of another type.
+    #[getter]
+    fn spectrum_type(&self) -> Option<String> {
+        self.meta.spectrum_type.as_ref().map(|kind| match kind {
+            rawbridge::SpectrumType::Other(name) => name.clone(),
+            known => name(known),
+        })
     }
 
     /// Retention time in seconds.
@@ -448,19 +488,19 @@ impl Spectrum {
         self.meta.injection_time_ms
     }
 
-    /// Total ion current.
+    /// Total ion current, from before `denoise`: the peaks can add up to less.
     #[getter]
     fn tic(&self) -> Option<f64> {
         self.meta.tic
     }
 
-    /// m/z of the most intense peak.
+    /// m/z of the most intense peak, from before `denoise`.
     #[getter]
     fn base_peak_mz(&self) -> Option<f64> {
         self.meta.base_peak_mz
     }
 
-    /// Intensity of the most intense peak.
+    /// Intensity of the most intense peak, from before `denoise`.
     #[getter]
     fn base_peak_intensity(&self) -> Option<f64> {
         self.meta.base_peak_intensity
@@ -494,24 +534,18 @@ impl Spectrum {
     ///
     /// m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
     fn drop_zero_intensity(&self, py: Python<'_>) -> PyResult<Spectrum> {
-        let mut s = self.meta.clone();
-        s.mz = self.mz.bind(py).to_vec()?;
-        s.intensity = self.intensity.bind(py).to_vec()?;
-        if let Some(array) = &self.ion_mobility {
-            let array = array.get();
-            s.ion_mobility = Some(rawbridge::IonMobilityArray {
-                values: array.values.bind(py).to_vec()?,
-                unit: array.unit,
-            });
-        }
-        if let Some(array) = &self.quadrupole_range {
-            let array = array.get();
-            let mut ranges = rawbridge::QuadrupoleRangeArray::default();
-            ranges.lower = array.lower.bind(py).to_vec()?;
-            ranges.upper = array.upper.bind(py).to_vec()?;
-            s.quadrupole_range = Some(ranges);
-        }
+        let mut s = self.copied(py)?;
         s.drop_zero_intensity();
+        Spectrum::new(py, s)
+    }
+
+    /// Return a copy with the peaks in m/z order, for example for `numpy.searchsorted`.
+    ///
+    /// Intensity, ion mobility and quadrupole range stay in step. Peaks of equal m/z keep their
+    /// order.
+    fn sorted_by_mz(&self, py: Python<'_>) -> PyResult<Spectrum> {
+        let mut s = self.copied(py)?;
+        s.sort_by_mz();
         Spectrum::new(py, s)
     }
 
@@ -543,32 +577,36 @@ impl Spectrum {
     }
 }
 
-/// What a run has read so far.
+/// What a run has read so far. `str` gives the counts and the notes.
+///
+/// The counts are of reads: a spectrum read twice counts twice.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 struct ReadReport {
     /// The detected format.
     format: Option<String>,
     /// Spectra in the run.
     spectra: usize,
-    /// Spectra read with peaks.
+    /// Reads of a spectrum with peaks.
     read: usize,
-    /// Spectra read without peaks.
+    /// Reads of a spectrum without peaks.
     metadata_only: usize,
-    /// Spectra read, by MS level.
+    /// Both kinds of reads, by MS level.
     by_ms_level: BTreeMap<u8, usize>,
-    /// Spectra that could not be read.
+    /// Reads that failed.
     failed: usize,
     /// Each kind of failure (digits masked) and how often it happened.
     failures: BTreeMap<String, usize>,
-    /// Peaks left out for an invalid m/z or intensity.
+    /// Reads of a spectrum that `peak_picking` centroided. The notes name the algorithm.
+    centroided: usize,
+    /// Peaks left out for an invalid m/z or intensity, over all reads.
     dropped_peaks: usize,
-    /// Peaks removed by the `denoise` rules.
+    /// Peaks removed by the `denoise` rules, over all reads.
     denoised_peaks: usize,
-    /// Spectra returned without peaks because the file has only a profile of them (Thermo).
+    /// Reads without peaks because the file has only a profile of them (Thermo).
     ///
     /// With `{"peak_picking": {"enabled": True}}` they are centroided instead.
     empty_profile_only: usize,
-    /// MSn spectra without a selected ion m/z.
+    /// Reads of an MSn spectrum without a selected ion m/z.
     msn_without_precursor_mz: usize,
     /// What the file has that is not a spectrum of this run, why, and how many.
     excluded: BTreeMap<String, usize>,
@@ -587,6 +625,24 @@ impl ReadReport {
             self.failed,
             self.notes.len()
         )
+    }
+
+    /// The counts, then a line for everything left out or failed and for every note.
+    fn __str__(&self) -> String {
+        let mut text = format!(
+            "{} spectra in the run; {} reads with peaks, {} without, {} failed",
+            self.spectra, self.read, self.metadata_only, self.failed
+        );
+        for (kind, n) in &self.failures {
+            text += &format!("\nfailed: {kind} ({n})");
+        }
+        for (why, n) in &self.excluded {
+            text += &format!("\nnot in the run: {why} ({n})");
+        }
+        for note in &self.notes {
+            text += &format!("\n{note}");
+        }
+        text
     }
 }
 
@@ -728,7 +784,8 @@ impl Run {
 
     /// Iterate over the spectra of one MS level, with peaks.
     ///
-    /// The peaks of other levels are not decoded. Level 0 holds the spectra that are not
+    /// The peaks of other levels are not decoded. Level 1 includes SIM scans, which
+    /// `Spectrum.spectrum_type` tells from survey scans. Level 0 holds the spectra that are not
     /// mass spectra: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in
     /// `mz`.
     fn ms_level(run: Bound<'_, Self>, ms_level: &Bound<'_, PyAny>) -> PyResult<Spectra> {
@@ -784,6 +841,7 @@ impl Run {
             by_ms_level: report.by_ms_level,
             failed: report.failed,
             failures: report.failures,
+            centroided: report.centroided,
             dropped_peaks: report.dropped_peaks,
             denoised_peaks: report.denoised_peaks,
             empty_profile_only: report.empty_profile_only,

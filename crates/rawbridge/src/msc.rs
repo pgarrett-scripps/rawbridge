@@ -7,15 +7,17 @@
 use crate::chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Source};
 use crate::spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, QuadrupoleRangeArray, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum, SpectrumType,
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
-    CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DetailLevel, MS_EMR_spectrum,
-    MS_FAIMS_compensation_voltage, MS_Vs_cm_2, MS_absorption_chromatogram, MS_absorption_spectrum,
-    MS_acquisition_software, MS_base_peak_intensity, MS_base_peak_m_z, MS_basepeak_chromatogram,
-    MS_beam_type_collision_induced_dissociation, MS_centroid_spectrum, MS_charge_state,
-    MS_chromatogram_type, MS_collision_energy, MS_collision_induced_dissociation,
+    CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DetailLevel, MS_CRM_spectrum,
+    MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_MS1_spectrum, MS_MSn_spectrum,
+    MS_SIM_spectrum, MS_SRM_spectrum, MS_Vs_cm_2, MS_absorption_chromatogram,
+    MS_absorption_spectrum, MS_acquisition_software, MS_base_peak_intensity, MS_base_peak_m_z,
+    MS_basepeak_chromatogram, MS_beam_type_collision_induced_dissociation, MS_calibration_spectrum,
+    MS_centroid_spectrum, MS_charge_state, MS_chromatogram_type, MS_collision_energy,
+    MS_collision_induced_dissociation, MS_constant_neutral_gain_spectrum,
     MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
     MS_electron_transfer_dissociation, MS_emission_chromatogram, MS_emission_spectrum,
@@ -23,14 +25,15 @@ use rawbridge_msdata::model::{
     MS_intensity_array, MS_inverse_reduced_ion_mobility, MS_ion_injection_time,
     MS_ion_mobility_array, MS_ion_mobility_drift_time, MS_isolation_window_lower_offset,
     MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_mass_analyzer_type,
-    MS_mean_inverse_reduced_ion_mobility_array, MS_mean_ion_mobility_drift_time_array, MS_ms_level,
-    MS_negative_scan, MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan,
+    MS_mass_spectrum, MS_mean_inverse_reduced_ion_mobility_array,
+    MS_mean_ion_mobility_drift_time_array, MS_ms_level, MS_negative_scan,
+    MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan, MS_precursor_ion_spectrum,
     MS_pressure_chromatogram, MS_raw_inverse_reduced_ion_mobility_array,
     MS_raw_ion_mobility_drift_time_array, MS_scan_start_time, MS_scan_window_lower_limit,
     MS_scan_window_upper_limit, MS_scanning_quadrupole_position_lower_bound_m_z_array,
     MS_scanning_quadrupole_position_upper_bound_m_z_array, MS_selected_ion_m_z,
     MS_selected_ion_monitoring_chromatogram, MS_selected_reaction_monitoring_chromatogram,
-    MS_supplemental_beam_type_collision_induced_dissociation,
+    MS_spectrum_type, MS_supplemental_beam_type_collision_induced_dissociation,
     MS_supplemental_collision_induced_dissociation, MS_temperature_chromatogram, MS_time_array,
     MS_total_ion_current, MS_total_ion_current_chromatogram, MS_volt_second_per_square_centimeter,
     ParamContainer, ScanWindow, SpectrumListPtr, UO_absorbance_unit, UO_bar, UO_degree_Celsius,
@@ -52,6 +55,10 @@ pub(crate) struct MscBackend {
     /// What the file holds that is not a spectrum of this run, and why (for the read report).
     excluded: Vec<(String, usize)>,
     pub(crate) notes: Vec<String>,
+    /// The data processing the peak picking filter gives the spectra it centroids.
+    picked_processing: Option<rawbridge_msdata::model::DataProcessingPtr>,
+    /// What a cut file lacks. Looked at when a spectrum fails.
+    truncated: std::sync::OnceLock<Option<String>>,
 }
 
 /// The msconvert reader for `format`, when its feature is compiled in.
@@ -102,14 +109,21 @@ impl MscBackend {
             format,
             feature: format.feature(),
         })?;
+        let filter = peak_picking_filter(&settings.peak_picking)?;
         Self::open_with_reader(
             path,
             format,
             reader.as_ref(),
             &settings.reader_config(format),
             run_index(format, settings),
-            peak_picking_filter(&settings.peak_picking)?.as_deref(),
+            filter.as_deref(),
         )
+        .map_err(|e| match e {
+            Error::Reader { .. } | Error::Io { .. } => {
+                crate::truncated::check(path, format, None).unwrap_or(e)
+            }
+            e => e,
+        })
     }
 
     /// Open run `run` of `path` with a given msconvert reader and config, wrapping the spectrum
@@ -192,6 +206,8 @@ impl MscBackend {
         }
         Ok(MscBackend {
             path: path.to_path_buf(),
+            picked_processing: filter.and_then(|_| list.data_processing_ptr()),
+            truncated: std::sync::OnceLock::new(),
             list,
             unfiltered,
             format,
@@ -278,6 +294,30 @@ impl MscBackend {
             }
         }
         info
+    }
+
+    pub(crate) fn spectrum_error(&self, index: usize, message: String) -> Error {
+        let truncated = self
+            .truncated
+            .get_or_init(|| crate::truncated::missing(&self.path, self.format));
+        match truncated {
+            Some(detail) => {
+                crate::truncated::error(&self.path, self.format, Some(index), detail.clone())
+            }
+            None => Error::Spectrum {
+                path: self.path.clone(),
+                index,
+                message,
+            },
+        }
+    }
+
+    /// Whether the peak picking filter centroided `s`: it then gives it its own data processing.
+    fn is_picked(&self, s: &rawbridge_msdata::model::Spectrum) -> bool {
+        let filter = self.picked_processing.as_ref();
+        filter
+            .zip(s.data_processing_ptr.as_ref())
+            .is_some_and(|(filter, own)| std::sync::Arc::ptr_eq(filter, own))
     }
 
     /// The msconvert spectrum list.
@@ -481,7 +521,7 @@ impl Backend for MscBackend {
         let chromatograms = self.chromatograms.len();
         if self.list.size() == 0 && chromatograms > 0 {
             report.notes.push(format!(
-                "the run has no spectra; its {chromatograms} chromatograms are in Run::chromatograms"
+                "The run has no spectra. Its data are {chromatograms} chromatograms: read them with chromatograms()."
             ));
         }
     }
@@ -498,15 +538,12 @@ impl Backend for MscBackend {
         let s = self
             .list
             .spectrum(index, peaks)
-            .map_err(|e| Error::Spectrum {
-                path: self.path.clone(),
-                index,
-                message: e.to_string(),
-            })?;
+            .map_err(|e| self.spectrum_error(index, e.to_string()))?;
         let mut out = convert(&s);
         out.metadata_only = !peaks;
         let remarks = crate::Remarks {
             wavelengths: has_wavelengths(&s),
+            picked: peaks && self.is_picked(&s),
             ..crate::Remarks::default()
         };
         Ok((out, remarks))
@@ -675,6 +712,35 @@ fn stated_ms_level(s: &rawbridge_msdata::model::Spectrum) -> Option<u8> {
     }
     let level = value::<i32>(s.params.cv_param_ref(MS_ms_level))?;
     u8::try_from(level).ok().map(|level| level.max(1))
+}
+
+/// The spectrum type term of `s`. "mass spectrum" alone says no more than that it is one.
+fn spectrum_type(s: &rawbridge_msdata::model::Spectrum) -> Option<SpectrumType> {
+    use SpectrumType as T;
+    // the special types first: a file may name MS1 or MSn beside them
+    let known = [
+        (MS_SIM_spectrum, T::Sim),
+        (MS_SRM_spectrum, T::Srm),
+        (MS_CRM_spectrum, T::Crm),
+        (MS_precursor_ion_spectrum, T::PrecursorIon),
+        (MS_constant_neutral_loss_spectrum, T::ConstantNeutralLoss),
+        (MS_constant_neutral_gain_spectrum, T::ConstantNeutralGain),
+        (MS_calibration_spectrum, T::Calibration),
+        (MS_absorption_spectrum, T::Absorption),
+        (MS_emission_spectrum, T::Emission),
+        (MS_EMR_spectrum, T::ElectromagneticRadiation),
+        (MS_MS1_spectrum, T::Ms1),
+        (MS_MSn_spectrum, T::Msn),
+    ];
+    let named = known
+        .into_iter()
+        .find(|(term, _)| s.params.has_cv_param(*term));
+    if let Some((_, kind)) = named {
+        return Some(kind);
+    }
+    let term = s.params.cv_param_child_ref(MS_spectrum_type)?.cvid;
+    (term != MS_mass_spectrum && term != MS_spectrum_type)
+        .then(|| T::Other(cv_term_info(term).name.to_string()))
 }
 
 /// Whether a native id is that of a combined frame. The mobility msconvert states for its scan is the
@@ -849,6 +915,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
         ms_level: stated_ms_level(s).unwrap_or(1),
+        spectrum_type: spectrum_type(s),
         rt,
         polarity: polarity(p),
         centroided: p.has_cv_param(MS_centroid_spectrum),
@@ -1007,6 +1074,30 @@ mod tests {
         assert_eq!(range(&[lower]), None);
         assert_eq!(range(&[lower, (upper.0, "", MS_Vs_cm_2)]), None);
         assert_eq!(range(&[lower, (upper.0, "0.91", model::MS_m_z)]), None);
+    }
+
+    #[test]
+    fn spectrum_type_is_the_most_special_term() {
+        let of = |terms: &[CVID]| {
+            let mut s = model::Spectrum::default();
+            for &term in terms {
+                s.params.set_cv(term);
+            }
+            convert(&s).spectrum_type
+        };
+        assert_eq!(of(&[MS_MS1_spectrum]), Some(SpectrumType::Ms1));
+        assert_eq!(
+            of(&[MS_MS1_spectrum, MS_SIM_spectrum]),
+            Some(SpectrumType::Sim)
+        );
+        assert_eq!(
+            of(&[model::MS_enhanced_multiply_charged_spectrum]),
+            Some(SpectrumType::Other(
+                "enhanced multiply charged spectrum".into()
+            ))
+        );
+        assert_eq!(of(&[MS_mass_spectrum]), None);
+        assert_eq!(of(&[MS_centroid_spectrum]), None);
     }
 
     #[test]

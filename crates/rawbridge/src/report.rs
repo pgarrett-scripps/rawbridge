@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// What a run has read so far. Counts cover the spectra requested through
-/// [`crate::Run::get`], [`crate::Run::spectra`] and [`crate::Run::par_spectra`].
+/// What a run has read so far.
+///
+/// The counts are of reads, not of different spectra: a spectrum read twice counts twice. They
+/// cover [`crate::Run::get`], [`crate::Run::spectra`] and everything else that returns spectra.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ReadReport {
@@ -15,36 +17,41 @@ pub struct ReadReport {
     pub format: Option<Format>,
     /// Spectra in the run (`Run::len`).
     pub spectra: usize,
-    /// Spectra returned with peaks.
+    /// Reads that returned a spectrum with peaks: a spectrum read twice counts twice.
     pub read: usize,
-    /// Spectra returned metadata-only, by setting (e.g. Thermo MS1 with `decode_ms1 = false`).
+    /// Reads without peaks: [`crate::Run::get_metadata`], [`crate::Run::headers`], or by setting (Thermo
+    /// MS1 with `decode_ms1 = false`).
     pub metadata_only: usize,
-    /// Spectra read, by MS level.
+    /// Both kinds of reads, by MS level.
     pub by_ms_level: BTreeMap<u8, usize>,
-    /// Spectra that failed to decode and were returned as errors.
+    /// Reads that failed and returned an error.
     pub failed: usize,
-    /// The first error message for each distinct failure kind, with its count.
+    /// Each kind of failure (its message with the digits masked) and its number of reads.
     pub failures: BTreeMap<String, usize>,
-    /// Peaks the reader dropped for an invalid m/z or intensity.
+    /// Reads of a spectrum that [`Settings::peak_picking`](crate::Settings::peak_picking) centroided.
+    /// The notes name the algorithm.
+    #[serde(default)]
+    pub centroided: usize,
+    /// Peaks the reader dropped for an invalid m/z or intensity, over all reads.
     pub dropped_peaks: usize,
-    /// Peaks removed by the rules of [`Settings::denoise`](crate::Settings::denoise).
+    /// Peaks removed by the rules of [`Settings::denoise`](crate::Settings::denoise), over all reads.
     #[serde(default)]
     pub denoised_peaks: usize,
-    /// Spectra returned without peaks although the file has a profile signal for them: Thermo
+    /// Reads returned without peaks although the file has a profile signal for them: Thermo
     /// ion-trap scans, mostly zoom scans, stored without centroids. With
     /// [`PeakPickingSettings::enabled`](crate::PeakPickingSettings::enabled) they are centroided
     /// instead and not counted here.
     #[serde(default)]
     pub empty_profile_only: usize,
-    /// MSn spectra without a selected ion m/z, all-ion fragmentation spectra included (see
+    /// Reads of an MSn spectrum without a selected ion m/z, all-ion fragmentation spectra included (see
     /// [`Precursor::selected_mz`](crate::Precursor::selected_mz)).
     pub msn_without_precursor_mz: usize,
     /// Scans that exist in the file but are not spectra in this run, and why (e.g. SIM or SRM
     /// scans that msconvert reports as chromatograms under the current settings). Filled at open
     /// when the reader can count them.
     pub excluded: BTreeMap<String, usize>,
-    /// Notes about how the file was read, and every warning the reader printed to stderr, once each
-    /// (from opening the run and from the spectra read so far), as `warning: ...`.
+    /// How the file was read, in sentences, and every warning of the reader once (from opening the run
+    /// and from the spectra read so far), as `warning: ...`.
     pub notes: Vec<String>,
 }
 
@@ -67,11 +74,14 @@ pub(crate) struct Recorder {
     report: Mutex<ReadReport>,
     /// Spectra read whose m/z array holds wavelengths.
     wavelengths: AtomicUsize,
+    /// The note about peak picking, without its count.
+    picker: Option<String>,
 }
 
 impl Recorder {
-    pub(crate) fn new(report: ReadReport) -> Self {
+    pub(crate) fn new(report: ReadReport, picker: Option<String>) -> Self {
         Recorder {
+            picker,
             report: Mutex::new(report),
             wavelengths: AtomicUsize::new(0),
         }
@@ -100,6 +110,7 @@ impl Recorder {
             *r.by_ms_level.entry(s.ms_level).or_default() += 1;
             r.dropped_peaks += remarks.peaks;
             r.denoised_peaks += remarks.denoised;
+            r.centroided += usize::from(remarks.picked);
             if remarks.profile {
                 first = r.empty_profile_only == 0;
                 r.empty_profile_only += 1;
@@ -131,6 +142,10 @@ impl Recorder {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        if let Some(picker) = &self.picker {
+            let n = report.centroided;
+            report.notes.push(format!("{picker}: {n} so far."));
+        }
         let wavelengths = self.wavelengths.load(Relaxed);
         if wavelengths > 0 {
             report.notes.push(format!(

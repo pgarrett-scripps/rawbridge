@@ -26,6 +26,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: basic denoising,** `Settings::denoise`, off by default: rules by MS level for centroided spectra, by
   absolute or relative intensity, the most intense peaks, or the most intense of every m/z window.
 
+- **Library: `Spectrum::spectrum_type`**, the PSI-MS spectrum type: a SIM scan has MS level 1 and could not be told from a
+  survey scan. **`Spectrum::sort_by_mz`** (Python `sorted_by_mz()`) puts the peaks of a combined ion mobility frame in m/z
+  order.
+- **Library: a file cut short is `Error::Truncated`**, of kind `Corrupt` (Python `CorruptError`), for Thermo, timsTOF and mzML.
+  The message says to copy the file again.
+- **Library: the read report** counts the spectra that peak picking centroided and names the algorithm; its notes are plain
+  sentences, and Python's `str(report)` prints them.
+
 - **timsTOF: one MS2 spectrum per ddaPASEF precursor**, summed over its frames, with the mobility of every
   peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
   `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.

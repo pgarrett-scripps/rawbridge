@@ -237,7 +237,8 @@ centroiding. The limits of a rule apply in this order:
 ```
 
 The rules only remove peaks, with their ion mobility and quadrupole range. Profile spectra are left as
-they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. msconvert's own filters are in
+they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. `tic` and the base peak stay
+those from before. msconvert's own filters are in
 `rawbridge convert --filter`.
 
 ### One MS2 spectrum per ddaPASEF precursor (`bruker.ddapasef_ms2`)
@@ -268,8 +269,8 @@ conversion with:
 | `cwt` | `--filter "peakPicking cwt msLevel=<ms_levels>"` |
 | `gaussian` | `--filter "peakPicking gaussian msLevel=<ms_levels>"`, in `rawbridge convert` only |
 
-`PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
-it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
+`PeakPickingSettings::msconvert_filter()` returns that filter. The read report's notes name the
+algorithm, and `ReadReport::centroided` counts the spectra it centroided. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
 for `gaussian`, this is pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
 are what `rawbridge convert --filter "peakPicking vendor"` writes (see docs/DIFFERENCES.md, also for
 the PSM comparison).
@@ -307,6 +308,24 @@ Agilent All Ions, Mobilion, Bruker bbCID), UIMF, and constant neutral loss scans
 placeholder selected ion there (the middle of the scan window, or the loss), and so does
 `rawbridge convert`; the library does not pass it on. The isolation window, activation and collision
 energy are returned as the file has them.
+
+### MS level and spectrum type
+
+A SIM scan has MS level 1, so `Run::ms_level(1)` returns it among the survey scans.
+`Spectrum::spectrum_type`, a PSI-MS spectrum type term (`Ms1`, `Msn`, `Sim`, `Srm`, ...), tells them apart;
+it is `None` when the file does not say. To leave SIM scans out:
+
+```rust
+let surveys = run.ms_level(1).filter(|s| !matches!(s, Ok(s) if s.spectrum_type == Some(SpectrumType::Sim)));
+```
+
+`thermo.include_sim = false` leaves them out of a Thermo run altogether.
+
+### Order of the peaks
+
+Peaks are in m/z order, except in a spectrum with `ion_mobility`: a combined frame keeps the order msconvert
+writes, mostly by mobility. `Spectrum::sort_by_mz()` puts such a spectrum in m/z order, with its mobility and
+quadrupole range in step.
 
 ## Layering
 

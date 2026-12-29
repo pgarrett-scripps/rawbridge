@@ -61,6 +61,7 @@ def fields(s: rawbridge.Spectrum) -> dict[str, Any]:
         "index": s.index,
         "native_id": s.native_id,
         "ms_level": s.ms_level,
+        "spectrum_type": s.spectrum_type,
         "rt": s.rt,
         "polarity": s.polarity,
         "centroided": s.centroided,
