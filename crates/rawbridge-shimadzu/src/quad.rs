@@ -19,6 +19,7 @@ use crate::lcd::{
     Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at,
     u32_at, u64_at, unsupported,
 };
+use rawbridge_core::{AcquisitionType, RunInfo};
 use std::path::Path;
 
 /// Size of the header in front of each scan in `Mass Raw Data/MS Raw Data`.
@@ -66,7 +67,7 @@ pub struct QuadFile {
     events: Vec<QuadEvent>,
     system_name: String,
     analysis_date: Option<i64>,
-    notes: Vec<String>,
+    warnings: Vec<String>,
 }
 
 fn parse_method_events(method: &[u8]) -> Result<Vec<QuadEvent>> {
@@ -131,7 +132,8 @@ fn polarity_of(mode: u16) -> Result<Polarity> {
 impl QuadFile {
     /// Opens a single-quadrupole `.lcd` (storage `Mass Raw Data`) and checks every scan
     /// against the verified layout.
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let mut c =
             cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
         if !c.is_stream("/Mass Raw Data/MS Raw Data") {
@@ -150,9 +152,9 @@ impl QuadFile {
                 "no {method}; only the LCMS-2020 method layout is known"
             )))
         };
-        let mut notes = Vec::new();
+        let mut warnings = Vec::new();
         let events = events.unwrap_or_else(|e| {
-            notes.push(format!("scan windows left out: {e}"));
+            warnings.push(format!("scan windows left out: {e}"));
             Vec::new()
         });
         let raw = read_stream(&mut c, "/Mass Raw Data/MS Raw Data")?;
@@ -195,8 +197,8 @@ impl QuadFile {
             }
             let event = usize::from(u16_at(h, 8));
             let ev = events.get(event);
-            if ev.is_none() && notes.is_empty() {
-                notes.push(format!(
+            if ev.is_none() && warnings.is_empty() {
+                warnings.push(format!(
                     "scan windows left out where unknown: scan {scan}: scan event {event} is not in the method"
                 ));
             }
@@ -253,7 +255,7 @@ impl QuadFile {
             events,
             system_name,
             analysis_date,
-            notes,
+            warnings,
         };
         // every scan must decode before any output is written
         for scan in 1..=file.scans.len() {
@@ -262,9 +264,9 @@ impl QuadFile {
         Ok(file)
     }
 
-    /// What was left out because it could not be read; no peak depends on it.
-    pub fn notes(&self) -> &[String] {
-        &self.notes
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// pwiz `getSystemName`; empty when the file has none.
@@ -277,9 +279,23 @@ impl QuadFile {
         self.analysis_date
     }
 
-    /// pwiz `getScanCount`.
-    pub fn scan_count(&self) -> usize {
+    /// Instrument, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        crate::run_info(
+            &self.system_name,
+            self.analysis_date,
+            AcquisitionType::Unknown,
+        )
+    }
+
+    /// Number of scans: [`spectrum`](Self::spectrum) takes 1 to `len()`.
+    pub fn len(&self) -> usize {
         self.scans.len()
+    }
+
+    /// True when there is no scan to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// pwiz `getMSLevels`: the SDK reports MS1 for the file (pwiz writes fileContent

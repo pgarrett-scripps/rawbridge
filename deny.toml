@@ -1,5 +1,5 @@
 # cargo-deny for the whole workspace. Merged from the per-crate deny.toml files of the seven
-# imported reader repos (docs/rawbridge/PHASE2.md): the union of their licence allow-lists, the
+# imported reader repos (docs/rawbridge/IMPORT.md): the union of their licence allow-lists, the
 # strictest of their advisory and source rules, and the one advisory ignore they shared with
 # .cargo/audit.toml.
 
@@ -25,7 +25,7 @@ allow = [
     "MIT",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "BSL-1.0",      # xxhash-rust (rawbridge-core plane checksums)
+    "BSL-1.0",      # rawbridge-msdata (lexical.rs)
     "CC0-1.0",
     "ISC",
     "Unicode-3.0",

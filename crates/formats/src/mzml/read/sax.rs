@@ -647,3 +647,30 @@ fn run<R: BufRead, H: Handler<R>>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_element() {
+        for (head, want) in [
+            (
+                "<?xml version=\"1.0\"?>\n<mzXML xmlns=\"x\">",
+                Some("mzXML"),
+            ),
+            ("<msRun>", Some("msRun")),
+            ("<!-- c --><indexedmzML>", Some("indexedmzML")),
+            ("BEGIN IONS", None),
+        ] {
+            assert_eq!(xml_root_element(head.as_bytes()).as_deref(), want, "{head}");
+        }
+        // only the first 512 bytes count
+        let after = |n: usize| format!("{}<mzML>", " ".repeat(n));
+        assert_eq!(
+            xml_root_element(after(506).as_bytes()).as_deref(),
+            Some("mzML")
+        );
+        assert_eq!(xml_root_element(after(507).as_bytes()), None);
+    }
+}

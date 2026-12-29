@@ -1,14 +1,13 @@
 //! Synthetic `.wiff` compound files (written by the minimal version-3 compound-file writer in
 //! `common`) with `.wiff.scan` companions: a scheduled-MRM acquisition and a TOF data-dependent
-//! one; spectra, scheduling, calibration, precursors, traces, `check`, truncation and `.wiff2`.
+//! one; spectra, scheduling, calibration, precursors, traces, truncation and `.wiff2`.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use rawbridge_sciex::SciexWiffReader;
-use rawbridge_sciex::openreadout_core::FormatReader;
-use rawbridge_sciex::openreadout_core::reader::Dataset;
-use rawbridge_sciex::openreadout_core::source::{Fs, Input, MemFs, MemSource};
+use rawbridge_core::source::{Fs, Input, MemFs, MemSource};
+use rawbridge_core::{AcquisitionType, Software};
+use rawbridge_sciex::SciexDataset;
 
 mod common;
 use common::{
@@ -64,27 +63,23 @@ fn write_mrm(dir: &Path) -> std::path::PathBuf {
 fn scheduled_mrm() {
     let tmp = tempfile::tempdir().unwrap();
     let wiff = write_mrm(tmp.path());
-    let head = std::fs::read(&wiff).unwrap();
-    assert!(SciexWiffReader.sniff(&head[..512], &wiff).is_some());
-    let mut ds = SciexWiffReader
-        .open(&tmp.path().join("mrm.wiff.scan"))
-        .unwrap();
-    // opened through the companion: the .wiff is the other member
-    assert_eq!(ds.member_files(), vec![wiff.clone()]);
-    assert_eq!(
-        SciexWiffReader.open(&wiff).unwrap().member_files(),
-        vec![tmp.path().join("mrm.wiff.scan")]
-    );
-    let info = ds.info().unwrap();
-    let run = &info.spectra[0];
+    // opened through the companion: the .wiff beside it is read
+    let mut ds = SciexDataset::open(tmp.path().join("mrm.wiff.scan")).unwrap();
+    assert_eq!(ds.len(), 4);
+    let runs = ds.runs();
+    let run = &runs[0];
     // cycle 1 (1000 ms): Q1 500.5 (A, A2); B starts later. Cycle 2 (2000 ms, all zero: a
     // switch cycle): A only — A2's window ends and B's starts exactly there, so both are left
     // out. Cycle 3 (3000 ms): A (its window ends there, but the cycle has data) and B.
     assert_eq!(run.scan_count, 4);
+    let info = ds.info();
+    assert_eq!(info.instrument_model.as_deref(), Some("QTRAP 6500+"));
+    assert_eq!(info.start_time.as_deref(), Some("2021-09-23T16:03:25.000"));
     assert_eq!(
-        run.instrument.as_ref().unwrap().model.as_deref(),
-        Some("QTRAP 6500+")
+        info.software,
+        [Software::new("Analyst", Some("1.7.2".into()))]
     );
+    assert_eq!(info.acquisition, AcquisitionType::Srm);
     assert_eq!(run.extra["sample_name"], "Blank");
     assert!(!run.extra.contains_key("sample_id"));
     // the stored u32 is the computer's local clock; the synthetic compound file has no storage
@@ -125,14 +120,10 @@ fn scheduled_mrm() {
     assert_eq!(t.channels[1], vec![30.0, 0.0, 12.0]);
     let b = ds.read_trace(1, 0, 0, 10).unwrap();
     assert_eq!(b.channels[1], vec![20.0, 0.0, 7.0]);
-    assert!(ds.check().unwrap().ok);
-    // a cut-off .wiff.scan: check fails, the last spectrum does not decode
+    // a cut-off .wiff.scan: the last spectrum does not decode
     let scan = std::fs::read(tmp.path().join("mrm.wiff.scan")).unwrap();
     std::fs::write(tmp.path().join("mrm.wiff.scan"), &scan[..scan.len() - 4]).unwrap();
-    let mut ds = SciexWiffReader.open(&wiff).unwrap();
-    let rep = ds.check().unwrap();
-    assert!(!rep.ok);
-    assert!(rep.findings.iter().any(|f| f.code == "truncated"));
+    let mut ds = SciexDataset::open(&wiff).unwrap();
     assert!(ds.read_spectrum(0, 3).is_err());
 }
 
@@ -209,8 +200,7 @@ fn tof_data_dependent() {
     let stepless = tmp.path().join("stepless.wiff");
     std::fs::write(&stepless, compound_file(&streams)).unwrap();
     std::fs::write(tmp.path().join("stepless.wiff.scan"), &scan).unwrap();
-    let e = SciexWiffReader
-        .open(&stepless)
+    let e = SciexDataset::open(&stepless)
         .unwrap()
         .read_spectrum(0, 0)
         .unwrap_err();
@@ -229,8 +219,7 @@ fn tof_data_dependent() {
     let nocal = tmp.path().join("nocal.wiff");
     std::fs::write(&nocal, compound_file(&uncalibrated)).unwrap();
     std::fs::write(tmp.path().join("nocal.wiff.scan"), &scan).unwrap();
-    let e = SciexWiffReader
-        .open(&nocal)
+    let e = SciexDataset::open(&nocal)
         .unwrap()
         .read_spectrum(0, 0)
         .unwrap_err();
@@ -238,10 +227,10 @@ fn tof_data_dependent() {
     let wiff = tmp.path().join("tof.wiff");
     std::fs::write(&wiff, compound_file(&streams)).unwrap();
     std::fs::write(tmp.path().join("tof.wiff.scan"), scan).unwrap();
-    let mut ds = SciexWiffReader.open(&wiff).unwrap();
-    let info = ds.info().unwrap();
-    assert_eq!(info.spectra[0].scan_count, 2);
-    assert_eq!(info.spectra[0].ms_levels, vec![1, 2]);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let runs = ds.runs();
+    assert_eq!(runs[0].scan_count, 2);
+    assert_eq!(runs[0].ms_levels, vec![1, 2]);
     let s = ds.read_spectrum(0, 0).unwrap();
     assert_eq!(s.polarity, "negative");
     assert!(!s.centroided);
@@ -263,23 +252,14 @@ fn tof_data_dependent() {
         p.native_id.as_deref(),
         Some("sample=1 period=1 cycle=1 experiment=2")
     );
-    assert!(ds.check().unwrap().ok);
 
     // Without the .wiff.scan the scan headers still come from the .wiff; peaks are refused.
     std::fs::remove_file(tmp.path().join("tof.wiff.scan")).unwrap();
-    let mut ds = SciexWiffReader.open(&wiff).unwrap();
-    let info = ds.info().unwrap();
-    assert_eq!(info.spectra[0].scan_count, 2);
-    assert_eq!(info.spectra[0].ms_levels, vec![1, 2]);
-    let mut headers = Vec::new();
-    ds.visit_scan_headers(0, 0, &mut |h| {
-        headers.push((h.ms_level, h.precursor_mz));
-        true
-    })
-    .unwrap();
-    assert_eq!(headers, vec![(1, None), (2, Some(456.75))]);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let runs = ds.runs();
+    assert_eq!(runs[0].scan_count, 2);
+    assert_eq!(runs[0].ms_levels, vec![1, 2]);
     assert_eq!(ds.read_spectrum(0, 1).unwrap_err().exit_code(), 6);
-    assert!(ds.check().unwrap().ok);
 }
 
 #[test]
@@ -287,8 +267,7 @@ fn wiff2_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("run.wiff2");
     std::fs::write(&p, b"not read").unwrap();
-    assert!(SciexWiffReader.sniff(b"not read", &p).is_some());
-    let Err(e) = SciexWiffReader.open(&p) else {
+    let Err(e) = SciexDataset::open(&p) else {
         panic!(".wiff2 opened")
     };
     assert_eq!(e.exit_code(), 6);
@@ -307,19 +286,19 @@ fn mirror(dir: &Path) -> Fs {
     Fs::new(Arc::new(fs))
 }
 
-/// Everything a reader answers about a data set: info, every spectrum, check.
-fn answers(ds: &mut dyn Dataset) -> serde_json::Value {
-    let info = ds.info().unwrap();
-    let spectra: Vec<serde_json::Value> = info
-        .spectra
+/// Everything a reader answers about a data set.
+fn answers(ds: &mut SciexDataset) -> serde_json::Value {
+    let runs = ds.runs();
+    let spectra: Vec<serde_json::Value> = runs
         .iter()
         .flat_map(|r| (0..r.scan_count).map(move |i| (r.index, i)))
         .map(|(run, i)| serde_json::to_value(ds.read_spectrum(run, i).unwrap()).unwrap())
         .collect();
     serde_json::json!({
-        "info": info,
+        "info": ds.info(),
+        "warnings": ds.warnings(),
+        "runs": runs,
         "spectra": spectra,
-        "check": ds.check().unwrap(),
     })
 }
 
@@ -330,22 +309,17 @@ fn reads_the_same_from_memory() {
     let scan = tmp.path().join("mrm.wiff.scan");
     let head = std::fs::read(&wiff).unwrap();
     let fs = mirror(tmp.path());
-    let want = answers(SciexWiffReader.open(&wiff).unwrap().as_mut());
-    let members = SciexWiffReader.open(&wiff).unwrap().member_files();
+    let want = answers(&mut SciexDataset::open(&wiff).unwrap());
     // nothing left on disk: the in-memory copies are all there is
     tmp.close().unwrap();
-    assert!(SciexWiffReader.reads_any_source());
     let input = Input::new(&wiff, fs.clone());
-    assert!(SciexWiffReader.sniff_input(&head[..512], &input).is_some());
-    let mut ds = SciexWiffReader.open_input(&input).unwrap();
-    assert_eq!(answers(ds.as_mut()), want);
-    assert_eq!(ds.member_files(), members);
+    let mut ds = SciexDataset::open_input(&input).unwrap();
+    assert_eq!(answers(&mut ds), want);
     // through the companion, the .wiff beside it is found in the same namespace
-    let mut ds = SciexWiffReader.open_input(&Input::new(&scan, fs)).unwrap();
-    assert_eq!(answers(ds.as_mut()), want);
+    let mut ds = SciexDataset::open_input(&Input::new(&scan, fs)).unwrap();
+    assert_eq!(answers(&mut ds), want);
     // a .wiff2 buffer is refused like a .wiff2 file
-    let err = SciexWiffReader
-        .open_input(&Input::from_bytes("x.wiff2", head))
+    let err = SciexDataset::open_input(&Input::from_bytes("x.wiff2", head))
         .map(|_| ())
         .unwrap_err();
     assert_eq!(err.exit_code(), 6, "{err}");
@@ -356,7 +330,7 @@ fn a_scan_companion_finds_its_wiff_whatever_the_case() {
     use std::path::Path;
     use std::sync::Arc;
 
-    use rawbridge_sciex::openreadout_core::source::{Fs, MemFs, MemSource};
+    use rawbridge_core::source::{Fs, MemFs, MemSource};
 
     let mut mem = MemFs::new();
     mem.insert(

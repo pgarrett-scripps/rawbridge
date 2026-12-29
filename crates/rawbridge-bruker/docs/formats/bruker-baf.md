@@ -2,7 +2,7 @@
 
 Bruker's TOF and Q-TOF instruments outside the timsTOF line (micrOTOF, micrOTOF-Q, maXis, impact, compact) and its FT-ICR instruments (apex, solariX) write each run as `analysis.baf` in a `.d` directory, with `analysis.baf_idx`, `analysis.baf_xtr` and, once processing software has opened the run, `analysis.sqlite` and `Calibrator.ami`. OpenReadout reads the spectra (centroid lists and profiles) with their retention times, MS levels, precursors and m/z. Derived from public files compared with the depositors' vendor-library conversions; no specification or prior reader exists. Provenance: `docs/provenance/bruker-baf.md`. Reader: crate `openreadout-bruker-tims`, module `baf`, format id `bruker-baf`. (timsTOF TDF/TSF directories: `docs/formats/bruker-tdf.md`.)
 
-Detection (`locate`, `looks_like`): a directory holding `analysis.baf`, or that file itself; the file starts with the pointer record. Only `analysis.baf` and `Calibrator.ami` are read.
+Detection (`locate`): a directory holding `analysis.baf`, or that file itself; the file starts with the pointer record. Only `analysis.baf` and `Calibrator.ami` are read.
 
 ## Records
 
@@ -63,7 +63,7 @@ Little-endian; the parts the reader uses (public files of otofControl 3.2 to 6.x
 
 | identifier | meaning |
 | --- | --- |
-| `BrukerBafReader`, `BafDataset`, `FORMAT_ID`, `open`, `locate`, `looks_like` | reader, detection and opened dataset |
+| `BafDataset`, `FORMAT_ID`, `open`, `locate` | reader, detection and opened dataset |
 | `TAG_BASE`, `TAG_POINTERS`, `TAG_SUMMARY`, `TAG_TRAILER`, `TAG_ACQUISITION`, `TAG_VARIABLE_DEFS`, `TAG_STRINGS`, `TAG_SEGMENT`, `TAG_SPECTRUM`, `TAG_PROFILE`, `TAG_LINES`, `TAG_WRITER`, `TAG_COMPRESSOR`, `TAG_VARIABLES`, `TAG_PRECURSORS`, `TAG_CALIBRATION`, `TAG_SEGMENT_VARIABLES` | record tags |
 | `RecordRef` { `offset`, `len`, `tag` }, `walk`, `cstr`, `Pointers` { `acquisition`, `summary`, `trailer` }, `parse_pointers`, `parse_trailer` | record chain |
 | `AcquisitionHeader` { `started_utc`, `analysis_name`, `strings`, `variables`, `reference_calibrations` }, `string`, `variable_id`, `variables_json`, `parse_acquisition`, `parse_strings` | acquisition header |
@@ -77,7 +77,7 @@ Little-endian; the parts the reader uses (public files of otofControl 3.2 to 6.x
 | `Recalibration` { `PerSpectrum`, `LockMassLost`, `PerPolarity`, `Text` }, `PolarityCalibration` { `negative`, `constants`, `reference`, `gradient` }, `parse_calibrator` | recalibration in `Calibrator.ami` |
 | `baf`, `calibration`, `dataset`, `records`, `spectrum` | modules |
 
-`info` → `spectra[0].extra`: `acquired_utc`, `utc_offset_minutes`, `method`, `sample_name`, `analysis_name`, `writer`, `compressor`, `segments`, `profile_spectra`, `calibration`, `mz_calibration_source`, `index_source`, `analysis_sqlite`, `profile_coding`, `centroid_element_code`, `polarities`. Per spectrum `extra`: `segment`, `scan_mode_code`, `precursors`.
+`runs()[0].extra`: `acquired_utc`, `utc_offset_minutes`, `method`, `sample_name`, `analysis_name`, `writer`, `compressor`, `segments`, `profile_spectra`, `calibration`, `mz_calibration_source`, `index_source`, `analysis_sqlite`, `profile_coding`, `centroid_element_code`, `polarities`. Per spectrum `extra`: `segment`, `scan_mode_code`, `precursors`.
 
 ## Oracle mapping (corpus harness)
 

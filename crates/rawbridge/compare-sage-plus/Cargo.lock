@@ -1167,6 +1167,7 @@ version = "0.1.0"
 dependencies = [
  "cfb",
  "rawbridge-bruker",
+ "rawbridge-core",
  "rawbridge-thermo",
  "serde",
  "thiserror",
@@ -1177,6 +1178,7 @@ name = "rawbridge-bruker"
 version = "0.1.0"
 dependencies = [
  "lzf",
+ "rawbridge-core",
  "ruzstd",
  "thiserror",
 ]
@@ -1191,9 +1193,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawbridge-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "rawbridge-thermo"
 version = "0.1.0"
 dependencies = [
+ "rawbridge-core",
  "roxmltree",
  "thiserror",
 ]

@@ -7,9 +7,8 @@
 mod require_fixtures;
 use std::path::PathBuf;
 
-use rawbridge_waters::WatersRawReader;
+use rawbridge_waters::WatersRawDataset;
 use rawbridge_waters::drift::parse_drift_index;
-use rawbridge_waters::openreadout_core::FormatReader;
 
 /// The home directory (`HOME`, or `USERPROFILE` on Windows); `None` when neither is set.
 fn home() -> Option<PathBuf> {
@@ -46,7 +45,7 @@ fn long_intensity_records_keep_the_drift_index_aligned() {
 #[test]
 fn drift_bins_after_long_intensity_records_decode() {
     let Some(path) = large() else { return };
-    let mut ds = WatersRawReader.open(&path).unwrap();
+    let mut ds = WatersRawDataset::open(&path).unwrap();
     let bins = 200u64;
     // Scan 1086 holds long-intensity records, 1087 was the first shifted scan, 2825 the last.
     for scan in [1086u64, 1087, 1109, 1110, 2825] {

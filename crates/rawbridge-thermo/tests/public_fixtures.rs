@@ -481,8 +481,8 @@ fn one_handle_decodes_what_two_handles_do() {
 
         // Reading by index through the owned handle, and into reused
         // buffers, agrees with the same scan read the existing way.
-        let mut reader = rawbridge_thermo::SpectrumReader::open_path(&path).unwrap();
-        assert_eq!(reader.num_scans(), raw.num_scans);
+        let mut reader = rawbridge_thermo::SpectrumReader::open(&path).unwrap();
+        assert_eq!(reader.len(), raw.num_scans as usize);
         assert_eq!(reader.path(), path);
         assert_eq!(reader.raw().num_scans, raw.num_scans);
         let mut handle = File::open(&path).unwrap();
@@ -514,8 +514,7 @@ fn one_handle_decodes_what_two_handles_do() {
 /// The instrument status log of every public fixture decodes, and each scan
 /// sees the last record written at or before its own start time.
 ///
-/// The header used to be looked for at the record address, where there is no
-/// header, so the log never decoded at all (upstream OpenTFRaw e5f4aff).
+/// The header is not at the record address (upstream OpenTFRaw e5f4aff).
 #[test]
 #[ignore = "requires downloaded public fixtures, run by CI"]
 fn the_instrument_status_log_decodes_on_every_public_fixture() {
@@ -716,12 +715,12 @@ fn dropping_the_per_scan_records_decodes_the_same_spectra() {
             );
         }
         for include_profile in [false, true] {
-            let mut with_records = rawbridge_thermo::SpectrumReader::open_path_with(
+            let mut with_records = rawbridge_thermo::SpectrumReader::open_with(
                 &path,
                 rawbridge_thermo::OpenOptions::with_records(),
             )
             .unwrap();
-            let mut without = rawbridge_thermo::SpectrumReader::open_path(&path).unwrap();
+            let mut without = rawbridge_thermo::SpectrumReader::open(&path).unwrap();
             for idx in 0..kept.num_scans {
                 let expected = with_records.read_spectrum(idx, include_profile);
                 let found = without.read_spectrum(idx, include_profile);

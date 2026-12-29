@@ -1111,7 +1111,7 @@ fn msv000092002_chunk_before_the_grid_is_at_the_stored_centroid() {
     }
 }
 
-/// "SRM SIC" chromatograms of TSQ models added in round 4: count, and the id, points, first time
+/// "SRM SIC" chromatograms of TSQ models: count, and the id, points, first time
 /// and first intensity of one of them, from the oracle. The PXD054661 file was compared
 /// only after the decoder was written.
 #[test]

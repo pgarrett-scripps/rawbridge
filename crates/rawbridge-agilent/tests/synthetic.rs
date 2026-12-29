@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rawbridge_agilent::core::{FormatReader, Registry, SpectrumView};
-use rawbridge_agilent::{AgilentMsReader, FORMAT_ID};
+use rawbridge_agilent::{AgilentDataset, SpectrumView};
+use rawbridge_core::Software;
 
 const XSD: &str = r#"<?xml version="1.0"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -135,16 +135,23 @@ fn scratch(name: &str) -> PathBuf {
 fn reads_scans_spectra_and_signals() {
     let root = scratch("read");
     let d = build(&root);
-    let reg = Registry::new().with(Box::new(AgilentMsReader));
-    let (det, mut ds) = reg.open(&d).unwrap();
-    assert_eq!(det.format_id, FORMAT_ID);
-    let info = ds.info().unwrap();
-    let run = &info.spectra[0];
+    let mut ds = AgilentDataset::open(&d).unwrap();
+    assert_eq!(ds.len(), 2);
+    assert!(ds.warnings().is_empty(), "{:?}", ds.warnings());
+    let runs = ds.runs();
+    let run = &runs[0];
     assert_eq!(run.scan_count, 2);
     assert_eq!(run.ms_levels, [1, 2]);
+    let info = ds.info();
+    assert_eq!(info.instrument_model.as_deref(), Some("G0000X"));
+    assert_eq!(info.serial_number.as_deref(), Some("SN1"));
+    assert_eq!(info.start_time.as_deref(), Some("2020-01-02T03:04:05Z"));
     assert_eq!(
-        run.instrument.as_ref().unwrap().model.as_deref(),
-        Some("G0000X")
+        info.software,
+        [Software::new(
+            "MassHunter Data Acquisition",
+            Some("test 1.0".into())
+        )]
     );
     assert_eq!(run.extra["instrument_serial"], "SN1");
     let sp = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
@@ -161,17 +168,12 @@ fn reads_scans_spectra_and_signals() {
     assert_eq!(ms2.collision_energy, Some(20.0));
     assert!((ms2.rt_s.unwrap() - 60.0).abs() < 1e-9);
     // TIC, BPC, then the pump signal
-    assert_eq!(info.traces.len(), 3);
+    assert_eq!(ds.traces().len(), 3);
     let tr = ds.read_trace(2, 0, 0, 10).unwrap();
     assert_eq!(tr.channels[1], [100.0, 101.0, 102.0]);
     assert!((tr.channels[0][2] - 1.2).abs() < 1e-9);
-    assert!(ds.check().unwrap().ok);
     // a file inside AcqData opens the same directory
-    assert!(
-        AgilentMsReader
-            .sniff(&[], &d.join("AcqData").join("MSScan.bin"))
-            .is_some()
-    );
+    assert!(AgilentDataset::open(d.join("AcqData").join("MSScan.bin")).is_ok());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -186,11 +188,9 @@ fn truncated_index_and_data_are_reported() {
     let peak = d.join("AcqData").join("MSPeak.bin");
     let f = std::fs::OpenOptions::new().write(true).open(&peak).unwrap();
     f.set_len(0x44 + 20).unwrap();
-    let mut ds = AgilentMsReader.open(&d).unwrap();
-    assert_eq!(ds.info().unwrap().spectra[0].scan_count, 1);
-    let rep = ds.check().unwrap();
-    assert!(!rep.ok);
-    assert!(rep.findings.iter().any(|f| f.code == "truncated"));
+    let mut ds = AgilentDataset::open(&d).unwrap();
+    assert_eq!(ds.len(), 1);
+    assert!(ds.warnings()[0].contains("truncated"));
     assert!(ds.read_spectrum(0, 0).is_err());
     let _ = std::fs::remove_dir_all(root);
 }
@@ -208,9 +208,8 @@ fn signal_device_follows_the_file_stem_not_the_header_word() {
         // header (0x44 bytes), then a word, then the device id word
         cd[0x48..0x4C].copy_from_slice(&word.to_le_bytes());
         std::fs::write(&cd_path, &cd).unwrap();
-        let ds = AgilentMsReader.open(&d).unwrap();
-        let info = ds.info().unwrap();
-        let extra = &info.traces[2].extra;
+        let ds = AgilentDataset::open(&d).unwrap();
+        let extra = &ds.traces()[2].extra;
         assert_eq!(extra["device_file"], "BinPump1.cd");
         assert_eq!(
             extra.get("device").and_then(|v| v.as_str()),
@@ -228,7 +227,7 @@ fn read_edited(name: &str, edit: impl Fn(&Path)) -> [Option<Vec<f64>>; 2] {
     let root = scratch(name);
     let d = build(&root);
     edit(&d.join("AcqData"));
-    let out = match AgilentMsReader.open(&d) {
+    let out = match AgilentDataset::open(&d) {
         Ok(mut ds) => [0, 1].map(|i| ds.read_spectrum(0, i).ok().map(|s| s.mz)),
         Err(_) => [None, None],
     };
@@ -243,8 +242,8 @@ fn rewrite(p: &Path, from: &str, to: &str) {
 }
 
 /// A default calibration that cannot be read as the verified one (Traditional, then a polynomial
-/// whose coefficients match its use flags) refuses the spectra; it used to drop or zero the
-/// polynomial, or to return flight times as m/z.
+/// whose coefficients match its use flags) refuses the spectra: the polynomial is
+/// not dropped, and flight times are not returned as m/z.
 #[test]
 fn unreadable_default_calibration_is_refused() {
     assert!(read_edited("cal-ok", |_| {}).iter().all(Option::is_some));
@@ -271,7 +270,7 @@ fn unreadable_default_calibration_is_refused() {
 }
 
 /// A scan that names its own calibration record (`MassCalOffset` other than 0) is refused when
-/// `MSMassCal.bin` does not hold it; it used to get the default calibration. 0 is the default.
+/// `MSMassCal.bin` does not hold it. 0 is the default calibration.
 #[test]
 fn unreadable_scan_calibration_is_refused() {
     let edit = |a: &Path| {
@@ -321,7 +320,7 @@ fn user_calibration_replaces_the_acquired_one() {
     };
     let ids: Vec<i32> = {
         let root = scratch("usercal-ids");
-        let ds = rawbridge_agilent::AgilentDataset::open(&build(&root)).unwrap();
+        let ds = AgilentDataset::open(build(&root)).unwrap();
         let ids = ds.records().iter().map(|r| r.scan_id as i32).collect();
         let _ = std::fs::remove_dir_all(root);
         ids
@@ -380,8 +379,7 @@ fn flight_times_equal_to_min_x_are_refused() {
     assert!(second.is_some());
 }
 
-/// An 8-byte point list whose abundances match MaxY neither as i32 nor as f32 is refused; it used
-/// to be read as i32.
+/// An 8-byte point list whose abundances match MaxY neither as i32 nor as f32 is refused.
 #[test]
 fn eight_byte_points_that_do_not_match_max_y_are_refused() {
     let [_, second] = read_edited("maxy", |a| {
@@ -405,7 +403,7 @@ fn a_missing_scan_schema_is_refused() {
     let root = scratch("noxsd-open");
     let d = build(&root);
     std::fs::remove_file(d.join("AcqData").join("MSScan.xsd")).unwrap();
-    assert!(AgilentMsReader.open(&d).is_err());
+    assert!(AgilentDataset::open(&d).is_err());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -446,8 +444,7 @@ fn one_point_centroid_block_beside_a_profile_is_a_centroid() {
         scan.extend_from_slice(&mz(25000.0).to_le_bytes());
     }
     std::fs::write(acq.join("MSScan.bin"), &scan).unwrap();
-    let reg = Registry::new().with(Box::new(AgilentMsReader));
-    let (_, mut ds) = reg.open(acq.parent().unwrap()).unwrap();
+    let mut ds = AgilentDataset::open(acq.parent().unwrap()).unwrap();
     let sp = ds.read_spectrum_view(0, 0, SpectrumView::Centroid).unwrap();
     assert!(sp.centroided);
     assert_eq!(sp.intensity, [7.0]);

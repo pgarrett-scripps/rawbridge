@@ -1,6 +1,6 @@
 //! An open Sciex `.wiff` (+ `.wiff.scan`): method, sample and scan index read from the compound
 //! file at open, scan data read lazily from `.wiff.scan`.
-//! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -9,19 +9,14 @@ use std::sync::{Mutex, PoisonError};
 
 use rawbridge_core::bytes::{le_f64, le_u16, le_u32};
 use rawbridge_core::cfb::Cfb;
-use rawbridge_core::model::{
-    CheckReport, FileInfo, Finding, InstrumentInfo, LsEntry, SignalChannelInfo, SpectraInfo,
-    Spectrum, Table, Trace, TraceInfo,
-};
-use rawbridge_core::provenance::{ProvenanceMap, Source};
-use rawbridge_core::reader::{Dataset, FormatReader, PlaneIndex};
 use rawbridge_core::source::{Fs, Input};
-use rawbridge_core::transitions::{
-    Transition, transition_summary, transition_table, transition_table_info,
+use rawbridge_core::{
+    AcquisitionType, Error, Result, RunInfo, SignalChannelInfo, Software, SpectraInfo, Spectrum,
+    Trace, TraceInfo,
 };
-use rawbridge_core::{Error, Plane, Result};
 use serde_json::{Value, json};
 
+use crate::FORMAT_ID;
 use crate::layout::{
     DeviceChannel, ExperimentHeader, IndexRecord, MassRange, SAMPLE_BLOCK_HEADER,
     SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER, SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION,
@@ -32,7 +27,6 @@ use crate::layout::{
     parse_mass_ranges, parse_parameter, parse_smrm_window_s, parse_windows, precursor_slot,
     sample_strings, tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
-use crate::{FORMAT_ID, SciexWiffReader};
 
 /// Largest stream read whole from the compound file (the scan index is the largest).
 const MAX_STREAM: u64 = 1 << 30;
@@ -197,10 +191,8 @@ pub struct SciexDataset {
     path: PathBuf,
     /// Where the `.wiff` and `.wiff.scan` are read from.
     fs: Fs,
-    opened: PathBuf,
     scan_path: Option<PathBuf>,
     scan_len: Option<u64>,
-    size_bytes: u64,
     cfb: Cfb,
     experiments: Vec<Experiment>,
     periods: usize,
@@ -273,12 +265,6 @@ pub fn wiff_path(fs: &Fs, path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// An f32 the method stores, as the f64 of its shortest decimal form (538.519, not
-/// 538.5189819335938).
-fn decimal(x: f32) -> f64 {
-    x.to_string().parse().unwrap_or(f64::from(x))
-}
-
 /// The `.wiff.scan` beside a `.wiff` (name matched case-insensitively).
 fn scan_file(fs: &Fs, wiff: &Path) -> Option<PathBuf> {
     let want = format!("{}.scan", wiff.file_name()?.to_string_lossy());
@@ -289,7 +275,7 @@ fn scan_file(fs: &Fs, wiff: &Path) -> Option<PathBuf> {
 /// Sample `n`'s acquisition start in `SampleTable`: one 30-byte record per sample from 0x30
 /// (u16 sample count at 0x2A), each starting with its u16 sample number, the start as a u32 at
 /// +0x0E. A record whose number is not `n` is not used, except that sample 1 keeps upstream's
-/// fixed read at 0x3E (sage-plus: upstream reads sample 1 only; checked on all ten samples of
+/// fixed read at 0x3E (upstream reads sample 1 only; checked on all ten samples of
 /// Enolase_repeats_AQv1.4.2.wiff against ProteoWizard).
 fn sample_start(table: &[u8], n: u32) -> Option<u32> {
     const FIRST: usize = 0x30;
@@ -304,7 +290,7 @@ fn sample_start(table: &[u8], n: u32) -> Option<u32> {
 
 /// The acquisition computer's UTC offset (seconds, a whole quarter hour), from the first
 /// sample's start. `SampleTable` holds the local clock stored as seconds since 1970 as if it
-/// were UTC (`docs/provenance/sciex-wiff.md`, 2026-09-26). The compound file's storages carry
+/// were UTC (OpenReadout's provenance log). The compound file's storages carry
 /// creation times in UTC ([MS-CFB]); the earliest is within a second of the first start, so
 /// their difference, rounded to a quarter hour, is the offset. Later samples start after the
 /// file was created and use this same offset.
@@ -350,10 +336,20 @@ fn local_start_to_iso(secs: u32, offset: Option<i64>) -> Option<String> {
     ))
 }
 
+/// `Analyst 1.7.2` as name and version.
+fn software(text: &str) -> Software {
+    match text.rsplit_once(' ') {
+        Some((name, v)) if v.starts_with(|c: char| c.is_ascii_digit()) => {
+            Software::new(name, Some(v.to_string()))
+        }
+        _ => Software::new(text, None),
+    }
+}
+
 impl SciexDataset {
     /// Open a `.wiff` (or the `.wiff` beside a `.wiff.scan`).
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::open_input(&Input::local(path))
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_input(&Input::local(path.as_ref()))
     }
 
     /// Open an [`Input`]: a local `.wiff` (or `.wiff.scan`), or one held in memory or by the
@@ -362,7 +358,7 @@ impl SciexDataset {
         Self::open_input_method(input, 1)
     }
 
-    /// sage-plus: [`SciexDataset::open`] describing acquisition method `method` (1-based,
+    /// [`SciexDataset::open`] describing acquisition method `method` (1-based,
     /// `MethodSubtree/Method<method>`) instead of the first. A `.wiff` may hold several methods,
     /// each sample naming its own in `SampleSubtree/SampleTable`.
     pub fn open_method(path: &Path, method: u32) -> Result<Self> {
@@ -370,11 +366,20 @@ impl SciexDataset {
     }
 
     fn open_input_method(input: &Input, method: u32) -> Result<Self> {
+        if input
+            .path()
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wiff2"))
+        {
+            return Err(Error::unsupported(
+                FORMAT_ID,
+                ".wiff2 (SCIEX OS) files",
+                "WIFF2 data are encrypted; this project does not circumvent that. Export mzML from SCIEX OS or convert with the vendor's tools, then open the export.",
+            ));
+        }
         let fs = input.fs().clone();
-        let opened = input.path().to_path_buf();
-        let path = wiff_path(&fs, &opened);
+        let path = wiff_path(&fs, input.path());
         let mut f = fs.open(&path).map_err(|e| Error::io(&path, e))?;
-        let size = f.size().map_err(|e| Error::io(&path, e))?;
         let cfb = Cfb::open(&mut f, &path, FORMAT_ID)?;
         let mut notes: Vec<String> = cfb
             .problems
@@ -442,7 +447,7 @@ impl SciexDataset {
                 .map_or(0, |b| tdc_step(&b));
             let scheduled_window_s = read_stream(&cfb, &mut f, &path, &format!("{dir}/sMRM"))
                 .and_then(|b| parse_smrm_window_s(&b));
-            // sage-plus: an MRM experiment that is not scheduled stores each transition's dwell
+            // an MRM experiment that is not scheduled stores each transition's dwell
             // time (ms) where a scheduled one stores its expected retention time. Checked on
             // PressureTrace1.wiff (Analyst 1.7.0, `sMRM` flag 0): 33 transitions of 20 ms plus a
             // 5 ms pause each make the measured 0.825 s cycle.
@@ -499,9 +504,6 @@ impl SciexDataset {
                 .stream("SampleSubtree/Sample1/Scan")
                 .is_some_and(|e| e.size > STREAM_PREAMBLE as u64);
         if single_file {
-            notes.push(
-                "single-file layout: the scans are read from each sample's Scan stream inside the .wiff (no .wiff.scan)".into(),
-            );
         } else if scan_path.is_none() {
             notes.push(format!(
                 "no {}.scan beside the .wiff: scan headers (times, MS levels, precursors) are read from the .wiff, peaks and MRM values need the .wiff.scan",
@@ -679,14 +681,11 @@ impl SciexDataset {
                 unsupported.into_iter().collect::<Vec<_>>().join(", ")
             ));
         }
-        let size_bytes = size + scan_len.unwrap_or(0);
         Ok(SciexDataset {
             path,
             fs,
-            opened,
             scan_path,
             scan_len,
-            size_bytes,
             cfb,
             experiments,
             periods,
@@ -1201,36 +1200,6 @@ impl SciexDataset {
             .filter(|v| !v.is_empty() && v != "N/A")
     }
 
-    /// The MRM transitions as the method lists them, each with sample `s`'s scheduled window
-    /// (the sample's windows follow the transitions of a single MRM experiment).
-    fn mrm_transitions(&self, s: &Sample) -> Vec<Transition> {
-        let mrm: Vec<&Experiment> = self
-            .experiments
-            .iter()
-            .filter(|e| e.scan_type() == Some(SCAN_TYPE_MRM))
-            .collect();
-        let mut rows = Vec::new();
-        for e in &mrm {
-            for (k, m) in e.ranges.iter().enumerate() {
-                rows.push(Transition {
-                    id: Some(i64::from(e.number) + 1),
-                    precursor_mz: Some(decimal(m.first_mz)),
-                    product_mz: Some(decimal(m.second_mz)),
-                    products: 1,
-                    collision_energy: m.parameter("CE").map(decimal),
-                    polarity: e.polarity(),
-                    name: Some(m.name.clone()).filter(|n| !n.is_empty()),
-                    rt_min: s
-                        .windows
-                        .get(k)
-                        .filter(|w| mrm.len() == 1 && w.1 > 0)
-                        .map(|&(a, b)| [f64::from(a) / 60_000.0, f64::from(b) / 60_000.0]),
-                });
-            }
-        }
-        rows
-    }
-
     fn spectra_info(&self, s: &Sample) -> SpectraInfo {
         let times: Vec<f64> = s
             .spectra
@@ -1288,13 +1257,6 @@ impl SciexDataset {
         if s.windows_from_method {
             extra.insert("scheduled_windows".into(), json!("from the method"));
         }
-        let transitions = self.mrm_transitions(s);
-        if !transitions.is_empty() {
-            extra.insert(
-                "mrm_transitions".into(),
-                transition_summary(&transitions, "one per transition of the method", 0),
-            );
-        }
         extra.insert(
             "stored_spectra".into(),
             json!(if self
@@ -1314,15 +1276,6 @@ impl SciexDataset {
                 "experiments": self.experiments.iter().map(Experiment::kind).collect::<Vec<_>>(),
             }),
         );
-        let (software, software_version) = match self.software.as_deref() {
-            Some(sw) => match sw.rsplit_once(' ') {
-                Some((name, v)) if v.starts_with(|c: char| c.is_ascii_digit()) => {
-                    (Some(name.to_string()), Some(v.to_string()))
-                }
-                _ => (Some(sw.to_string()), None),
-            },
-            None => (None, None),
-        };
         SpectraInfo {
             index: s.number - 1,
             name: Self::sample_string(s, 0).or_else(|| {
@@ -1333,13 +1286,6 @@ impl SciexDataset {
             scan_count: s.spectra.len(),
             ms_levels: levels.into_iter().collect(),
             rt_range_s,
-            instrument: Some(InstrumentInfo {
-                manufacturer: Some("SCIEX".into()),
-                model: self.log_value(s, "Component ID"),
-                software,
-                software_version,
-                detector: None,
-            }),
             extra,
         }
     }
@@ -1502,9 +1448,8 @@ impl SciexDataset {
 }
 
 /// Windows of a scheduled MRM experiment whose sample stores none (`sMRMPro_adw_Times` absent):
-/// each transition's expected retention time ± half the method's detection window, in ms
-/// (docs/provenance/sciex-wiff.md, 2026-10-06); a transition whose expected time is 0 is not
-/// scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
+/// each transition's expected retention time ± half the method's detection window, in ms.
+/// A transition whose expected time is 0 is not scheduled and is active throughout. Empty when the first experiment is not a scheduled MRM
 /// experiment. Analyst judges a window at each transition's own time within the cycle, which the
 /// file does not give us, so a cycle at a window's edge may be kept or left out differently.
 #[allow(clippy::float_cmp)] // 0.0 is the stored value of an unscheduled transition
@@ -1625,64 +1570,60 @@ fn mrm_groups(sample: &Sample, exp: &Experiment, i: usize) -> Vec<Vec<u32>> {
     groups
 }
 
-impl Dataset for SciexDataset {
-    fn info(&self) -> Result<FileInfo> {
-        let mut notes = self.notes.clone();
-        if self
-            .experiments
-            .iter()
-            .any(|e| e.scan_type() == Some(SCAN_TYPE_MRM))
-        {
-            notes.push("MRM: one spectrum per cycle and precursor (Q1) holding its scheduled transitions (m/z = Q3); native ids add transition=<first transition>".into());
-        }
-        if self.experiments.iter().any(|e| {
-            matches!(
-                e.scan_type(),
-                Some(SCAN_TYPE_TOF_MS | SCAN_TYPE_TOF_PRODUCT)
-            )
-        }) {
-            notes.push("TOF: the stored time-to-digital histogram of each scan as a profile (non-empty bins and their empty neighbours), calibrated per scan; vendor peak picking is not reproduced".into());
-        }
-        if self.experiments.iter().any(|e| {
-            matches!(
-                e.scan_type(),
-                Some(
-                    SCAN_TYPE_Q1
-                        | SCAN_TYPE_PRECURSOR_ION
-                        | SCAN_TYPE_NEUTRAL_LOSS
-                        | SCAN_TYPE_ENHANCED_PRODUCT_ION
-                        | SCAN_TYPE_ENHANCED_MS
-                )
-            )
-        }) {
-            notes.push("Q1, precursor ion, neutral loss, enhanced MS and enhanced product ion scans: the stored counts on the scan's m/z grid as a profile (non-empty steps and their empty neighbours), each count times its segment's intensity scale".into());
-        }
-        Ok(FileInfo {
-            path: self.path.display().to_string(),
-            size_bytes: self.size_bytes,
-            format: SciexWiffReader.descriptor(),
-            format_version: None,
-            images: Vec::new(),
-            tables: self
-                .samples
-                .first()
-                .map(|s| self.mrm_transitions(s))
-                .filter(|rows| !rows.is_empty())
-                .map(|rows| vec![transition_table_info(&rows, 0, "experiment")])
-                .unwrap_or_default(),
-            spectra: self
-                .samples
+impl SciexDataset {
+    /// Instrument, software, start time and acquisition type, as the file states them. Describes
+    /// the first sample only: the others of a file with several samples can differ.
+    pub fn info(&self) -> RunInfo {
+        let sample = self.samples.first();
+        let mut info = RunInfo::default();
+        info.instrument_model = sample.and_then(|s| self.log_value(s, "Component ID"));
+        info.serial_number = sample.and_then(|s| self.log_value(s, "Serial Number"));
+        info.start_time = sample.and_then(|s| s.started_at.clone());
+        info.software = self.software.iter().map(|s| software(s)).collect();
+        if !self.experiments.is_empty()
+            && self
+                .experiments
                 .iter()
-                .filter(|s| !s.spectra.is_empty())
-                .map(|s| self.spectra_info(s))
-                .collect(),
-            traces: self.trace_infos(),
-            plane_count: 0,
-            notes,
-        })
+                .all(|e| e.scan_type() == Some(SCAN_TYPE_MRM))
+        {
+            info.acquisition = AcquisitionType::Srm;
+        }
+        info
     }
 
-    fn vendor_metadata(&self) -> Result<Value> {
+    /// Number of spectra [`read_spectrum`](Self::read_spectrum) gives over all samples; an MRM
+    /// cycle is a spectrum per precursor. [`runs`](Self::runs) has the count of each sample. This counts native reads,
+    /// not the spectra of the `rawbridge` crate.
+    pub fn len(&self) -> usize {
+        self.samples.iter().map(|s| s.spectra.len() as usize).sum()
+    }
+
+    /// True when there is no spectrum to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// One run per sample that holds spectra.
+    pub fn runs(&self) -> Vec<SpectraInfo> {
+        self.samples
+            .iter()
+            .filter(|s| !s.spectra.is_empty())
+            .map(|s| self.spectra_info(s))
+            .collect()
+    }
+
+    /// TIC and base peak of each sample, then the signals of LC devices.
+    pub fn traces(&self) -> Vec<TraceInfo> {
+        self.trace_infos()
+    }
+
+    /// The method, sample and stream records of the file as JSON.
+    pub fn vendor_metadata(&self) -> Result<Value> {
         let samples: Vec<Value> = self
             .samples
             .iter()
@@ -1720,243 +1661,9 @@ impl Dataset for SciexDataset {
         }))
     }
 
-    fn provenance(&self) -> ProvenanceMap {
-        let mut m = ProvenanceMap::new();
-        for k in [
-            "spectra[].scan_count",
-            "spectra[].ms_levels",
-            "spectra[].rt_range_s",
-            "spectra[].instrument.model",
-            "spectra[].instrument.software_version",
-            "spectra[].extra.acquired_at",
-            "spectra[].extra.sample_name",
-            "spectra[].extra.polarities",
-            "traces[]",
-        ] {
-            m.insert(k.into(), Source::Inferred);
-        }
-        m
-    }
-
-    fn entries(&self) -> Result<Vec<LsEntry>> {
-        let mut out: Vec<LsEntry> = self
-            .cfb
-            .entries
-            .iter()
-            .filter(|e| e.is_stream)
-            .map(|e| {
-                let role = match e.path.rsplit('/').next().unwrap_or("") {
-                    "Idx" => "scan index",
-                    "Log" => "instrument log",
-                    "DATA" => "sample information",
-                    "ExperimentHeader" => "experiment",
-                    "MassRangeEx" => "transitions / mass ranges",
-                    "sMRMPro_adw_Times" => "scheduled MRM windows",
-                    "TOFCalibrationData" => "TOF calibration per scan",
-                    "TDCInfo" => "TDC bin width",
-                    "DDERealTimeData" => "data-dependent precursors",
-                    "DDERealTimeDataEx" => "data-dependent precursor charges",
-                    "SampleTable" => "acquisition start",
-                    _ => "stream",
-                };
-                LsEntry {
-                    kind: "stream".into(),
-                    name: e.path.clone(),
-                    offset: None,
-                    size: Some(e.size),
-                    image: None,
-                    details: json!({ "role": role }),
-                }
-            })
-            .collect();
-        if let (Some(p), Some(n)) = (&self.scan_path, self.scan_len) {
-            out.push(LsEntry {
-                kind: "file".into(),
-                name: p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                offset: None,
-                size: Some(n),
-                image: None,
-                details: json!({"role": "scan data"}),
-            });
-        }
-        for s in &self.samples {
-            out.push(LsEntry {
-                kind: "run".into(),
-                name: format!("sample {}", s.number),
-                offset: None,
-                size: None,
-                image: None,
-                details: json!({
-                    "spectra": s.spectra.len(),
-                    "index_records": s.index.len(),
-                    "experiments": self.experiments.len(),
-                }),
-            });
-        }
-        Ok(out)
-    }
-
-    fn read_plane(&mut self, _image: u32, _index: PlaneIndex) -> Result<Plane> {
-        Err(Error::unsupported(
-            FORMAT_ID,
-            "images",
-            "WIFF files hold spectra and chromatograms; use `scans`, `spectrum` or `trace`.",
-        ))
-    }
-
-    fn check(&mut self) -> Result<CheckReport> {
-        let mut rep = CheckReport::new(self.path.display().to_string(), FORMAT_ID);
-        rep.performed("compound file: header, FAT, directory");
-        for p in &self.cfb.problems {
-            rep.push(Finding::error("container", p.clone()));
-        }
-        rep.performed(format!(
-            "method: {} experiments, their headers and mass ranges",
-            self.experiments.len()
-        ));
-        if self.experiments.is_empty() {
-            rep.push(Finding::warning(
-                "missing_method",
-                "no MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0 storage",
-            ));
-        }
-        for s in &self.samples {
-            if s.index_trailing != 0 {
-                rep.push(Finding::error(
-                    "truncated",
-                    format!(
-                        "sample {}: the scan index ends {} bytes into a record",
-                        s.number, s.index_trailing
-                    ),
-                ));
-            }
-            if s.index.windows(2).any(|w| w[1].time_ms < w[0].time_ms) {
-                rep.push(Finding::warning(
-                    "time_not_monotonic",
-                    format!("sample {}: scan times decrease somewhere", s.number),
-                ));
-            }
-            if self.scan_len.is_some() && s.scan_base.is_none() && !s.index.is_empty() {
-                rep.push(Finding::error(
-                    "container",
-                    format!(
-                        "sample {}: its block in the .wiff.scan is not where the earlier samples' data end",
-                        s.number
-                    ),
-                ));
-            }
-            let bound = match (self.scan_len, &s.scan_stream) {
-                (Some(len), _) => Some((
-                    len,
-                    s.scan_base.unwrap_or(SCAN_FILE_HEADER),
-                    "the .wiff.scan",
-                )),
-                (None, Some((_, size))) => Some((*size, STREAM_PREAMBLE as u64, "its Scan stream")),
-                (None, None) => None,
-            };
-            match bound {
-                None => rep.push(Finding::warning(
-                    "missing_file",
-                    "the .wiff.scan companion is missing: scan headers are listed, peaks cannot be read",
-                )),
-                Some((len, base, what)) => {
-                    let outside = s
-                        .index
-                        .iter()
-                        .filter(|r| base + u64::from(r.offset) + u64::from(r.byte_len) > len)
-                        .count();
-                    if outside > 0 {
-                        rep.push(Finding::error(
-                            "truncated",
-                            format!(
-                                "sample {}: {outside} scans point past the end of {what} ({len} bytes)",
-                                s.number
-                            ),
-                        ));
-                    }
-                }
-            }
-            if let Some(&mx) = s.windows.iter().map(|(_, e)| e).max()
-                && s.windows.len() != self.experiments.first().map_or(0, |e| e.ranges.len())
-                && mx > 0
-            {
-                rep.push(Finding::warning(
-                    "window_count_mismatch",
-                    format!(
-                        "sample {}: {} scheduled windows for {} transitions",
-                        s.number,
-                        s.windows.len(),
-                        self.experiments.first().map_or(0, |e| e.ranges.len())
-                    ),
-                ));
-            }
-        }
-        rep.performed("scan index: whole 54-byte records; every scan inside the .wiff.scan");
-        // Decode the first and last spectrum of each sample; TOF: counts sum to the index TIC.
-        for (run, s) in self.samples.iter().enumerate() {
-            if s.spectra.is_empty() || (self.scan_path.is_none() && s.scan_stream.is_none()) {
-                continue;
-            }
-            let last = s.spectra.len() - 1;
-            for i in [0, last] {
-                match self.spectrum_of(run as u32, i) {
-                    Ok(sp) => {
-                        if s.spectra
-                            .get(i)
-                            .is_some_and(|(r, _)| r.kind == ScanKind::Tof)
-                        {
-                            let sum: f64 = sp.intensity.iter().map(|&v| f64::from(v)).sum();
-                            let tic = sp.total_ion_current.unwrap_or(0.0);
-                            if (sum - tic).abs() > 1e-6 * tic.abs().max(1.0) {
-                                // TripleTOF 5600 indexes record a TIC that is not the sum of
-                                // the stored counts even when every count decodes (the largest
-                                // equals the index's base-peak intensity): say which case it is.
-                                let max = sp.intensity.iter().copied().fold(0.0f32, f32::max);
-                                let base_ok = sp
-                                    .base_peak_intensity
-                                    .is_some_and(|b| (f64::from(max) - b).abs() < 0.5);
-                                let why = if base_ok {
-                                    "; the largest count equals the index's base-peak intensity (TripleTOF 5600 files record a TIC that is not the sum of the stored counts)"
-                                } else {
-                                    ""
-                                };
-                                rep.push(Finding::warning(
-                                    "tic_mismatch",
-                                    format!("sample {} spectrum {i}: counts sum to {sum}, the index records TIC {tic}{why}", s.number),
-                                ));
-                            }
-                        }
-                    }
-                    Err(e) => rep.push(Finding::error(
-                        "undecodable",
-                        format!("sample {} spectrum {i}: {e}", s.number),
-                    )),
-                }
-            }
-        }
-        rep.performed("decoded the first and last spectrum of every sample (TOF: counts sum to the index TIC)");
-        Ok(rep)
-    }
-
-    fn read_table(&mut self, index: u32, first_row: u64, max_rows: u64) -> Result<Table> {
-        let rows = self
-            .samples
-            .first()
-            .map(|s| self.mrm_transitions(s))
-            .unwrap_or_default();
-        if index != 0 || rows.is_empty() {
-            return Err(Error::Usage(format!(
-                "table {index} not found (this data set has {} tables)",
-                usize::from(!rows.is_empty())
-            )));
-        }
-        Ok(transition_table(&rows, 0, first_row, max_rows))
-    }
-
-    fn read_trace(
+    /// Samples `first_sample..` (at most `max_samples`) of trace `index` of [`traces`](Self::traces);
+    /// `sweep` is 0. The first channel is the time in seconds where a trace has one.
+    pub fn read_trace(
         &mut self,
         index: u32,
         sweep: u32,
@@ -2014,35 +1721,13 @@ impl Dataset for SciexDataset {
         })
     }
 
-    fn visit_scan_headers(
-        &mut self,
-        run: u32,
-        first: u64,
-        visit: &mut dyn FnMut(rawbridge_core::ScanHeader) -> bool,
-    ) -> Result<bool> {
-        let n = self.sample(run)?.spectra.len();
-        for i in first..n {
-            let h = rawbridge_core::ScanHeader::from(self.spectrum_or_header(run, i, false)?);
-            if !visit(h) {
-                break;
-            }
-        }
-        Ok(true)
-    }
-
-    fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
+    /// Spectrum `spectrum` (0-based) of run `index` of [`runs`](Self::runs).
+    pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         self.spectrum_of(index, spectrum)
     }
 
-    fn member_files(&self) -> Vec<PathBuf> {
-        // the .wiff and its .wiff.scan, less the one that was opened
-        std::iter::once(self.path.clone())
-            .chain(self.scan_path.clone())
-            .filter(|p| *p != self.opened && self.fs.is_file(p))
-            .collect()
-    }
-
-    fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
+    /// Index of the spectrum with scan number `scan_number` in run `run`.
+    pub fn find_spectrum(&mut self, run: u32, scan_number: u64) -> Result<Option<u64>> {
         let Ok(s) = self.sample(run) else {
             return Ok(None);
         };

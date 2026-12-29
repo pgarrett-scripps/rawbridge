@@ -10,10 +10,7 @@ Pure-Rust readers for Bruker `.d` acquisitions, part of
 | `minitdf` | no (implies `tdf`) | `rawbridge_bruker::tdf::MiniTdfReader` | ProteoScape miniTDF spectra (Parquet; builds the C `zstd` library) |
 | `baf` | yes | `rawbridge_bruker::baf` | BAF acquisitions (`analysis.baf`: maXis, impact, micrOTOF, solariX, apex) |
 
-This crate merges rawbridge-bruker-tdf (formerly sage-plus-tdf) and rawbridge-bruker-baf
-(formerly sage-plus-baf). Each module keeps its old crate root's API:
-`rawbridge_bruker_tdf::X` is `rawbridge_bruker::tdf::X` and `rawbridge_bruker_baf::X` is
-`rawbridge_bruker::baf::X`.
+The modules were the crates `sage-plus-tdf` and `sage-plus-baf`.
 
 The minimum supported Rust version is 1.97 (edition 2024).
 
@@ -23,13 +20,10 @@ The minimum supported Rust version is 1.97 (edition 2024).
 
 ```rust,no_run
 fn main() -> Result<(), rawbridge_bruker::Error> {
-    match rawbridge_bruker::open("acquisition.d")? {
-        rawbridge_bruker::Reader::Tdf(reader) => println!("{} frames", reader.frames().count()),
-        rawbridge_bruker::Reader::Tsf(reader) => println!("{} TSF frames", reader.frames().count()),
-        rawbridge_bruker::Reader::Baf(run) => {
-            println!("{} spectra", run.info()?.spectra[0].scan_count)
-        }
-        _ => {}
+    let reader = rawbridge_bruker::open("acquisition.d")?;
+    println!("{:?}: {} reads", reader.info().instrument_model, reader.len());
+    if let rawbridge_bruker::Reader::Tdf(tdf) = &reader {
+        println!("{:?}", tdf.acquisition_type());
     }
     Ok(())
 }
@@ -72,8 +66,7 @@ The BAF decoder of [OpenReadout](https://github.com/openreadout/openreadout) v0.
 (`openreadout-bruker-tims`, module `baf`), with the parts of `openreadout-core` it uses. The
 supported API is what `rawbridge_bruker::baf` re-exports; the parser modules
 (`baf::baf::records`, `spectrum`, `calibration`) are public but may change in any release.
-Format notes: `docs/formats/bruker-baf.md`; provenance: `docs/provenance/bruker-baf.md`;
-`baf::KNOWN_GAPS` lists what the reader does not do.
+Format notes: `docs/formats/bruker-baf.md`; provenance: `docs/provenance/bruker-baf.md`.
 
 ## Tests
 
@@ -102,6 +95,6 @@ kept; see `NOTICE.md`.
 No Bruker SDK code or binaries are included. rawbridge is not affiliated with or endorsed by
 Bruker or any other instrument vendor.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
-[`fuzz/README.md`](fuzz/README.md), [RELEASING.md](RELEASING.md) and
+See [CONTRIBUTING.md](https://github.com/pgarrett-scripps/rawbridge/blob/main/CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md), [`fuzz/README.md`](fuzz/README.md) and
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

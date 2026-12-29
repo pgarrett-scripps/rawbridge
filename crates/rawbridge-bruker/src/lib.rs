@@ -1,13 +1,8 @@
 //! Pure-Rust Bruker readers for rawbridge, one cargo feature per file family (both on by default):
 //!
 //! - `tdf`: timsTOF TDF frames and TSF spectra, and ProteoScape miniTDF spectra with the
-//!   `minitdf` feature: the [`tdf`] module (formerly the rawbridge-bruker-tdf crate, before that
-//!   sage-plus-tdf).
-//! - `baf`: BAF acquisitions: the [`baf`] module (formerly the rawbridge-bruker-baf crate, before
-//!   that sage-plus-baf).
-//!
-//! Each module keeps its old crate root's API: `rawbridge_bruker_tdf::X` is
-//! `rawbridge_bruker::tdf::X` and `rawbridge_bruker_baf::X` is `rawbridge_bruker::baf::X`.
+//!   `minitdf` feature: the [`tdf`] module.
+//! - `baf`: BAF acquisitions: the [`baf`] module.
 //!
 //! [`detect`] names what a `.d` directory holds, from the `analysis.tdf`, `analysis.tsf` or
 //! `analysis.baf` inside it, and [`open`] opens the matching reader.
@@ -15,11 +10,10 @@
 //! ```no_run
 //! # #[cfg(all(feature = "tdf", feature = "baf"))]
 //! # fn main() -> Result<(), rawbridge_bruker::Error> {
-//! match rawbridge_bruker::open("run.d")? {
-//!     rawbridge_bruker::Reader::Tdf(reader) => println!("{} frames", reader.frames().count()),
-//!     rawbridge_bruker::Reader::Tsf(reader) => println!("{} frames", reader.frames().count()),
-//!     rawbridge_bruker::Reader::Baf(run) => println!("{} spectra", run.info()?.spectra[0].scan_count),
-//!     _ => {}
+//! let reader = rawbridge_bruker::open("run.d")?;
+//! println!("{:?}: {} reads", reader.info().instrument_model, reader.len());
+//! if let rawbridge_bruker::Reader::Tdf(tdf) = &reader {
+//!     println!("{} ddaPASEF precursors", tdf.precursors()?.len());
 //! }
 //! # Ok(())
 //! # }
@@ -225,6 +219,47 @@ impl Reader {
             Reader::Baf(_) => Format::Baf,
         }
     }
+
+    /// Instrument, software, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> rawbridge_core::RunInfo {
+        match self {
+            #[cfg(feature = "tdf")]
+            Reader::Tdf(r) => r.info(),
+            #[cfg(feature = "tdf")]
+            Reader::Tsf(r) => r.info(),
+            #[cfg(feature = "baf")]
+            Reader::Baf(r) => r.info(),
+        }
+    }
+
+    /// Number of native reads: frames of TDF and TSF, spectra of BAF.
+    pub fn len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tdf")]
+            Reader::Tdf(r) => r.len(),
+            #[cfg(feature = "tdf")]
+            Reader::Tsf(r) => r.len(),
+            #[cfg(feature = "baf")]
+            Reader::Baf(r) => r.len(),
+        }
+    }
+
+    /// True when there is nothing to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        match self {
+            #[cfg(feature = "tdf")]
+            Reader::Tdf(r) => r.warnings(),
+            #[cfg(feature = "tdf")]
+            Reader::Tsf(r) => r.warnings(),
+            #[cfg(feature = "baf")]
+            Reader::Baf(r) => r.warnings(),
+        }
+    }
 }
 
 impl fmt::Debug for Reader {
@@ -243,7 +278,7 @@ pub fn open(path: impl AsRef<Path>) -> Result<Reader, Error> {
         #[cfg(feature = "tdf")]
         Format::Tsf => Ok(Reader::Tsf(tdf::TsfReader::open(&dir)?)),
         #[cfg(feature = "baf")]
-        Format::Baf => Ok(Reader::Baf(baf::BrukerBafReader.open(&dir)?)),
+        Format::Baf => Ok(Reader::Baf(baf::BafDataset::open(&dir)?)),
         #[allow(unreachable_patterns)]
         format => Err(Error::FeatureDisabled { path: dir, format }),
     }

@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/msdata/Serializer_MGF.cpp, SpectrumList_MGF.cpp and
 // DefaultReaderList.cpp (Reader_MGF) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! MGF reader and writer (owner: S2-mgf).
+//! MGF reader and writer.
 //!
 //! | pwiz | here |
 //! | --- | --- |

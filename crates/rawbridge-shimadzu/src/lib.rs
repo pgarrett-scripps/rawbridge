@@ -8,15 +8,15 @@
 //! [`Error::Unsupported`]. The rules and the fixture each was observed on are
 //! in `docs/differences.md`.
 //!
-//! The decoder was moved as is from msconvert-rs (`crates/reader-shimadzu/src/lcd.rs`), a
-//! clean-room reimplementation written from the files' data streams next to ProteoWizard
+//! The decoder is a clean-room reimplementation written from the files' data streams next to ProteoWizard
 //! msconvert's output; no vendor SDK, DLL or vendor source was used.
 //!
+//! [`Reader`] opens any of them.
+//!
 //! ```no_run
-//! use rawbridge_shimadzu::LcdFile;
 //! # fn main() -> rawbridge_shimadzu::Result<()> {
-//! let lcd = LcdFile::open(std::path::Path::new("run.lcd"))?;
-//! for scan in 1..=lcd.scan_count() {
+//! let lcd = rawbridge_shimadzu::Reader::open("run.lcd")?;
+//! for scan in 1..=lcd.len() {
 //!     let s = lcd.spectrum(scan)?;
 //!     let (mz, intensity) = &s.centroid;
 //!     println!(
@@ -34,13 +34,18 @@
 mod error;
 pub mod lcd;
 pub mod quad;
+mod reader;
 pub mod scan;
 mod smooth;
 pub mod srm;
 
+use rawbridge_core::time::wall_clock_to_iso8601;
+use rawbridge_core::{AcquisitionType, RunInfo};
+
 pub use error::{Error, Result};
 pub use lcd::{Calibration, LcdFile, Polarity, QtofSpectrum};
 pub use quad::QuadFile;
+pub use reader::Reader;
 pub use scan::ScanFile;
 pub use srm::{SrmFile, SrmTransition};
 
@@ -79,4 +84,16 @@ pub fn kind(path: &std::path::Path) -> Result<LcdKind> {
     } else {
         LcdKind::Other
     })
+}
+
+fn run_info(
+    system_name: &str,
+    analysis_date: Option<i64>,
+    acquisition: AcquisitionType,
+) -> RunInfo {
+    let mut info = RunInfo::default();
+    info.instrument_model = Some(system_name.trim().to_string()).filter(|s| !s.is_empty());
+    info.start_time = analysis_date.map(wall_clock_to_iso8601);
+    info.acquisition = acquisition;
+    info
 }

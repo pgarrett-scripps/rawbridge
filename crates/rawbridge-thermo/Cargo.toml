@@ -19,5 +19,6 @@ name = "rawbridge_thermo"
 unsafe_code = "forbid"
 
 [dependencies]
+rawbridge-core = { version = "0.1.0", path = "../rawbridge-core" }
 thiserror = "2"
 roxmltree = "0.21"

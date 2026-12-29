@@ -48,7 +48,7 @@ pub struct OptSpec {
     /// false only for the positional `args` option, which is not part of `od_config` and
     /// therefore not accepted in configuration files.
     pub in_config: bool,
-    /// An msconvert-rs extra, not a pwiz option: matched only by its exact name, never as an
+    /// A rawbridge extra, not a pwiz option: matched only by its exact name, never as an
     /// abbreviation, so every pwiz prefix and ambiguity message stays as pwiz has it.
     pub extra: bool,
 }
@@ -189,7 +189,7 @@ pub static OPTIONS: &[OptSpec] = &[
     opt("help-filter", None, T::Str),
     flag("show-examples", None),
     flag("doc", None),
-    // msconvert-rs extras (not in pwiz): exact names only
+    // rawbridge extras (not in pwiz): exact names only
     OptSpec {
         extra: true,
         ..flag("mzPeak", None)

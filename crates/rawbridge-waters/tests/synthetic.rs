@@ -1,16 +1,13 @@
 //! A synthetic MassLynx `.raw` directory with a TOF MS function, a TOF MS/MS function and a
 //! lock-spray reference function (12-byte values, 22-byte index records, `.STS` statistics):
-//! spectra order, calibration, precursors, TIC/BPC traces, `check` and truncation.
+//! spectra order, calibration, precursors, TIC/BPC traces and truncation.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use rawbridge_waters::openreadout_core::FormatReader;
-use rawbridge_waters::openreadout_core::reader::Dataset;
-use rawbridge_waters::openreadout_core::source::{Fs, Input, MemFs, MemSource};
-use rawbridge_waters::{
-    FLAG_LOCK_MASS_PEAK, RawPoints, WatersRawDataset, WatersRawReader, decode_mass27,
-};
+use rawbridge_core::source::{Fs, Input, MemFs, MemSource};
+use rawbridge_core::{AcquisitionType, Software};
+use rawbridge_waters::{FLAG_LOCK_MASS_PEAK, RawPoints, WatersRawDataset, decode_mass27};
 
 /// The 12-byte mass word of `m` (5-bit exponent, 27-bit mantissa with its top bit set).
 fn mass_word(m: f64) -> u32 {
@@ -122,16 +119,23 @@ fn spectra_calibration_and_order() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("run.raw");
     write_raw(&dir);
-    assert!(WatersRawReader.sniff(&[], &dir).is_some());
-    let mut ds = WatersRawReader.open(&dir).unwrap();
-    let info = ds.info().unwrap();
-    let run = &info.spectra[0];
+    let mut ds = WatersRawDataset::open(&dir).unwrap();
+    assert_eq!((ds.len(), ds.is_empty()), (4, false));
+    assert!(ds.warnings().is_empty());
+    let runs = ds.runs();
+    let run = &runs[0];
     assert_eq!(run.scan_count, 4);
     assert_eq!(run.ms_levels, vec![1, 2]);
     assert_eq!(run.rt_range_s, Some([60.0, 120.0]));
-    let inst = run.instrument.as_ref().unwrap();
-    assert_eq!(inst.model.as_deref(), Some("SYNAPT-XS"));
-    assert_eq!(inst.software_version.as_deref(), Some("4.2"));
+    let info = ds.info();
+    assert_eq!(info.instrument_model.as_deref(), Some("SYNAPT-XS"));
+    assert_eq!(info.serial_number.as_deref(), Some("AB123"));
+    assert_eq!(info.start_time.as_deref(), Some("2026-09-23T10:11:12"));
+    assert_eq!(
+        info.software,
+        [Software::new("MassLynx", Some("4.2".into()))]
+    );
+    assert_eq!(info.acquisition, AcquisitionType::Unknown);
     assert_eq!(run.extra["instrument_serial"], "AB123");
     assert_eq!(run.extra["acquired_at"], "2026-09-23T10:11:12");
     // merged by time, ties by function number
@@ -167,8 +171,8 @@ fn spectra_calibration_and_order() {
     assert_eq!(ms2.activation.as_deref(), Some("HCD"));
     assert_eq!(ds.find_spectrum(0, 2).unwrap(), Some(3));
     // TIC and BPC traces over all four spectra
-    let tic = info
-        .traces
+    let traces = ds.traces();
+    let tic = traces
         .iter()
         .find(|t| t.name.as_deref() == Some("TIC"))
         .unwrap();
@@ -177,8 +181,6 @@ fn spectra_calibration_and_order() {
     assert_eq!(t.channels[1], vec![40.0, 100.0, 14.0, 7.0]);
     let bpc = ds.read_trace(tic.index + 1, 0, 0, 10).unwrap();
     assert_eq!(bpc.channels[1], vec![30.0, 100.0, 9.0, 7.0]);
-    let rep = ds.check().unwrap();
-    assert!(rep.ok, "{:?}", rep.findings);
     assert_eq!(decode_mass27(mass_word(100.0)), 100.0);
 }
 
@@ -189,14 +191,7 @@ fn truncated_data_is_an_error() {
     write_raw(&dir);
     let dat = std::fs::read(dir.join("_FUNC001.DAT")).unwrap();
     std::fs::write(dir.join("_FUNC001.DAT"), &dat[..dat.len() - 5]).unwrap();
-    let mut ds = WatersRawReader.open(&dir).unwrap();
-    let rep = ds.check().unwrap();
-    assert!(!rep.ok);
-    assert!(
-        rep.findings.iter().any(|f| f.code == "truncated"),
-        "{:?}",
-        rep.findings
-    );
+    let mut ds = WatersRawDataset::open(&dir).unwrap();
     // the last scan of function 1 is the last spectrum
     assert!(ds.read_spectrum(0, 3).is_err());
 }
@@ -214,19 +209,19 @@ fn mirror(dir: &Path) -> Fs {
     Fs::new(Arc::new(fs))
 }
 
-/// Everything a reader answers about a data set: info, every spectrum, check.
-fn answers(ds: &mut dyn Dataset) -> serde_json::Value {
-    let info = ds.info().unwrap();
-    let spectra: Vec<serde_json::Value> = info
-        .spectra
+/// Everything a reader answers about a data set.
+fn answers(ds: &mut WatersRawDataset) -> serde_json::Value {
+    let runs = ds.runs();
+    let spectra: Vec<serde_json::Value> = runs
         .iter()
         .flat_map(|r| (0..r.scan_count).map(move |i| (r.index, i)))
         .map(|(run, i)| serde_json::to_value(ds.read_spectrum(run, i).unwrap()).unwrap())
         .collect();
     serde_json::json!({
-        "info": info,
+        "info": ds.info(),
+        "warnings": ds.warnings(),
+        "runs": runs,
         "spectra": spectra,
-        "check": ds.check().unwrap(),
     })
 }
 
@@ -236,14 +231,12 @@ fn reads_the_same_from_memory() {
     let dir = tmp.path().join("run.raw");
     write_raw(&dir);
     let fs = mirror(&dir);
-    let want = answers(WatersRawReader.open(&dir).unwrap().as_mut());
+    let want = answers(&mut WatersRawDataset::open(&dir).unwrap());
     // nothing left on disk: the in-memory copy is all there is
     tmp.close().unwrap();
     let input = Input::new(&dir, fs);
-    assert!(WatersRawReader.reads_any_source());
-    assert!(WatersRawReader.sniff_input(&[], &input).is_some());
-    let mut ds = WatersRawReader.open_input(&input).unwrap();
-    assert_eq!(answers(ds.as_mut()), want);
+    let mut ds = WatersRawDataset::open_input(&input).unwrap();
+    assert_eq!(answers(&mut ds), want);
 }
 
 /// `WatersRawDataset::raw_points`: one scan's points as stored, before sorting, lock-mass
@@ -297,8 +290,7 @@ fn function_types_without_mass_spectra_are_left_out() {
         std::fs::write(&path, f).unwrap();
     };
     with_type(0x0B);
-    let sp = WatersRawReader
-        .open(&dir)
+    let sp = WatersRawDataset::open(&dir)
         .unwrap()
         .read_spectrum(0, 2)
         .unwrap();
@@ -307,7 +299,7 @@ fn function_types_without_mass_spectra_are_left_out() {
     // the MS level of every spectrum
     let levels = |code: u16| -> Vec<u32> {
         with_type(code);
-        let mut run = WatersRawReader.open(&dir).unwrap();
+        let mut run = WatersRawDataset::open(&dir).unwrap();
         (0..100)
             .map_while(|i| run.read_spectrum(0, i).ok())
             .map(|s| s.ms_level)

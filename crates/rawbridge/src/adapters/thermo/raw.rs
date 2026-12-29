@@ -1,6 +1,6 @@
-// Original work for msconvert-rs (Apache-2.0). Plays the role of pwiz's vendor_api `RawFile`
+// Original work (Apache-2.0). Plays the role of pwiz's vendor_api `RawFile`
 // (which wraps Thermo's RawFileReader and is not opened by this project) on top of the open
-// sage-plus-raw reader. Every layout fact used here beyond the sage-plus-raw API comes from
+// rawbridge-thermo reader. Every layout fact used here beyond the rawbridge-thermo API comes from
 // black-box study of RAW files against oracle output; each is noted where it is used.
 
 //! Per-file and per-scan access to a Thermo RAW file, shaped like the vendor API pwiz calls.
@@ -66,7 +66,7 @@ pub struct InstrumentData {
 
 /// An open RAW file shared by the spectrum and chromatogram lists (pwiz `RawFilePtr`).
 pub struct RawFile {
-    /// The sage-plus-raw reader (scan index, events, trailers).
+    /// The rawbridge-thermo reader (scan index, events, trailers).
     pub raw: RawFileReader,
     path: PathBuf,
     pool: Mutex<Vec<BufReader<File>>>,
@@ -99,7 +99,7 @@ pub struct PdaController {
 
 /// Size of a version 64+ RunHeader: SampleInfo (592), 13 file names (13 x 520) with two
 /// doubles before the seventh (16), ten u32 (40), seven u64 addresses (56), two u32 (8), the
-/// own address (8) and 96 unread bytes. Matches sage-plus-raw's RunHeader reader.
+/// own address (8) and 96 unread bytes. Matches rawbridge-thermo's RunHeader reader.
 const RUN_HEADER_SIZE_V64: u64 = 592 + 13 * 520 + 16 + 40 + 56 + 8 + 8 + 96;
 /// Size of a version 63 RunHeader: SampleInfo, the file names and ten u32 (PXD020246: the TSQ
 /// Quantum instrument block starts right after).
@@ -622,7 +622,7 @@ fn read_pascal(f: &mut BufReader<File>) -> Result<String> {
 
 /// The InstID block that follows the MS RunHeader: three u32, then the pascal strings
 /// name, model, serial number and software version (layout of the first two shared with
-/// sage-plus-raw; the next two observed to equal the oracle's serial number and Xcalibur
+/// rawbridge-thermo; the next two observed to equal the oracle's serial number and Xcalibur
 /// version on every fixture).
 fn read_inst_id(f: &mut BufReader<File>, pos: u64) -> Result<InstrumentData> {
     f.seek(SeekFrom::Start(pos + 12))?;
@@ -635,7 +635,7 @@ fn read_inst_id(f: &mut BufReader<File>, pos: u64) -> Result<InstrumentData> {
 }
 
 /// The controller table in RawFileInfo: 16-byte entries (u32 device type, u32 controller
-/// index, u64 run header address) whose addresses sage-plus-raw reads as `run_header_addrs`.
+/// index, u64 run header address) whose addresses rawbridge-thermo reads as `run_header_addrs`.
 /// Located by matching those addresses in the file head (consumer-side parse pending an
 /// upstream API). See [`ControllerType`] for the accepted types.
 fn read_controller_table(f: &mut BufReader<File>, raw: &RawFileReader) -> Result<Vec<Controller>> {
@@ -986,11 +986,8 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, lcq: bool, scan: 
 }
 
 /// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
-/// Format 66 is the same on every model and writer version tried: TSQ Altis with Xcalibur
-/// 3.4.3268.22 (PXD072595, PXD064022) and 3.0.2039 (yeast osmotic stress SRM), TSQ Altis Plus
-/// 3.4.3279 (PXD057351), TSQ Quantiva 2.0.1292.15 (PXD052260). PXD036704 is a TSQ Vantage. Format 64: TSQ Vantage (PXD042394)
-/// and TSQ Quantum Ultra. Format 63: TSQ Quantum (PXD020246) and TSQ Vantage (PXD041914). All
-/// positive polarity.
+/// The same on every TSQ model tried in formats 63, 64 and 66, all in positive polarity
+/// (docs/differences/reader-thermo.md).
 fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     match version {
         66 => matches!(
@@ -1520,8 +1517,7 @@ impl<'a> ScanInfo<'a> {
 }
 
 /// Refuses a scan event whose analyzer, polarity, scan mode or ionization decodes to a
-/// variant sage-plus-raw names after 0.3.0 (its enums are `#[non_exhaustive]`): such a code
-/// has no verified mapping to pwiz's vendor API values, so it is never guessed.
+/// variant not listed here (the enums are `#[non_exhaustive]`): such a code has no verified mapping to pwiz's vendor API values, so it is never guessed.
 pub(crate) fn check_named_codes(event: &ScanEvent, scan: u32) -> Result<()> {
     use rawbridge_thermo::{Analyzer as A, Ionization as I, Polarity as P, ScanMode as M};
     let p = &event.preamble;

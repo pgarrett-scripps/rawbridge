@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu.cpp and
 // Reader_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Shimadzu LabSolutions .lcd reader (owner: S4-shimadzu).
+//! Shimadzu LabSolutions .lcd reader.
 //!
 //! Port of pwiz `Reader_Shimadzu`, `SpectrumList_Shimadzu` and `ChromatogramList_Shimadzu`.
 //! pwiz reads .lcd files through Shimadzu's Windows SDK. Neither open decoder reproduces the
@@ -48,16 +48,13 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListShimadzu;
 pub use spectrum_list::SpectrumListShimadzu;
 
-use crate::adapters::shimadzu::lcd::{LcdFile, Polarity, QtofSpectrum};
+use crate::adapters::pwiz_conversion;
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
-use rawbridge_shimadzu::{LcdKind, QuadFile, ScanFile, SrmFile, SrmTransition};
+pub use rawbridge_shimadzu::Reader as RawFile;
 use std::path::Path;
 use std::sync::Arc;
-
-/// pwiz `Version::str()` of the reference build.
-pub const PWIZ_VERSION: &str = "3.0.26121";
 
 /// pwiz `Reader_Shimadzu::getType()`.
 pub const TYPE_NAME: &str = "Shimadzu LCD";
@@ -97,126 +94,12 @@ impl Reader for ReaderShimadzu {
     }
 }
 
-/// The decoded file (pwiz `ShimadzuReader`): one of the four verified data kinds.
-pub enum RawFile {
-    /// LCMS-9030 Q-TOF.
-    Qtof(LcdFile),
-    /// Single quadrupole (LCMS-2020).
-    Quad(QuadFile),
-    /// Triple-quadrupole SRM.
-    Srm(SrmFile),
-    /// Triple-quadrupole scans.
-    Scans(ScanFile),
-}
-
-impl RawFile {
-    /// Opens `path` with the decoder for its data kind.
-    pub fn open(path: &Path) -> rawbridge_shimadzu::Result<Self> {
-        Ok(match rawbridge_shimadzu::kind(path)? {
-            LcdKind::SingleQuad => RawFile::Quad(QuadFile::open(path)?),
-            LcdKind::Srm => RawFile::Srm(SrmFile::open(path)?),
-            LcdKind::TripleQuadScans => RawFile::Scans(ScanFile::open(path)?),
-            LcdKind::Qtof | LcdKind::Other => RawFile::Qtof(LcdFile::open(path)?),
-        })
-    }
-
-    /// pwiz `getSystemName`.
-    pub fn system_name(&self) -> &str {
-        match self {
-            RawFile::Qtof(f) => f.system_name(),
-            RawFile::Quad(f) => f.system_name(),
-            RawFile::Scans(f) => f.system_name(),
-            RawFile::Srm(f) => f.system_name(),
-        }
-    }
-
-    /// pwiz `getAnalysisDate`.
-    pub fn analysis_date(&self) -> Option<i64> {
-        match self {
-            RawFile::Qtof(f) => f.analysis_date(),
-            RawFile::Quad(f) => f.analysis_date(),
-            RawFile::Scans(f) => f.analysis_date(),
-            RawFile::Srm(f) => f.analysis_date(),
-        }
-    }
-
-    /// pwiz `getScanCount` (SRM files: no spectra).
-    pub fn scan_count(&self) -> usize {
-        match self {
-            RawFile::Qtof(f) => f.scan_count(),
-            RawFile::Quad(f) => f.scan_count(),
-            RawFile::Scans(f) => f.scan_count(),
-            RawFile::Srm(_) => 0,
-        }
-    }
-
-    /// pwiz `getMSLevels`.
-    pub fn ms_levels(&self) -> Vec<i32> {
-        match self {
-            RawFile::Qtof(f) => f.ms_levels(),
-            RawFile::Quad(f) => f.ms_levels(),
-            RawFile::Scans(f) => f.ms_levels(),
-            RawFile::Srm(_) => Vec::new(),
-        }
-    }
-
-    /// pwiz `getSpectrumInfo(scan).msLevel`.
-    pub fn ms_level(&self, scan: usize) -> i32 {
-        match self {
-            RawFile::Qtof(f) => f.ms_level(scan),
-            RawFile::Quad(f) => f.ms_level(scan),
-            RawFile::Scans(f) => f.ms_level(scan),
-            RawFile::Srm(_) => 0,
-        }
-    }
-
-    /// pwiz `getPolarity`.
-    pub fn polarity(&self, scan: usize) -> Polarity {
-        match self {
-            RawFile::Qtof(f) => f.polarity(scan),
-            RawFile::Quad(f) => f.polarity(scan),
-            RawFile::Scans(f) => f.polarity(scan),
-            RawFile::Srm(_) => Polarity::Positive,
-        }
-    }
-
-    /// pwiz `getSpectrum(scan)`.
-    pub fn spectrum(&self, scan: usize) -> rawbridge_shimadzu::Result<QtofSpectrum> {
-        match self {
-            RawFile::Qtof(f) => f.spectrum(scan),
-            RawFile::Quad(f) => f.spectrum(scan),
-            RawFile::Scans(f) => f.spectrum(scan),
-            RawFile::Srm(_) => Err(rawbridge_shimadzu::Error::Malformed(format!(
-                "[Reader_Shimadzu] scan {scan}: SRM files have no spectra"
-            ))),
-        }
-    }
-
-    /// What the decoder left out.
-    fn notes(&self) -> &[String] {
-        match self {
-            RawFile::Qtof(_) => &[],
-            RawFile::Quad(f) => f.notes(),
-            RawFile::Srm(f) => f.notes(),
-            RawFile::Scans(f) => f.notes(),
-        }
-    }
-
-    /// pwiz `getTransitions`.
-    pub fn transitions(&self) -> &[SrmTransition] {
-        match self {
-            RawFile::Srm(f) => f.transitions(),
-            _ => &[],
-        }
-    }
-}
-
 /// pwiz `Reader_Shimadzu::read`.
 pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     // instantiate RawFile, share ownership with SpectrumList_Shimadzu
     let data_reader = Arc::new(RawFile::open(Path::new(filename)).map_err(lcd::io_err)?);
 
-    for note in data_reader.notes() {
+    for note in data_reader.warnings() {
         let note = note.replace("[Reader_Shimadzu] ", "");
         warn(&format!("[Reader_Shimadzu] {note}"));
     }
@@ -356,7 +239,7 @@ fn fill_in_metadata(
     // runs): the SDK's getMSLevels does not report level 2 otherwise. srmAsSpectra is refused in
     // read_lcd.
     let ms_levels = rawfile.ms_levels();
-    let last_is_ms2 = rawfile.ms_level(rawfile.scan_count()) == 2;
+    let last_is_ms2 = rawfile.ms_level(rawfile.len()) == 2;
     let fc = &mut msd.file_description.file_content;
     if !rawfile.transitions().is_empty() {
         fc.set_cv(MS_SRM_chromatogram);
@@ -413,20 +296,7 @@ fn fill_in_metadata(
     let software_shimadzu = Arc::new(software_shimadzu);
     msd.software_ptrs.push(software_shimadzu.clone());
 
-    let mut software_pwiz = Software::new("pwiz");
-    software_pwiz.set_cv(MS_pwiz);
-    software_pwiz.version = PWIZ_VERSION.to_string();
-    let software_pwiz = Arc::new(software_pwiz);
-    msd.software_ptrs.push(software_pwiz.clone());
-
-    let mut dp_pwiz = DataProcessing::new("pwiz_Reader_Shimadzu_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(software_pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp_pwiz.processing_methods.push(pm);
-    let dp_pwiz = Arc::new(dp_pwiz);
+    let dp_pwiz = pwiz_conversion(msd, "pwiz", "Reader_Shimadzu");
     // give ownership of dpPwiz to the SpectrumList (and ChromatogramList)
     sl.set_data_processing_ptr(dp_pwiz.clone());
     cl.set_data_processing_ptr(dp_pwiz);

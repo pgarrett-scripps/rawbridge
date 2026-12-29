@@ -1,4 +1,4 @@
-//! Spectrum filters (`--filter`), one module per filter. See docs/clone/FILTERS-HOWTO.md.
+//! Spectrum filters (`--filter`), one module per filter.
 //! Every pwiz filter already has its module; do not add or remove lines here.
 
 pub mod activation;

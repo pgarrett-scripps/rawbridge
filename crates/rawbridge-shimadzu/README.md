@@ -36,7 +36,7 @@ fixture it was observed on is in [docs/differences.md](docs/differences.md).
 use rawbridge_shimadzu::LcdFile;
 
 let lcd = LcdFile::open(std::path::Path::new("run.lcd"))?;
-for scan in 1..=lcd.scan_count() {
+for scan in 1..=lcd.len() {
     let s = lcd.spectrum(scan)?;
     let (mz, intensity) = &s.centroid;
     println!(

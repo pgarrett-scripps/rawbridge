@@ -3,7 +3,7 @@
 //
 // The RawFileReader chromatogram calls are mapped to sums over the MS controller's scans.
 // Chromatograms of non-MS controllers (UV, CAD, pump pressure) are not readable with
-// sage-plus-raw and are not produced (docs/differences/reader-thermo.md).
+// rawbridge-thermo and are not produced (docs/differences/reader-thermo.md).
 
 //! Chromatogram list over a Thermo RAW file.
 
@@ -462,8 +462,7 @@ impl ChromatogramListThermo {
     /// `[low, high]` (compared as the filter string prints it, from any filter: RawFileReader's
     /// partial filter "SIM ms [<low>-<high>]") and the summed intensity of its peaks inside
     /// the range (pwiz `getChromatogramData(Type_MassRange, ...)`; each point equals the
-    /// oracle's for LTQ Velos and PXD066444, read with sage-plus-raw 0.3.0's multi-range SIM
-    /// peak lists).
+    /// oracle's for LTQ Velos and PXD066444).
     fn sim(&self, low: f64, high: f64) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
         let raw = &*self.raw;
         let precision = raw.filter_mass_precision;
@@ -885,7 +884,7 @@ mod natural_order_tests {
 mod srm_pass_tests {
     use super::*;
 
-    /// Review finding 3: SRM chromatograms of PXD020246 (362 of them, 35098 scans) are read in a
+    /// SRM chromatograms of PXD020246 (362 of them, 35098 scans) are read in a
     /// bounded number of passes over the scans, not one pass per chromatogram. The index
     /// takes one pass and the SRM series one more; per-chromatogram rescans would need ~12.7M.
     #[test]

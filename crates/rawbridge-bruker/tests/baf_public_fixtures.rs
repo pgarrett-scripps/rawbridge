@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rawbridge_bruker::baf::BrukerBafReader;
+use rawbridge_bruker::baf::BafDataset;
 
 fn corpus() -> PathBuf {
     let dir = std::env::var_os("BAF_PUBLIC_CORPUS")
@@ -25,20 +25,16 @@ fn corpus() -> PathBuf {
 
 /// apex-Qe FT-ICR (`CsI_Pos_0_G1_000003.d`): the string table's operator slot has offset 0;
 /// the acquisition software, its version, the method and the sample name come after it.
-/// msconvert-rs draft openreadout-1.
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_string_table_keeps_slots_after_an_empty_one() {
-    let ds = BrukerBafReader
-        .open(&corpus().join("CsI_Pos_0_G1_000003.d"))
-        .unwrap();
-    let info = ds.info().unwrap();
-    let instrument = info.spectra[0].instrument.as_ref().unwrap();
-    assert_eq!(instrument.model.as_deref(), Some("apex-Qe"));
-    assert_eq!(instrument.software.as_deref(), Some("Apex Control"));
+    let ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
+    let info = ds.info();
+    assert_eq!(info.instrument_model.as_deref(), Some("apex-Qe"));
+    assert_eq!(info.software[0].name, "Apex Control");
     // The mzML's <software id="apexControl" version="...">.
     assert_eq!(
-        instrument.software_version.as_deref(),
+        info.software[0].version.as_deref(),
         Some("ApexControl 3.0.0.alpha.35 (development version, April 18, 2008)")
     );
     let v = ds.vendor_metadata().unwrap();
@@ -47,19 +43,17 @@ fn apex_string_table_keeps_slots_after_an_empty_one() {
     assert_eq!(strings["acquisition_software"], "Apex Control");
     assert_eq!(strings["method"], "Imaging_lipids_positive SmSpot");
     assert_eq!(strings["sample_name"], "Imaging_Test_2");
-    assert_eq!(info.spectra[0].extra["sample_name"], "Imaging_Test_2");
+    assert_eq!(ds.runs()[0].extra["sample_name"], "Imaging_Test_2");
 }
 
 /// apex-Qe FT-ICR (`CsI_Pos_0_G1_000003.d`), spectrum 1: no `Mode_ScanBegin`/`Mode_ScanEnd`
 /// (the segment has no variable lists); the scan window is the spectrum's `MW_low`/`MW_high`.
 /// The mzML has scan window 347.0-2000.0: BAF2SQL reports `MW_low` 346.5081143496826 rounded
-/// up; the raw values are returned here. msconvert-rs draft openreadout-2.
+/// up; the raw values are returned here.
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_scan_window_from_mw_low_high() {
-    let mut ds = BrukerBafReader
-        .open(&corpus().join("CsI_Pos_0_G1_000003.d"))
-        .unwrap();
+    let mut ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
     let s = ds.read_spectrum(0, 0).unwrap();
     assert_eq!(s.scan_window_mz, Some([346.508_114_349_682_6, 2000.0]));
     let [lo, hi] = s.scan_window_mz.unwrap();

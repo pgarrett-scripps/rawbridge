@@ -1,4 +1,4 @@
-// SCIEX acquisition modes added in round 2, against ProteoWizard msconvert 3.0.26121 (docker
+// SCIEX acquisition modes beyond the pwiz fixtures, against ProteoWizard msconvert 3.0.26121 (docker
 // image `proteowizard/pwiz-skyline-i-agree-to-the-vendor-licenses:3.0.26121-ed8dc8a`) on the
 // same public files. The inputs are not in the repository; each case is skipped when its
 // .wiff, .wiff.scan or oracle output is missing. Inputs under

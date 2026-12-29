@@ -2,7 +2,6 @@
 
 Owner: S0-parity. Proves the msconvert-rs clone against ProteoWizard msconvert 3.0.26121 (`ed8dc8a`), run from
 the docker image `proteowizard/pwiz-skyline-i-agree-to-the-vendor-licenses:3.0.26121-ed8dc8a`.
-Background: `docs/clone/research/parity-data.md` and `docs/clone/research/output-formats.md`.
 
 The entry point is `parity/parity` (a `uv run` wrapper; Python 3.12, numpy, lxml). No `just` needed.
 
@@ -66,7 +65,7 @@ are hashed as a tree.
   over the oracle cache budget.
 - `open-formats`: `default`, `32-zlib-noindex`, `64`, `numpress-all` (`-n`), `gzip` (`-g`), `mzXML`, `mgf`,
   `ms1`, `ms2`, `cms1`, `cms2`, `text`.
-- `filters`: one cell per spectrum filter in `docs/clone/research/filters.json` with typical arguments, plus
+- `filters`: one cell per pwiz spectrum filter with typical arguments, plus
   `--chromatogramFilter "index 0"`. Run on mzML input only, so no vendor reader is needed. Not covered:
   `mzRefiner` and `diaUmpire` (they need identification / params files). A filter that does not apply to a
   fixture is still a valid cell: the candidate must reproduce the oracle's output or exit code.

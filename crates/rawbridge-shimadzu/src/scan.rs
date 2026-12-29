@@ -24,6 +24,7 @@ use crate::srm::{
     MASS_MULTIPLIER, Method, SRM_MODE, block_polarity, inflate, mass_parameters,
     parse_mass_parameters,
 };
+use rawbridge_core::{AcquisitionType, RunInfo};
 use std::path::Path;
 
 /// Scan modes of the events, in the method and in the blocks.
@@ -80,7 +81,7 @@ struct ScanEntry {
 pub struct ScanFile {
     system_name: String,
     analysis_date: Option<i64>,
-    notes: Vec<String>,
+    warnings: Vec<String>,
     method: Method,
     raw: Vec<u8>,
     scans: Vec<ScanEntry>,
@@ -141,11 +142,12 @@ fn axis(d: &[u8], mode: u16) -> Option<((u32, u32), u32)> {
 impl ScanFile {
     /// Opens a triple-quadrupole `.lcd` (storage `TLM Raw Data`) whose events are scans, and
     /// checks every block against the method.
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let mut c =
             cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
-        let mut notes = Vec::new();
-        let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut notes)?;
+        let mut warnings = Vec::new();
+        let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut warnings)?;
         for (number, event) in &method {
             match event.mode {
                 FULL | SIM | PRODUCT | PRECURSOR | NEUTRAL_LOSS => {}
@@ -218,7 +220,7 @@ impl ScanFile {
             }
             scans.push(scan);
         }
-        notes.push(
+        warnings.push(
             if scans.iter().any(|s| s.mode != SIM) {
                 "base peak and total ion current of triple-quadrupole scans are those of the profile, and no TIC chromatogram is written: msconvert's come from Shimadzu's peak picking, which is not reproduced"
             } else {
@@ -244,16 +246,16 @@ impl ScanFile {
         Ok(ScanFile {
             system_name,
             analysis_date,
-            notes,
+            warnings,
             method,
             raw,
             scans,
         })
     }
 
-    /// What differs from msconvert or was not compared with it.
-    pub fn notes(&self) -> &[String] {
-        &self.notes
+    /// What was wrong, lost or left out, as far as it is known once the file is open.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// pwiz `getSystemName`; empty when the file has none.
@@ -266,9 +268,23 @@ impl ScanFile {
         self.analysis_date
     }
 
-    /// pwiz `getScanCount`.
-    pub fn scan_count(&self) -> usize {
+    /// Instrument, start time and acquisition type, as the file states them.
+    pub fn info(&self) -> RunInfo {
+        crate::run_info(
+            &self.system_name,
+            self.analysis_date,
+            AcquisitionType::Unknown,
+        )
+    }
+
+    /// Number of scans: [`spectrum`](Self::spectrum) takes 1 to `len()`.
+    pub fn len(&self) -> usize {
         self.scans.len()
+    }
+
+    /// True when there is no scan to read.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     fn entry(&self, scan: usize) -> Option<&ScanEntry> {

@@ -1,4 +1,4 @@
-"""Thin wrapper around the `ajs` scheduler CLI (see ~/.claude/CLAUDE.md and docs/clone/CONVENTIONS.md)."""
+"""Thin wrapper around the `ajs` scheduler CLI."""
 
 from __future__ import annotations
 

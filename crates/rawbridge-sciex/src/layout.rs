@@ -1,9 +1,9 @@
 //! Byte layouts of the streams of a legacy Sciex `.wiff` compound file and of the scan data in
 //! its `.wiff.scan` companion. Every accessor is bounds-checked; malformed input yields `None`,
 //! an empty list or an error string, never a panic.
-//! Vocabulary and derivation: `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
-use rawbridge_core::bytes::{Endian, le_f32, le_f64, le_u16, le_u32, utf16_units, utf16le};
+use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32, utf16le, utf16le_units};
 use rawbridge_core::cfb::Cfb;
 
 /// The storage of the mass spectrometer's part of acquisition method `method` (1-based): the
@@ -660,7 +660,7 @@ pub fn precursor_slot(b: &[u8], slot: usize) -> Option<(f64, f64)> {
 pub fn utf16_runs(b: &[u8], min: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    for u in utf16_units(b, Endian::Little) {
+    for u in utf16le_units(b) {
         match char::from_u32(u32::from(u)) {
             Some(ch) if (0x20..0x7F).contains(&u) || ch == '\u{b5}' || ch == '\u{b0}' => {
                 cur.push(ch);
