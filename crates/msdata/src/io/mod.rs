@@ -190,6 +190,10 @@ pub struct ReaderConfig {
     /// Not in pwiz: write the precursor's 1/K0 on the selected ion (Bruker TDF), for the library.
     /// msconvert writes only the CCS there, and so does `rawbridge convert`, which never sets this.
     pub selected_ion_mobility: bool,
+    /// Not in pwiz: leave out the SHA-1 of the source files, which the Bruker readers otherwise take
+    /// over gigabytes when opening. For the library, which does not return it; `rawbridge convert`
+    /// writes it and never sets this.
+    pub skip_source_file_sha1: bool,
 }
 
 impl Default for ReaderConfig {
@@ -212,6 +216,7 @@ impl Default for ReaderConfig {
             global_chromatograms_are_ms1_only: false,
             dda_processing: false,
             selected_ion_mobility: false,
+            skip_source_file_sha1: false,
         }
     }
 }

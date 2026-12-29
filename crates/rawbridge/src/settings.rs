@@ -266,6 +266,7 @@ impl Settings {
                 c.combine_ion_mobility_spectra = self.bruker.combine_ion_mobility_spectra;
                 c.pass_entire_dia_pasef_frame = self.bruker.pass_entire_dia_pasef_frame;
                 c.selected_ion_mobility = true;
+                c.skip_source_file_sha1 = true;
             }
             Format::Waters => {
                 c.combine_ion_mobility_spectra = self.waters.combine_ion_mobility_spectra;

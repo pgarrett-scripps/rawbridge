@@ -5,7 +5,7 @@
 //! What the timsTOF and the BAF reader share: telling the Bruker formats apart, and the software
 //! and source file entries.
 
-use rawbridge_msdata::io::Result;
+use rawbridge_msdata::io::{ReaderConfig, Result};
 use rawbridge_msdata::model::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -133,8 +133,12 @@ pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
 /// case-sensitive file system ("analysis.tdf"). msconvert hashes source files by
 /// location + name, which finds the file on Windows; here the reader supplies the hash. Files
 /// found under their pwiz name are left to msconvert.
-pub(crate) fn case_insensitive_sha1(dir: &Path, name: &str) -> Result<Option<String>> {
-    if dir.join(name).is_file() {
+pub(crate) fn case_insensitive_sha1(
+    dir: &Path,
+    name: &str,
+    config: &ReaderConfig,
+) -> Result<Option<String>> {
+    if config.skip_source_file_sha1 || dir.join(name).is_file() {
         return Ok(None);
     }
     let Some(actual) = find_ci(dir, name) else {

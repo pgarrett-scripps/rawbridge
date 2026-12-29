@@ -1332,6 +1332,24 @@ impl CompassData {
         }
     }
 
+    /// The MS levels of the spectra in order, without the repeats of the scans of a frame.
+    pub fn ms_levels_in_order(&self) -> Box<dyn Iterator<Item = i32> + '_> {
+        match &self.backend {
+            Backend::Tdf(t) => {
+                let level = |frame: u32| t.frames[frame as usize].ms_level;
+                if self.combine {
+                    Box::new(t.combined.iter().map(move |c| level(c.frame)))
+                } else {
+                    Box::new(t.runs.iter().map(move |r| level(r.frame)))
+                }
+            }
+            Backend::Tsf(t) => {
+                let level = |&pos: &u32| i32::from(t.frames[pos as usize].ms_level());
+                Box::new(t.spectra.iter().map(level))
+            }
+        }
+    }
+
     /// MS level of spectrum `index` (`getMSSpectrum(i, InstantMetadata)->getMSMSStage()`).
     pub fn ms_level(&self, index: usize) -> Result<i32> {
         match &self.backend {

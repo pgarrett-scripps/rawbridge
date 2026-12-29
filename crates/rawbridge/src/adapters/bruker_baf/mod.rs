@@ -146,7 +146,7 @@ fn read_data(rootpath: &Path, data: Arc<BafData>, config: &ReaderConfig) -> Resu
     let mut sf = SourceFile::new(format!("{leaf}\\{name}"), name, location);
     sf.set_cv(MS_Bruker_BAF_nativeID_format);
     sf.set_cv(MS_Bruker_BAF_format);
-    if let Some(sha1) = case_insensitive_sha1(rootpath, name)? {
+    if let Some(sha1) = case_insensitive_sha1(rootpath, name, config)? {
         sf.set_value(MS_SHA_1, sha1);
     }
     let sf = Arc::new(sf);
