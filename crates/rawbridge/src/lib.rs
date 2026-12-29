@@ -39,6 +39,8 @@ mod msc;
 #[cfg(feature = "msc")]
 #[doc(hidden)]
 pub mod adapters;
+#[cfg(feature = "bruker")]
+mod ddapasef;
 #[cfg(feature = "thermo")]
 mod thermo;
 
@@ -46,11 +48,13 @@ pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromat
 pub use denoise::{DenoiseRule, TopNPerWindow};
 pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
+#[cfg(feature = "bruker")]
+pub use rawbridge_bruker::tdf::PrecursorMerging;
 pub use rawbridge_core::{AcquisitionType, RunInfo, Software};
 pub use report::ReadReport;
 pub use settings::{
-    AgilentSettings, BrukerSettings, PeakPickingAlgorithm, PeakPickingSettings, SciexSettings,
-    Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
+    AgilentSettings, BrukerSettings, DdaPasefMs2, PeakPickingAlgorithm, PeakPickingSettings,
+    SciexSettings, Settings, ShimadzuSettings, ThermoPrecursors, ThermoSettings, WatersSettings,
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
@@ -63,17 +67,16 @@ use std::path::{Path, PathBuf};
 /// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`, formerly sage-plus-tdf),
 /// re-exported whole. `TdfReader` is `Send + Sync` and reads frames through `&self`.
 ///
-/// sage-plus builds its spectra from these frames with its own `BrukerProcessingConfig`
-/// (ddaPASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding, calibrated or
-/// linear 1/K0, optional dnoise), so this module returns frames and PASEF/diaPASEF metadata as
-/// stored and does not process them.
+/// Frames and PASEF/diaPASEF metadata are returned as stored. The one thing computed from them is the MS2
+/// spectrum of a ddaPASEF precursor, summed over its frames ([`bruker::TdfReader::precursor_spectra`]).
+/// Window splitting, MS1 centroiding and denoising are the caller's.
 #[cfg(feature = "bruker-frames")]
 pub mod bruker {
     pub use rawbridge_bruker::tdf;
     pub use rawbridge_bruker::tdf::{
         AcquisitionType, DiaFrameMsMsInfo, DiaFrameMsMsWindow, DiaFrameMsMsWindowGroup, Frame,
-        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor, TdfReader,
-        TsfReader,
+        FrameInfo, LinearMobilityScale, LinearMzScale, PasefFrameMsMsInfo, Precursor,
+        PrecursorMerging, PrecursorSpectra, PrecursorSpectrum, TdfReader, TsfReader,
     };
     #[cfg(feature = "bruker-minitdf")]
     pub use rawbridge_bruker::tdf::{MiniTdfPrecursor, MiniTdfReader, MiniTdfSpectrum};
@@ -263,6 +266,22 @@ fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn B
     }
     #[cfg(feature = "msc")]
     if msc::supports(format) {
+        #[cfg(feature = "bruker")]
+        if let (DdaPasefMs2::PerPrecursor(merging), Some("bruker")) =
+            (settings.bruker.ddapasef_ms2, format.vendor())
+        {
+            if !settings.combine_ion_mobility_spectra {
+                return Err(Error::Unsupported {
+                    path: path.to_path_buf(),
+                    format: Some(format),
+                    reason: "bruker.ddapasef_ms2 = per_precursor needs \
+                             combine_ion_mobility_spectra = true"
+                        .into(),
+                });
+            }
+            let per_frame = msc::MscBackend::open(path, format, settings)?;
+            return ddapasef::per_precursor(per_frame, merging);
+        }
         return Ok(Box::new(msc::MscBackend::open(path, format, settings)?));
     }
     Err(Error::FeatureDisabled {

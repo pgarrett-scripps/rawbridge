@@ -206,6 +206,7 @@ matters (`Format::vendor()`).
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
+| `bruker` | `ddapasef_ms2` | `"per_frame"` | One MS2 spectrum per frame and precursor, as msconvert. `{"per_precursor": {}}`: one per ddaPASEF precursor, summed over its frames (below). |
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
@@ -238,6 +239,18 @@ centroiding. The limits of a rule apply in this order:
 The rules only remove peaks, with their ion mobility and quadrupole range. Profile spectra are left as
 they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. msconvert's own filters are in
 `rawbridge convert --filter`.
+
+### One MS2 spectrum per ddaPASEF precursor (`bruker.ddapasef_ms2`)
+
+A ddaPASEF precursor is often isolated in several frames. With `per_precursor` the run has one MS2 spectrum
+for it, with native id `precursor=N`, after its survey frame. The points of equal TOF index are
+summed over the frames, smoothed over `smoothing_window` TOF indices (default 1) and centroided
+over `centroiding_window` (default 1); 0 turns a step off. m/z is calibrated, intensities are
+normalized to 100 ms as in the per-frame spectra, and `ion_mobility` is the mean 1/K0 of the points
+in a peak, weighted by their counts. `rt` is that of the survey frame.
+
+`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` gives the same spectra in TOF indices and
+stored counts, for a caller with its own m/z scale. `rawbridge convert` has no such option.
 
 ### Centroiding profile spectra (`peak_picking`)
 
@@ -304,10 +317,9 @@ energy are returned as the file has them.
   decoding.
 - **timsTOF**: frames directly from rawbridge-bruker's `tdf` module (`Run::tdf`, `rawbridge::bruker`), the
   reader sage-plus-tdf became, re-exported whole. sage-plus keeps its own `BrukerProcessingConfig`
-  processing (DDA-PASEF MS2 merged per precursor, diaPASEF window splitting, MS1 centroiding,
-  calibrated vs linear 1/K0, dnoise) on top of these frames: that processing is search-engine
-  policy, it is not what msconvert does, and moving it would change sage-plus's output for no
-  gain. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
+  processing (diaPASEF window splitting, MS1 centroiding, calibrated vs linear scales, dnoise) on
+  top of these frames: that is search-engine policy. Merging ddaPASEF MS2 per precursor is here too
+  (`TdfReader::precursor_spectra`), with the same peaks as sage-plus. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
   with `combine_ion_mobility_spectra`, else per TIMS scan.
 - **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Mobilion, Bruker BAF/TSF, mzML, mzMLb, MGF, and
   the Bruker spectra view): msconvert-rs's `SpectrumList` adapters, which are parity-tested against
