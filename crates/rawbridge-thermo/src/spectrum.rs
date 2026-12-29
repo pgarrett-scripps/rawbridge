@@ -143,9 +143,10 @@ fn last_stage(event: &ScanEvent, level: u32) -> Option<&Reaction> {
 /// has it as a double: the first reaction's equals the trailer's (PRIDE
 /// PXD021708 and PXD016766, MassIVE MSV000095009, ProteoWizard's
 /// IT-HCD-SPS.raw), the second's the method's window for the second isolation
-/// (2 m/z in PXD021708, 1850 in MSV000095009). SPS scans have 2 there, as
-/// msconvert writes, also where the method says 3 (PXD016766). In format 64 it
-/// is not the method's width (LTQ Velos: 1 for 2), so it is not used.
+/// (2 m/z in PXD021708, 1850 in MSV000095009). SPS scans have 2 there, also
+/// where the method says 3 (PXD016766); msconvert writes that, or the MS2 width
+/// where it is larger. In format 64 it is not the method's width (LTQ Velos: 1
+/// for 2), so it is not used.
 fn last_stage_width(reaction: &Reaction, version: u32) -> Option<f64> {
     let width = reaction.unknown_double;
     (version == 66 && width.is_finite() && width > 0.0).then_some(width)

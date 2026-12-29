@@ -93,6 +93,18 @@ fn ends_early(path: &Path, e: &rawbridge_thermo::Error) -> bool {
     std::fs::metadata(path).is_ok_and(|file| end > file.len())
 }
 
+/// The analyzer of the scan at `idx`, as the Thermo adapter has it: the scan event's, with the two
+/// kinds of scan whose events have code 6, "any": SRM scans are a triple quadrupole's, LCQ scans an
+/// ion trap's.
+fn scan_analyzer(raw: &RawFileReader, idx: u32) -> Option<rawbridge_thermo::Analyzer> {
+    raw.scan_analyzer(idx as usize).or_else(|| {
+        let preamble = &raw.scan_event_at(idx as usize)?.preamble;
+        (preamble.scan_type() == Some(rawbridge_thermo::ScanType::Srm)
+            && preamble.bytes.get(40) == Some(&6))
+        .then_some(rawbridge_thermo::Analyzer::TQMS)
+    })
+}
+
 impl ThermoBackend {
     pub(crate) fn open(path: &Path, settings: &Settings) -> Result<Self> {
         #[cfg(feature = "msc")]
@@ -143,10 +155,8 @@ impl ThermoBackend {
         #[cfg(not(feature = "thermo-msconvert"))]
         let _: Option<()> = msconvert;
         let pwiz_model = raw.pwiz_instrument_model();
-        let first_analyzer = rawbridge_thermo::pwiz::mass_analyzer_type(
-            raw.scan_events.first().and_then(|e| e.preamble.analyzer()),
-            pwiz_model,
-        );
+        let first_analyzer =
+            rawbridge_thermo::pwiz::mass_analyzer_type(scan_analyzer(&raw, 0), pwiz_model);
         let configured_analyzers =
             rawbridge_thermo::pwiz::configured_analyzers(pwiz_model, first_analyzer);
         Ok(ThermoBackend {
@@ -173,8 +183,8 @@ impl ThermoBackend {
     /// (`rawbridge_thermo::pwiz`, shared with the Thermo adapter).
     fn mass_analyzer(&self, index: usize) -> Option<MassAnalyzer> {
         use rawbridge_thermo::pwiz::{self, MassAnalyzerType as T};
-        let event = self.raw.scan_events.get(*self.scans.get(index)? as usize)?;
-        let scan = pwiz::mass_analyzer_type(event.preamble.analyzer(), self.pwiz_model);
+        let analyzer = scan_analyzer(&self.raw, *self.scans.get(index)?);
+        let scan = pwiz::mass_analyzer_type(analyzer, self.pwiz_model);
         Some(
             match pwiz::scan_configuration_analyzer(scan, &self.configured_analyzers) {
                 T::Orbitrap => MassAnalyzer::Orbitrap,
@@ -437,7 +447,18 @@ impl ThermoBackend {
                     index,
                     message: e.to_string(),
                 })?;
+            // msconvert writes a normalized collision energy as electronvolts; the reader knows.
+            let normalized = s
+                .precursors
+                .first()
+                .filter(|p| p.collision_energy_is_normalized)
+                .and_then(|p| p.collision_energy);
             s.precursors = crate::msc::convert(&m).precursors;
+            for p in &mut s.precursors {
+                p.collision_energy_is_normalized = normalized
+                    .zip(p.collision_energy)
+                    .is_some_and(|(a, b)| (a - b).abs() < 0.01);
+            }
         }
         Ok((s, remarks))
     }

@@ -2258,3 +2258,77 @@ fn pxd000233_lcq_is_read_by_the_library_only() {
 fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
     ptrs.iter().map(|a| &a.data[..]).collect()
 }
+
+/// The library names the analyzer msconvert writes for TSQ scans, whose events are templates, and for
+/// LCQ scans, whose events name none. "LCQ" is a model msconvert does not know: with
+/// `--ignoreUnknownInstrumentError` its analyzer is a linear ion trap, and so it is here.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn library_mass_analyzer_of_tsq_and_lcq_equals_msconvert() {
+    for (accession, name, analyzer) in [
+        ("PXD020246", "joh_wt2_3-1.RAW", "quadrupole"),
+        (
+            "PXD064022",
+            "122323_HbMu_MRM_Assay_Test_B3.raw",
+            "quadrupole",
+        ),
+        (
+            "PXD072595",
+            "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+            "quadrupole",
+        ),
+        ("PXD000187", "AV_120522_Bin4_10.raw", "quadrupole ion trap"),
+        (
+            "PXD000233",
+            "sample31.RAW",
+            "radial ejection linear ion trap",
+        ),
+    ] {
+        let path = public(accession, name);
+        let config = ReaderConfig {
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let run = rawbridge::open(&path).unwrap();
+        for ours in run.headers().map(|s| s.unwrap()) {
+            let theirs = list.spectrum(list.find(&ours.native_id), false).unwrap();
+            let theirs = rawbridge::spectrum_from_msconvert(&theirs);
+            assert_eq!(
+                ours.mass_analyzer, theirs.mass_analyzer,
+                "{name} {}",
+                ours.native_id
+            );
+            let got = ours.mass_analyzer.as_ref().map(|a| a.name());
+            assert_eq!(got, Some(analyzer), "{name} {}", ours.native_id);
+        }
+    }
+}
+
+/// msconvert writes a normalized collision energy as electronvolts; the library says which it is,
+/// wherever the precursors come from.
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn normalized_collision_energy_is_marked_with_msconvert_precursors() {
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+    let path = public("PXD016766", "dq_00096_11cell_90min_sps_A3.raw");
+    let reader = rawbridge::open(&path).unwrap();
+    let msconvert = rawbridge::open_with(&path, &settings).unwrap();
+    let mut marked = 0;
+    for i in 0..300 {
+        let ours = reader.get_metadata(i).unwrap();
+        let theirs = msconvert.get_metadata(i).unwrap();
+        let Some(p) = ours.precursors.first() else {
+            continue;
+        };
+        for q in &theirs.precursors {
+            // The CID energy of the MS2 stage (35) has no label in the trailer.
+            let labelled = p.collision_energy_is_normalized && q.collision_energy == Some(65.0);
+            assert_eq!(q.collision_energy_is_normalized, labelled, "{i}: {q:?}");
+            marked += usize::from(labelled);
+        }
+    }
+    assert!(marked > 0);
+}
