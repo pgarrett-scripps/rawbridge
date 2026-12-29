@@ -582,34 +582,34 @@ impl Spectrum {
 
 /// What a run has read so far. `str` gives the counts and the notes.
 ///
-/// The counts are of reads: a spectrum read twice counts twice.
+/// Every spectrum counts once, at the best it was read: with peaks, else without, else failed.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 struct ReadReport {
     /// The detected format.
     format: Option<String>,
     /// Spectra in the run.
     spectra: usize,
-    /// Reads of a spectrum with peaks.
+    /// Spectra read with peaks.
     read: usize,
-    /// Reads of a spectrum without peaks.
+    /// Spectra read only without peaks.
     metadata_only: usize,
-    /// Both kinds of reads, by MS level.
+    /// Spectra read with or without peaks, by MS level.
     by_ms_level: BTreeMap<u8, usize>,
-    /// Reads that failed.
+    /// Spectra that could not be read.
     failed: usize,
     /// Each kind of failure (digits masked) and how often it happened.
     failures: BTreeMap<String, usize>,
-    /// Reads of a spectrum that `peak_picking` centroided. The notes name the algorithm.
+    /// Spectra that `peak_picking` centroided. The notes name the algorithm.
     centroided: usize,
-    /// Peaks left out for an invalid m/z or intensity, over all reads.
+    /// Peaks left out for an invalid m/z or intensity.
     dropped_peaks: usize,
-    /// Peaks removed by the `denoise` rules, over all reads.
+    /// Peaks removed by the `denoise` rules.
     denoised_peaks: usize,
-    /// Reads without peaks because the file has only a profile of them (Thermo).
+    /// Spectra returned without peaks because the file has only a profile of them (Thermo).
     ///
     /// With `{"peak_picking": {"enabled": True}}` they are centroided instead.
     empty_profile_only: usize,
-    /// Reads of an MSn spectrum without a selected ion m/z.
+    /// MSn spectra without a selected ion m/z.
     msn_without_precursor_mz: usize,
     /// What the file has that is not a spectrum of this run, why, and how many.
     excluded: BTreeMap<String, usize>,
