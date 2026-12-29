@@ -87,6 +87,7 @@ msc-diff = { package = "rawbridge-msc-diff", path = "../diff" }
 rawbridge-thermo = { path = "../rawbridge-thermo" }
 rawbridge-core = { path = "../rawbridge-core" }
 rayon = "1.10"
+peak_alloc = "0.3"
 
 [[example]]
 name = "par"
@@ -104,6 +105,14 @@ required-features = ["waters"]
 
 [[test]]
 name = "ion_mobility"
+required-features = ["agilent", "waters"]
+
+[[test]]
+name = "index_memory"
+required-features = ["agilent", "waters"]
+
+[[test]]
+name = "native_ids"
 required-features = ["agilent", "waters"]
 
 [[test]]
