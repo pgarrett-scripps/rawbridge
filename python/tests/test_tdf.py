@@ -119,8 +119,11 @@ def test_merged_precursors(run: rawbridge.Run, timstof: Path) -> None:
         assert len(s) == len(s.tof_indices) == len(s.intensities)
         assert set(s.frames) <= set(s.windows["frame"])
     without = run.tdf().precursor_spectra(ion_mobility=False)
-    assert all(s.one_over_k0 is None for s in without)
-    assert all(np.array_equal(s.mz, t.mz) for s, t in zip(without, spectra, strict=True))
+    assert len(without) == len(spectra)
+    for i in range(len(spectra)):
+        assert without[i].one_over_k0 is None
+        assert np.array_equal(without[i].mz, spectra[i].mz)
+        assert np.array_equal(without[i].intensities, spectra[i].intensities)
     with pytest.raises(IndexError, match="out of range"):
         spectra[len(spectra)]
     assert spectra[-1].precursor_id == spectra.precursor_ids[-1]
