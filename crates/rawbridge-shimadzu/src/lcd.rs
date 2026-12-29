@@ -65,6 +65,8 @@ const MZ_SCALE: f64 = 1e9;
 /// Numerator of the intensity scale `raw * 100 / divisor` (also the first u64 of
 /// `Centroid SumTIC`, which is checked to equal it).
 const INTENSITY_NUMERATOR: u64 = 100;
+/// Above this divisor every u32 raw intensity rounds to 0; below it the scaling cannot overflow.
+const MAX_INTENSITY_DIVISOR: u64 = 2 * INTENSITY_NUMERATOR * u32::MAX as u64;
 /// Scan polarity (pwiz `Shimadzu::Polarity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {
@@ -421,8 +423,10 @@ fn parse_mass_parameters(b: &[u8]) -> Result<Vec<ScanEvent>> {
             }
         };
         let intensity_divisor = one(140, "intensity divisor")?;
-        if intensity_divisor == 0 {
-            return Err(malformed("scan event intensity divisor is 0"));
+        if !(1..=MAX_INTENSITY_DIVISOR).contains(&intensity_divisor) {
+            return Err(malformed(format!(
+                "scan event intensity divisor is {intensity_divisor}"
+            )));
         }
         let window = (one(80, "window start")?, one(90, "window end")?);
         events.push(ScanEvent {
@@ -1707,6 +1711,41 @@ mod tests {
         assert!(matches!(f[0], (10, PbValue::Fixed64(x)) if f64::from_bits(x) == 1.0));
         assert!(pb_fields(&[0x55, 0, 0, 0, 0]).is_none());
         assert!(pb_fields(&[0x51, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn intensity_divisor_is_bounded() {
+        fn field(number: u64, wire: u64, value: u64, content: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            for mut v in [number << 3 | wire, value] {
+                while v >= 0x80 {
+                    out.push(v as u8 | 0x80);
+                    v >>= 7;
+                }
+                out.push(v as u8);
+            }
+            out.extend(content);
+            out
+        }
+        let parse = |divisor: u64| {
+            let event: Vec<u8> = [(30, 1), (80, 1), (90, 2), (140, divisor)]
+                .iter()
+                .flat_map(|&(n, v)| field(n, 0, v, &[]))
+                .collect();
+            let group = field(10, 2, event.len() as u64, &event);
+            let mut b = b"CQTFLParameters\0".to_vec();
+            b.resize(64, 0);
+            b.extend(field(120, 2, group.len() as u64, &group));
+            parse_mass_parameters(&b).map(|e| e[0])
+        };
+        // the largest divisor that leaves the largest raw intensity above 0
+        let largest = MAX_INTENSITY_DIVISOR;
+        let ev = parse(largest).unwrap();
+        assert_eq!(LcdFile::scale(&ev, u64::from(u32::MAX)), 1);
+        for divisor in [0, largest + 1, 1 << 63, u64::MAX] {
+            let e = parse(divisor).expect_err("divisor out of range");
+            assert!(e.to_string().contains("intensity divisor"), "{e}");
+        }
     }
 
     #[test]

@@ -505,6 +505,93 @@ fn calibration_inputs_have_no_silent_default() {
     assert!(!without_cache("cache-missing-unreadable", Some(&[0xFF; 8])));
 }
 
+fn varint(mut v: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while v >= 0x80 {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+    out
+}
+
+fn read_varint(b: &[u8], i: &mut usize) -> u64 {
+    let (mut v, mut shift) = (0, 0);
+    loop {
+        let c = b[*i];
+        *i += 1;
+        v |= u64::from(c & 0x7F) << shift;
+        shift += 7;
+        if c & 0x80 == 0 {
+            return v;
+        }
+    }
+}
+
+/// The protocol-buffers message `b` with every varint field at `path` set to `value`.
+fn with_varint(b: &[u8], path: &[u64], value: u64) -> Vec<u8> {
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        let start = i;
+        let key = read_varint(b, &mut i);
+        let content = i;
+        match key & 7 {
+            0 => {
+                read_varint(b, &mut i);
+            }
+            1 => i += 8,
+            2 => i += read_varint(b, &mut i) as usize,
+            w => panic!("wire type {w}"),
+        }
+        if key >> 3 != path[0] {
+            out.extend(&b[start..i]);
+            continue;
+        }
+        out.extend(varint(key));
+        if path.len() == 1 {
+            out.extend(varint(value));
+        } else {
+            let mut from = content;
+            read_varint(b, &mut from);
+            let inner = with_varint(&b[from..i], &path[1..], value);
+            out.extend(varint(inner.len() as u64));
+            out.extend(inner);
+        }
+    }
+    out
+}
+
+/// An intensity divisor (field 140 of a scan event) that makes every intensity 0, or overflows
+/// the scaling, is an error, not a panic or a spectrum of zeros.
+#[test]
+fn intensity_divisor_too_large_is_an_error() {
+    if !present(&[&data().join(format!("{QTOF}.lcd"))]) {
+        return;
+    }
+    const PARAMETERS: &str = "/QTFL RawData/Mass Parameters";
+    let mut original = Vec::new();
+    let mut c = cfb::open(data().join(format!("{QTOF}.lcd"))).unwrap();
+    std::io::Read::read_to_end(&mut c.open_stream(PARAMETERS).unwrap(), &mut original).unwrap();
+    let (header, message) = original.split_at(64);
+    // the edit itself does not break the file
+    assert_eq!(with_varint(message, &[120, 10, 141], 0), message);
+    for divisor in [1 << 63, u64::MAX, 200 * u64::from(u32::MAX) + 1] {
+        let edited = [header, &with_varint(message, &[120, 10, 140], divisor)].concat();
+        let r = std::panic::catch_unwind(|| {
+            let msd = open_edited("divisor", |c| write_stream(c, PARAMETERS, &edited))
+                .map_err(|e| e.to_string())?;
+            let list = msd.run.spectrum_list_ptr.unwrap();
+            list.spectrum(0, true)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        let e = r
+            .unwrap_or_else(|_| panic!("divisor {divisor} panics"))
+            .expect_err("a spectrum of zeros");
+        assert!(e.contains("intensity divisor"), "{divisor}: {e}");
+    }
+}
+
 /// The numbers of a spectrum's or chromatogram's arrays.
 fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
     ptrs.iter().map(|a| &a.data[..]).collect()
