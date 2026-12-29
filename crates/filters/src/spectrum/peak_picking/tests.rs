@@ -60,6 +60,20 @@ fn local_maximum_peak_detector() {
     );
 }
 
+/// Window size 0 is window size 1 (no flank: every sample is a peak), not a panic.
+#[test]
+fn local_maximum_window_size_zero() {
+    let (x, y) = ([100.0, 100.1, 100.2], [10.0, 0.0, 5.0]);
+    let detect = |window| {
+        let (mut xo, mut yo) = (Vec::new(), Vec::new());
+        LocalMaximumPeakDetector::new(window)
+            .detect(&x, &y, &mut xo, &mut yo)
+            .unwrap();
+        (xo, yo)
+    };
+    assert_eq!(detect(0), detect(1));
+}
+
 #[test]
 fn zero_sample_filler() {
     // ZeroSampleFillerTest.cpp (the small cases)
