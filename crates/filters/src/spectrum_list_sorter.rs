@@ -106,8 +106,8 @@ impl SpectrumListSorter {
 
         if n >= 2 {
             // determine the minimum detail level needed using the first two spectra
-            let id0 = original.spectrum_identity(0)?.clone();
-            let id1 = original.spectrum_identity(1)?.clone();
+            let id0 = original.make_spectrum_identity(0)?;
+            let id1 = original.make_spectrum_identity(1)?;
             if predicate.less_identity(&id0, &id1).is_none() {
                 let mut detail_level = DetailLevel::InstantMetadata;
                 loop {
@@ -134,7 +134,7 @@ impl SpectrumListSorter {
                 });
             } else {
                 let ids = (0..n)
-                    .map(|i| Ok(original.spectrum_identity(i)?.clone()))
+                    .map(|i| Ok(original.make_spectrum_identity(i)?))
                     .collect::<Result<Vec<_>>>()?;
                 sort(&mut index_map, &mut |a, b| {
                     predicate.less_identity(&ids[a], &ids[b]) == Some(true)
@@ -144,7 +144,7 @@ impl SpectrumListSorter {
 
         let mut spectrum_identities = Vec::with_capacity(n);
         for (i, &orig) in index_map.iter().enumerate() {
-            let mut id = original.spectrum_identity(orig)?.clone();
+            let mut id = original.make_spectrum_identity(orig)?;
             id.index = i;
             spectrum_identities.push(id);
         }

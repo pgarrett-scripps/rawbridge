@@ -373,8 +373,8 @@ fn write_spectrum_list(
                     Ok(s) => s,
                     Err(e) if st.continue_on_error => {
                         let sid = list
-                            .spectrum_identity(i)
-                            .map(|s| s.id.clone())
+                            .make_spectrum_identity(i)
+                            .map(|s| s.id)
                             .unwrap_or_default();
                         (st.log)(&format!("Skipping spectrum {i} \"{sid}\": {e}"));
                         skipped += 1;
@@ -576,7 +576,7 @@ pub fn write_mzmlb_with_backend(
             let mut spot_ids = Vec::new();
             let mut has_spot_ids = false;
             for i in 0..spectrum_positions.len() - 1 {
-                let si = list.spectrum_identity(i)?;
+                let si = list.make_spectrum_identity(i)?;
                 id_refs.extend_from_slice(si.id.as_bytes());
                 id_refs.push(0);
                 if !si.spot_id.is_empty() {

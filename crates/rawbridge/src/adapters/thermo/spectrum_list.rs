@@ -1269,6 +1269,12 @@ pub fn get_multi_fill_times(multi_fill: &str) -> std::result::Result<Vec<f64>, S
     Ok(fill_times)
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Thermo::spectrumIdentity()] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListThermo {
     fn size(&self) -> usize {
         self.index.len()
@@ -1277,11 +1283,13 @@ impl SpectrumList for SpectrumListThermo {
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         self.identities
             .get(index, |i| self.native_id(i))
-            .ok_or_else(|| {
-                runtime(format!(
-                    "[SpectrumList_Thermo::spectrumIdentity()] Bad index: {index}"
-                ))
-            })
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {

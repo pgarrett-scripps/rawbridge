@@ -33,14 +33,27 @@ impl LazyIdentities {
         let chunk = self.chunks.get(index / CHUNK)?.get_or_init(|| {
             let start = index / CHUNK * CHUNK;
             (start..self.size.min(start + CHUNK))
-                .map(|index| SpectrumIdentity {
-                    index,
-                    id: native_id(index),
-                    ..Default::default()
-                })
+                .map(|index| identity(index, native_id(index)))
                 .collect()
         });
         chunk.get(index % CHUNK)
+    }
+
+    /// [`get`](Self::get) without keeping anything.
+    pub(crate) fn make(
+        &self,
+        index: usize,
+        native_id: impl Fn(usize) -> String,
+    ) -> Option<SpectrumIdentity> {
+        (index < self.size).then(|| identity(index, native_id(index)))
+    }
+}
+
+fn identity(index: usize, id: String) -> SpectrumIdentity {
+    SpectrumIdentity {
+        index,
+        id,
+        ..Default::default()
     }
 }
 

@@ -856,6 +856,12 @@ impl StoredCentroids for SpectrumListAgilent {
     }
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Agilent::spectrumIdentity] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListAgilent {
     fn size(&self) -> usize {
         self.size
@@ -866,11 +872,15 @@ impl SpectrumList for SpectrumListAgilent {
             .get(index, |i| {
                 self.native_id(i, &self.entry(i).expect("i < size"))
             })
-            .ok_or_else(|| {
-                runtime(format!(
-                    "[SpectrumList_Agilent::spectrumIdentity] Bad index: {index}"
-                ))
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| {
+                self.native_id(i, &self.entry(i).expect("i < size"))
             })
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {

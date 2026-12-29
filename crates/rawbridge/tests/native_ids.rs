@@ -33,6 +33,7 @@ fn check(reader: &dyn Reader, path: &Path, config: &ReaderConfig, first: &str, l
     for i in 0..size {
         let identity = list.spectrum_identity(i).unwrap();
         assert_eq!(identity.index, i, "{what}");
+        assert_eq!(&list.make_spectrum_identity(i).unwrap(), identity, "{what}");
         assert_eq!(list.find(&identity.id), i, "{what}: {}", identity.id);
         for other in [
             format!("{} ", identity.id),
@@ -53,6 +54,7 @@ fn check(reader: &dyn Reader, path: &Path, config: &ReaderConfig, first: &str, l
     assert_eq!((id(0), id(size - 1)), (first, last), "{what}");
     for i in [size, usize::MAX] {
         assert!(list.spectrum_identity(i).is_err(), "{what}");
+        assert!(list.make_spectrum_identity(i).is_err(), "{what}");
         assert!(list.spectrum(i, false).is_err(), "{what}");
         assert_eq!(list.known_ms_level(i), None, "{what}");
     }

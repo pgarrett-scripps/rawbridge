@@ -1128,6 +1128,13 @@ impl SpectrumList for SpectrumListMzRefiner {
         self.base.inner.spectrum_identity(index)
     }
 
+    fn make_spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<SpectrumIdentity> {
+        self.base.inner.make_spectrum_identity(index)
+    }
+
     fn spectrum(
         &self,
         index: usize,

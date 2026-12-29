@@ -94,15 +94,27 @@ impl SpectrumListBruker {
         self.identities[c].get_or_init(|| {
             let start = c * CHUNK;
             let end = (start + CHUNK).min(self.size);
-            (start..end)
-                .map(|i| SpectrumIdentity {
-                    index: i,
-                    id: self.native_id(i),
-                    spot_id: self.spot_id(i),
-                    source_file_position: -1,
-                })
-                .collect()
+            (start..end).map(|i| self.identity(i)).collect()
         })
+    }
+
+    /// The identity of spectrum `index`, which must be less than `size`.
+    fn identity(&self, index: usize) -> SpectrumIdentity {
+        SpectrumIdentity {
+            index,
+            id: self.native_id(index),
+            spot_id: self.spot_id(index),
+            source_file_position: -1,
+        }
+    }
+
+    fn check_index(&self, index: usize) -> Result<()> {
+        if index >= self.size {
+            return Err(Error::Runtime(format!(
+                "[SpectrumList_Bruker::spectrumIdentity()] Bad index: {index}"
+            )));
+        }
+        Ok(())
     }
 
     /// pwiz `spectrum(index, DetailLevel, msLevelsToCentroid)`: the vendor-centroiding entry
@@ -156,12 +168,13 @@ impl SpectrumList for SpectrumListBruker {
     }
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
-        if index >= self.size {
-            return Err(Error::Runtime(format!(
-                "[SpectrumList_Bruker::spectrumIdentity()] Bad index: {index}"
-            )));
-        }
+        self.check_index(index)?;
         Ok(&self.chunk(index / CHUNK)[index % CHUNK])
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.check_index(index)?;
+        Ok(self.identity(index))
     }
 
     fn find(&self, id: &str) -> usize {

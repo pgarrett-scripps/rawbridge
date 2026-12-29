@@ -845,6 +845,12 @@ impl SpectrumListWaters {
     }
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Waters::spectrumIdentity()] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListWaters {
     fn size(&self) -> usize {
         self.size
@@ -853,11 +859,13 @@ impl SpectrumList for SpectrumListWaters {
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         self.identities
             .get(index, |i| self.native_id(i))
-            .ok_or_else(|| {
-                runtime(format!(
-                    "[SpectrumList_Waters::spectrumIdentity()] Bad index: {index}"
-                ))
-            })
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {
