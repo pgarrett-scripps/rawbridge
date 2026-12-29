@@ -20,7 +20,7 @@ pub struct ReadReport {
     /// Spectra returned with peaks.
     pub read: usize,
     /// Spectra returned only without peaks: by [`crate::Run::get_metadata`] or [`crate::Run::headers`], or
-    /// by setting (Thermo MS1 with `decode_ms1 = false`).
+    /// by setting ([`Settings::decode_ms1`](crate::Settings::decode_ms1)).
     pub metadata_only: usize,
     /// Spectra returned with or without peaks, by MS level.
     pub by_ms_level: BTreeMap<u8, usize>,

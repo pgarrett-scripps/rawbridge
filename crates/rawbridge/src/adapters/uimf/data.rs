@@ -381,16 +381,14 @@ fn frames(db: &MetadataDatabase) -> Result<HashMap<i32, Result<Frame>>> {
 
 impl UimfFile {
     pub fn open(path: &Path) -> Result<Self> {
-        let db = MetadataDatabase::with_limits(
-            path,
-            MetadataLimits {
-                // Rows are read one at a time and are bounded by the file; a run holds up to
-                // some hundred scans in each of thousands of frames.
-                max_rows: 100_000_000,
-                query_timeout: Duration::from_secs(3600),
-                ..Default::default()
-            },
-        )
+        let db = MetadataDatabase::with_limits(path, {
+            let mut limits = MetadataLimits::default();
+            // Rows are read one at a time and are bounded by the file; a run holds up to
+            // some hundred scans in each of thousands of frames.
+            limits.max_rows = 100_000_000;
+            limits.query_timeout = Duration::from_secs(3600);
+            limits
+        })
         .map_err(db_error)?;
         let globals = Globals::read(&db)?;
         let stored_frames = frames(&db)?;

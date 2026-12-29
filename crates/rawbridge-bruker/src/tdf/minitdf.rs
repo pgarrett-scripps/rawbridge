@@ -18,6 +18,7 @@ const SUFFIX: &str = "ms2spectrum";
 
 /// One row of the `ms2spectrum.parquet` precursor table.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MiniTdfPrecursor {
     /// `Id`.
     pub id: u64,
@@ -56,6 +57,7 @@ impl MiniTdfPrecursor {
 
 /// A decoded miniTDF spectrum. m/z values are stored as `f64`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MiniTdfSpectrum {
     pub index: usize,
     pub mz: Vec<f64>,

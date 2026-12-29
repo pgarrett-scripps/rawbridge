@@ -93,10 +93,8 @@ fn rejects_corrupt_blobs_and_enforces_limits() {
         ErrorKind::CorruptData
     );
 
-    let limits = Limits {
-        max_peaks: 3,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_peaks = 3;
     let reader = MiniTdfReader::with_limits(fixture(), limits).unwrap();
     assert_eq!(
         reader.read_spectrum(0).unwrap_err().kind(),

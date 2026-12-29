@@ -2,7 +2,8 @@
 use crate::tdf::{Error, Result, field, invalid};
 
 /// One `MzCalibration` row, typed. Column names follow the TDF schema.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MzCalibration {
     pub id: u64,
     pub model_type: i64,

@@ -49,6 +49,8 @@ pub(crate) struct MscBackend {
     /// without reading the rest.
     pub(crate) unfiltered: SpectrumListPtr,
     chromatograms: MscChromatograms,
+    /// [`crate::Settings::decode_ms1`].
+    decode_ms1: bool,
     format: Format,
     /// The instrument, software and start time msconvert writes.
     metadata: rawbridge_msdata::model::MSData,
@@ -110,7 +112,7 @@ impl MscBackend {
             feature: format.feature(),
         })?;
         let filter = peak_picking_filter(&settings.peak_picking)?;
-        Self::open_with_reader(
+        let mut run = Self::open_with_reader(
             path,
             format,
             reader.as_ref(),
@@ -123,7 +125,9 @@ impl MscBackend {
                 crate::truncated::check(path, format, None).unwrap_or(e)
             }
             e => e,
-        })
+        })?;
+        run.decode_ms1 = settings.decode_ms1;
+        Ok(run)
     }
 
     /// Open run `run` of `path` with a given msconvert reader and config, wrapping the spectrum
@@ -210,6 +214,7 @@ impl MscBackend {
             truncated: std::sync::OnceLock::new(),
             list,
             unfiltered,
+            decode_ms1: true,
             format,
             chromatograms: MscChromatograms {
                 path: path.to_path_buf(),
@@ -301,8 +306,15 @@ impl MscBackend {
             .truncated
             .get_or_init(|| crate::truncated::missing(&self.path, self.format));
         match truncated {
-            Some(detail) => {
-                crate::truncated::error(&self.path, self.format, Some(index), detail.clone())
+            Some(missing) => {
+                // the spectrum can have failed for another reason
+                // the error names the path already
+                let path = self.path.display();
+                let said = message
+                    .replace(&format!("{path}{}", std::path::MAIN_SEPARATOR), "")
+                    .replace(&format!("{path}: "), "");
+                let detail = format!("{said}; {missing}");
+                crate::truncated::error(&self.path, self.format, Some(index), detail)
             }
             None => Error::Spectrum {
                 path: self.path.clone(),
@@ -535,17 +547,15 @@ impl Backend for MscBackend {
     }
 
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
-        let s = self
-            .list
-            .spectrum(index, peaks)
-            .map_err(|e| self.spectrum_error(index, e.to_string()))?;
-        let mut out = convert(&s);
-        out.metadata_only = !peaks;
-        let remarks = crate::Remarks {
-            picked: peaks && self.is_picked(&s),
-            ..crate::Remarks::default()
-        };
-        Ok((out, remarks))
+        if peaks && !self.decode_ms1 {
+            let metadata = match self.ms_level(index) {
+                Some(1) => true,
+                Some(_) => false,
+                None => self.read(index, false)?.0.ms_level == 1,
+            };
+            return self.read(index, !metadata);
+        }
+        self.read(index, peaks)
     }
 
     fn ms_level(&self, index: usize) -> Option<u8> {
@@ -562,6 +572,23 @@ impl Backend for MscBackend {
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let identity = self.list.make_spectrum_identity(index).ok()?;
         Some(identity.id.into())
+    }
+}
+
+impl MscBackend {
+    /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
+        let s = self
+            .list
+            .spectrum(index, peaks)
+            .map_err(|e| self.spectrum_error(index, e.to_string()))?;
+        let mut out = convert(&s);
+        out.metadata_only = !peaks;
+        let remarks = crate::Remarks {
+            picked: peaks && self.is_picked(&s),
+            ..crate::Remarks::default()
+        };
+        Ok((out, remarks))
     }
 }
 

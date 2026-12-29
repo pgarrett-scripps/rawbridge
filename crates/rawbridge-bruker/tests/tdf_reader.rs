@@ -97,22 +97,18 @@ fn missing_database_is_not_created_and_limits_are_enforced() {
     assert!(MetadataDatabase::open(dir.path().join("missing.db")).is_err());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     assert!(
-        TdfReader::with_limits(
-            fixture(),
-            Limits {
-                max_peaks: 2,
-                ..Limits::default()
-            }
-        )
+        TdfReader::with_limits(fixture(), {
+            let mut limits = Limits::default();
+            limits.max_peaks = 2;
+            limits
+        })
         .is_err()
     );
-    let reader = TdfReader::with_limits(
-        fixture(),
-        Limits {
-            max_decompressed_bytes: 4,
-            ..Limits::default()
-        },
-    )
+    let reader = TdfReader::with_limits(fixture(), {
+        let mut limits = Limits::default();
+        limits.max_decompressed_bytes = 4;
+        limits
+    })
     .unwrap();
     assert!(reader.read_frame(10).is_err());
 }
@@ -192,14 +188,12 @@ fn mobility_matches_sage_plus_sdk_reference_including_boundaries() {
 fn metadata_limits_stop_large_values_rows_and_long_reads() {
     use rawbridge_bruker::tdf::MetadataLimits;
     let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
-    let db = MetadataDatabase::with_limits(
-        &path,
-        MetadataLimits {
-            max_value_bytes: 1024,
-            max_pages_read: 8,
-            ..MetadataLimits::default()
-        },
-    )
+    let db = MetadataDatabase::with_limits(&path, {
+        let mut limits = MetadataLimits::default();
+        limits.max_value_bytes = 1024;
+        limits.max_pages_read = 8;
+        limits
+    })
     .unwrap();
     assert!(
         db.table("Oversized")
@@ -210,23 +204,19 @@ fn metadata_limits_stop_large_values_rows_and_long_reads() {
     assert!(db.table("Expensive").is_err());
     // An interrupted statement must not poison later metadata queries.
     assert_eq!(db.table("Frames").unwrap().len(), 2);
-    let db = MetadataDatabase::with_limits(
-        &path,
-        MetadataLimits {
-            max_rows: 20,
-            ..MetadataLimits::default()
-        },
-    )
+    let db = MetadataDatabase::with_limits(&path, {
+        let mut limits = MetadataLimits::default();
+        limits.max_rows = 20;
+        limits
+    })
     .unwrap();
     assert_eq!(db.table("Frames").unwrap().len(), 2);
     assert!(db.table("ManyRows").is_err());
-    let db = MetadataDatabase::with_limits(
-        &path,
-        MetadataLimits {
-            max_materialized_bytes: 1024,
-            ..MetadataLimits::default()
-        },
-    )
+    let db = MetadataDatabase::with_limits(&path, {
+        let mut limits = MetadataLimits::default();
+        limits.max_materialized_bytes = 1024;
+        limits
+    })
     .unwrap();
     assert!(db.table("Oversized").is_err());
 }
@@ -252,21 +242,23 @@ fn source_mass_model_uses_temperature_and_canonical_column_names() {
 
 fn mz_calibration(value: &serde_json::Value) -> MzCalibration {
     let n = |key: &str| value[key].as_f64().unwrap();
-    MzCalibration {
-        id: 1,
-        model_type: value["ModelType"].as_i64().unwrap(),
-        digitizer_timebase: n("DigitizerTimebase"),
-        digitizer_delay: n("DigitizerDelay"),
-        t1: n("T1"),
-        t2: n("T2"),
-        dc1: n("dC1"),
-        dc2: n("dC2"),
-        c0: n("C0"),
-        c1: n("C1"),
-        c2: n("C2"),
-        c3: n("C3"),
-        c4: n("C4"),
-        c5_to_c14: [None; 10],
+    {
+        let mut calibration = MzCalibration::default();
+        calibration.id = 1;
+        calibration.model_type = value["ModelType"].as_i64().unwrap();
+        calibration.digitizer_timebase = n("DigitizerTimebase");
+        calibration.digitizer_delay = n("DigitizerDelay");
+        calibration.t1 = n("T1");
+        calibration.t2 = n("T2");
+        calibration.dc1 = n("dC1");
+        calibration.dc2 = n("dC2");
+        calibration.c0 = n("C0");
+        calibration.c1 = n("C1");
+        calibration.c2 = n("C2");
+        calibration.c3 = n("C3");
+        calibration.c4 = n("C4");
+        calibration.c5_to_c14 = [None; 10];
+        calibration
     }
 }
 
@@ -327,14 +319,13 @@ fn inverse_mobility_matches_bruker_sdk() {
 
 #[test]
 fn concurrent_metadata_queries_keep_independent_budgets() {
-    let db = MetadataDatabase::with_limits(
-        fixture().parent().unwrap().join("limits.d/analysis.tdf"),
-        rawbridge_bruker::tdf::MetadataLimits {
-            max_pages_read: 8,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let db =
+        MetadataDatabase::with_limits(fixture().parent().unwrap().join("limits.d/analysis.tdf"), {
+            let mut limits = rawbridge_bruker::tdf::MetadataLimits::default();
+            limits.max_pages_read = 8;
+            limits
+        })
+        .unwrap();
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
@@ -385,13 +376,11 @@ fn malformed_calibration_stays_lazy_and_never_leaves_a_partial_cache() {
 #[test]
 fn contextual_errors_distinguish_limits_from_corruption_and_keep_sources() {
     use rawbridge_bruker::tdf::{Error, ErrorKind};
-    let error = match TdfReader::with_limits(
-        fixture(),
-        Limits {
-            max_peaks: 2,
-            ..Default::default()
-        },
-    ) {
+    let error = match TdfReader::with_limits(fixture(), {
+        let mut limits = Limits::default();
+        limits.max_peaks = 2;
+        limits
+    }) {
         Ok(_) => panic!("peak ceiling was ignored"),
         Err(error) => error,
     };
@@ -441,14 +430,12 @@ fn contextual_errors_distinguish_limits_from_corruption_and_keep_sources() {
 fn metadata_limits_and_invalid_database_have_actionable_locations() {
     use rawbridge_bruker::tdf::{Error, ErrorKind, MetadataLimits};
     let path = fixture().parent().unwrap().join("limits.d/analysis.tdf");
-    let db = MetadataDatabase::with_limits(
-        &path,
-        MetadataLimits {
-            max_value_bytes: 1024,
-            max_pages_read: 8,
-            ..Default::default()
-        },
-    )
+    let db = MetadataDatabase::with_limits(&path, {
+        let mut limits = MetadataLimits::default();
+        limits.max_value_bytes = 1024;
+        limits.max_pages_read = 8;
+        limits
+    })
     .unwrap();
     let value_error = db.table("Oversized").unwrap_err();
     assert_eq!(value_error.kind(), ErrorKind::ResourceLimit);
@@ -560,9 +547,11 @@ fn typed_tables_follow_the_bruker_schema() {
     assert_eq!(precursors[1].parent, Some(10));
     assert_eq!(
         reader.dia_frame_msms_info().unwrap(),
-        [DiaFrameMsMsInfo {
-            frame: 42,
-            window_group: 1
+        [{
+            let mut info = DiaFrameMsMsInfo::default();
+            info.frame = 42;
+            info.window_group = 1;
+            info
         }]
     );
     let windows = reader.dia_frame_msms_windows().unwrap();
@@ -577,7 +566,11 @@ fn typed_tables_follow_the_bruker_schema() {
     );
     assert_eq!(
         reader.dia_frame_msms_window_groups().unwrap(),
-        [DiaFrameMsMsWindowGroup { id: 1 }]
+        [{
+            let mut group = DiaFrameMsMsWindowGroup::default();
+            group.id = 1;
+            group
+        }]
     );
     // SQLite integers in REAL coefficient columns are numbers.
     let tims = reader.tims_calibrations().unwrap();

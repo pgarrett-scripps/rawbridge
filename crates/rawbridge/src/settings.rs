@@ -25,7 +25,15 @@ pub struct Settings {
     /// PASEF frame. Default `true`, for every vendor: Bruker timsTOF, Waters, Agilent,
     /// Mobilion and UIMF. `false` gives one spectrum per mobility scan, as msconvert does without
     /// `--combineIonMobilitySpectra`: millions of spectra on a real run.
+    ///
+    /// It has no effect on the frames of [`Run::tdf`](crate::Run::tdf).
     pub combine_ion_mobility_spectra: bool,
+    /// Decode the peaks of MS1 spectra. Default `true`. `false` returns MS1 spectra as
+    /// [`Run::get_metadata`](crate::Run::get_metadata) does
+    /// ([`Spectrum::metadata_only`](crate::Spectrum::metadata_only)), and all others with their
+    /// peaks: for a search of MS2 spectra that still needs the retention times of the MS1 scans. It
+    /// has no effect on the frames of [`Run::tdf`](crate::Run::tdf).
+    pub decode_ms1: bool,
     /// Thermo `.raw`.
     pub thermo: ThermoSettings,
     /// Bruker `.d` (TDF, TSF, BAF).
@@ -65,6 +73,18 @@ pub struct Settings {
     former_mobilion: Moved,
 }
 
+/// The former place of [`Settings::decode_ms1`], as [`Moved`].
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MovedDecodeMs1;
+
+impl<'de> Deserialize<'de> for MovedDecodeMs1 {
+    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+        Err(serde::de::Error::custom(
+            "decode_ms1 is no longer a Thermo setting: set it beside the vendor sections, for every format",
+        ))
+    }
+}
+
 /// The former place of [`Settings::combine_ion_mobility_spectra`]. Reading it from a config file is an
 /// error that names the new one.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -82,6 +102,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             combine_ion_mobility_spectra: true,
+            decode_ms1: true,
             thermo: ThermoSettings::default(),
             bruker: BrukerSettings::default(),
             waters: WatersSettings::default(),
@@ -185,10 +206,6 @@ pub struct ThermoSettings {
     /// peak picking:
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,
-    /// Decode the peaks of MS1 scans. Default `true`. A search that reads only MS2
-    /// can skip MS1 peak decoding and still keep the MS1 scans (metadata only,
-    /// [`crate::Spectrum::metadata_only`]) so the run is still dated.
-    pub decode_ms1: bool,
     /// Keep SIM scans as spectra. Default `true`. `false`
     /// leaves them out as msconvert does (it reports SIM scans as chromatograms); the read report
     /// counts them under `excluded`.
@@ -198,6 +215,9 @@ pub struct ThermoSettings {
     /// window, a monoisotopic m/z outside the isolation window reset to the isolation m/z,
     /// precursor intensity from the survey scan, and the precursor scan found by search.
     pub precursors: ThermoPrecursors,
+    /// The former place of [`Settings::decode_ms1`].
+    #[serde(rename = "decode_ms1", skip_serializing)]
+    former_decode_ms1: MovedDecodeMs1,
 }
 
 /// Source of Thermo precursors; see [`ThermoSettings::precursors`].
@@ -216,9 +236,9 @@ impl Default for ThermoSettings {
     fn default() -> Self {
         ThermoSettings {
             centroid: true,
-            decode_ms1: true,
             include_sim: true,
             precursors: ThermoPrecursors::Reader,
+            former_decode_ms1: MovedDecodeMs1,
         }
     }
 }
@@ -428,9 +448,12 @@ mod tests {
 
     #[test]
     fn partial_config_keeps_defaults() {
-        let s: Settings = serde_json::from_str(r#"{"thermo": {"decode_ms1": false}}"#).unwrap();
+        let s: Settings = serde_json::from_str(r#"{"decode_ms1": false}"#).unwrap();
         assert!(s.thermo.centroid);
-        assert!(!s.thermo.decode_ms1);
+        assert!(!s.decode_ms1);
+        let former = serde_json::from_str::<Settings>(r#"{"thermo": {"decode_ms1": false}}"#);
+        let message = former.unwrap_err().to_string();
+        assert!(message.contains("beside the vendor sections"), "{message}");
         assert!(s.combine_ion_mobility_spectra);
         assert!(serde_json::from_str::<Settings>(r#"{"thermo": {"nope": 1}}"#).is_err());
         assert!(!s.peak_picking.enabled);

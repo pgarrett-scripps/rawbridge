@@ -355,7 +355,7 @@ fn thermo_equals_msconvert() {
     let settings = {
         let mut s = Settings::default();
         s.thermo.centroid = false;
-        s.thermo.decode_ms1 = true;
+        s.decode_ms1 = true;
         s.thermo.include_sim = false;
         s.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
         s
@@ -805,7 +805,23 @@ fn errors_are_typed() {
     }
 }
 
-/// The read report counts what was read; Thermo `decode_ms1 = false` keeps MS1 as metadata.
+/// A scan the file calls centroid but stores as a profile only counts as centroided by the picker.
+#[cfg(all(feature = "thermo", feature = "msc"))]
+#[test]
+fn a_picked_scan_labelled_centroid_is_counted() {
+    let Some(path) = fixture("Thermo", "IT-HCD-SPS.raw") else {
+        return;
+    };
+    let stored = rawbridge::open(&path).unwrap().get(0).unwrap();
+    assert!(stored.centroided && stored.is_empty());
+    let mut settings = Settings::default();
+    settings.peak_picking.enabled = true;
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    assert!(!run.get(0).unwrap().is_empty());
+    assert_eq!(run.read_report().centroided, 1);
+}
+
+/// The read report counts what was read; `decode_ms1 = false` keeps MS1 as metadata.
 #[cfg(feature = "thermo")]
 #[test]
 fn read_report_and_metadata_only() {
@@ -814,7 +830,7 @@ fn read_report_and_metadata_only() {
     };
     let settings = {
         let mut s = Settings::default();
-        s.thermo.decode_ms1 = false;
+        s.decode_ms1 = false;
         s
     };
     let run = rawbridge::open_with(&path, &settings).unwrap();
@@ -986,6 +1002,8 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
             assert_eq!(got.intensity, want.intensity, "{}", got.native_id);
         }
         assert_eq!(run.read_report().empty_profile_only, 0);
+        let empty = stored.iter().filter(|s| s.is_empty()).count();
+        assert_eq!(run.read_report().centroided, empty);
         assert!(warnings(&run).is_empty());
     }
 
@@ -1013,7 +1031,7 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
 
     // a search that skips MS1 is told about its MS2 scans only
     let mut settings = Settings::default();
-    settings.thermo.decode_ms1 = false;
+    settings.decode_ms1 = false;
     let run = rawbridge::open_with(&path, &settings).unwrap();
     assert_eq!(run.spectra().filter(Result::is_err).count(), 0);
     assert_eq!(run.read_report().empty_profile_only, 14);

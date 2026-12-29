@@ -292,6 +292,7 @@ impl TofCalibration {
 
 /// Temperature drift compensation of the time-of-flight constants.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct DriftSettings {
     /// Reference temperatures 1 and 2.
     pub reference: (f64, f64),

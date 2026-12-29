@@ -199,6 +199,7 @@ type RawScan = (Vec<(f64, f64)>, Vec<u16>);
 /// Nothing is sorted, dropped, rounded to single precision or lock-mass corrected; the vectors
 /// have one entry per stored value (`flags` is empty unless the function stores 12-byte values).
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct RawPoints {
     /// Mass as stored in `_FUNCnnn.DAT`.
     pub mass: Vec<f64>,

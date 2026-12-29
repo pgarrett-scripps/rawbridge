@@ -14,6 +14,7 @@ use std::{
 /// Bounds for reading one metadata table. A record is never assembled larger
 /// than `max_materialized_bytes` plus a header, and never larger than the file.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct MetadataLimits {
     pub max_rows: usize,
     pub max_columns: usize,

@@ -84,6 +84,7 @@ const Q_TOLERANCE: u64 = 500;
 
 /// One SRM transition (pwiz `SRMTransition`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SrmTransition {
     /// Precursor m/z.
     pub q1: f64,

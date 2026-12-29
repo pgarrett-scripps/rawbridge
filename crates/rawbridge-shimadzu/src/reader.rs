@@ -11,6 +11,7 @@ use crate::{
 
 /// An open `.lcd` file: one of the four data kinds, with the same methods.
 #[allow(clippy::large_enum_variant)] // made once per file
+#[non_exhaustive]
 pub enum Reader {
     /// LCMS-9030 Q-TOF.
     Qtof(LcdFile),

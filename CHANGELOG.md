@@ -59,9 +59,15 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   default, replaces the setting of the same name in the Bruker, Waters, Agilent and Mobilion sections; Waters, Agilent,
   Mobilion and UIMF gave one spectrum per mobility scan before. The `mobilion` section, now empty, is gone. A config file with a
   former key is refused. `rawbridge convert` is unchanged.
+- **Library: `decode_ms1` is a setting of every format,** `Settings::decode_ms1`, no longer of the Thermo section only. `false`
+  returns MS1 spectra as metadata and all others with peaks, reading each once. A config file with `thermo.decode_ms1` is refused.
 - **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
   measured value.
 - **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
+- **More public types are `#[non_exhaustive]`,** so fields and variants can be added: of the timsTOF reader `PrecursorMerging`,
+  `PrecursorSpectrum`, `Limits`, `MetadataLimits`, `MzCalibration`, `Frame`, `DecodeBuffers`, `DiaFrameMsMsInfo`,
+  `DiaFrameMsMsWindowGroup` and the miniTDF types, and others in the Shimadzu, Thermo, Waters and BAF readers. Those a caller
+  builds have a `Default`: assign to its fields.
 - **timsTOF: `convert` uses its worker threads** for one spectrum per TIMS scan. Spectra are handed over in batches,
   worker threads write their XML, and each thread keeps one zlib encoder. The output is the same bytes.
 - **Bruker: the library opens a run without hashing its files.** It read all of `analysis.tdf_bin` for a SHA-1 only

@@ -130,7 +130,8 @@ pub fn translate_as_instrument_model(t: InstrumentModelType) -> CVID {
         M::DeltaPlus_IRMS => MS_DeltaPlus_IRMS,
         M::ThermoQuest_Voyager => MS_ThermoQuest_Voyager,
         // TODO: is it possible to distiguish between Finnigan MAT and Thermo Electron?
-        M::Unknown => MS_Thermo_Electron_instrument_model,
+        // `Unknown`; a test holds the known models to a term of their own
+        _ => MS_Thermo_Electron_instrument_model,
     }
 }
 
@@ -337,7 +338,7 @@ pub fn create_instrument_configurations_for_model(
         M::Tempus_TOF | M::Neptune | M::Triton => {}
         M::Surveyor_PDA | M::Accela_PDA => push(&[(MS_PDA, 1)], false),
         // unknown configuration
-        M::Unknown => {}
+        _ => {}
     }
     configurations
 }
@@ -354,7 +355,7 @@ pub fn translate_analyzer(t: MassAnalyzerType) -> CVID {
         MassAnalyzerType::SingleQuadrupole => MS_quadrupole,
         MassAnalyzerType::MagneticSector => MS_magnetic_sector,
         MassAnalyzerType::Astral => MS_asymmetric_track_lossless_time_of_flight_analyzer,
-        MassAnalyzerType::Unknown => CVID_Unknown,
+        _ => CVID_Unknown,
     }
 }
 
@@ -502,7 +503,9 @@ mod tests {
     fn every_model_has_term_and_configuration() {
         let source = Component::new(ComponentType::Source, 1);
         for &m in ALL_MODELS {
-            assert_ne!(translate_as_instrument_model(m), CVID_Unknown, "{m:?}");
+            let term = translate_as_instrument_model(m);
+            assert_ne!(term, CVID_Unknown, "{m:?}");
+            assert_ne!(term, MS_Thermo_Electron_instrument_model, "{m:?}");
             let c = create_instrument_configurations_for_model(&source, m);
             match m {
                 M::Tempus_TOF | M::Neptune | M::Triton => assert!(c.is_empty()),

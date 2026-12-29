@@ -29,11 +29,9 @@ fn settings(ddapasef_ms2: DdaPasefMs2) -> Settings {
 }
 
 fn merged(path: &Path, smoothing_window: u32, centroiding_window: u32) -> Run {
-    let merging = PrecursorMerging {
-        smoothing_window,
-        centroiding_window,
-        ..Default::default()
-    };
+    let mut merging = PrecursorMerging::default();
+    merging.smoothing_window = smoothing_window;
+    merging.centroiding_window = centroiding_window;
     rawbridge::open_with(path, &settings(DdaPasefMs2::PerPrecursor(merging))).unwrap()
 }
 
@@ -87,10 +85,11 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
         let run = merged(&slice(name), 0, 0);
         let tdf = run.tdf().unwrap();
         let spectra = tdf
-            .precursor_spectra(PrecursorMerging {
-                smoothing_window: 0,
-                centroiding_window: 0,
-                ..Default::default()
+            .precursor_spectra({
+                let mut merging = PrecursorMerging::default();
+                merging.smoothing_window = 0;
+                merging.centroiding_window = 0;
+                merging
             })
             .unwrap();
         assert!(!spectra.is_empty());
@@ -254,10 +253,8 @@ fn spectra_without_mobility_do_not_need_its_calibration() {
         TdfReader::open(unknown.path()).unwrap(),
     );
     let with = PrecursorMerging::default();
-    let without = PrecursorMerging {
-        ion_mobility: false,
-        ..with
-    };
+    let mut without = with;
+    without.ion_mobility = false;
     let expected = supported.precursor_spectra(with).unwrap();
     let refused = unknown.precursor_spectra(with).unwrap();
     let read = unknown.precursor_spectra(without).unwrap();
@@ -282,10 +279,8 @@ fn spectra_without_mobility_do_not_need_its_calibration() {
 
 #[test]
 fn a_run_can_leave_out_the_mobility_of_merged_peaks() {
-    let merging = PrecursorMerging {
-        ion_mobility: false,
-        ..Default::default()
-    };
+    let mut merging = PrecursorMerging::default();
+    merging.ion_mobility = false;
     let path = slice(DDA[0]);
     let run = rawbridge::open_with(&path, &settings(DdaPasefMs2::PerPrecursor(merging))).unwrap();
     for (s, with) in run.spectra().zip(merged(&path, 1, 1).spectra()) {
@@ -328,9 +323,10 @@ fn the_setting_is_read_from_a_config_file() {
         Ok(settings.bruker.ddapasef_ms2)
     };
     let default = DdaPasefMs2::PerPrecursor(PrecursorMerging::default());
-    let unsmoothed = DdaPasefMs2::PerPrecursor(PrecursorMerging {
-        smoothing_window: 0,
-        ..Default::default()
+    let unsmoothed = DdaPasefMs2::PerPrecursor({
+        let mut merging = PrecursorMerging::default();
+        merging.smoothing_window = 0;
+        merging
     });
     assert_eq!(read(r#""per_frame""#), Ok(DdaPasefMs2::PerFrame));
     assert_eq!(read(r#""per_precursor""#), Ok(default));

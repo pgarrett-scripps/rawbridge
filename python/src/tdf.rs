@@ -266,11 +266,10 @@ impl TdfReader {
             Some(given) => arguments::number(name, "from 0 to 4294967295", given),
             None => Ok(1),
         };
-        let merging = PrecursorMerging {
-            smoothing_window: window("smoothing_window", smoothing_window)?,
-            centroiding_window: window("centroiding_window", centroiding_window)?,
-            ion_mobility,
-        };
+        let mut merging = PrecursorMerging::default();
+        merging.smoothing_window = window("smoothing_window", smoothing_window)?;
+        merging.centroiding_window = window("centroiding_window", centroiding_window)?;
+        merging.ion_mobility = ion_mobility;
         let open = OpenRun(self.run.get().get_open()?);
         Ok(PrecursorSpectra {
             run: self.run.clone_ref(py),
