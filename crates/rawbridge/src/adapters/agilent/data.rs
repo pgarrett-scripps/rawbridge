@@ -1513,7 +1513,8 @@ fn classify(
             "scan {id}: negative collision energy in a positive scan is not verified"
         )));
     }
-    if expected_level == 2 && r.mz_of_interest.is_none_or(|m| m <= 0.0) {
+    // NaN and infinity too: the precursor is made from this value
+    if expected_level == 2 && !r.mz_of_interest.is_some_and(|m| m > 0.0 && m.is_finite()) {
         return Err(unsupported(format!(
             "scan {id}: MS/MS scan without an m/z of interest is not verified"
         )));
