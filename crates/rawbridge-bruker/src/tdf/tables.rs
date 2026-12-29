@@ -94,12 +94,13 @@ impl FrameInfo {
     }
 }
 
-/// Acquisition mode inferred from `Frames.MsMsType`, as timsrust does: ddaPASEF
-/// if any frame is type 8, else diaPASEF if any frame is type 9.
+/// Acquisition mode inferred from `Frames.MsMsType`: ddaPASEF if any frame is type 8, else
+/// diaPASEF if any is type 9, as timsrust does, else prmPASEF if any is type 10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcquisitionType {
     DdaPasef,
     DiaPasef,
+    PrmPasef,
     Unknown,
 }
 

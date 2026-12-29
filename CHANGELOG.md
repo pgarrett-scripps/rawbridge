@@ -30,6 +30,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
   `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.
   `PrecursorMerging::ion_mobility = false` reads them without 1/K0, also when the mobility calibration is not supported.
+  A merged spectrum has the retention time, polarity and 1/K0 of its precursor, and `find` looks one up by precursor id.
+- **timsTOF: `TdfReader::acquisition_type` knows prmPASEF.** It was `Unknown`.
 - **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
   copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
 

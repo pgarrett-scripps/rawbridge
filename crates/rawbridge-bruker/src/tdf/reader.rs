@@ -155,16 +155,19 @@ impl TdfReader {
     /// One pass: any `MsMsType` 8 frame makes the acquisition DDA-PASEF, as
     /// two passes over the frames decided before.
     pub fn acquisition_type(&self) -> AcquisitionType {
-        let mut dia = false;
+        let (mut dia, mut prm) = (false, false);
         for frame in self.frames.values() {
             match frame.msms_type {
                 8 => return AcquisitionType::DdaPasef,
                 9 => dia = true,
+                10 => prm = true,
                 _ => {}
             }
         }
         if dia {
             AcquisitionType::DiaPasef
+        } else if prm {
+            AcquisitionType::PrmPasef
         } else {
             AcquisitionType::Unknown
         }

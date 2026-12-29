@@ -6,8 +6,8 @@
 //! Sage Plus; the mobility of the peaks is kept in addition.
 
 use crate::tdf::{
-    AcquisitionType, Error, ErrorKind, Frame, MobilityModel, PasefFrameMsMsInfo, Precursor, Result,
-    TdfReader, invalid,
+    AcquisitionType, Error, ErrorKind, Frame, MobilityModel, PasefFrameMsMsInfo, Polarity,
+    Precursor, Result, TdfReader, invalid,
 };
 use std::{
     borrow::Borrow,
@@ -48,7 +48,15 @@ pub struct PrecursorSpectrum {
     /// Its row of `Precursors`. The m/z values are those recorded; see
     /// [`TdfReader::recalibrated_mz`].
     pub precursor: Precursor,
-    /// Its isolations, in table order.
+    /// Retention time of its survey frame (`Precursors.Parent`), in seconds. `None` when the file
+    /// names none or lacks it.
+    pub rt: Option<f64>,
+    /// Polarity of its MS2 frames.
+    pub polarity: Polarity,
+    /// 1/K0 of its apex (`Precursors.ScanNumber`) in V·s/cm², with the calibration of its last frame.
+    /// `None` when the file has no apex, and without [`PrecursorMerging::ion_mobility`].
+    pub precursor_one_over_k0: Option<f64>,
+    /// Its isolations, in table order: scans, isolation window and collision energy.
     pub windows: Vec<PasefFrameMsMsInfo>,
     /// The frame of each isolation, without the frames that have no peaks.
     pub frames: Vec<u64>,
@@ -132,6 +140,14 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
         self.groups.get(index).map(|(id, _)| *id)
     }
 
+    /// Index of the spectrum of the precursor with this `Precursors.Id`; `None` when it was not
+    /// isolated.
+    pub fn find(&self, precursor_id: u64) -> Option<usize> {
+        self.groups
+            .binary_search_by_key(&precursor_id, |(id, _)| *id)
+            .ok()
+    }
+
     /// The `Precursors` row of the spectrum at `index`; `None` when the table lacks it.
     pub fn precursor(&self, index: usize) -> Option<&Precursor> {
         self.precursors.get(&self.precursor_id(index)?)
@@ -183,8 +199,22 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
             add_points(&frame, window, model.as_ref(), &mut scale, &mut points)?;
         }
         let peaks = merge(points, self.merging);
+        let info = |id| self.reader.borrow().frame(id);
+        let last = frames.last().copied().or(windows.last().map(|w| w.frame));
+        let precursor_one_over_k0 = match (precursor.scan_number, last) {
+            (Some(scan), Some(frame)) if self.merging.ion_mobility => {
+                Some(self.mobility_model(frame)?.one_over_k0(scan)?).filter(|k0| *k0 > 0.0)
+            }
+            _ => None,
+        };
         Ok(PrecursorSpectrum {
             precursor: precursor.clone(),
+            rt: precursor
+                .parent
+                .and_then(info)
+                .map(|frame| frame.retention_time_seconds),
+            polarity: last.and_then(info).map(|f| f.polarity).unwrap_or_default(),
+            precursor_one_over_k0,
             windows: windows.to_vec(),
             frames,
             tof_indices: peaks.iter().map(|p| p.tof).collect(),

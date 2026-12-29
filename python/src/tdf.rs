@@ -109,6 +109,7 @@ impl TdfReader {
             match read(py, self.run.get(), |tdf| Ok(tdf.acquisition_type()))? {
                 AcquisitionType::DdaPasef => "dda_pasef",
                 AcquisitionType::DiaPasef => "dia_pasef",
+                AcquisitionType::PrmPasef => "prm_pasef",
                 AcquisitionType::Unknown => "unknown",
             },
         )
@@ -475,6 +476,10 @@ impl PrecursorSpectra {
         PyArray1::from_vec(py, ids.collect())
     }
 
+    fn find(&self, precursor_id: u64) -> Option<usize> {
+        self.spectra.find(precursor_id)
+    }
+
     fn __repr__(&self) -> String {
         format!("<rawbridge.PrecursorSpectra {}>", self.spectra.len())
     }
@@ -489,6 +494,9 @@ pub(crate) struct PrecursorSpectrum {
     scan_number: Option<f64>,
     precursor_intensity: f64,
     parent: Option<u64>,
+    rt: Option<f64>,
+    polarity: &'static str,
+    precursor_one_over_k0: Option<f64>,
     windows: Py<PyDict>,
     frames: Py<PyArray1<u64>>,
     tof_indices: Py<PyArray1<u32>>,
@@ -507,6 +515,13 @@ impl PrecursorSpectrum {
             scan_number: precursor.scan_number,
             precursor_intensity: precursor.intensity,
             parent: precursor.parent,
+            rt: spectrum.rt,
+            polarity: match spectrum.polarity {
+                Polarity::Positive => "positive",
+                Polarity::Negative => "negative",
+                Polarity::Unknown => "unknown",
+            },
+            precursor_one_over_k0: spectrum.precursor_one_over_k0,
             windows: windows(py, &spectrum.windows)?.unbind(),
             frames: PyArray1::from_vec(py, spectrum.frames).unbind(),
             tof_indices: PyArray1::from_vec(py, spectrum.tof_indices).unbind(),
