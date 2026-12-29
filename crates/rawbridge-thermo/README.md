@@ -47,7 +47,7 @@ cargo run --locked -p rawbridge-thermo --example strict_read -- acquisition.raw
 ```
 
 - Scan events are decoded from their self-describing layout (counted reactions, mass ranges, calibrators, source fragmentation lists and, in v66, a label string). The layout is accepted only when the stream ends exactly. Otherwise the file is refused; event sizes are never guessed.
-- Every scan above MS1 has a precursor. For multiplexed (MSX) and multi-stage (EThcD, SPS-MS3) events it describes the first reaction; every reaction stays in `raw.scan_events`.
+- Every scan above MS1 has a precursor. It is the ion isolated for the scan's last stage, for an MS3 scan the MS2 fragment, and for multiplexed (MSX) and SPS scans the first of the ions isolated together; every reaction stays in `raw.scan_events`.
 - `master_scan_number` comes from the "Master Scan Number" trailer, or else the nearest earlier scan one MS level lower. "Master Index" is a 0/1 flag and is never used.
 - The isolation target comes from "Target M/Z" or the first reaction. "MS2 Isolation Offset" is added where the first reaction does not include it (`ScanTrailer::isolation_center_mz`, ProteoWizard's rule); `ScanParams::isolation_offset_mz` gives the offset itself.
 - A peak with a non-finite or non-positive m/z, or an intensity that is not finite or overflows `f32`, is dropped and counted in `dropped_peaks`. It does not fail the scan.

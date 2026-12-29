@@ -865,3 +865,32 @@ fn multiplexed_reactions_are_all_read() {
     assert!((precursor.target_mz.unwrap() - expected[0]).abs() < 1e-9);
     assert!(RawFileReader::open_path(fixture("source_cid_test_3scans.raw")).is_ok());
 }
+
+/// The precursor of an MS3 scan is the ion isolated for its last stage, with that stage's window:
+/// not the MS2 precursor. A value of another stage is left out.
+#[test]
+#[ignore = "requires downloaded public fixtures, run by CI"]
+fn ms3_precursor_is_of_the_last_stage() {
+    let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-3);
+
+    // 599.77@hcd27.00 677.31@cid33.00, four SPS masses; the trailer has the MS2 isolation width
+    // (2.5) and the HCD energy, both of the first stage.
+    let raw = RawFileReader::open_path(fixture("IT-HCD-SPS.raw")).unwrap();
+    let meta = rawbridge_thermo::scan_metadata(&raw, 0).unwrap();
+    assert_eq!(meta.ms_level, 3);
+    let p = meta.precursor.unwrap();
+    assert!(near(p.target_mz, 677.31), "{p:?}");
+    assert!(near(p.selected_mz, 677.31), "{p:?}");
+    assert_eq!(p.isolation_width, Some(2.0));
+    assert_eq!(p.collision_energy, None);
+
+    // LTQ Velos, 433.19@cid35.00 583.41@cid35.00, no isolation width in the trailer.
+    let raw = RawFileReader::open_path(fixture("090701-LTQVelos-unittest-01.raw")).unwrap();
+    let p = rawbridge_thermo::scan_metadata(&raw, 4)
+        .unwrap()
+        .precursor
+        .unwrap();
+    assert!(near(p.target_mz, 583.4101), "{p:?}");
+    assert!(near(p.selected_mz, 583.4101), "{p:?}");
+    assert_eq!(p.isolation_width, None);
+}

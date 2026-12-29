@@ -75,6 +75,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: the precursor of a Thermo MS3 scan** is the ion isolated for the MS3, not the MS2 precursor: isolation target
+  and window, and the selected m/z where the file states no monoisotopic m/z. It was wrong on every MS3 scan with the
+  default `thermo.precursors = "reader"`, SPS-MS3 included, where it is the first of the ions isolated together.
+  `rawbridge convert` and `"msconvert"` had it right.
+
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.

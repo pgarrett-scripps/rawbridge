@@ -322,6 +322,55 @@ fn pxd021708_ms3_without_sps_matches_oracle() {
     assert_eq!(charges, ["2", "2"]);
 }
 
+/// The reader's one precursor of an MS3 scan is the adapter's for the MS3 isolation, the first ion of
+/// an SPS scan: the adapter lists the ions of the last stage in reverse, then the MS2 precursor.
+#[test]
+#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
+fn ms3_precursor_of_the_library_is_of_the_last_stage() {
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+    for (accession, name, ms3, width) in [
+        (
+            "PXD021708",
+            "PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw",
+            38774,
+            2.0,
+        ),
+        ("PXD016766", "dq_00096_11cell_90min_sps_A3.raw", 18089, 2.0),
+        (
+            "MSV000095009",
+            "aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw",
+            42,
+            1850.0,
+        ),
+    ] {
+        let path = public(accession, name);
+        let reader = rawbridge::open(&path).unwrap();
+        let msconvert = rawbridge::open_with(&path, &settings).unwrap();
+        let mut seen = 0;
+        for i in 0..reader.len() {
+            let ours = reader.get_metadata(i).unwrap();
+            if ours.ms_level < 3 {
+                continue;
+            }
+            seen += 1;
+            let theirs = msconvert.get_metadata(i).unwrap().precursors;
+            let theirs = &theirs[theirs.len() - 2];
+            let [ours] = &ours.precursors[..] else {
+                panic!("{name} spectrum {i}: {:?}", ours.precursors);
+            };
+            let (a, b) = (
+                ours.isolation_target_mz.unwrap(),
+                theirs.isolation_target_mz.unwrap(),
+            );
+            assert!((a - b).abs() < 1e-6, "{name} spectrum {i}: {a}, not {b}");
+            assert_eq!(ours.isolation_lower_offset, Some(width / 2.0));
+            assert_eq!(ours.isolation_upper_offset, Some(width / 2.0));
+        }
+        assert_eq!(seen, ms3, "{name}");
+    }
+}
+
 #[test]
 #[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
 fn pxd022452_wideband_matches_oracle() {
