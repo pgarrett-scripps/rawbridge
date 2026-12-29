@@ -300,6 +300,8 @@ pub(crate) struct Sample {
     scheduled_windows: Vec<Vec<(f64, f64)>>,
     /// Per experiment, whether `scheduled_windows` holds the method's windows.
     pub windows_from_method: Vec<bool>,
+    /// Scans with data of a cut last cycle, which are not in `index`.
+    pub cut_cycle_scans: usize,
     /// Length of its data in the `.wiff.scan`.
     data_len: u64,
     scan_base: u64,
@@ -800,6 +802,8 @@ pub(crate) struct WiffFile {
     /// The run's sample.
     pub sample: Sample,
     pub sample_count: usize,
+    /// The sample's acquisition method, counted from 1.
+    method: u32,
 }
 
 fn read_stream(cfb: &Cfb, f: &mut std::fs::File, path: &Path, name: &str) -> Option<Vec<u8>> {
@@ -993,7 +997,7 @@ impl WiffFile {
     pub(crate) fn run_info(&self, path: &Path, sample: usize) -> rawbridge_core::RunInfo {
         use rawbridge_core::AcquisitionType::{Dda, Dia};
         // The decoder has what msconvert does not write, such as the version of Analyst.
-        let mut info = SciexDataset::open(path)
+        let mut info = SciexDataset::open_method(path, self.method)
             .map(|ds| ds.sample_info(sample))
             .unwrap_or_else(|e| {
                 warn(&format!(
@@ -1245,6 +1249,7 @@ impl WiffFile {
                 swath,
                 sample,
                 sample_count: names.len(),
+                method,
             });
         };
 
@@ -1305,6 +1310,7 @@ impl WiffFile {
             swath,
             sample,
             sample_count: names.len(),
+            method,
         })
     }
 
@@ -1551,7 +1557,8 @@ fn open_sample(
             method.planned_records
         )));
     }
-    index.truncate(first_record + in_last);
+    let cut = index.split_off(first_record + in_last);
+    let cut_cycle_scans = cut.iter().filter(|r| r.byte_len > 0).count();
 
     let log: Vec<String> = read_stream(cfb, f, path, &format!("{sdir}/Log"))
         .map(|b| utf16_runs(&b, 2))
@@ -1635,6 +1642,7 @@ fn open_sample(
         dependent_charges: charges,
         scheduled_windows,
         windows_from_method,
+        cut_cycle_scans,
         data_len,
         scan_base: 0,
         rows: OnceLock::new(),

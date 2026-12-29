@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The samples after one whose last cycle is incomplete are read. The left-out scans were not counted when
+  the next sample's data were looked for in the `.wiff.scan`, so every spectrum of the later samples was refused.
+
 ## [0.1.0] - 2026-12-28
 
 - `SciexDataset` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial

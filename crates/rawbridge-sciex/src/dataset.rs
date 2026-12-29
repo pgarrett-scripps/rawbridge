@@ -177,6 +177,8 @@ pub struct Sample {
     /// blocks following each other; `None` when the block header is not where the earlier
     /// samples' data end.
     scan_base: Option<u64>,
+    /// Length of its data in the `.wiff.scan`.
+    data_len: u64,
     spectra: SpectrumTable,
     /// LC devices recorded with the sample: their channels and values (one per sample time).
     pub devices: Vec<Device>,
@@ -536,6 +538,8 @@ impl SciexDataset {
                     index.len()
                 ));
             }
+            // The next sample's block follows all of this one's data, a cut last cycle included.
+            let data_len = data_end(&index);
             // An acquisition that stops part-way through a cycle leaves records of its first
             // experiments only; the vendor's library stops at the last whole cycle, and so do we.
             let partial = index.len() % experiments.len().max(1);
@@ -613,6 +617,7 @@ impl SciexDataset {
                 precursors,
                 charges,
                 scan_stream,
+                data_len,
                 scan_base: None,
                 spectra: SpectrumTable::default(),
                 devices,
@@ -635,13 +640,7 @@ impl SciexDataset {
                     && le_u32(&head, 0) == Some(SAMPLE_BLOCK_MAGIC)
                     && le_u32(&head, 8) == Some(s.number);
                 s.scan_base = ok.then_some(pos + SAMPLE_BLOCK_HEADER);
-                let data = s
-                    .index
-                    .iter()
-                    .map(|r| u64::from(r.offset) + u64::from(r.byte_len))
-                    .max()
-                    .unwrap_or(0);
-                pos = pos + SAMPLE_BLOCK_HEADER + data;
+                pos = pos + SAMPLE_BLOCK_HEADER + s.data_len;
             }
             // Files whose first block has no header keep the fixed start of the scan data.
             if let Some(first) = samples.first_mut()
@@ -1478,6 +1477,15 @@ fn derived_windows(experiments: &[Experiment]) -> Vec<(u32, u32)> {
         out.push((clamp(centre - half_ms), clamp(centre + half_ms)));
     }
     out
+}
+
+/// Where the data of the scans in `index` end, from the start of the sample's data.
+fn data_end(index: &[IndexRecord]) -> u64 {
+    index
+        .iter()
+        .map(|r| u64::from(r.offset) + u64::from(r.byte_len))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The spectra of a sample, in index order: one per (cycle, Q1) for MRM experiments (the

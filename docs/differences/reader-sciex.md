@@ -23,7 +23,7 @@ one experiment or several (one record each per cycle, each experiment with its o
 method may switch polarity between experiments), with the `.wiff.scan` beside the `.wiff` (name matched case-insensitively), any number of
 samples. Output: TIC, BPC, one SRM chromatogram per transition, LC pressure and flow-rate traces; with
 `--srmAsSpectra` one SRM spectrum per non-empty cycle; `--simAsSpectra` and `--acceptZeroLengthSpectra`
-(both without effect on these files); `globalChromatogramsAreMs1Only` (pwiz reference only, the 3.0.26121
+(both without effect on these files); `ignoreZeroIntensityPoints` on Q1 and ion trap scans (without effect, with a warning); `globalChromatogramsAreMs1Only` (pwiz reference only, the 3.0.26121
 command line rejects the option).
 
 SWATH (data-independent TOF) acquisitions, positive or negative: one period, experiment 1 TOF MS,
@@ -223,7 +223,8 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   (D7) is a rolling collision energy, reported as none.
 - **IDA partial cycle (D6).** An acquisition that stops mid-cycle (D6: 13768 index records, 1059 whole cycles
   of 13 plus one MS1) loses the partial cycle: pwiz lists neither its spectrum nor its TIC/BPC points (TIC
-  13767 points, last spectrum cycle 1059, 8489 spectra).
+  13767 points, last spectrum cycle 1059, 8489 spectra). The library counts the left-out scans that hold data
+  in `ReadReport::excluded`.
 - **TOF bin step (all TOF fixtures).** TDC bins per stored step: u16 at 0x38 of `ExperimentHeaderEx` (4 on
   the TripleTOFs, 8 on D7). The u16 at 0x3A is 0, or 1 on D9; its meaning is unknown. Until 2026-12-21 the
   two were read as one u32, D9's 65540 was taken as implausible and replaced by 1, and every m/z of D9 was

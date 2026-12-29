@@ -51,6 +51,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Library: `SciexSettings::sim_as_spectra` and `ignore_zero_intensity_points` are gone.** The first did nothing on any SCIEX
+  file, the second failed or did nothing. The options of `rawbridge convert` stay; `--ignoreMissingZeroSamples` now warns
+  where it has no effect on SCIEX scans.
 - **The conversion report and mzPeak files name rawbridge as the program that wrote them,** no longer msconvert-rs:
   the value of `msconvert_version` in the report, and the writer and column descriptions in mzPeak. The
   mzPeak key `opt_msconvert_rs_writer` is now `opt_rawbridge_writer`; files with the old key still read the same. The
@@ -75,6 +78,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: SCIEX scans of an incomplete last cycle are counted in `ReadReport::excluded`.** An acquisition stopped within
+  a cycle leaves scans that msconvert leaves out; so does the library, and it now says how many. Spectra are unchanged.
+- **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.
+- **SCIEX: TOF samples after one with an incomplete last cycle are read.** The spectra of every later sample of the file
+  were refused.
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.

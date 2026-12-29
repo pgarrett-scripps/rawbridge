@@ -366,12 +366,8 @@ pub struct WatersSettings {
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SciexSettings {
-    /// Report SIM scans as spectra instead of chromatograms. Default `false`.
-    pub sim_as_spectra: bool,
     /// Report SRM/MRM transitions as spectra instead of chromatograms. Default `false`.
     pub srm_as_spectra: bool,
-    /// Drop zero-intensity points. Default `false`.
-    pub ignore_zero_intensity_points: bool,
     /// The sample to read, 0-based, from a WIFF holding several (msconvert's run index; its
     /// `sample=N` native ids are 1-based). Default `0`. A run reads one sample; the read report
     /// lists the others under `excluded` and `notes`.
@@ -421,9 +417,7 @@ impl Settings {
                 c.ignore_calibration_scans = self.waters.ignore_calibration_scans;
             }
             Format::SciexWiff | Format::SciexWiff2 => {
-                c.sim_as_spectra = self.sciex.sim_as_spectra;
                 c.srm_as_spectra = self.sciex.srm_as_spectra;
-                c.ignore_zero_intensity_points = self.sciex.ignore_zero_intensity_points;
             }
             Format::Agilent => {
                 c.sim_as_spectra = self.agilent.sim_as_spectra;
@@ -458,6 +452,16 @@ mod tests {
         assert!(serde_json::from_str::<Settings>(r#"{"thermo": {"nope": 1}}"#).is_err());
         assert!(!s.peak_picking.enabled);
         assert_eq!(s.peak_picking.msconvert_filter(), None);
+    }
+
+    /// Settings no SCIEX file can use are refused by name, not accepted without effect.
+    #[test]
+    fn sciex_has_only_settings_that_work() {
+        for name in ["sim_as_spectra", "ignore_zero_intensity_points"] {
+            let json = format!(r#"{{"sciex": {{"{name}": true}}}}"#);
+            let e = serde_json::from_str::<Settings>(&json).unwrap_err();
+            assert!(e.to_string().contains(name), "{e}");
+        }
     }
 
     #[test]

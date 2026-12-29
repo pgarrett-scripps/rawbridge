@@ -99,6 +99,12 @@ impl Reader for ReaderABI {
         if wiff.swath.is_some() {
             check_swath_config(config)?;
         }
+        let grid = |e: &wiff::Experiment| e.product_ion.is_some();
+        if config.ignore_zero_intensity_points && wiff.experiments.iter().any(grid) {
+            warn(
+                "[Reader_ABI] ignoreZeroIntensityPoints has no effect on quadrupole and ion trap scans: their zero-intensity points are kept",
+            );
+        }
         let mut msd = MSData::new();
         let sl = SpectrumListABI::new(wiff.clone(), run_index, config.clone())?;
         let cl = ChromatogramListABI::new(wiff.clone(), config.clone());

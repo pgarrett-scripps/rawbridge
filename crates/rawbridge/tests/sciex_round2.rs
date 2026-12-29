@@ -684,3 +684,46 @@ fn unknown_instrument_is_an_error_only_when_asked() {
         assert!(ReaderABI.read(path.to_str().unwrap(), &[], 0, &cfg).is_ok());
     }
 }
+
+/// The acquisition type is that of the sample's own method: C13-AKG-NEG.wiff has seven, of which
+/// the last two are MRM.
+#[test]
+fn acquisition_type_is_of_the_samples_own_method() {
+    use rawbridge::AcquisitionType::{Srm, Unknown};
+    let Some(path) = input("MTBLS15115", "C13-AKG-NEG.wiff") else {
+        return;
+    };
+    let types: Vec<_> = (0..7)
+        .map(|sample| {
+            let mut settings = rawbridge::Settings::default();
+            settings.sciex.sample = sample;
+            let run = rawbridge::open_with(&path, &settings).unwrap();
+            run.info().unwrap().acquisition
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [Unknown, Unknown, Unknown, Unknown, Unknown, Srm, Srm]
+    );
+}
+
+/// Zero-intensity points of quadrupole and ion trap scans are kept: the option says so.
+#[test]
+fn ignored_zero_intensity_option_gives_a_warning() {
+    let cfg = ReaderConfig {
+        ignore_zero_intensity_points: true,
+        ..Default::default()
+    };
+    // sample 1 is a Q1 scan, sample 6 is MRM, which has no spectra
+    for (run, warnings) in [(0, 1), (5, 0)] {
+        let Some(path) = input("MTBLS15115", "C13-AKG-NEG.wiff") else {
+            return;
+        };
+        let (msd, said) = rawbridge_msdata::warning::collect(|| {
+            ReaderABI.read(path.to_str().unwrap(), &[], run, &cfg)
+        });
+        msd.unwrap();
+        let about = |w: &&String| w.contains("ignoreZeroIntensityPoints");
+        assert_eq!(said.iter().filter(about).count(), warnings, "{said:?}");
+    }
+}

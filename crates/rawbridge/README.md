@@ -140,7 +140,7 @@ failure kind and count, dropped peaks, spectra returned empty although the file 
 (`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
 and SIM ions read as chromatograms under msconvert's defaults; the other samples of a multi-sample
-WIFF; Waters lock mass scans with `ignore_calibration_scans = true`, and the scans of Waters functions
+WIFF, and SCIEX scans of an incomplete last cycle; Waters lock mass scans with `ignore_calibration_scans = true`, and the scans of Waters functions
 that give no spectra: SRM/MRM, SIM, neutral loss and gain, unknown types, no `.DAT` file, a lock mass
 function without a known calibration), and notes on how the file was read. The notes also hold every warning the reader printed to
 stderr, once each, as `warning: ...` (for example UIMF drift times that are not physical, or a TIC that
@@ -210,7 +210,7 @@ matters (`Format::vendor()`).
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |
 | `bruker` | `ddapasef_ms2` | `"per_frame"` | One MS2 spectrum per frame and precursor, as msconvert. `{"per_precursor": {}}`: one per ddaPASEF precursor, summed over its frames (below). |
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
-| `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
+| `sciex` | `srm_as_spectra`; `sample` | `false`; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
 | `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | (all formats) | `denoise` | `[]` | A list of rules for centroided spectra (timsTOF frames included), below. Off. |

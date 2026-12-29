@@ -37,6 +37,11 @@ impl SpectrumListABI {
         self.wiff.run_info(path, self.sample)
     }
 
+    /// Scans with data of an incomplete last cycle, which are no spectra of the run, as in pwiz.
+    pub(crate) fn cut_cycle_scans(&self) -> usize {
+        self.sample().cut_cycle_scans
+    }
+
     /// `SpectrumList_ABI` + `createIndex`. `sample` is the 0-based position of the run `wiff` was opened
     /// for.
     pub(crate) fn new(
