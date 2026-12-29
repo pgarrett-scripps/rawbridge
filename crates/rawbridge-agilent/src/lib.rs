@@ -4,7 +4,7 @@
 //! Derived from public MetaboLights data sets compared spectrum by spectrum against the
 //! depositors' own mzML conversions, and from the `MSScan.xsd` schema every data directory
 //! carries. No vendor library is used, linked or consulted; see
-//! `docs/provenance/agilent-masshunter.md`.
+//! OpenReadout's `docs/provenance/agilent-masshunter.md`.
 //!
 //! Layout and vocabulary: `docs/formats/agilent-masshunter.md`.
 //!

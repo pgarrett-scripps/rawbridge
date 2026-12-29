@@ -3,7 +3,7 @@
 // pwiz_tools/commandline/msconvert.cpp (stripSoftwareVersion, stripSourceFileLocation)
 // at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! mzML 1.1 writer (owner: S1-mzml-write). pwiz: `Serializer_mzML::write` + `IO::write`.
+//! mzML 1.1 writer. pwiz: `Serializer_mzML::write` + `IO::write`.
 //!
 //! - [`MzMLWriter`] implements [`rawbridge_msdata::io::Writer`] for [`Format::MzML`].
 //! - [`write_mzml`] is the serializer: `<?xml ...?>`, the optional `<indexedmzML>` wrapper,

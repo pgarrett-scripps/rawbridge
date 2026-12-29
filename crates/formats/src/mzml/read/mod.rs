@@ -2,7 +2,7 @@
 // SpectrumList_mzML.cpp, ChromatogramList_mzML.cpp, Index_mzML.cpp and DefaultReaderList.cpp
 // (Reader_mzML, fillInCommonMetadata) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! mzML reader (owner: S1-mzml-read).
+//! mzML reader.
 //!
 //! | pwiz | here |
 //! | --- | --- |
@@ -23,7 +23,7 @@
 mod handlers;
 mod index;
 mod lists;
-mod sax;
+pub(crate) mod sax;
 mod source;
 
 pub use lists::{ChromatogramListMzML, SpectrumListMzML};
@@ -42,7 +42,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Maps the model's runtime errors (pwiz `runtime_error`) to malformed-input errors.
-fn io_error(e: Error) -> IoError {
+pub(crate) fn io_error(e: Error) -> IoError {
     match e {
         Error::Runtime(m) => IoError::Malformed(m),
         other => IoError::Model(other),

@@ -242,8 +242,8 @@ fn rewrite(p: &Path, from: &str, to: &str) {
 }
 
 /// A default calibration that cannot be read as the verified one (Traditional, then a polynomial
-/// whose coefficients match its use flags) refuses the spectra; it used to drop or zero the
-/// polynomial, or to return flight times as m/z.
+/// whose coefficients match its use flags) refuses the spectra: the polynomial is
+/// not dropped, and flight times are not returned as m/z.
 #[test]
 fn unreadable_default_calibration_is_refused() {
     assert!(read_edited("cal-ok", |_| {}).iter().all(Option::is_some));
@@ -270,7 +270,7 @@ fn unreadable_default_calibration_is_refused() {
 }
 
 /// A scan that names its own calibration record (`MassCalOffset` other than 0) is refused when
-/// `MSMassCal.bin` does not hold it; it used to get the default calibration. 0 is the default.
+/// `MSMassCal.bin` does not hold it. 0 is the default calibration.
 #[test]
 fn unreadable_scan_calibration_is_refused() {
     let edit = |a: &Path| {
@@ -379,8 +379,7 @@ fn flight_times_equal_to_min_x_are_refused() {
     assert!(second.is_some());
 }
 
-/// An 8-byte point list whose abundances match MaxY neither as i32 nor as f32 is refused; it used
-/// to be read as i32.
+/// An 8-byte point list whose abundances match MaxY neither as i32 nor as f32 is refused.
 #[test]
 fn eight_byte_points_that_do_not_match_max_y_are_refused() {
     let [_, second] = read_edited("maxy", |a| {

@@ -8,8 +8,7 @@
 //! [`Error::Unsupported`]. The rules and the fixture each was observed on are
 //! in `docs/differences.md`.
 //!
-//! The decoder was moved as is from msconvert-rs (`crates/reader-shimadzu/src/lcd.rs`), a
-//! clean-room reimplementation written from the files' data streams next to ProteoWizard
+//! The decoder is a clean-room reimplementation written from the files' data streams next to ProteoWizard
 //! msconvert's output; no vendor SDK, DLL or vendor source was used.
 //!
 //! [`Reader`] opens any of them.

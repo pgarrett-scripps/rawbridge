@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-# crates/sage-plus-raw/src/header.rs: `FileHeader::SIZE`, the file header at 0x0.
+# crates/rawbridge-thermo/src/header.rs: `FileHeader::SIZE`, the file header at 0x0.
 HEADER_SIZE = 1356
 # A declared count or size no file can honour, which is what the allocation
 # cap and the bounded reads exist for.
@@ -38,11 +38,11 @@ def overwritten_fields(data):
     """Copies with a declared version, count or size field made implausible."""
     seeds = {}
     for name, offset, value in (
-        # The file header's version word (crates/sage-plus-raw/src/header.rs:
+        # The file header's version word (crates/rawbridge-thermo/src/header.rs:
         # magic u16, an 18-byte signature, four unused words, then version).
         ("version-unsupported", 36, (99).to_bytes(4, "little")),
         # The character count of the first Pascal string of the SeqRow that
-        # follows the file header (crates/sage-plus-raw/src/seq_row.rs: its
+        # follows the file header (crates/rawbridge-thermo/src/seq_row.rs: its
         # InjectionData preamble is 64 bytes).
         ("count-first-string", HEADER_SIZE + 64, IMPLAUSIBLE),
     ):
@@ -66,7 +66,7 @@ for name, expected in manifest["files"].items():
     for tag, seed in {**truncations(data), **overwritten_fields(data)}.items():
         seeds[f"{stem}.{tag}.raw"] = seed
     for target in TARGETS:
-        destination = root / "crates/sage-plus-raw/fuzz/corpus" / target
+        destination = root / "crates/rawbridge-thermo/fuzz/corpus" / target
         destination.mkdir(parents=True, exist_ok=True)
         for seed_name, seed in seeds.items():
             (destination / seed_name).write_bytes(seed)

@@ -1,6 +1,6 @@
 // The answers pwiz gets from the MassLynx raw data API (pwiz `RawData`, `Info`, `Reader`,
 // `ChromatogramReader`), reconstructed from the Waters `.raw` directory files. The file layouts
-// come from sage-plus-waters, a fork of OpenReadout openreadout-waters (MIT OR Apache-2.0), whose
+// come from rawbridge-waters, a fork of OpenReadout openreadout-waters (MIT OR Apache-2.0), whose
 // `WatersRawDataset::raw_points` gives each scan's stored points. Everything else here is reconstructed from black-box study
 // of the pwiz corpus files and msconvert 3.0.26121 output; every rule names the fixture it was
 // verified on in docs/differences/reader-waters.md. Rules outside the verified conditions fail

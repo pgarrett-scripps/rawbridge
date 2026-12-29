@@ -3,7 +3,7 @@
 //! (12-byte values; 6- and 8-byte values as documented by rainbow), MRM/SIR intensities (4- and
 //! 2-byte values) as tables, per-scan statistics (`_FUNCnnn.STS`) and analog channels
 //! (`_CHROnnn.DAT`, `_CHROMS.INF`).
-//! Vocabulary and derivation: `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1413,7 +1413,7 @@ impl WatersRawDataset {
 
     /// Decode the drift bins of one scan. Each time-of-flight index takes the m/z of the
     /// drift-summed spectrum's point of the same rank, after checking that the bins sum to that
-    /// spectrum point for point (docs/provenance/waters-raw.md, 2026-10-06).
+    /// spectrum point for point.
     fn decode_drift(&self, fi: usize, si: usize, run0: u64) -> Result<DriftSpectra> {
         let f = &self.functions[fi];
         let Some((ix, cdt)) = &f.drift else {

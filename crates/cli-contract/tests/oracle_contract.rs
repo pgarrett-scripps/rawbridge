@@ -166,7 +166,7 @@ fn argv_contract_matches_oracle() {
             continue;
         }
         let mut got = run_binary(&scratch, &case.args);
-        // the msconvert-rs extras lines (not in pwiz) are the only difference allowed in help
+        // the rawbridge extras lines (not in pwiz) are the only difference allowed in help
         let extras =
             rawbridge_cli::cli::help::EXTRAS.replace('\n', rawbridge_cli::cli::CONSOLE_EOL);
         got.stdout = got.stdout.replacen(&extras, "", 1);
@@ -222,7 +222,7 @@ fn argv_contract_matches_oracle() {
 }
 
 /// `msconvert --help 2>&1` is byte-identical to the reference help text (line ends native),
-/// once the msconvert-rs extras lines (`rawbridge_cli::cli::help::EXTRAS`, not in pwiz) are taken out.
+/// once the rawbridge extras lines (`rawbridge_cli::cli::help::EXTRAS`, not in pwiz) are taken out.
 #[test]
 fn help_is_byte_identical_to_reference() {
     let scratch = Scratch::new("help");

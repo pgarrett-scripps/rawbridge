@@ -1,12 +1,12 @@
 // The MassHunter Data Access (MHDAC) calls that pwiz's Agilent reader makes through
 // pwiz_aux/msrc/utility/vendor_api/Agilent (`MassHunterData`), answered from the open decoder
-// sage-plus-agilent, a fork of OpenReadout openreadout-agilent-ms (MIT OR Apache-2.0).
+// rawbridge-agilent, a fork of OpenReadout openreadout-agilent-ms (MIT OR Apache-2.0).
 // Neither MHDAC nor pwiz's vendor_api wrapper was consulted: what MHDAC reports beyond the decoder's
 // values was reconstructed from oracle output (ProteoWizard msconvert 3.0.26121 at ed8dc8a) of the
 // pwiz Agilent test data, and every rule is gated to the conditions verified there. The provenance of
 // each rule is in docs/differences/reader-agilent.md. The quadrupole profile m/z grid
 // (`quad_profile`) follows `AgilentDataset::quad_profile` of openreadout-agilent-ms 0.4.0
-// (src/dataset.rs, MIT OR Apache-2.0, Copyright the OpenReadout contributors); sage-plus-agilent
+// (src/dataset.rs, MIT OR Apache-2.0, Copyright the OpenReadout contributors); rawbridge-agilent
 // keeps that method private, so the grid stays here.
 
 //! `MassHunterData`: the vendor-API view of a MassHunter `.d` directory.
@@ -1695,10 +1695,8 @@ const PRECURSOR_GROUP_PPM: f64 = 10.0;
 /// MHDAC's precursor m/z of Q-TOF MS/MS scans. All MS/MS `MzOfInterest` values of the file, in
 /// ascending order, are split wherever a value lies 10 ppm or more above the previous one (relative
 /// to that one); every scan reports the mean of its run, whatever its survey scan, time or charge
-/// state. Verified on every MS/MS scan of 3T3-L1_LD.d (354, oracle slices), PXD007772 (578),
-/// PXD020215 (699), PXD020434 (1296) and PXD032664 (105), and with chosen precursors written into
-/// PXD007772: 280 pairs within three last bits of the limit, and chains of up to 5 members in any
-/// scan order (scripts/agilent_precursor_groups.py).
+/// state. Verified on five public runs
+/// and with chosen precursors written into one of them (scripts/agilent_precursor_groups.py).
 fn group_precursors(rows: &mut [Row]) {
     let mut ms2: Vec<usize> = (0..rows.len())
         .filter(|&i| rows[i].scan_type == MSScanType::ProductIon)
@@ -2202,7 +2200,7 @@ mod tests {
     }
 
     /// A block length beyond the end of the file is an error before anything is allocated
-    /// (an untrusted `ByteCount` of i64::MAX used to abort the process).
+    /// (an untrusted `ByteCount` of i64::MAX).
     #[test]
     fn block_longer_than_the_file_is_an_error() {
         let dir = std::env::temp_dir().join(format!("agilent-block-{}", std::process::id()));
@@ -2330,9 +2328,8 @@ mod tests {
         }
     }
 
-    /// A record layout without a field the scans are written from is refused; a missing
-    /// CollisionEnergy or TIC used to read as 0, a missing MassCalOffset as the default
-    /// calibration.
+    /// A record layout without a field the scans are written from is refused, not
+    /// read as 0 or as the default calibration.
     #[test]
     fn missing_scan_field_is_unsupported() {
         use rawbridge_agilent::layout::{FALLBACK_XSD_V6, scan_layout_from_xsd};
@@ -2346,7 +2343,7 @@ mod tests {
     }
 
     /// MaxMsPerFrame (IMSFrameMeth.xml) beyond what MIDAC's int holds is unsupported: a huge
-    /// value used to overflow the scanId arithmetic.
+    /// value would overflow the scanId arithmetic.
     #[test]
     fn huge_max_ms_per_frame_is_unsupported() {
         assert_eq!(super::checked_drift_bins_per_frame(Some(355)).unwrap(), 354);
@@ -2366,8 +2363,8 @@ mod tests {
     }
     use super::*;
 
-    /// Neighbours around the limit, as msconvert groups them (agilent_precursor_groups.py), and the
-    /// two pairs that used to be refused: PXD031402 ecoli_4 (9.979 ppm), PXD028577 (10.056 ppm).
+    /// Neighbours around the limit, as msconvert groups them (agilent_precursor_groups.py), and two
+    /// pairs near it: PXD031402 ecoli_4 (9.979 ppm), PXD028577 (10.056 ppm).
     #[test]
     fn precursor_groups_end_at_10_ppm() {
         let above = |ppm: f64| 500.0 * (1.0 + ppm * 1e-6);

@@ -266,7 +266,7 @@ cargo test --locked -p rawbridge-cli --test mini_parity
 
 The mini parity test converts small pwiz inputs and compares them with cached oracle output. The full matrix runs through `parity/parity` against the pwiz docker image; see [parity/README.md](parity/README.md). Fuzz targets for the filter parser, the open-format readers and the vendor readers are in `fuzz/` (`cargo fuzz run filters`, `open_formats`, `vendor_decoders`, `vendor_files`).
 
-Project layout and work units: [docs/CLONE-PLAN.md](docs/CLONE-PLAN.md) and [docs/clone/WORKBOARD.md](docs/clone/WORKBOARD.md). The earlier `msconvert-rs` prototype CLI was retired on 2026-12-16; see [docs/clone/RETIREMENT.md](docs/clone/RETIREMENT.md) for what it did and which of its features may return.
+Rules for changes: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Trademarks
 

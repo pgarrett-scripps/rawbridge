@@ -262,8 +262,7 @@ impl DeviceFamily {
         }
     }
 
-    /// Match InstID model strings (see `docs/docs/format/03-raw-file-info.md`
-    /// section 11) against the registry, in the order given. Used when the
+    /// Match InstID model strings against the registry, in the order given. Used when the
     /// pre-scan-data window names no model, e.g. files written without an
     /// embedded instrument method (#59).
     pub fn detect_from_model_strings(models: &[String]) -> Option<DetectedInstrument> {

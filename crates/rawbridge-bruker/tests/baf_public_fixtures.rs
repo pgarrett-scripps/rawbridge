@@ -25,7 +25,6 @@ fn corpus() -> PathBuf {
 
 /// apex-Qe FT-ICR (`CsI_Pos_0_G1_000003.d`): the string table's operator slot has offset 0;
 /// the acquisition software, its version, the method and the sample name come after it.
-/// msconvert-rs draft openreadout-1.
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_string_table_keeps_slots_after_an_empty_one() {
@@ -50,7 +49,7 @@ fn apex_string_table_keeps_slots_after_an_empty_one() {
 /// apex-Qe FT-ICR (`CsI_Pos_0_G1_000003.d`), spectrum 1: no `Mode_ScanBegin`/`Mode_ScanEnd`
 /// (the segment has no variable lists); the scan window is the spectrum's `MW_low`/`MW_high`.
 /// The mzML has scan window 347.0-2000.0: BAF2SQL reports `MW_low` 346.5081143496826 rounded
-/// up; the raw values are returned here. msconvert-rs draft openreadout-2.
+/// up; the raw values are returned here.
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_scan_window_from_mw_low_high() {

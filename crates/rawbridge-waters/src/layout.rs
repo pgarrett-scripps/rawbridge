@@ -2,7 +2,7 @@
 //! the value layouts of `_FUNCnnn.DAT`, function blocks (`_FUNCTNS.INF`), per-scan statistics
 //! (`_FUNCnnn.STS`), the text files (`_HEADER.TXT`, `_extern.inf`) and the calibration lines.
 //! Every accessor is bounds-checked; malformed input yields `None` or an empty list.
-//! Vocabulary and derivation: `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
 
 use std::collections::BTreeMap;
 

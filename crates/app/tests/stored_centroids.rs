@@ -118,7 +118,7 @@ fn stored_centroids_are_named_after_the_vendor() {
         );
         assert_eq!(marks(&mzml), 0, "{name}");
 
-        // `true` stays on the open picker (decision of 2026-12-21)
+        // `true` stays on the open picker
         let (mzml, _) = convert(&path, "peakPicking true 1-");
         assert_eq!(picker_names(&mzml), [OPEN], "{name}");
     }

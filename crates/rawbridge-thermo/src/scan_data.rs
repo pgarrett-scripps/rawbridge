@@ -491,11 +491,11 @@ impl Profile {
 
 impl Profile {
     /// Profile signal as Thermo's RawFileReader returns it, and msconvert writes it: every
-    /// stored bin, plus zero-intensity bins around each signal chunk. Shared by msconvert-rs's
-    /// Thermo adapter and the rawbridge spectra API. Observed against the oracle:
+    /// stored bin, plus zero-intensity bins around each signal chunk. Shared by `rawbridge
+    /// convert` and the `rawbridge` spectra API. Observed against the oracle:
     ///
-    /// - Signal bins: the m/z sage-plus-raw gives them (`Profile::to_mz_intensity`). Since 0.3.0
-    ///   an ion-trap profile (no calibration coefficients) puts bin `q` at
+    /// - Signal bins: the m/z of `Profile::to_mz_intensity`: an
+    ///   ion-trap profile (no calibration coefficients) puts bin `q` at
     ///   `first_value + (q + 1) * step`, which is where the oracle and the instrument's own
     ///   scan-header base peak put it; an FT bin `q` is at `freq_to_mz(first_value + q * step)`
     ///   plus the chunk's m/z correction ("fudge").
@@ -507,10 +507,8 @@ impl Profile {
     /// - A zero bin takes the fudge of the next chunk at or after it, or of the last chunk past
     ///   the end.
     /// - A point that this puts at or below the point before it goes 1e-5 above that point, as in
-    ///   msconvert. Zero-intensity points (chunk corrections differ between neighbours: 3183 such points in MTBLS5657
-    ///   20200612_01_Neg_DOPAEx2_ZH04.RAW and 141 in GPST000122 NGlycans_Serum_Fetuin_File1.raw,
-    ///   whose 6674 profile spectra then all equal msconvert's) and signal where two chunks touch
-    ///   (50 points in PXD029089 ACE_0298_JP01.raw, all as in msconvert).
+    ///   msconvert. Zero-intensity points (chunk corrections differ between neighbours) and signal
+    ///   where two chunks touch both do so.
     pub fn padded_mz_intensity(
         &self,
         coefficients: &[f64],
@@ -521,7 +519,7 @@ impl Profile {
         if chunks.is_empty() {
             return Ok((Vec::new(), Vec::new()));
         }
-        // sage-plus-raw's bin placement: one step up on the m/z axis of an ion-trap profile.
+        // the bin placement of `to_mz_intensity`: one step up on the m/z axis of an ion-trap profile.
         let shift: i64 = if coefficients.is_empty() { 1 } else { 0 };
         let position = |q: i64, ci: usize| {
             freq_to_mz(profile.first_value + q as f64 * profile.step, coefficients)
@@ -687,11 +685,6 @@ pub(crate) const SRM_PACKET_TYPE: u16 = 24;
 /// the scan's peaks start, from the data address; the last one, all zero otherwise, holds their
 /// size in bytes. The peaks are `(f32 m/z, f32 intensity)` pairs, then one flag byte each, and
 /// end where the descriptors start.
-///
-/// Evidence: all 97,089 scans of PXD041914 (TSQ Vantage, 63), PXD042394 (TSQ Vantage, 64), a TSQ
-/// Quantum Ultra file (64) and PXD020246 (TSQ Quantum, 63) have exactly this shape, and the
-/// peaks of the first three equal ProteoWizard's (`--srmAsSpectra`). So do all 10,643 of PXD036704
-/// (TSQ Vantage, 66) and 154,638 spectra of six files not used while this was written.
 pub fn read_srm_packet<R: Read + Seek>(
     source: &mut R,
     data_addr: u64,
@@ -752,10 +745,8 @@ pub(crate) const LCQ_CENTROID_PACKET_TYPE: u16 = 15;
 /// data address, `f32` first and last m/z, `f64` step, `u32` size in bytes and 16 bytes of 0xff.
 /// The points are a zero word and one `u32` for each m/z, the intensity with the top bit set.
 ///
-/// Evidence: the 1,714 centroid and 1,462 profile spectra of PRIDE PXD000187 (LCQ Deca XP, 57) equal
-/// ProteoWizard's, but for one peak of 4,450,130,944, which is also the base peak in the scan
-/// index: ProteoWizard has it 2^32 lower. So do all 10,887 centroid spectra of PXD000012, PXD000162,
-/// PXD000301 (62) and PXD000233 (60), which were not used while this was worked out.
+/// ProteoWizard has an intensity of 2^32 or more 2^32 too low (PRIDE PXD000187); the value here
+/// is the base peak of the scan index.
 pub(crate) fn read_lcq_packet<R: Read + Seek>(
     source: &mut R,
     data_addr: u64,

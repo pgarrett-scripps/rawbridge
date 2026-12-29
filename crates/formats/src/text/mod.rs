@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/msdata/TextWriter.hpp and the Format_Text branch of
 // pwiz/data/msdata/MSDataFile.cpp (writeStream) at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! msconvert `--text` output (owner: S2-text).
+//! msconvert `--text` output.
 //!
 //! pwiz writes `Format_Text` with `TextWriter(os, 0, -1)(msd)`: an indented dump of the
 //! whole `MSData`, every spectrum and chromatogram with all binary data values. This crate

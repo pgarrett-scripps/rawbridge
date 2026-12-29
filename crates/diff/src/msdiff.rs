@@ -13,7 +13,7 @@
 //!
 //! - `-p`, `--precision <double>`: floating-point precision (default 1e-6).
 //! - `-i`, `--ignore`: ignore metadata (`DiffConfig::ignore_metadata`).
-//! - `--strict` (msconvert-rs extension, not in pwiz's usage text): stricter
+//! - `--strict` (rawbridge extension, not in pwiz's usage text): stricter
 //!   equality for parity tier A (`DiffConfig::strict`).
 
 use crate::{DiffConfig, diff_msdata};

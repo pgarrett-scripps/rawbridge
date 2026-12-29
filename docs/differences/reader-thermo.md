@@ -259,3 +259,20 @@ such files change from ETD to EThcD when it moves to this code.
 
 All 54 cached Thermo parity cells were rerun against this build: no cell regressed; the two
 IT-HCD-SPS conversion cells moved from fail to B.
+
+## Where the library's Thermo defaults differ from msconvert
+
+`rawbridge convert` has none of these; they apply to `rawbridge::open` with default settings
+(measured on pwiz fixtures):
+
+1. **Precursors** (`precursors = "reader"`): FT-HCD-MSX lists 1 precursor where msconvert lists 4
+   (one per multiplexed window; the library's is one of them). IsolationMzOffset-ReportedMassOffset:
+   selected m/z 384.715 (the trailer's monoisotopic m/z) where msconvert writes 379.711 (pwiz
+   resets a monoisotopic m/z outside the isolation window to the isolation m/z). LTQ Velos: 41 of
+   85 MS2 differ: no isolation width (msconvert takes it from the instrument method), no
+   activation or collision energy, no precursor intensity, and the precursor scan is the master
+   scan (scan 3, a zoom scan) where msconvert searches back to the survey scan (scan 2). None of
+   these remain with `precursors = "msconvert"`.
+2. **SIM scans** (`include_sim = true`): LTQ Velos has 14 SIM scans that msconvert reports as
+   chromatograms; the library returns them as spectra. `include_sim = false` matches msconvert and
+   counts them in `ReadReport::excluded`.
