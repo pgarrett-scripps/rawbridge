@@ -40,12 +40,15 @@ mod compression;
 #[allow(missing_docs)]
 mod database;
 mod error;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 #[allow(missing_docs)]
 mod mass;
 #[cfg(feature = "minitdf")]
 #[allow(missing_docs)]
 mod minitdf;
-#[cfg(feature = "minitdf")]
+#[cfg(any(feature = "minitdf", fuzzing))]
 mod minitdf_blob;
 #[allow(missing_docs)]
 mod mobility;

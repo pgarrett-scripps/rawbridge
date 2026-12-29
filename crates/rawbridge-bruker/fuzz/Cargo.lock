@@ -126,9 +126,7 @@ name = "rawbridge-bruker-tdf-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "lzf",
  "rawbridge-bruker",
- "ruzstd",
  "serde_json",
 ]
 
