@@ -20,6 +20,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
+#[non_exhaustive]
 pub struct PrecursorMerging {
     /// Add to every point the counts of the points up to this many TOF indices away. 0 does not
     /// smooth. Default 1.
@@ -44,6 +45,7 @@ impl Default for PrecursorMerging {
 
 /// The merged MS2 spectrum of one precursor.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PrecursorSpectrum {
     /// Its row of `Precursors`. The m/z values are those recorded; see
     /// [`TdfReader::recalibrated_mz`].

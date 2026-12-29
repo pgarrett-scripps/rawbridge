@@ -140,10 +140,8 @@ fn rejects_line_spectra_inconsistent_with_metadata() {
 
 #[test]
 fn enforces_limits_and_line_spectra_flag() {
-    let limits = Limits {
-        max_decompressed_bytes: 24,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_decompressed_bytes = 24;
     let reader = TsfReader::with_limits(fixture(), limits).unwrap();
     assert_eq!(
         reader.read_line_spectrum(1).unwrap_err().kind(),
@@ -383,10 +381,8 @@ fn profile_spectra_decode_byte_planes_to_nonzero_samples() {
         ErrorKind::CorruptData
     );
     // A limit below the decoded size is a resource limit, not corruption.
-    let limits = Limits {
-        max_decompressed_bytes: samples * 4 - 1,
-        ..Default::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_decompressed_bytes = samples * 4 - 1;
     let reader = TsfReader::with_limits(temp.path(), limits).unwrap();
     assert_eq!(
         reader.read_profile_spectrum(1).unwrap_err().kind(),

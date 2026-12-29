@@ -74,8 +74,6 @@ impl ChromatogramListShimadzu {
                 );
                 return Ok(());
             }
-            // no TIC; the decoder's note says so
-            RawFile::Scans(_) => return Ok(()),
             RawFile::Srm(f) => {
                 let mut push = |id: String, chromatogram_type: CVID, transition: usize| {
                     let index = self.index.len();
@@ -111,6 +109,8 @@ impl ChromatogramListShimadzu {
                 }
                 return Ok(());
             }
+            // `Scans`: no TIC; the decoder's note says so
+            _ => return Ok(()),
         };
         // The vendor TIC of a file with MS2 scans is not reproduced: it is not the smoothed
         // MS1 SumTIC (which holds whole-cycle sums there) and has points with no scan (13283

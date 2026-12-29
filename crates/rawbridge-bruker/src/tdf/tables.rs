@@ -138,7 +138,8 @@ pub struct Precursor {
 }
 
 /// One `DiaFrameMsMsInfo` row: the window group a diaPASEF frame used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiaFrameMsMsInfo {
     pub frame: u64,
     pub window_group: u32,
@@ -160,7 +161,8 @@ pub struct DiaFrameMsMsWindow {
 }
 
 /// One `DiaFrameMsMsWindowGroups` row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiaFrameMsMsWindowGroup {
     pub id: u32,
 }

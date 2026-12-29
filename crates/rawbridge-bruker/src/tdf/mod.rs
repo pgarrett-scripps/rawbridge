@@ -86,6 +86,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Resource ceilings checked before allocating compressed or decoded frame buffers.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Limits {
     /// Largest compressed frame or spectrum blob read from the binary file, in
     /// bytes. A header claiming more is rejected before the read.
@@ -126,6 +127,7 @@ impl Default for Limits {
 /// One set belongs to one reading thread. A reader is `Send + Sync` and takes
 /// `&self`, so give each thread its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DecodeBuffers {
     /// The compressed frame or spectrum, as read from the binary file.
     pub compressed: Vec<u8>,
@@ -137,6 +139,7 @@ pub struct DecodeBuffers {
 /// Original raw coordinates and counts. Intensities are not rescaled.
 /// `Default` gives the empty frame a buffer-reusing reader fills.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Frame {
     /// `Frames.Id` of the frame these coordinates were read from.
     pub id: u64,

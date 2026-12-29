@@ -7,6 +7,9 @@ histories follow, unchanged, below the merge.
 
 - `TdfReader::precursor_spectra`: the MS2 spectra of a ddaPASEF run merged per precursor, in TOF indices and stored
   counts, with the 1/K0 of every peak.
+- `#[non_exhaustive]` on `PrecursorMerging`, `PrecursorSpectrum`, `Limits`, `MetadataLimits`, `MzCalibration`, `Frame`,
+  `DecodeBuffers`, `DiaFrameMsMsInfo`, `DiaFrameMsMsWindowGroup`, `MiniTdfPrecursor`, `MiniTdfSpectrum` and the BAF
+  `DriftSettings`. `MzCalibration`, `DiaFrameMsMsInfo` and `DiaFrameMsMsWindowGroup` now have a `Default`.
 
 ## [0.1.0] - 2026-12-28
 

@@ -13,6 +13,7 @@ use crate::Analyzer;
 /// pwiz `InstrumentModelType` (vendor_api), restricted to the values Reader_Thermo_Detail maps.
 #[allow(non_camel_case_types, missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum InstrumentModelType {
     Unknown,
     MAT253,
@@ -416,6 +417,7 @@ pub fn is_ft_icr_family(t: InstrumentModelType) -> bool {
 /// pwiz vendor_api `MassAnalyzerType`.
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MassAnalyzerType {
     Unknown,
     LinearIonTrap,

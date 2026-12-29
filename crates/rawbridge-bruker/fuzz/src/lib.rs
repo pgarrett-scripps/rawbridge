@@ -46,13 +46,11 @@ pub fn decoder(data: &[u8]) {
     }
     let scans = u16::from_le_bytes([data[1], data[2]]) as usize % 65;
     let peaks = u16::from_le_bytes([data[3], data[4]]) as usize % 2049;
-    let limits = Limits {
-        max_scans: 64,
-        max_peaks: 2048,
-        max_compressed_bytes: 65_536,
-        max_decompressed_bytes: 32_768,
-        ..Default::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_scans = 64;
+    limits.max_peaks = 2048;
+    limits.max_compressed_bytes = 65_536;
+    limits.max_decompressed_bytes = 32_768;
     // Twice into one frame and one decoded buffer, so a decode that follows a
     // partial or failed one fuzzes the buffer reuse in `decode_into` and in
     // `zstd_into` as well as the decoders.

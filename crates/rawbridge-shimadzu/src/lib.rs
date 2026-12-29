@@ -52,6 +52,7 @@ pub use srm::{SrmFile, SrmTransition};
 
 /// The kind of mass spectrometer data in an `.lcd` file, by its storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LcdKind {
     /// `QTFL RawData`: LCMS-9030 Q-TOF ([`LcdFile`]).
     Qtof,

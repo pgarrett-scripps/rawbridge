@@ -175,6 +175,16 @@ fn a_cut_file_is_corrupt_and_says_so() {
             assert_eq!(e.kind(), ErrorKind::Corrupt);
             assert!(text.contains("copy it again"), "{text}");
             assert_eq!(text.matches("cut.").count(), 1, "one path: {text}");
+            if let Error::Truncated {
+                index: Some(_),
+                source: None,
+                detail,
+                ..
+            } = &e
+            {
+                // what the reader said, then what is missing
+                assert!(detail.contains("; "), "{text}");
+            }
         }
     }
 }

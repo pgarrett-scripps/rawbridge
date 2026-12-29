@@ -64,6 +64,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
   measured value.
 - **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
+- **More public types are `#[non_exhaustive]`,** so fields and variants can be added: of the timsTOF reader `PrecursorMerging`,
+  `PrecursorSpectrum`, `Limits`, `MetadataLimits`, `MzCalibration`, `Frame`, `DecodeBuffers`, `DiaFrameMsMsInfo`,
+  `DiaFrameMsMsWindowGroup` and the miniTDF types, and others in the Shimadzu, Thermo, Waters and BAF readers. Those a caller
+  builds have a `Default`: assign to its fields.
 - **timsTOF: `convert` uses its worker threads** for one spectrum per TIMS scan. Spectra are handed over in batches,
   worker threads write their XML, and each thread keeps one zlib encoder. The output is the same bytes.
 - **Bruker: the library opens a run without hashing its files.** It read all of `analysis.tdf_bin` for a SHA-1 only

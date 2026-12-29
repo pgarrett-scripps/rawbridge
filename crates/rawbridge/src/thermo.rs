@@ -185,7 +185,7 @@ impl ThermoBackend {
                 T::QuadrupoleIonTrap => MassAnalyzer::QuadrupoleIonTrap,
                 T::SingleQuadrupole | T::TripleQuadrupole => MassAnalyzer::Quadrupole,
                 T::MagneticSector => MassAnalyzer::MagneticSector,
-                T::Unknown => return None,
+                _ => return None,
             },
         )
     }
