@@ -24,8 +24,8 @@ use rawbridge_msdata::model::{
     BinaryDataArray, CV, CVParam, Chromatogram, ChromatogramList, Component, ComponentList,
     ComponentType, Contact, DataProcessing, FileContent, FileDescription, InstrumentConfiguration,
     IntegerDataArray, MSData, ParamContainer, ParamGroup, Precursor, ProcessingMethod, Product,
-    Run, Sample, Scan, ScanList, ScanSettings, ScanWindow, Software, SourceFile, Spectrum,
-    SpectrumList, Target, UserParam,
+    Sample, Scan, ScanList, ScanSettings, ScanWindow, Software, SourceFile, Spectrum, SpectrumList,
+    Target, UserParam,
 };
 use rawbridge_msdata::numcodec::{ArrayKind, Config as CodecConfig, EncodedArray};
 use std::sync::Arc;
@@ -818,16 +818,9 @@ pub fn write_chromatogram_list(
     Ok(())
 }
 
-/// `write(Run, ...)`.
-pub fn write_run(
-    w: &mut XmlWriter,
-    run: &Run,
-    msd: &MSData,
-    config: &CodecConfig,
-    spectrum_positions: Option<&mut Vec<i64>>,
-    chromatogram_positions: Option<&mut Vec<i64>>,
-    opts: &mut ListWriteOptions,
-) -> Result<()> {
+/// The start tag and parameters of `write(Run, ...)`.
+pub(crate) fn start_run(w: &mut XmlWriter, msd: &MSData) -> Result<()> {
+    let run = &msd.run;
     let mut a = Attributes::new();
     a.add("id", id(&run.id)?);
     // defaultInstrumentConfigurationRef is mandatory for schematic validity
@@ -848,7 +841,20 @@ pub fn write_run(
         a.add("defaultSourceFileRef", id(&sf.id)?);
     }
     w.start_element("run", &a, NOT_EMPTY)?;
-    write_param_container(w, &run.params)?;
+    write_param_container(w, &run.params)
+}
+
+/// `write(Run, ...)`.
+pub fn write_run(
+    w: &mut XmlWriter,
+    msd: &MSData,
+    config: &CodecConfig,
+    spectrum_positions: Option<&mut Vec<i64>>,
+    chromatogram_positions: Option<&mut Vec<i64>>,
+    opts: &mut ListWriteOptions,
+) -> Result<()> {
+    start_run(w, msd)?;
+    let run = &msd.run;
     if let Some(sl) = run.spectrum_list_ptr.as_ref().filter(|l| l.size() > 0) {
         write_spectrum_list(w, sl.as_ref(), msd, config, spectrum_positions, opts)?;
     }
@@ -859,15 +865,8 @@ pub fn write_run(
     Ok(())
 }
 
-/// `write(MSData, ...)`: the `<mzML>` element.
-pub fn write_msdata(
-    w: &mut XmlWriter,
-    msd: &MSData,
-    config: &CodecConfig,
-    spectrum_positions: Option<&mut Vec<i64>>,
-    chromatogram_positions: Option<&mut Vec<i64>>,
-    opts: &mut ListWriteOptions,
-) -> Result<()> {
+/// `write(MSData, ...)` up to the run: the `<mzML>` start tag and the lists before it.
+pub(crate) fn start_msdata(w: &mut XmlWriter, msd: &MSData) -> Result<()> {
     let mut a = Attributes::new();
     a.add("xmlns", "http://psi.hupo.org/ms/mzml");
     a.add("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance");
@@ -936,11 +935,21 @@ pub fn write_msdata(
         &msd.all_data_processing_ptrs(),
         "dataProcessingList",
         write_data_processing,
-    )?;
+    )
+}
 
+/// `write(MSData, ...)`: the `<mzML>` element.
+pub fn write_msdata(
+    w: &mut XmlWriter,
+    msd: &MSData,
+    config: &CodecConfig,
+    spectrum_positions: Option<&mut Vec<i64>>,
+    chromatogram_positions: Option<&mut Vec<i64>>,
+    opts: &mut ListWriteOptions,
+) -> Result<()> {
+    start_msdata(w, msd)?;
     write_run(
         w,
-        &msd.run,
         msd,
         config,
         spectrum_positions,

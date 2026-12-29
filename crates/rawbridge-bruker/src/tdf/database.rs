@@ -741,8 +741,7 @@ mod tests {
     #[test]
     fn corrupt_root_page_is_an_error_not_a_panic() {
         // A one-byte overwrite in a timsTOF analysis.tdf set a table's sqlite_master root
-        // page to a negative integer; turso_core used to panic ("root page should be non
-        // negative") on the first query of that table.
+        // page to a negative integer.
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/tdf/tables.d/analysis.tdf");
         let mut bytes = std::fs::read(fixture).unwrap();

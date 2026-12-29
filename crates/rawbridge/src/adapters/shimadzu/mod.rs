@@ -1,7 +1,7 @@
 // Ported from ProteoWizard pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu.cpp and
 // Reader_Shimadzu.hpp at ed8dc8a (Apache-2.0). See NOTICE.
 
-//! Shimadzu LabSolutions .lcd reader (owner: S4-shimadzu).
+//! Shimadzu LabSolutions .lcd reader.
 //!
 //! Port of pwiz `Reader_Shimadzu`, `SpectrumList_Shimadzu` and `ChromatogramList_Shimadzu`.
 //! pwiz reads .lcd files through Shimadzu's Windows SDK. Neither open decoder reproduces the
@@ -48,15 +48,13 @@ pub mod spectrum_list;
 pub use chromatogram_list::ChromatogramListShimadzu;
 pub use spectrum_list::SpectrumListShimadzu;
 
+use crate::adapters::pwiz_conversion;
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
 pub use rawbridge_shimadzu::Reader as RawFile;
 use std::path::Path;
 use std::sync::Arc;
-
-/// pwiz `Version::str()` of the reference build.
-pub const PWIZ_VERSION: &str = "3.0.26121";
 
 /// pwiz `Reader_Shimadzu::getType()`.
 pub const TYPE_NAME: &str = "Shimadzu LCD";
@@ -298,20 +296,7 @@ fn fill_in_metadata(
     let software_shimadzu = Arc::new(software_shimadzu);
     msd.software_ptrs.push(software_shimadzu.clone());
 
-    let mut software_pwiz = Software::new("pwiz");
-    software_pwiz.set_cv(MS_pwiz);
-    software_pwiz.version = PWIZ_VERSION.to_string();
-    let software_pwiz = Arc::new(software_pwiz);
-    msd.software_ptrs.push(software_pwiz.clone());
-
-    let mut dp_pwiz = DataProcessing::new("pwiz_Reader_Shimadzu_conversion");
-    let mut pm = ProcessingMethod {
-        software_ptr: Some(software_pwiz),
-        ..Default::default()
-    };
-    pm.set_cv(MS_Conversion_to_mzML);
-    dp_pwiz.processing_methods.push(pm);
-    let dp_pwiz = Arc::new(dp_pwiz);
+    let dp_pwiz = pwiz_conversion(msd, "pwiz", "Reader_Shimadzu");
     // give ownership of dpPwiz to the SpectrumList (and ChromatogramList)
     sl.set_data_processing_ptr(dp_pwiz.clone());
     cl.set_data_processing_ptr(dp_pwiz);

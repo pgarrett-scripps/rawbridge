@@ -20,4 +20,4 @@ The parser forbids unsafe Rust in its own crate. That restriction is not a guara
 
 ## Distribution
 
-The crate is published to crates.io only by the release workflow in `.github/workflows/release.yml`, triggered by a version tag. See `RELEASING.md`. Dependencies are checked with `cargo deny` against the RustSec advisory database on every CI run.
+The crate is published to crates.io only by the release workflow in `.github/workflows/release.yml`, triggered by a version tag. Dependencies are checked with `cargo deny` against the RustSec advisory database on every CI run.

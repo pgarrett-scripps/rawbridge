@@ -1,6 +1,6 @@
 // `rawbridge convert` on Agilent 6560 ion-mobility runs, compared with msconvert's output
 // (3.0.26121 at ed8dc8a). The reader's own tests (crates/rawbridge/tests/agilent_ims.rs) ask for
-// full spectra only; the command also reads metadata alone, which used to fail.
+// full spectra only; the command also reads metadata alone.
 
 #![allow(missing_docs)]
 

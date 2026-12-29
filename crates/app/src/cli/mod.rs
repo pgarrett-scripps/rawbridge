@@ -1,4 +1,4 @@
-//! msconvert-compatible command line (owner: S0-cli unit): argv and configuration-file parsing
+//! msconvert-compatible command line: argv and configuration-file parsing
 //! with boost::program_options semantics, verbatim help text, output naming, exit codes, and the
 //! driver loop around a pluggable conversion [`Engine`].
 //!

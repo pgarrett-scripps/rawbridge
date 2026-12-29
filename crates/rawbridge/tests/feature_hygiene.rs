@@ -1,7 +1,7 @@
 //! Library crates must not turn on features that change behaviour for every crate in a
 //! downstream build. `serde_json/preserve_order` and `schemars/preserve_order` are unified
 //! by cargo into the whole dependency graph, so enabling them in a library reorders the JSON of
-//! every crate that links it (sage-plus's config JSON did change). Only the `rawbridge-cli`
+//! every crate that links it. Only the `rawbridge-cli`
 //! binary crate (`crates/app`) may enable them.
 
 #![allow(missing_docs)]

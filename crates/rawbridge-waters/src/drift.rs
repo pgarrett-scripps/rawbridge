@@ -3,7 +3,7 @@
 //! compression algorithm) and their decoding into time-of-flight indices and intensities per
 //! drift bin. Every accessor is bounds-checked; malformed input yields `None` or an error
 //! message.
-//! Vocabulary and derivation: `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
+//! Vocabulary and derivation: OpenReadout's `docs/formats/waters-raw.md`, `docs/provenance/waters-raw.md`.
 
 use rawbridge_core::bytes::{le_f32, le_u32};
 use std::collections::BTreeMap;

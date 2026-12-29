@@ -109,7 +109,7 @@ impl Drop for TempGuard {
 /// `NAME_MAX` the file is written in place, as pwiz does.
 ///
 /// gzip (level 9, as boost's `gzip_compressor(9)`) applies to every format except mz5 and
-/// mzMLb, whose pwiz branches never gzip, and mzPeak (an msconvert-rs extra). For mzMLb, zlib array compression with level 0
+/// mzMLb, whose pwiz branches never gzip, and mzPeak (a rawbridge extra). For mzMLb, zlib array compression with level 0
 /// becomes level 4, as in pwiz.
 pub fn write_file(
     writers: &[Box<dyn Writer>],
@@ -119,7 +119,7 @@ pub fn write_file(
     progress: &mut dyn Progress,
 ) -> Result<()> {
     let mut config = config.clone();
-    // mzPeak (an msconvert-rs extra) is a ZIP of compressed Parquet files: never gzipped
+    // mzPeak (a rawbridge extra) is a ZIP of compressed Parquet files: never gzipped
     let gzip =
         config.gzipped && !matches!(config.format, Format::Mz5 | Format::MzMLb | Format::MzPeak);
     if config.format == Format::MzMLb

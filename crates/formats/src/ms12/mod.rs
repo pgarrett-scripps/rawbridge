@@ -2,7 +2,7 @@
 // DefaultReaderList.cpp (Reader_MSn) at ed8dc8a (Apache-2.0). See NOTICE.
 
 //! MS1, CMS1, MS2 and CMS2 (plus the binary BMS1/BMS2 variants pwiz can read) readers and
-//! writers (owner: S2-ms12).
+//! writers.
 //!
 //! | pwiz | here |
 //! | --- | --- |

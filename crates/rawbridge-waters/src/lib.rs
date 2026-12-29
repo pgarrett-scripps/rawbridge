@@ -6,9 +6,9 @@
 //! Derived from public MetaboLights and PRIDE acquisitions compared spectrum by spectrum
 //! against the depositors' own mzML conversions, and from rainbow's public documentation pages
 //! for the 2-, 6- and 8-byte value layouts. No vendor library is used, linked or consulted; see
-//! `docs/provenance/waters-raw.md`.
+//! OpenReadout's `docs/provenance/waters-raw.md`.
 //!
-//! Layout and vocabulary: `docs/formats/waters-raw.md`.
+//! Layout and vocabulary: OpenReadout's `docs/formats/waters-raw.md`.
 //!
 //! # Example
 //!

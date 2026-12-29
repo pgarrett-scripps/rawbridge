@@ -22,7 +22,7 @@ pub const HEADER: &str = "Usage: msconvert [options] [filemasks]\nConvert mass s
 /// version lines.
 pub const DETAILED: &str = include_str!("help/detailed.txt");
 
-/// Help lines for msconvert-rs extras (not in pwiz). `--help` inserts them after the mzMLb
+/// Help lines for rawbridge extras (not in pwiz). `--help` inserts them after the mzMLb
 /// options; every other help text is pwiz's, unchanged.
 pub const EXTRAS: &str = "  --mzPeak                           : write mzPeak format (EXPERIMENTAL, not in \n                                     pwiz; mzPeak spec 0.9 Draft 6)\n";
 

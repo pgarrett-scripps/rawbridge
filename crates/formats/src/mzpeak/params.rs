@@ -2,7 +2,7 @@
 //! unit), conversion from and to pwiz cvParams and userParams, and promotion of parameters to
 //! their own columns.
 //!
-//! Two msconvert-rs sidecar columns keep the conversion lossless (both are `opt_` columns, so
+//! Two rawbridge sidecar columns keep the conversion lossless (both are `opt_` columns, so
 //! other readers ignore them):
 //! - `opt_user_param_types`: the `xsd:` type of each userParam of the row, in traversal order
 //!   (mzPeak parameters have no type).
