@@ -16,6 +16,10 @@ histories follow, unchanged, below the merge.
   or its data were missing without a word. The `rawbridge` crate already refused such files.
 - BAF: a calibration whose residual polynomial has a range that is not finite is an error. NaN for both ends stopped the
   program, and NaN for one gave wrong m/z.
+- BAF: no isolation window where the file records no width (`Quadrupole_IsolationResolution_Act` 0 or missing, as on
+  solariX); it was the precursor m/z ± 1. A calibration that gives a sample no finite m/z is an error, not NaN.
+- BAF: `BafDataset::find_spectrum` returns `Ok(None)` for a scan number that is not there (it was an error), and all readers of
+  `BafDataset` take `&self`, so threads can share one.
 
 ## [0.1.0] - 2026-12-28
 

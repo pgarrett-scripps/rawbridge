@@ -53,7 +53,7 @@ fn apex_string_table_keeps_slots_after_an_empty_one() {
 #[test]
 #[ignore = "needs BAF_PUBLIC_CORPUS"]
 fn apex_scan_window_from_mw_low_high() {
-    let mut ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
+    let ds = BafDataset::open(corpus().join("CsI_Pos_0_G1_000003.d")).unwrap();
     let s = ds.read_spectrum(0, 0).unwrap();
     assert_eq!(s.scan_window_mz, Some([346.508_114_349_682_6, 2000.0]));
     let [lo, hi] = s.scan_window_mz.unwrap();

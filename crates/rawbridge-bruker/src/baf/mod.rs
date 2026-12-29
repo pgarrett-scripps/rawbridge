@@ -9,7 +9,7 @@
 //! ```no_run
 //! use rawbridge_bruker::baf::{BafDataset, SpectrumView};
 //!
-//! let mut run = BafDataset::open("run.d")?;
+//! let run = BafDataset::open("run.d")?;
 //! println!("{} spectra", run.len());
 //! let spectrum = run.read_spectrum_view(0, 0, SpectrumView::Centroid)?;
 //! println!("MS{} at {:?} s: {} peaks", spectrum.ms_level, spectrum.rt_s, spectrum.mz.len());

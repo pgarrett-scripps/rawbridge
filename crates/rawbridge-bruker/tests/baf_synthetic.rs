@@ -68,7 +68,7 @@ fn metadata() {
 
 #[test]
 fn spectra_and_recalibrated_mz() {
-    let mut ds = BafDataset::open(fixture()).unwrap();
+    let ds = BafDataset::open(fixture()).unwrap();
     let (k_ami, q_ref) = (1.00002e8, 0.01);
     // Spectrum 1: the packed profile, m/z of the recalibration at its temperatures.
     let f1 = drift(30.5, 28.0);
@@ -126,7 +126,7 @@ fn acquisition_calibration_and_record_walk() {
     let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
     // Without Calibrator.ami: the stored K (at the spectrum's temperatures) and Q.
     let d = copy("acq", &baf, false);
-    let mut ds = BafDataset::open(&d).unwrap();
+    let ds = BafDataset::open(&d).unwrap();
     let runs = ds.runs();
     assert_eq!(runs[0].extra["mz_calibration_source"], "acquisition");
     let f1 = drift(30.5, 28.0);
@@ -152,7 +152,7 @@ fn damaged_copies_are_refused() {
         ("tail", baf.len() - 30),
     ] {
         let d = copy(tag, &baf[..cut], true);
-        let res = BafDataset::open(&d).and_then(|mut ds| {
+        let res = BafDataset::open(&d).and_then(|ds| {
             for k in 0..2 {
                 ds.read_spectrum(0, k)?;
             }
@@ -176,7 +176,7 @@ fn damaged_copies_are_refused() {
         .unwrap();
     odd[at + 8..at + 10].copy_from_slice(&7u16.to_le_bytes());
     let d = copy("kind", &odd, false);
-    let mut ds = BafDataset::open(&d).unwrap();
+    let ds = BafDataset::open(&d).unwrap();
     assert_eq!(ds.read_spectrum(0, 0).unwrap_err().exit_code(), 6);
 }
 
@@ -190,7 +190,7 @@ fn all(b: &[u8], pat: &[u8]) -> Vec<usize> {
 /// Exit code of opening `d` and reading spectrum `k`: 0 when it reads.
 fn read_code(d: &Path, k: u64) -> i32 {
     BafDataset::open(d)
-        .and_then(|mut ds| ds.read_spectrum(0, k))
+        .and_then(|ds| ds.read_spectrum(0, k))
         .map_or_else(|e| e.exit_code(), |_| 0)
 }
 
@@ -246,7 +246,7 @@ fn spectrum_with_another_delay_has_its_own_samples() {
     let index = 11.25 + 1000.0;
     let f = drift(31.0, 28.5);
     for (ami, k, q) in [(true, 1.00002e8 * f, 0.01 / f), (false, 1.0e8 * f, 0.01)] {
-        let mut ds = BafDataset::open(copy("delay", &baf, ami)).unwrap();
+        let ds = BafDataset::open(copy("delay", &baf, ami)).unwrap();
         let s = ds.read_spectrum(0, 1).unwrap();
         assert!(close(s.mz[0], mz(index, k, q)), "ami {ami}: {}", s.mz[0]);
         assert_eq!(ds.read_spectrum(0, 0).unwrap().mz.len(), 40);
@@ -457,7 +457,7 @@ fn broad_band_cid_is_ms2() {
     let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
     let at = spectrum_record(&baf, 1);
     baf[at + 34] = 5;
-    let mut ds = BafDataset::open(copy("bbcid", &baf, true)).unwrap();
+    let ds = BafDataset::open(copy("bbcid", &baf, true)).unwrap();
     let s = ds.read_spectrum(0, 0).unwrap();
     assert_eq!((s.ms_level, s.precursor_mz), (2, None));
     assert_eq!(s.scan_window_mz, Some([50.0, 1500.0]));
@@ -524,7 +524,7 @@ fn unknown_isolation_width_is_left_out() {
     let at = spectrum_record(&baf, 2);
     let width = at + all(&baf[at..], &3.0f64.to_le_bytes())[0];
     baf[width..width + 8].fill(0);
-    let mut ds = BafDataset::open(copy("width", &baf, true)).unwrap();
+    let ds = BafDataset::open(copy("width", &baf, true)).unwrap();
     let s = ds.read_spectrum(0, 1).unwrap();
     assert_eq!(s.precursor_mz, Some(300.25));
     assert_eq!(s.isolation_window_mz, None);
@@ -537,7 +537,7 @@ fn mz_that_is_not_a_number_is_refused() {
     let at = spectrum_record(&baf, 1);
     let payload = at + all(&baf[at..], &0xBFA0_0006u32.to_le_bytes())[0] - 4 + 12;
     baf[payload + 36..payload + 44].copy_from_slice(&(-1e3f64).to_le_bytes());
-    let mut ds = BafDataset::open(copy("nan", &baf, false)).unwrap();
+    let ds = BafDataset::open(copy("nan", &baf, false)).unwrap();
     for view in [SpectrumView::Primary, SpectrumView::Centroid] {
         let e = ds.read_spectrum_view(0, 0, view).map(|s| s.mz[0]);
         let e = e.expect_err("read").to_string();
@@ -547,9 +547,22 @@ fn mz_that_is_not_a_number_is_refused() {
 
 #[test]
 fn a_scan_number_that_is_not_there_is_not_found() {
-    let mut ds = BafDataset::open(fixture()).unwrap();
+    let ds = BafDataset::open(fixture()).unwrap();
     assert_eq!(ds.find_spectrum(0, 2).unwrap(), Some(1));
     assert_eq!(ds.find_spectrum(0, 3).unwrap(), None);
     assert_eq!(ds.find_spectrum(0, u64::MAX).unwrap(), None);
     assert_eq!(ds.find_spectrum(1, 2).unwrap(), None);
+}
+
+/// One open run serves several threads.
+#[test]
+fn threads_share_one_dataset() {
+    let ds = BafDataset::open(fixture()).unwrap();
+    let alone: Vec<_> = (0..2).map(|k| ds.read_spectrum(0, k).unwrap().mz).collect();
+    std::thread::scope(|s| {
+        for k in 0..2 {
+            let (ds, alone) = (&ds, &alone);
+            s.spawn(move || assert_eq!(ds.read_spectrum(0, k).unwrap().mz, alone[k as usize]));
+        }
+    });
 }
