@@ -402,7 +402,7 @@ impl<'a> ScanParams<'a> {
 /// every field of the stream's schema together with that field's label: on a
 /// 136k-scan Orbitrap file, 8.6 million `(String, GenericValue)` pairs and
 /// about 550 MiB resident while the file is read. This is the part the
-/// decoders use, 160 bytes a scan, so a reader keeps only this by default
+/// decoders use, 176 bytes a scan, so a reader keeps only this by default
 /// ([`crate::OpenOptions`]) and still decodes byte-identical spectra and
 /// filter strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

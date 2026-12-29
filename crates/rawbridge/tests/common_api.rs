@@ -538,3 +538,67 @@ fn all_ions_and_ida_runs_state_their_acquisition() {
         );
     }
 }
+
+/// The model and serial number are read where the rest of the instrument block has another layout.
+#[test]
+fn run_info_has_the_instrument_of_every_thermo_block() {
+    let runs = [
+        (
+            pwiz("Thermo", "source_cid_test_3scans.raw"),
+            "Stellar",
+            "QLT-S-10158",
+            "1.1.4405",
+        ),
+        (
+            public("thermo/PXD000312/Elution_rest_a3.RAW"),
+            "LTQ XL",
+            "LTQ20227",
+            "2.6.0 SP1",
+        ),
+    ];
+    for (path, model, serial_number, version) in runs {
+        let Some(path) = path else { continue };
+        let info = rawbridge::read_run_info(&path).unwrap();
+        assert_eq!(info.instrument_model.as_deref(), Some(model));
+        assert_eq!(info.serial_number.as_deref(), Some(serial_number));
+        assert_eq!(info.software[0].version.as_deref(), Some(version));
+    }
+}
+
+/// [`rawbridge::read_run_info`] is [`Run::info`]; of a Thermo file, whose scans it does not read, all
+/// but the acquisition type.
+#[test]
+fn run_info_without_opening_the_run() {
+    // RAW formats 57, 60, 62, 63, 64 and 66
+    let thermo = [
+        pwiz("Thermo", "BSA-FT-HCD.raw"),
+        pwiz("Thermo", "source_cid_test_3scans.raw"),
+        pwiz("Thermo", "090701-LTQVelos-unittest-01.raw"),
+        public("thermo/PXD000874/050802_VanEykJ_ShewngS_MF01.RAW"),
+        public("thermo/PXD000235/43kd.RAW"),
+        public(
+            "thermo/MSV000081157/20151117-GAS_24m_Tm_G2_F25-1_ECD_1.8_35ms_iso_862_width_6_FT_res100k_wsim_700-1200mz_1020scans.raw",
+        ),
+        public("thermo/PXD020246/joh_wt2_3-1.RAW"),
+        public("thermo/PXD000129/Dredd_2h_N_1_G091212_0933_c_ymv.RAW"),
+        public("thermo/PXD072595/110724_Plasma_treated_sample_CalCurve_CalH_R02.raw"),
+    ];
+    for path in thermo.into_iter().flatten() {
+        let mut expected = rawbridge::open(&path).unwrap().info().unwrap().clone();
+        assert!(expected.start_time.is_some(), "{}", path.display());
+        expected.acquisition = AcquisitionType::Unknown;
+        let found = rawbridge::read_run_info(&path).unwrap();
+        assert_eq!(found, expected, "{}", path.display());
+    }
+    for path in [
+        slice("PXD070049_Ultra_ddaPASEF_frames_7521-7536"),
+        pwiz("Waters", "MSe_Short.raw"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let run = rawbridge::open(&path).unwrap();
+        let found = rawbridge::read_run_info(&path).unwrap();
+        assert_eq!(&found, run.info().unwrap(), "{}", path.display());
+    }
+}

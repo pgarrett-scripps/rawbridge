@@ -5,6 +5,7 @@
 
 //! Lazy spectrum list over a Thermo RAW file.
 
+use crate::adapters::identities::LazyIdentities;
 use crate::adapters::thermo::detail::{
     ScanType, set_activation_type, translate_analyzer, translate_polarity,
 };
@@ -14,20 +15,18 @@ use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCe
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::lexical_cast_string;
 use rawbridge_msdata::model::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// pwiz `SpectrumList_Thermo::IndexEntry`.
+/// pwiz `SpectrumList_Thermo::IndexEntry`, without the ID ([`SpectrumListThermo::native_id`]).
 #[derive(Clone, Debug)]
 struct IndexEntry {
-    identity: SpectrumIdentity,
     scan: u32,
     scan_type: ScanType,
     ms_order: i32,
     isolation_mz: f64,
-    /// PDA spectra: the controller's position in the controller table and the scan's index
-    /// entry.
-    pda: Option<(usize, rawbridge_thermo::controller_data::PdaScanInfo)>,
+    /// PDA spectra: the detector's position in [`RawFile::pda_controllers`].
+    pda: Option<u32>,
     /// Cached [`SpectrumListThermo::stores_centroids`].
     stores_centroids: OnceLock<Option<bool>>,
 }
@@ -87,7 +86,7 @@ pub struct SpectrumListThermo {
     config: ReaderConfig,
     instrument_configurations: Vec<InstrumentConfigurationPtr>,
     index: Vec<IndexEntry>,
-    id_to_index: HashMap<String, usize>,
+    identities: LazyIdentities,
     spectra_by_scan_type: [usize; SCAN_TYPE_COUNT],
     spectra_by_ms_order: [usize; 12],
     max_ms_level: i32,
@@ -118,7 +117,7 @@ impl SpectrumListThermo {
             config: config.clone(),
             instrument_configurations: Vec::new(),
             index: Vec::new(),
-            id_to_index: HashMap::new(),
+            identities: LazyIdentities::new(0),
             spectra_by_scan_type: [0; SCAN_TYPE_COUNT],
             spectra_by_ms_order: [0; 12],
             max_ms_level: 0,
@@ -126,6 +125,7 @@ impl SpectrumListThermo {
             precursor_cache: Mutex::new(PrecursorCache::default()),
         };
         list.create_index()?;
+        list.identities = LazyIdentities::new(list.index.len());
         Ok(list)
     }
 
@@ -198,9 +198,6 @@ impl SpectrumListThermo {
                 continue;
             }
 
-            let index = self.index.len();
-            let id = format!("controllerType=0 controllerNumber=1 scan={scan}");
-            self.id_to_index.insert(id.clone(), index);
             let isolation_mz = if ms_order > 1 {
                 info.precursors
                     .get(ms_order as usize - 2)
@@ -211,11 +208,6 @@ impl SpectrumListThermo {
                 0.0
             };
             self.index.push(IndexEntry {
-                identity: SpectrumIdentity {
-                    index,
-                    id,
-                    ..Default::default()
-                },
                 scan,
                 scan_type,
                 ms_order,
@@ -235,29 +227,51 @@ impl SpectrumListThermo {
             return;
         }
         let raw = self.raw.clone();
-        for pda in raw.pda_controllers() {
-            let (k, n) = (pda.controller, pda.number);
-            for (i, info) in pda.scans.iter().cloned().enumerate() {
-                let scan = i as u32 + 1;
-                let index = self.index.len();
-                let id = format!("controllerType=4 controllerNumber={n} scan={scan}");
-                self.id_to_index.insert(id.clone(), index);
+        for (k, pda) in raw.pda_controllers().iter().enumerate() {
+            for scan in 1..=pda.scans.len() as u32 {
                 self.index.push(IndexEntry {
-                    identity: SpectrumIdentity {
-                        index,
-                        id,
-                        ..Default::default()
-                    },
                     scan,
                     scan_type: ScanType::Unknown,
                     ms_order: 0,
                     isolation_mz: 0.0,
-                    pda: Some((k, info)),
+                    pda: Some(k as u32),
                     stores_centroids: OnceLock::new(),
                 });
                 self.pda_spectra += 1;
             }
         }
+    }
+
+    /// Native ID of spectrum `index`, which must be less than `size`.
+    fn native_id(&self, index: usize) -> String {
+        let ie = &self.index[index];
+        let (type_, number) = match ie.pda {
+            Some(k) => (4, self.raw.pda_controllers()[k as usize].number),
+            None => (0, 1),
+        };
+        let scan = ie.scan;
+        format!("controllerType={type_} controllerNumber={number} scan={scan}")
+    }
+
+    /// The spectrum with this native ID. The MS spectra are in scan order, and so are those of each
+    /// PDA detector after them.
+    fn index_of(&self, id: &str) -> Option<usize> {
+        let scan: u32 = id.rsplit_once("scan=")?.1.parse().ok()?;
+        let ms = self.index.len() - self.pda_spectra;
+        let find = |range: std::ops::Range<usize>| {
+            let at = self.index[range.clone()].binary_search_by_key(&scan, |ie| ie.scan);
+            Some(range.start + at.ok()?).filter(|&i| self.native_id(i) == id)
+        };
+        find(0..ms).or_else(|| {
+            let mut start = ms;
+            self.index[ms..]
+                .chunk_by(|a, b| a.pda == b.pda)
+                .find_map(|spectra| {
+                    let range = start..start + spectra.len();
+                    start = range.end;
+                    find(range)
+                })
+        })
     }
 
     /// pwiz `numSpectraOfController(Controller_PDA)`.
@@ -273,10 +287,9 @@ impl SpectrumListThermo {
         info: &rawbridge_thermo::controller_data::PdaScanInfo,
         detail_level: DetailLevel,
     ) -> Result<Spectrum> {
-        let ie = &self.index[index];
         let mut result = Spectrum::default();
         result.identity.index = index;
-        result.identity.id = ie.identity.id.clone();
+        result.identity.id = self.native_id(index);
         result.set_cv(MS_EMR_spectrum);
         result.scan_list.set_cv(MS_no_combination);
         let mut scan = Scan::default();
@@ -298,7 +311,7 @@ impl SpectrumListThermo {
                 raw.raw.pda_spectrum(src, controller, info).map_err(|e| {
                     rawbridge_msdata::io::Error::Unsupported(format!(
                         "[SpectrumList_Thermo] PDA scan {}: {e}",
-                        ie.scan
+                        self.index[index].scan
                     ))
                 })
             })
@@ -392,7 +405,7 @@ impl SpectrumListThermo {
                 "[SpectrumList_Thermo::spectrum()] Bad index: {index}"
             )));
         }
-        let id = &self.index[index].identity.id;
+        let id = &self.native_id(index);
         self.build_spectrum(index, detail_level, centroid)
             .map(Arc::new)
             .map_err(|e| {
@@ -409,13 +422,15 @@ impl SpectrumListThermo {
         centroid: &dyn Fn(&IndexEntry) -> bool,
     ) -> Result<Spectrum> {
         let ie = &self.index[index];
-        if let Some((controller, info)) = &ie.pda {
-            return self.build_pda_spectrum(index, *controller, info, detail_level);
+        if let Some(k) = ie.pda {
+            let pda = &self.raw.pda_controllers()[k as usize];
+            let info = &pda.scans[ie.scan as usize - 1];
+            return self.build_pda_spectrum(index, pda.controller, info, detail_level);
         }
         let raw = &*self.raw;
         let mut result = Spectrum::default();
         result.identity.index = index;
-        result.identity.id = ie.identity.id.clone();
+        result.identity.id = self.native_id(index);
 
         let scan_type = ie.scan_type;
         let ms_level = ie.ms_order;
@@ -756,7 +771,7 @@ impl SpectrumListThermo {
                     index,
                 )?;
             if precursor_scan_index < self.index.len() {
-                precursor.spectrum_id = self.index[precursor_scan_index].identity.id.clone();
+                precursor.spectrum_id = self.native_id(precursor_scan_index);
             }
             if non_precursor_master_scan_number > 0 {
                 result.user_params.push(UserParam::new(
@@ -919,8 +934,7 @@ impl SpectrumListThermo {
                             index,
                         )?;
                     if precursor_scan_index < self.index.len() {
-                        precursor.spectrum_id =
-                            self.index[precursor_scan_index].identity.id.clone();
+                        precursor.spectrum_id = self.native_id(precursor_scan_index);
                         if detail_level >= DetailLevel::FullMetadata {
                             let isolation_query_width = if isolation_width == 0.0 {
                                 isolation_width
@@ -1255,17 +1269,27 @@ pub fn get_multi_fill_times(multi_fill: &str) -> std::result::Result<Vec<f64>, S
     Ok(fill_times)
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Thermo::spectrumIdentity()] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListThermo {
     fn size(&self) -> usize {
         self.index.len()
     }
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
-        self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
-            runtime(format!(
-                "[SpectrumList_Thermo::spectrumIdentity()] Bad index: {index}"
-            ))
-        })
+        self.identities
+            .get(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {
@@ -1275,8 +1299,8 @@ impl SpectrumList for SpectrumListThermo {
         {
             return scan_number - 1;
         }
-        match self.id_to_index.get(id) {
-            Some(&i) => i,
+        match self.index_of(id) {
+            Some(i) => i,
             None => self.base.check_native_id_find_result(self, self.size(), id),
         }
     }

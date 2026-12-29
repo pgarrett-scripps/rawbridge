@@ -108,6 +108,10 @@ impl SpectrumList for StatsSpectrumList {
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         self.inner.spectrum_identity(index)
     }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.inner.make_spectrum_identity(index)
+    }
     fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
         let s = self.inner.spectrum(index, get_binary_data)?;
         self.collector.observe(index, &s, get_binary_data);
@@ -161,6 +165,9 @@ impl SpectrumList for StatsSpectrumList {
     }
     fn benefits_from_worker_threads(&self) -> bool {
         self.inner.benefits_from_worker_threads()
+    }
+    fn read_ahead_batch(&self) -> usize {
+        self.inner.read_ahead_batch()
     }
     fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
         self.inner.as_ion_mobility()

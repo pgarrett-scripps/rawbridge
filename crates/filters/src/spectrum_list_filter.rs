@@ -101,7 +101,7 @@ impl SpectrumListFilter {
                 break;
             }
             // first try to determine acceptance based on SpectrumIdentity alone
-            let identity = original.spectrum_identity(i)?.clone();
+            let identity = original.make_spectrum_identity(i)?;
             match predicate.accept_identity(&identity)? {
                 Some(true) => push(&identity),
                 Some(false) => {}

@@ -8,6 +8,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Added
 
+- **`rawbridge info --json FILE...`** and `rawbridge::read_run_info`: instrument model, serial number, acquisition software
+  and start time. Thermo files are not opened for it: only the header is read.
+
 - **Library: chromatograms.** `Run::chromatograms` gives those msconvert writes, for every format but MGF: TIC, base peak,
   SRM transitions, SIM ions, and pump and detector traces, with times in seconds. An SRM run, which has no spectra, says so in
   its read report. The Mobilion TIC, whose seconds msconvert labels as minutes, has true seconds here. Thermo needs the
@@ -39,11 +42,16 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
   measured value.
 - **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.
+- **timsTOF: `convert` uses its worker threads** for one spectrum per TIMS scan. Spectra are handed over in batches,
+  worker threads write their XML, and each thread keeps one zlib encoder. The output is the same bytes.
+- **Bruker: the library opens a run without hashing its files.** It read all of `analysis.tdf_bin` for a SHA-1 only
+  `convert` writes.
 
 ### Fixed
 
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
-  conversion; now a scan's record is read from the file when the scan is converted. The output is the same.
+  conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
+  twice for every scan. The output is the same.
 
 ## [0.1.0] - 2026-12-28
 

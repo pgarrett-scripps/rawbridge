@@ -794,7 +794,6 @@ dependencies = [
 name = "rawbridge-shimadzu"
 version = "0.1.0"
 dependencies = [
- "cfb",
  "miniz_oxide 0.8.9",
  "rawbridge-core",
 ]

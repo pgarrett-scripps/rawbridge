@@ -853,3 +853,47 @@ fn recalibrated_precursors_hit_their_ms1_peaks() {
 fn arrays(ptrs: &[BinaryDataArrayPtr]) -> Vec<&[f64]> {
     ptrs.iter().map(|a| &a.data[..]).collect()
 }
+
+/// One spectrum per TIMS scan: they are small and many, so worker threads take them in batches,
+/// behind a filter too. A frame is one large spectrum and is taken alone.
+#[test]
+fn per_scan_spectra_are_read_ahead_in_batches() {
+    let path = fixtures().join(format!("{}.d", FIXTURES[0]));
+    let batch = |combine, filter: Option<&str>| {
+        let config = ReaderConfig {
+            combine_ion_mobility_spectra: combine,
+            ..ReaderConfig::default()
+        };
+        let msd = ReaderBruker
+            .read(path.to_str().unwrap(), &[], 0, &config)
+            .unwrap();
+        let mut list = msd.run.spectrum_list_ptr.clone().unwrap();
+        if let Some(filter) = filter {
+            let context = rawbridge_filters::FilterContext::new(&msd);
+            list = rawbridge_filters::wrap_list(list, filter, &context).unwrap();
+        }
+        list.read_ahead_batch()
+    };
+    assert!(batch(false, None) > 1);
+    assert_eq!(batch(false, Some("index 0-99")), batch(false, None));
+    assert_eq!(batch(true, None), 1);
+}
+
+/// Hashing the source files reads all of them: only `convert`, which writes the hash, does it.
+#[test]
+fn only_convert_hashes_the_source_files() {
+    let library = rawbridge::Settings::default().reader_config(rawbridge::Format::BrukerTdf);
+    for (config, hashed) in [(ReaderConfig::default(), true), (library, false)] {
+        let path = fixtures().join(format!("{}.d", FIXTURES[0]));
+        let msd = ReaderBruker
+            .read(path.to_str().unwrap(), &[], 0, &config)
+            .unwrap();
+        let files = &msd.file_description.source_file_ptrs;
+        assert_eq!(files.len(), 2);
+        for file in files {
+            // where file names ignore case, convert finds and hashes the file itself
+            let hashed = hashed && !path.join(&file.name).is_file();
+            assert_eq!(file.params.has_cv_param(MS_SHA_1), hashed, "{}", file.name);
+        }
+    }
+}

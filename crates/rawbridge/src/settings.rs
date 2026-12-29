@@ -343,6 +343,7 @@ impl Settings {
             Format::BrukerTdf | Format::BrukerTsf | Format::BrukerBaf => {
                 c.pass_entire_dia_pasef_frame = self.bruker.pass_entire_dia_pasef_frame;
                 c.selected_ion_mobility = true;
+                c.skip_source_file_sha1 = true;
             }
             Format::Waters => {
                 c.ignore_calibration_scans = self.waters.ignore_calibration_scans;

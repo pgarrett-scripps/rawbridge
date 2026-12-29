@@ -408,3 +408,29 @@ fn ruzstd_decodes_libzstd_round_trips_exactly() {
         }
     }
 }
+
+/// Arrays compressed one after another on a thread, long and short and empty, have the bytes each has
+/// as the first one on a new thread, which makes its own zlib encoder.
+#[test]
+fn zlib_arrays_do_not_depend_on_those_before() {
+    let config = Config {
+        compression: Compression::Zlib,
+        ..Config::default()
+    };
+    // xorshift: values with and without repeats
+    let mut x = 88_172_645_463_325_252_u64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for length in [40, 0, 90_000, 3, 1, 5_000, 40, 40, 200_000, 7] {
+        let modulus = if length % 3 == 0 { 50 } else { u64::MAX };
+        let data: Vec<f64> = (0..length).map(|_| (next() % modulus) as f64).collect();
+        let encoder = Encoder::new(config.clone());
+        let here = encoder.encode(&data).unwrap().0;
+        let first = std::thread::spawn(move || encoder.encode(&data).unwrap().0);
+        assert!(here == first.join().unwrap(), "{length} values");
+    }
+}

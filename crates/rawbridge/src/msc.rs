@@ -536,8 +536,8 @@ impl Backend for MscBackend {
     }
 
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
-        let identity = self.list.spectrum_identity(index).ok()?;
-        Some(identity.id.as_str().into())
+        let identity = self.list.make_spectrum_identity(index).ok()?;
+        Some(identity.id.into())
     }
 }
 

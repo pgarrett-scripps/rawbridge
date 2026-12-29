@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Open with `RawFileReader::open_path`. Use `try_iter_spectra` for a stream of `Result<SpectrumRecord>` values, or `try_extract_spectrum` for one zero-based scan index. `try_extract_spectrum_arrays` returns full-precision `f64` arrays. `scan_metadata` reads metadata without peaks.
 
-A reader keeps only what decoding reads of a file's per-scan trailer: the ten values in `RawFileReader::scan_trailers`, 160 bytes a scan. `RawFileReader::read_scan_parameters` reads the whole trailer record of one scan from the file and keeps nothing. To have every trailer or instrument-log record at hand through `scan_params` or `status_log_entry`, open the file with `RawFileReader::open_path_with(path, OpenOptions::with_records())`, which keeps the records themselves (on a 136k-scan Orbitrap file, 550 MiB and 10 million allocations more). Without them those accessors say so rather than report a missing field.
+A reader keeps only what decoding reads of a file's per-scan trailer: the ten values in `RawFileReader::scan_trailers`, 176 bytes a scan. `RawFileReader::read_scan_parameters` reads the whole trailer record of one scan from the file and keeps nothing. To have every trailer or instrument-log record at hand through `scan_params` or `status_log_entry`, open the file with `RawFileReader::open_path_with(path, OpenOptions::with_records())`, which keeps the records themselves (on a 136k-scan Orbitrap file, 550 MiB and 10 million allocations more). Without them those accessors say so rather than report a missing field.
 
 ```sh
 cargo run --locked -p rawbridge-thermo --example strict_read -- acquisition.raw

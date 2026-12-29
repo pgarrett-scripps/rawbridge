@@ -80,7 +80,50 @@ pub struct XmlWriter<'a> {
     chunk: String,
 }
 
+/// Where a writer stands: its open elements and styles. A fragment written from here
+/// ([`XmlWriter::fragment`]) is what the writer itself would write next.
+#[derive(Clone, Debug)]
+pub struct XmlContext {
+    config: XmlWriterConfig,
+    element_stack: Vec<String>,
+    style_stack: Vec<u32>,
+}
+
 impl<'a> XmlWriter<'a> {
+    /// The open elements and styles of this writer.
+    pub fn context(&self) -> XmlContext {
+        XmlContext {
+            config: self.config.clone(),
+            element_stack: self.element_stack.clone(),
+            style_stack: self.style_stack.clone(),
+        }
+    }
+
+    /// Writer of a fragment for [`Self::write_fragment`], for another thread to fill. Without a
+    /// checksum; its positions count from the start of the fragment.
+    pub fn fragment(os: &'a mut dyn Write, context: &XmlContext) -> Self {
+        let context = context.clone();
+        XmlWriter {
+            os,
+            config: context.config,
+            element_stack: context.element_stack,
+            style_stack: context.style_stack,
+            position: 0,
+            sha1: None,
+            chunk: String::new(),
+        }
+    }
+
+    /// Write whole elements made by a [`Self::fragment`] writer in this writer's context.
+    pub fn write_fragment(&mut self, fragment: &[u8]) -> io::Result<()> {
+        if let Some(h) = &mut self.sha1 {
+            h.update(fragment);
+        }
+        self.os.write_all(fragment)?;
+        self.position += fragment.len() as u64;
+        Ok(())
+    }
+
     /// Writer over `os`, counting positions from 0.
     pub fn new(os: &'a mut dyn Write, config: XmlWriterConfig) -> Self {
         let sha1 = config.sha1_observer.then(Sha1::new);

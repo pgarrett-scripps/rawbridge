@@ -831,7 +831,9 @@ mod tests {
             let mut bytes = vec![0u8; 136];
             bytes[7] = scan_type;
             ScanEvent {
-                preamble: crate::scan_event::ScanEventPreamble { bytes },
+                preamble: crate::scan_event::ScanEventPreamble {
+                    bytes: bytes.into(),
+                },
                 reactions: Vec::new(),
                 fraction_collectors: ranges
                     .iter()
@@ -940,7 +942,9 @@ mod tests {
         let mut bytes = vec![0u8; 136];
         bytes[6] = level;
         ScanEvent {
-            preamble: crate::scan_event::ScanEventPreamble { bytes },
+            preamble: crate::scan_event::ScanEventPreamble {
+                bytes: bytes.into(),
+            },
             reactions: mz
                 .into_iter()
                 .map(|precursor_mz| crate::scan_event::Reaction {

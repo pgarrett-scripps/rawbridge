@@ -4,7 +4,7 @@
 //! (Shimadzu `.lcd`/`.gcd`, Zeiss `.zvi`); errors carry the calling format's id.
 
 use std::collections::BTreeSet;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::bytes::{le_u16, le_u32, read_range, utf16le_z};
@@ -67,6 +67,58 @@ fn sector_offset(sector_size: u64, s: u32) -> u64 {
     (u64::from(s) + 1) * sector_size
 }
 
+/// Most bytes added to the output before they are read, so that a wrong length costs no memory.
+const READ_CHUNK: u64 = 1 << 24;
+
+/// Appends the `(offset, length)` pieces of the file to `out`, in order. Pieces that follow each
+/// other in the file are read together; what lies past the end of the file is left out.
+fn read_pieces<R: Read + Seek + ?Sized>(
+    f: &mut R,
+    path: &Path,
+    pieces: impl IntoIterator<Item = Result<(u64, u64)>>,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    let mut run: Option<(u64, u64)> = None;
+    for piece in pieces {
+        let (offset, len) = piece?;
+        match &mut run {
+            Some((start, n)) if *start + *n == offset => *n += len,
+            _ => {
+                if let Some(done) = run.replace((offset, len)) {
+                    read_run(f, path, done, out)?;
+                }
+            }
+        }
+    }
+    run.map_or(Ok(()), |last| read_run(f, path, last, out))
+}
+
+fn read_run<R: Read + Seek + ?Sized>(
+    f: &mut R,
+    path: &Path,
+    (offset, mut len): (u64, u64),
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    f.seek(SeekFrom::Start(offset))
+        .map_err(|e| Error::io(path, e))?;
+    while len > 0 {
+        let start = out.len();
+        out.resize(start + len.min(READ_CHUNK) as usize, 0);
+        let n = loop {
+            match f.read(&mut out[start..]) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                result => break result,
+            }
+        };
+        out.truncate(start + *n.as_ref().unwrap_or(&0));
+        match n.map_err(|e| Error::io(path, e))? {
+            0 => break,
+            n => len -= n as u64,
+        }
+    }
+    Ok(())
+}
+
 impl Cfb {
     /// Parse the structure (header, FATs, directory) of an open file.
     pub fn open<R: Read + Seek + ?Sized>(
@@ -127,15 +179,21 @@ impl Cfb {
         }
         fat_sectors.truncate(n_fat);
         let mut fat = Vec::with_capacity(n_fat * per);
+        // FAT sectors past the end of the file count as free; the others are read together
+        let present = |s: u32| sector_offset(sector_size, s) + sector_size <= file_len;
+        let whole = |s: u32| Ok((sector_offset(sector_size, s), sector_size));
+        let mut b = Vec::new();
+        let pieces = fat_sectors.iter().filter(|&&s| present(s));
+        read_pieces(f, path, pieces.map(|&s| whole(s)), &mut b)?;
+        let mut words = b.chunks_exact(sector_size as usize);
         for &s in &fat_sectors {
-            let off = sector_offset(sector_size, s);
-            if off + sector_size > file_len {
+            if present(s) {
+                let sector = words.next().unwrap_or_default();
+                fat.extend((0..per).filter_map(|i| le_u32(sector, 4 * i)));
+            } else {
                 problems.push(format!("FAT sector {s} lies past the end of the file"));
                 fat.extend(std::iter::repeat_n(FREE, per));
-                continue;
             }
-            let b = read_range(f, path, off, sector_size)?;
-            fat.extend((0..per).filter_map(|i| le_u32(&b, 4 * i)));
         }
         let mut cfb = Cfb {
             version,
@@ -151,16 +209,9 @@ impl Cfb {
             format,
         };
         // directory
-        let dir_sectors = cfb.chain(first_dir)?;
         let mut dir = Vec::new();
-        for s in &dir_sectors {
-            dir.extend(read_range(
-                f,
-                path,
-                sector_offset(sector_size, *s),
-                sector_size,
-            )?);
-        }
+        let sectors = cfb.chain(first_dir)?;
+        read_pieces(f, path, sectors.into_iter().map(whole), &mut dir)?;
         // mini FAT
         let mf = cfb.chain(first_minifat)?;
         if mf.len() < n_minifat {
@@ -169,11 +220,9 @@ impl Cfb {
                 mf.len()
             ));
         }
-        for s in mf {
-            let b = read_range(f, path, sector_offset(sector_size, s), sector_size)?;
-            cfb.minifat
-                .extend((0..per).filter_map(|i| le_u32(&b, 4 * i)));
-        }
+        b.clear();
+        read_pieces(f, path, mf.into_iter().map(whole), &mut b)?;
+        cfb.minifat = (0..b.len() / 4).filter_map(|i| le_u32(&b, 4 * i)).collect();
         cfb.entries = cfb.walk_directory(&dir);
         if let Some(root) = dir.get(..128) {
             let start = le_u32(root, 0x74).unwrap_or(END_OF_CHAIN);
@@ -368,24 +417,27 @@ impl Cfb {
             })?;
         let mut out = Vec::with_capacity(usize::try_from(len).unwrap_or(0).min(1 << 26));
         let mut pos = offset;
-        while pos < end {
-            let k = usize::try_from(pos / self.sector_size).unwrap_or(usize::MAX);
-            let within = pos % self.sector_size;
-            let s = *sectors.get(k).ok_or_else(|| {
-                Error::corrupt(self.format, "stream range beyond its sector chain")
-            })?;
-            let want = (self.sector_size - within).min(end - pos);
-            let off = sector_offset(self.sector_size, s) + within;
-            if off + want > self.file_len {
-                return Err(Error::corrupt_at(
-                    self.format,
-                    off,
-                    "stream data past the end of the file (truncated)",
-                ));
-            }
-            out.extend(read_range(f, path, off, want)?);
-            pos += want;
-        }
+        let pieces = std::iter::from_fn(|| {
+            (pos < end).then(|| {
+                let k = usize::try_from(pos / self.sector_size).unwrap_or(usize::MAX);
+                let within = pos % self.sector_size;
+                let s = *sectors.get(k).ok_or_else(|| {
+                    Error::corrupt(self.format, "stream range beyond its sector chain")
+                })?;
+                let want = (self.sector_size - within).min(end - pos);
+                let off = sector_offset(self.sector_size, s) + within;
+                if off + want > self.file_len {
+                    return Err(Error::corrupt_at(
+                        self.format,
+                        off,
+                        "stream data past the end of the file (truncated)",
+                    ));
+                }
+                pos += want;
+                Ok((off, want))
+            })
+        });
+        read_pieces(f, path, pieces, &mut out)?;
         Ok(out)
     }
 
@@ -402,10 +454,8 @@ impl Cfb {
         if e.size < self.mini_cutoff {
             let ms = self.mini_sector_size;
             let per = self.sector_size / ms;
-            for m in self.mini_chain(e.start_sector)? {
-                if out.len() as u64 >= size {
-                    break;
-                }
+            let chain = self.mini_chain(e.start_sector)?;
+            let pieces = (0..size).step_by(ms as usize).zip(chain).map(|(at, m)| {
                 let big = u64::from(m) / per;
                 let within = u64::from(m) % per;
                 let sec = *self.ministream.get(big as usize).ok_or_else(|| {
@@ -415,15 +465,14 @@ impl Cfb {
                     )
                 })?;
                 let off = sector_offset(self.sector_size, sec) + within * ms;
-                let want = ms.min(size - out.len() as u64);
-                out.extend(read_range(f, path, off, want)?);
-            }
+                Ok((off, ms.min(size - at)))
+            });
+            read_pieces(f, path, pieces, &mut out)?;
         } else {
-            for s in self.chain(e.start_sector)? {
-                if out.len() as u64 >= size {
-                    break;
-                }
-                let want = self.sector_size.min(size - out.len() as u64);
+            let chain = self.chain(e.start_sector)?;
+            let starts = (0..size).step_by(self.sector_size as usize);
+            let pieces = starts.zip(chain).map(|(at, s)| {
+                let want = self.sector_size.min(size - at);
                 let off = sector_offset(self.sector_size, s);
                 if off + want > self.file_len {
                     return Err(Error::corrupt_at(
@@ -435,8 +484,9 @@ impl Cfb {
                         ),
                     ));
                 }
-                out.extend(read_range(f, path, off, want)?);
-            }
+                Ok((off, want))
+            });
+            read_pieces(f, path, pieces, &mut out)?;
         }
         if (out.len() as u64) < size {
             return Err(Error::corrupt(
@@ -535,5 +585,87 @@ mod tests {
         let mut file = crate::source::SourceFile::open_local(&path).unwrap();
         let cfb = Cfb::open(&mut file, &path, "t").unwrap();
         assert!(cfb.read(&mut file, &path, &entry, u64::MAX).is_err());
+    }
+
+    /// Counts the seeks and the bytes read.
+    struct Counting<R> {
+        inner: R,
+        seeks: usize,
+        bytes: usize,
+    }
+
+    impl<R: Read> Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.bytes += n;
+            Ok(n)
+        }
+    }
+
+    impl<R: Seek> Seek for Counting<R> {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.seeks += 1;
+            self.inner.seek(to)
+        }
+    }
+
+    /// The sample with "Data" 100 sectors long: sectors 2 to 51, then 60 to 109.
+    fn two_runs() -> (Vec<u8>, Vec<u8>) {
+        let mut f = sample();
+        f.resize(512 * 111, 0);
+        let sectors: Vec<u32> = (2..52).chain(60..110).collect();
+        let next = sectors[1..].iter().copied().chain([END_OF_CHAIN]);
+        for (&s, next) in sectors.iter().zip(next) {
+            let at = 512 + 4 * s as usize;
+            f[at..at + 4].copy_from_slice(&next.to_le_bytes());
+        }
+        let size = 100 * 512 - 12;
+        f[1024 + 128 + 0x78..][..4].copy_from_slice(&(size as u32).to_le_bytes());
+        let data: Vec<u8> = (0..size).map(|k| (k % 251) as u8).collect();
+        for (&s, part) in sectors.iter().zip(data.chunks(512)) {
+            f[(s as usize + 1) * 512..][..part.len()].copy_from_slice(part);
+        }
+        (f, data)
+    }
+
+    #[test]
+    fn neighbouring_sectors_are_read_together() {
+        let (bytes, data) = two_runs();
+        let path = Path::new("t.lcd");
+        let mut f = Counting {
+            inner: std::io::Cursor::new(&bytes),
+            seeks: 0,
+            bytes: 0,
+        };
+        let cfb = Cfb::open(&mut f, path, "t").unwrap();
+        let entry = cfb.stream("Data").unwrap();
+        (f.seeks, f.bytes) = (0, 0);
+        assert_eq!(cfb.read(&mut f, path, entry, u64::MAX).unwrap(), data);
+        assert_eq!((f.seeks, f.bytes), (2, data.len()));
+
+        // a range costs its own bytes, not the sectors or the stream around it
+        let sectors = cfb.sectors(entry).unwrap().unwrap();
+        for (offset, len, seeks) in [(1000, 64, 1), (500, 20_000, 1), (25_590, 20, 2)] {
+            (f.seeks, f.bytes) = (0, 0);
+            let range = cfb
+                .read_range(&mut f, path, &sectors, entry.size, offset, len)
+                .unwrap();
+            assert_eq!(range, data[offset as usize..(offset + len) as usize]);
+            assert_eq!((f.seeks, f.bytes), (seeks, len as usize));
+        }
+
+        // the error of a truncated file names the first sector that is not there
+        let cut = 512 * 80;
+        let mut f = std::io::Cursor::new(&bytes[..cut]);
+        let cfb = Cfb::open(&mut f, path, "t").unwrap();
+        for result in [
+            cfb.read(&mut f, path, entry, u64::MAX),
+            cfb.read_range(&mut f, path, &sectors, entry.size, 0, entry.size),
+        ] {
+            assert!(
+                matches!(result, Err(Error::Corrupt { offset: Some(o), .. }) if o == cut as u64),
+                "{result:?}"
+            );
+        }
     }
 }

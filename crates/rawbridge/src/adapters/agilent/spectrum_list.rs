@@ -8,18 +8,18 @@ use crate::adapters::agilent::data::{
     BlockKind, CcsCalibration, MassHunterData, XAxis, is_all_ions,
 };
 use crate::adapters::agilent::detail::*;
+use crate::adapters::identities::LazyIdentities;
 use rawbridge_agilent::layout::FORMAT_PEAK;
 use rawbridge_filters::IntegerSet;
 use rawbridge_filters::spectrum::peak_picking::{StoredCentroidCoverage, StoredCentroids};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::*;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-/// pwiz `SpectrumList_Agilent::IndexEntry`.
-#[derive(Clone, Debug)]
+/// pwiz `SpectrumList_Agilent::IndexEntry`, without the ID ([`SpectrumListAgilent::native_id`]).
+#[derive(Clone, Copy, Debug)]
 struct IndexEntry {
-    identity: SpectrumIdentity,
     /// contiguous 0-based row (MSScan.bin row, or DAD spectrum row)
     row_number: usize,
     /// unique but not contiguous, -1 for non-MS scan
@@ -28,14 +28,29 @@ struct IndexEntry {
     ims: Option<(usize, Option<usize>)>,
 }
 
+/// What the spectra are, without an entry per drift scan: a run can have millions.
+enum Index {
+    /// Rows of `MassHunterData::rows`, then the diode array spectra.
+    Scans {
+        rows: Vec<usize>,
+        /// List index of each scanId, for `find`; made at its first use.
+        by_scan_id: OnceLock<HashMap<i64, usize>>,
+    },
+    /// One spectrum per ion-mobility frame.
+    CombinedFrames,
+    /// One spectrum per drift scan: the list index of the first one of each frame.
+    DriftScans { first: Vec<usize> },
+}
+
 /// pwiz `SpectrumList_Agilent`.
 pub struct SpectrumListAgilent {
     data: Arc<MassHunterData>,
     config: ReaderConfig,
     default_ic: Option<InstrumentConfigurationPtr>,
     base: SpectrumListBase,
-    index: Vec<IndexEntry>,
-    id_to_index: HashMap<String, usize>,
+    index: Index,
+    size: usize,
+    identities: LazyIdentities,
 }
 
 /// The oracle's scanId of an ion-mobility drift scan: frame index * drift bins per frame +
@@ -52,6 +67,53 @@ fn ims_scan_id(frame_index: usize, drift_bins_per_frame: i64, drift_bin: i64) ->
         })
 }
 
+/// pwiz `createIndex`: the index and the number of spectra.
+fn create_index(data: &MassHunterData, config: &ReaderConfig) -> Result<(Index, usize)> {
+    if let Some(ims) = &data.ims {
+        // enumerate all drift scans (acceptZeroLengthSpectra fails closed in Reader::read)
+        if config.combine_ion_mobility_spectra {
+            return Ok((Index::CombinedFrames, ims.frames.len()));
+        }
+        let mut first = Vec::with_capacity(ims.frames.len());
+        let mut size = 0;
+        for (i, frame) in ims.frames.iter().enumerate() {
+            // the scanId of the last drift bin is the largest
+            if let Some(&(drift_bin, _)) = frame.scans.last() {
+                ims_scan_id(i, ims.drift_bins_per_frame, drift_bin)?;
+            }
+            first.push(size);
+            size += frame.scans.len();
+        }
+        return Ok((Index::DriftScans { first }, size));
+    }
+    let scan_types = data.scan_types;
+    let enumerated = [
+        MSScanType::Scan,
+        MSScanType::ProductIon,
+        MSScanType::SelectedIon,
+        MSScanType::NeutralLoss,
+        MSScanType::MultipleReaction,
+    ]
+    .iter()
+    .any(|t| scan_types & t.bit() != 0);
+    let mut rows = Vec::new();
+    let mut size = 0;
+    // if any of these types are present, we enumerate each spectrum
+    if enumerated {
+        // SIM and MRM scans are chromatogram-centric
+        rows = (0..data.rows.len())
+            .filter(|&i| match data.rows[i].scan_type {
+                MSScanType::SelectedIon => config.sim_as_spectra,
+                MSScanType::MultipleReaction => config.srm_as_spectra,
+                _ => true,
+            })
+            .collect();
+        size = rows.len() + data.non_ms_scan_count();
+    }
+    let by_scan_id = OnceLock::new();
+    Ok((Index::Scans { rows, by_scan_id }, size))
+}
+
 fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
@@ -63,16 +125,16 @@ impl SpectrumListAgilent {
     }
 
     pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
-        let mut list = SpectrumListAgilent {
+        let (index, size) = create_index(&data, &config)?;
+        Ok(SpectrumListAgilent {
             data,
             config,
             default_ic: None,
             base: SpectrumListBase::default(),
-            index: Vec::new(),
-            id_to_index: HashMap::new(),
-        };
-        list.create_index()?;
-        Ok(list)
+            index,
+            size,
+            identities: LazyIdentities::new(size),
+        })
     }
 
     pub(crate) fn set_default_instrument_configuration(
@@ -90,71 +152,77 @@ impl SpectrumListAgilent {
         self.data.ims.as_ref().and_then(|ims| ims.ccs)
     }
 
-    /// pwiz `createIndex`.
-    fn create_index(&mut self) -> Result<()> {
-        let data = self.data.clone();
-        if let Some(ims) = &data.ims {
-            // enumerate all drift scans (acceptZeroLengthSpectra fails closed in Reader::read)
-            for (i, frame) in ims.frames.iter().enumerate() {
-                if self.config.combine_ion_mobility_spectra {
-                    let scan_id = i as i64 + 1;
-                    self.push(format!("merged={scan_id} frame={scan_id}"), i, scan_id);
-                    self.index.last_mut().expect("pushed").ims = Some((i, None));
-                } else {
-                    for (slot, &(drift_bin, _)) in frame.scans.iter().enumerate() {
-                        let scan_id = ims_scan_id(i, ims.drift_bins_per_frame, drift_bin)?;
-                        self.push(format!("scanId={scan_id}"), i, scan_id);
-                        self.index.last_mut().expect("pushed").ims = Some((i, Some(slot)));
-                    }
-                }
-            }
-            return Ok(());
+    /// pwiz `index_[index]`, `None` past the end.
+    fn entry(&self, index: usize) -> Option<IndexEntry> {
+        if index >= self.size {
+            return None;
         }
-        let scan_types = data.scan_types;
-        let enumerated = [
-            MSScanType::Scan,
-            MSScanType::ProductIon,
-            MSScanType::SelectedIon,
-            MSScanType::NeutralLoss,
-            MSScanType::MultipleReaction,
-        ]
-        .iter()
-        .any(|t| scan_types & t.bit() != 0);
-        // if any of these types are present, we enumerate each spectrum
-        if !enumerated {
-            return Ok(());
-        }
-        for (i, row) in data.rows.iter().enumerate() {
-            // these spectra are chromatogram-centric
-            if (!self.config.sim_as_spectra && row.scan_type == MSScanType::SelectedIon)
-                || (!self.config.srm_as_spectra && row.scan_type == MSScanType::MultipleReaction)
-            {
-                continue;
-            }
-            let id = format!("scanId={}", row.rec.scan_id);
-            self.push(id, i, row.rec.scan_id);
-        }
-        for i in 0..data.non_ms_scan_count() {
-            let index = self.index.len();
-            self.push(format!("merged={index} row={i}"), i, -1);
-        }
-        Ok(())
-    }
-
-    fn push(&mut self, id: String, row_number: usize, scan_id: i64) {
-        let index = self.index.len();
-        self.id_to_index.insert(id.clone(), index);
-        self.index.push(IndexEntry {
-            identity: SpectrumIdentity {
-                index,
-                id,
-                spot_id: String::new(),
-                source_file_position: -1,
+        let (row_number, scan_id, ims) = match &self.index {
+            Index::Scans { rows, .. } => match rows.get(index) {
+                Some(&row) => (row, self.data.rows[row].rec.scan_id, None),
+                None => (index - rows.len(), -1, None),
             },
+            Index::CombinedFrames => (index, index as i64 + 1, Some((index, None))),
+            Index::DriftScans { first } => {
+                let ims = self.data.ims.as_ref()?;
+                // the last frame that starts here or before: one without drift scans starts where
+                // the next one does
+                let frame = first.partition_point(|&f| f <= index) - 1;
+                let slot = index - first[frame];
+                let (drift_bin, _) = ims.frames[frame].scans[slot];
+                let scan_id = ims_scan_id(frame, ims.drift_bins_per_frame, drift_bin).ok()?;
+                (frame, scan_id, Some((frame, Some(slot))))
+            }
+        };
+        Some(IndexEntry {
             row_number,
             scan_id,
-            ims: None,
-        });
+            ims,
+        })
+    }
+
+    /// Native ID of the spectrum at `index`, whose entry is `ie`.
+    fn native_id(&self, index: usize, ie: &IndexEntry) -> String {
+        match ie.ims {
+            Some((_, None)) => format!("merged={0} frame={0}", ie.scan_id),
+            None if self.is_non_ms(index) => format!("merged={index} row={}", ie.row_number),
+            _ => format!("scanId={}", ie.scan_id),
+        }
+    }
+
+    /// Whether spectrum `index` is one of the diode array spectra after the mass spectra.
+    fn is_non_ms(&self, index: usize) -> bool {
+        matches!(&self.index, Index::Scans { rows, .. } if index >= rows.len())
+    }
+
+    /// The spectrum with native ID `id`: the index its number points to, if that spectrum has
+    /// exactly this ID.
+    fn index_of(&self, id: &str) -> Option<usize> {
+        let number = |name| id::value(id, name).ok()?.parse::<i64>().ok();
+        let index = match &self.index {
+            Index::CombinedFrames => usize::try_from(number("merged")?.checked_sub(1)?).ok()?,
+            Index::DriftScans { first } => {
+                let ims = self.data.ims.as_ref()?;
+                let scan_id = number("scanId")?;
+                let bins = ims.drift_bins_per_frame;
+                let frame = usize::try_from(scan_id.checked_div_euclid(bins)?).ok()?;
+                let bin = scan_id.checked_rem_euclid(bins)?;
+                // drift scans are in drift order (MassHunterData::open)
+                let scans = &ims.frames.get(frame)?.scans;
+                first[frame] + scans.binary_search_by_key(&bin, |&(b, _)| b).ok()?
+            }
+            Index::Scans { rows, by_scan_id } => match number("scanId") {
+                Some(scan_id) => *by_scan_id
+                    .get_or_init(|| {
+                        let rows = rows.iter().enumerate();
+                        rows.map(|(i, &row)| (self.data.rows[row].rec.scan_id, i))
+                            .collect()
+                    })
+                    .get(&scan_id)?,
+                None => usize::try_from(number("merged")?).ok()?,
+            },
+        };
+        (self.native_id(index, &self.entry(index)?) == id).then_some(index)
     }
 
     /// pwiz `spectrum(index, DetailLevel, msLevelsToCentroid)`: the vendor-centroiding entry point.
@@ -166,14 +234,14 @@ impl SpectrumListAgilent {
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
     ) -> Result<SpectrumPtr> {
-        let ie = self.index.get(index).ok_or_else(|| {
+        let ie = self.entry(index).ok_or_else(|| {
             runtime(format!(
                 "[SpectrumList_Agilent::spectrum] Bad index: {index}"
             ))
         })?;
         let mut result = Spectrum::default();
         result.identity.index = index;
-        result.identity.id = ie.identity.id.clone();
+        result.identity.id = self.native_id(index, &ie);
         result.scan_list.set_cv(MS_no_combination);
         let mut scan = Scan {
             instrument_configuration_ptr: self.default_ic.clone(),
@@ -765,9 +833,8 @@ impl StoredCentroids for SpectrumListAgilent {
             return StoredCentroidCoverage::None;
         }
         StoredCentroidCoverage::of(
-            self.index
-                .iter()
-                .filter_map(|ie| self.stores_centroids(ie))
+            (0..self.size)
+                .filter_map(|i| self.stores_centroids(&self.entry(i)?))
                 .filter(|(level, _)| ms_levels.contains(*level))
                 .filter_map(|(_, stored)| stored),
         )
@@ -780,9 +847,8 @@ impl StoredCentroids for SpectrumListAgilent {
         ms_levels: &IntegerSet,
     ) -> Result<SpectrumPtr> {
         let stored = self
-            .index
-            .get(index)
-            .and_then(|ie| self.stores_centroids(ie))
+            .entry(index)
+            .and_then(|ie| self.stores_centroids(&ie))
             .is_some_and(|(_, stored)| stored == Some(true));
         self.spectrum_centroided(index, detail_level, &|level| {
             stored && ms_levels.contains(level)
@@ -790,34 +856,44 @@ impl StoredCentroids for SpectrumListAgilent {
     }
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Agilent::spectrumIdentity] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListAgilent {
     fn size(&self) -> usize {
-        self.index.len()
+        self.size
     }
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
-        self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
-            runtime(format!(
-                "[SpectrumList_Agilent::spectrumIdentity] Bad index: {index}"
-            ))
-        })
+        self.identities
+            .get(index, |i| {
+                self.native_id(i, &self.entry(i).expect("i < size"))
+            })
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| {
+                self.native_id(i, &self.entry(i).expect("i < size"))
+            })
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {
         // a bare number is a 1-based scan number
         if let Ok(scan_number) = id.parse::<usize>() {
-            if scan_number >= 1 && scan_number <= self.index.len() {
+            if scan_number >= 1 && scan_number <= self.size {
                 return scan_number - 1;
             }
-            return self
-                .base
-                .check_native_id_find_result(self, self.index.len(), id);
+            return self.base.check_native_id_find_result(self, self.size, id);
         }
-        match self.id_to_index.get(id) {
-            Some(&i) => i,
-            None => self
-                .base
-                .check_native_id_find_result(self, self.index.len(), id),
+        match self.index_of(id) {
+            Some(i) => i,
+            None => self.base.check_native_id_find_result(self, self.size, id),
         }
     }
 
@@ -831,7 +907,7 @@ impl SpectrumList for SpectrumListAgilent {
     }
 
     fn known_ms_level(&self, index: usize) -> Option<i32> {
-        let entry = self.index.get(index)?;
+        let entry = self.entry(index)?;
         // a diode array spectrum; `spectrum_centroided` reads its data at every detail level
         (entry.ims.is_none() && entry.scan_id < 0).then_some(0)
     }

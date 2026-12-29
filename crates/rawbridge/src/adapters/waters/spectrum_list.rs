@@ -7,6 +7,7 @@
 
 //! Lazy spectrum list over a Waters `.raw` directory.
 
+use crate::adapters::identities::LazyIdentities;
 use crate::adapters::waters::detail::{translate_function_type, translate_polarity};
 use crate::adapters::waters::raw::RawData;
 use rawbridge_msdata::io::ReaderConfig;
@@ -14,7 +15,7 @@ use rawbridge_msdata::model::lexical::SetValue;
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// m/z, intensity, and drift time or quadrupole lower bound, and quadrupole upper bound.
 type CombinedArrays = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
@@ -32,10 +33,9 @@ fn correct_mz(mz: &mut [f64], factor: Option<f32>) {
 const NEUTRAL: &str =
     "Waters neutral loss and neutral gain scans (msconvert writes no spectra for them)";
 
-/// pwiz `SpectrumList_Waters::IndexEntry`.
-#[derive(Clone, Debug)]
+/// pwiz `SpectrumList_Waters::IndexEntry`, without the ID ([`SpectrumListWaters::native_id`]).
+#[derive(Clone, Copy, Debug)]
 struct IndexEntry {
-    identity: SpectrumIdentity,
     /// 0-based function number.
     function: i32,
     /// Scan (non-IMS) or drift bin (IMS) number, 0-based.
@@ -47,14 +47,44 @@ struct IndexEntry {
     last_scan: Option<usize>,
 }
 
+/// The spectra of one scan of a function, which follow each other in the list. The index keeps
+/// these and not one entry per spectrum: a drift-resolved scan has 200 spectra, and a run can
+/// have 12 million.
+#[derive(Clone, Copy, Debug)]
+struct ScanSpectra {
+    /// List index of the first spectrum.
+    first: usize,
+    /// 0-based function number.
+    function: i32,
+    /// 0-based scan of the function (the first one with `--ddaProcessing`).
+    scan: usize,
+    kind: SpectraKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SpectraKind {
+    /// One spectrum: a scan of a function without drift bins.
+    Scan,
+    /// One spectrum per drift bin.
+    DriftBins(usize),
+    /// One spectrum of this many drift bins (`--combineIonMobilitySpectra`).
+    CombinedDriftBins(usize),
+    /// `--ddaProcessing`: one spectrum of the scans up to and including this one.
+    Dda(usize),
+}
+
 /// pwiz `SpectrumList_Waters`.
 pub struct SpectrumListWaters {
     base: SpectrumListBase,
     raw: Arc<RawData>,
     config: ReaderConfig,
     default_ic: Option<InstrumentConfigurationPtr>,
-    index: Vec<IndexEntry>,
-    id_to_index: HashMap<String, usize>,
+    /// In list order.
+    index: Vec<ScanSpectra>,
+    size: usize,
+    identities: LazyIdentities,
+    /// (function, scan) of each entry of `index`, for `find`; made at its first use.
+    scan_to_entry: OnceLock<HashMap<(i32, usize), usize>>,
     /// See [`left_out`](Self::left_out).
     left_out: Vec<(String, usize)>,
 }
@@ -80,9 +110,12 @@ impl SpectrumListWaters {
             config: config.clone(),
             default_ic: None,
             index: Vec::new(),
-            id_to_index: HashMap::new(),
+            size: 0,
+            identities: LazyIdentities::new(0),
+            scan_to_entry: OnceLock::new(),
         };
         list.create_index()?;
+        list.identities = LazyIdentities::new(list.size);
         Ok(list)
     }
 
@@ -173,50 +206,113 @@ impl SpectrumListWaters {
         }
         by_time.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        let push = |list: &mut Self, function, scan, block, id: String| {
-            let index = list.index.len();
-            list.id_to_index.insert(id.clone(), index);
-            list.index.push(IndexEntry {
-                identity: SpectrumIdentity {
-                    index,
-                    id,
-                    ..Default::default()
-                },
-                function,
-                scan,
-                block,
-                last_scan: None,
-            });
-        };
         for (_, function, scan) in by_time {
-            match bins_of.get(&function) {
+            let kind = match bins_of.get(&function) {
                 Some(&bins) if self.config.combine_ion_mobility_spectra => {
-                    let index = self.index.len();
-                    let id = format!(
-                        "merged={} function={} block={}",
-                        index + 1,
-                        function + 1,
-                        scan + 1
-                    );
-                    push(self, function, bins / 2, Some(scan), id);
+                    SpectraKind::CombinedDriftBins(bins)
                 }
-                Some(&bins) => {
-                    for j in 0..bins {
-                        let id = format!(
-                            "function={} process=0 scan={}",
-                            function + 1,
-                            bins * scan + j + 1
-                        );
-                        push(self, function, j, Some(scan), id);
-                    }
-                }
-                None => {
-                    let id = format!("function={} process=0 scan={}", function + 1, scan + 1);
-                    push(self, function, scan, None, id);
-                }
-            }
+                Some(&bins) => SpectraKind::DriftBins(bins),
+                None => SpectraKind::Scan,
+            };
+            self.push(function, scan, kind)?;
         }
         Ok(())
+    }
+
+    fn push(
+        &mut self,
+        function: i32,
+        scan: usize,
+        kind: SpectraKind,
+    ) -> rawbridge_msdata::io::Result<()> {
+        let spectra = match kind {
+            SpectraKind::DriftBins(bins) => bins,
+            _ => 1,
+        };
+        self.index.push(ScanSpectra {
+            first: self.size,
+            function,
+            scan,
+            kind,
+        });
+        self.size = self.size.checked_add(spectra).ok_or_else(|| {
+            crate::adapters::waters::raw::malformed("[SpectrumList_Waters] too many drift bins")
+        })?;
+        Ok(())
+    }
+
+    /// The scan whose spectra include spectrum `index`, which must be less than `size`.
+    fn scan_spectra(&self, index: usize) -> &ScanSpectra {
+        &self.index[self.index.partition_point(|s| s.first <= index) - 1]
+    }
+
+    /// pwiz `index_[index]`; `index` must be less than `size`.
+    fn entry(&self, index: usize) -> IndexEntry {
+        let s = self.scan_spectra(index);
+        let (scan, block, last_scan) = match s.kind {
+            SpectraKind::Scan => (s.scan, None, None),
+            SpectraKind::DriftBins(_) => (index - s.first, Some(s.scan), None),
+            SpectraKind::CombinedDriftBins(bins) => (bins / 2, Some(s.scan), None),
+            SpectraKind::Dda(last) => (s.scan, None, Some(last)),
+        };
+        IndexEntry {
+            function: s.function,
+            scan,
+            block,
+            last_scan,
+        }
+    }
+
+    /// Native ID of spectrum `index`, which must be less than `size`.
+    fn native_id(&self, index: usize) -> String {
+        let s = self.scan_spectra(index);
+        let function = s.function + 1;
+        match s.kind {
+            SpectraKind::CombinedDriftBins(_) => format!(
+                "merged={} function={function} block={}",
+                index + 1,
+                s.scan + 1
+            ),
+            SpectraKind::Dda(last) if last != s.scan => format!(
+                "merged={index} function={function} process=0 scans={}-{}",
+                s.scan + 1,
+                last + 1
+            ),
+            SpectraKind::DriftBins(bins) => format!(
+                "function={function} process=0 scan={}",
+                bins * s.scan + (index - s.first) + 1
+            ),
+            SpectraKind::Scan | SpectraKind::Dda(_) => {
+                format!("function={function} process=0 scan={}", s.scan + 1)
+            }
+        }
+    }
+
+    /// The spectrum with native ID `id`: the index its numbers point to, if that spectrum has
+    /// exactly this ID.
+    fn index_of(&self, id: &str) -> Option<usize> {
+        let number = |name| id::value(id, name).ok()?.parse::<usize>().ok();
+        let index = if let Some(merged) = number("merged") {
+            // counted from 1 with combined ion mobility spectra, from 0 with --ddaProcessing
+            if self.config.dda_processing {
+                merged
+            } else {
+                merged.checked_sub(1)?
+            }
+        } else {
+            let function = i32::try_from(number("function")?.checked_sub(1)?).ok()?;
+            let scan = number("scan")?.checked_sub(1)?;
+            let bins = match self.raw.function(function).ok()?.drift_bins {
+                bins if bins > 0 && !self.config.dda_processing => bins,
+                _ => 1,
+            };
+            let entries = self.scan_to_entry.get_or_init(|| {
+                let scans = self.index.iter().enumerate();
+                scans.map(|(k, s)| ((s.function, s.scan), k)).collect()
+            });
+            self.index[*entries.get(&(function, scan / bins))?].first + scan % bins
+        };
+        (index < self.size && self.native_id(index) == id).then_some(index)
     }
 
     /// pwiz `createDDAIndex`, with the index the MassLynx DDA processor reports
@@ -285,29 +381,7 @@ impl SpectrumListWaters {
         }
         groups.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
         for (_, function, first, last) in groups {
-            let index = self.index.len();
-            let id = if first == last {
-                format!("function={} process=0 scan={}", function + 1, first + 1)
-            } else {
-                format!(
-                    "merged={index} function={} process=0 scans={}-{}",
-                    function + 1,
-                    first + 1,
-                    last + 1
-                )
-            };
-            self.id_to_index.insert(id.clone(), index);
-            self.index.push(IndexEntry {
-                identity: SpectrumIdentity {
-                    index,
-                    id,
-                    ..Default::default()
-                },
-                function,
-                scan: first,
-                block: None,
-                last_scan: Some(last),
-            });
+            self.push(function, first, SpectraKind::Dda(last))?;
         }
         Ok(())
     }
@@ -322,7 +396,7 @@ impl SpectrumListWaters {
         detail_level: DetailLevel,
         ms_levels_to_centroid: &dyn Fn(i32) -> bool,
     ) -> Result<SpectrumPtr> {
-        if index >= self.index.len() {
+        if index >= self.size {
             return Err(runtime(format!(
                 "[SpectrumList_Waters::spectrum()] Bad index: {index}"
             )));
@@ -345,20 +419,24 @@ impl SpectrumListWaters {
                 let level = f.and_then(|f| translate_function_type(f.function_type()));
                 level.is_some_and(|(level, _)| level == 1)
             };
-            let first = self.index.iter().position(|e| e.function == 1);
-            first.filter(|_| is_ms1(1)).is_some_and(|i| {
-                let s = self.spectrum_with_detail(i, DetailLevel::FastMetadata);
+            let first = self.index.iter().find(|s| s.function == 1);
+            first.filter(|_| is_ms1(1)).is_some_and(|scan| {
+                let s = self.spectrum_with_detail(scan.first, DetailLevel::FastMetadata);
                 s.is_ok_and(|s| s.params.cv_param(MS_ms_level).value == "2")
             })
         };
-        info.acquisition =
-            if self.raw.has_dda_function() || self.index.iter().any(|e| e.last_scan.is_some()) {
-                Dda
-            } else if self.has_sonar_functions() || high_energy() {
-                Dia
-            } else {
-                Unknown
-            };
+        info.acquisition = if self.raw.has_dda_function()
+            || self
+                .index
+                .iter()
+                .any(|s| matches!(s.kind, SpectraKind::Dda(_)))
+        {
+            Dda
+        } else if self.has_sonar_functions() || high_energy() {
+            Dia
+        } else {
+            Unknown
+        };
         info
     }
 
@@ -376,11 +454,11 @@ impl SpectrumListWaters {
         lock_mass: Option<(f64, f64, f64)>,
     ) -> Result<Spectrum> {
         let raw = &*self.raw;
-        let ie = &self.index[index];
+        let ie = self.entry(index);
         let f = raw.function(ie.function).map_err(io_err)?;
         let mut result = Spectrum::default();
-        result.identity.index = ie.identity.index;
-        result.identity.id = ie.identity.id.clone();
+        result.identity.index = index;
+        result.identity.id = self.native_id(index);
         // ion mobility scans get stats based on block index
         let scan_stat_index = ie.block.unwrap_or(ie.scan);
 
@@ -473,7 +551,7 @@ impl SpectrumListWaters {
         if do_centroid {
             return Err(runtime(format!(
                 "[SpectrumList_Waters] vendor centroiding (peakPicking vendor) of Waters profile spectra is not supported: the MassLynx centroider is not reconstructed (spectrum \"{}\")",
-                ie.identity.id
+                result.identity.id
             )));
         }
         // Drift bins stay profile, as in pwiz (`doCentroid = false`), whose own peak picker takes them.
@@ -767,25 +845,33 @@ impl SpectrumListWaters {
     }
 }
 
+fn bad_identity(index: usize) -> Error {
+    runtime(format!(
+        "[SpectrumList_Waters::spectrumIdentity()] Bad index: {index}"
+    ))
+}
+
 impl SpectrumList for SpectrumListWaters {
     fn size(&self) -> usize {
-        self.index.len()
+        self.size
     }
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
-        self.index.get(index).map(|e| &e.identity).ok_or_else(|| {
-            runtime(format!(
-                "[SpectrumList_Waters::spectrumIdentity()] Bad index: {index}"
-            ))
-        })
+        self.identities
+            .get(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
+    }
+
+    fn make_spectrum_identity(&self, index: usize) -> Result<SpectrumIdentity> {
+        self.identities
+            .make(index, |i| self.native_id(i))
+            .ok_or_else(|| bad_identity(index))
     }
 
     fn find(&self, id: &str) -> usize {
-        match self.id_to_index.get(id) {
-            Some(&i) => i,
-            None => self
-                .base
-                .check_native_id_find_result(self, self.index.len(), id),
+        match self.index_of(id) {
+            Some(i) => i,
+            None => self.base.check_native_id_find_result(self, self.size, id),
         }
     }
 
@@ -800,7 +886,10 @@ impl SpectrumList for SpectrumListWaters {
 
     /// The level of the function type, except where `build` looks at the scan's collision energy.
     fn known_ms_level(&self, index: usize) -> Option<i32> {
-        let function = self.index.get(index)?.function;
+        if index >= self.size {
+            return None;
+        }
+        let function = self.scan_spectra(index).function;
         let f = self.raw.function(function).ok()?;
         let (level, spectrum_type) = translate_function_type(f.function_type())?;
         if spectrum_type == MS_EMR_spectrum {
@@ -823,7 +912,13 @@ impl SpectrumList for SpectrumListWaters {
     }
 
     fn peak_picking_note(&self) -> Option<String> {
-        self.index.iter().any(|e| e.block.is_some()).then(|| {
+        let drift = |s: &ScanSpectra| {
+            matches!(
+                s.kind,
+                SpectraKind::DriftBins(_) | SpectraKind::CombinedDriftBins(_)
+            )
+        };
+        self.index.iter().any(drift).then(|| {
             "[SpectrumList_Waters] peak picking on ion-mobility (drift-bin) spectra: their m/z are within a few single-precision steps of pwiz's (at most 0.3 ppm seen) but not bit-identical, so a few peaks can be picked differently from pwiz; other Waters spectra pick as pwiz does".to_string()
         })
     }
@@ -879,7 +974,7 @@ impl rawbridge_filters::spectrum::lockmass_refiner::WatersLockmassSpectrumList
         tolerance: f64,
         ms_levels_to_centroid: &rawbridge_filters::IntegerSet,
     ) -> Result<SpectrumPtr> {
-        if index >= self.index.len() {
+        if index >= self.size {
             return Err(runtime(format!(
                 "[SpectrumList_Waters::spectrum()] Bad index: {index}"
             )));

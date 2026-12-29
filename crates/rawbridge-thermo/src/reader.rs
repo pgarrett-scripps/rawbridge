@@ -334,7 +334,7 @@ fn srm_windows(event: &ScanEvent) -> Vec<(f32, f32)> {
 /// `(String, GenericValue)` pairs, 10 million allocations and about 550 MiB
 /// resident for as long as the file is open. Decoding spectra does not need
 /// them: the values it reads are taken out while the file is opened and kept
-/// in [`RawFileReader::scan_trailers`], 160 bytes a scan.
+/// in [`RawFileReader::scan_trailers`], 176 bytes a scan.
 ///
 /// [`RawFileReader::read_scan_parameters`] reads one scan's trailer record from
 /// the file when it is needed. A caller that wants all of them at hand asks with
@@ -428,6 +428,69 @@ impl OpenOptions {
     }
 }
 
+/// The blocks at the start of a file, before any that grows with the number of scans.
+pub(crate) struct FileHead {
+    pub(crate) header: FileHeader,
+    pub(crate) seq_row: SeqRow,
+    pub(crate) raw_file_info: RawFileInfo,
+}
+
+impl FileHead {
+    pub(crate) fn read<R: Read + Seek>(r: &mut BinaryReader<R>) -> Result<Self> {
+        let header = FileHeader::read(r)?;
+        let version = header.version;
+        let seq_row = SeqRow::read(r, version)?;
+        // ASInfo: a 24-byte preamble and a string, not kept
+        let _as_preamble = r.read_bytes(24)?;
+        let _as_text = r.read_pascal_text()?;
+        let raw_file_info = RawFileInfo::read(r, version)?;
+        Ok(Self {
+            header,
+            seq_row,
+            raw_file_info,
+        })
+    }
+}
+
+/// [`RawFileReader::controllers`], from the file head alone.
+pub(crate) fn read_controllers<R: Read + Seek>(
+    r: &mut BinaryReader<R>,
+    version: u32,
+    raw_file_info: &RawFileInfo,
+) -> Result<Vec<ControllerInfo>> {
+    let preamble = &raw_file_info.preamble;
+    let addrs = &preamble.run_header_addrs;
+    let mut infos = Vec::with_capacity(addrs.len());
+    for (i, &addr) in addrs.iter().enumerate() {
+        if addr == 0 {
+            continue;
+        }
+        r.seek_to(addr)?;
+        let rh = RunHeader::read(r, version)?;
+        let is_ms = if version >= 64 {
+            rh.ntrailer > 0 || rh.data_addr == preamble.data_addr
+        } else {
+            preamble.controller_types.get(i) == Some(&0)
+        };
+        let ct = if is_ms {
+            ControllerType::Ms
+        } else {
+            ControllerType::from_nsegs_ntrailer(rh.ntrailer, rh.nsegs)
+        };
+        infos.push(ControllerInfo {
+            index: i,
+            run_header_addr: addr,
+            is_ms_controller: is_ms,
+            controller_type: ct,
+            first_scan: rh.sample_info.first_scan_number,
+            last_scan: rh.sample_info.last_scan_number,
+            start_time: rh.sample_info.start_time,
+            end_time: rh.sample_info.end_time,
+        });
+    }
+    Ok(infos)
+}
+
 impl RawFileReader {
     /// The instrument model type ProteoWizard parses from the InstID block (see
     /// [`crate::pwiz::instrument_model_type`]).
@@ -454,19 +517,13 @@ impl RawFileReader {
     fn open_inner<R: Read + Seek>(source: R, options: OpenOptions) -> Result<Self> {
         let mut r = BinaryReader::new(source);
 
-        // 1. FileHeader
-        let header = FileHeader::read(&mut r)?;
+        // 1.-4. FileHeader, SeqRow, ASInfo, RawFileInfo
+        let FileHead {
+            header,
+            seq_row,
+            raw_file_info,
+        } = FileHead::read(&mut r)?;
         let version = header.version;
-
-        // 2. SeqRow
-        let seq_row = SeqRow::read(&mut r, version)?;
-
-        // 3. ASInfo (read and discard preamble + string)
-        let _as_preamble = r.read_bytes(24)?; // ASInfoPreamble: 24 bytes
-        let _as_text = r.read_pascal_text()?;
-
-        // 4. RawFileInfo
-        let raw_file_info = RawFileInfo::read(&mut r, version)?;
 
         // 5. Extract addresses
         let data_addr = raw_file_info.preamble.data_addr;
@@ -902,37 +959,11 @@ impl RawFileReader {
     /// For single-controller files (the common case), this returns a
     /// one-element vec with the MS controller.
     pub fn controllers<R: Read + Seek>(&self, source: &mut R) -> Result<Vec<ControllerInfo>> {
-        let mut r = BinaryReader::new(source);
-        let addrs = &self.raw_file_info.preamble.run_header_addrs;
-        let mut infos = Vec::with_capacity(addrs.len());
-        for (i, &addr) in addrs.iter().enumerate() {
-            if addr == 0 {
-                continue;
-            }
-            r.seek_to(addr)?;
-            let rh = RunHeader::read(&mut r, self.version)?;
-            let is_ms = if self.version >= 64 {
-                rh.ntrailer > 0 || rh.data_addr == self.data_addr
-            } else {
-                self.raw_file_info.preamble.controller_types.get(i) == Some(&0)
-            };
-            let ct = if is_ms {
-                ControllerType::Ms
-            } else {
-                ControllerType::from_nsegs_ntrailer(rh.ntrailer, rh.nsegs)
-            };
-            infos.push(ControllerInfo {
-                index: i,
-                run_header_addr: addr,
-                is_ms_controller: is_ms,
-                controller_type: ct,
-                first_scan: rh.sample_info.first_scan_number,
-                last_scan: rh.sample_info.last_scan_number,
-                start_time: rh.sample_info.start_time,
-                end_time: rh.sample_info.end_time,
-            });
-        }
-        Ok(infos)
+        read_controllers(
+            &mut BinaryReader::new(source),
+            self.version,
+            &self.raw_file_info,
+        )
     }
 
     /// Look up the [`ScanIndexEntry`] for a 1-based scan number, bounds- and

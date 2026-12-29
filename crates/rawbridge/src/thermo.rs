@@ -39,6 +39,17 @@ pub(crate) struct ThermoBackend {
     msconvert: Option<rawbridge_msdata::model::SpectrumListPtr>,
 }
 
+/// See [`crate::read_run_info`].
+pub(crate) fn read_run_info(path: &Path) -> Result<crate::RunInfo> {
+    let mut warnings = Vec::new();
+    let info = rawbridge_thermo::read_run_info(path, &mut warnings)
+        .map_err(|e| thermo_error(path, None, e))?;
+    for warning in warnings {
+        crate::print_warning(&warning);
+    }
+    Ok(info)
+}
+
 /// A rawbridge-thermo error, kept typed: the source to downcast and its category.
 fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -> Error {
     use rawbridge_thermo::ErrorKind as K;

@@ -889,6 +889,7 @@ dependencies = [
  "cfb",
  "hdf5-pure",
  "lzf",
+ "peak_alloc",
  "rawbridge-agilent",
  "rawbridge-bruker",
  "rawbridge-core",

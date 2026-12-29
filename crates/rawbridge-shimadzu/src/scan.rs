@@ -15,9 +15,10 @@
 //! the profiles do not: the SDK takes them from its own peak picking.
 
 use crate::Result;
+use crate::container::Container;
 use crate::lcd::{
-    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, read_stream, u16_at,
-    u32_at, u64_at, unsupported,
+    Polarity, QtofSpectrum, malformed, parse_analysis_date, parse_system_name, u16_at, u32_at,
+    u64_at, unsupported,
 };
 use crate::srm::{
     BLOCK_CHANNEL, BLOCK_HEADER, BLOCK_MODE, BLOCK_MZ_UNITS, Event, INDEX_RECORD, INTENSITY,
@@ -144,8 +145,7 @@ impl ScanFile {
     /// checks every block against the method.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut c =
-            cfb::open(path).map_err(|e| malformed(format!("not an OLE2 compound file ({e})")))?;
+        let mut c = Container::open(path)?;
         let mut warnings = Vec::new();
         let method = parse_mass_parameters(&mass_parameters(&mut c)?, &mut warnings)?;
         for (number, event) in &method {
@@ -163,9 +163,9 @@ impl ScanFile {
                 }
             }
         }
-        let idx = read_stream(&mut c, "/TLM Raw Data/Spectrum Index")?;
-        let raw = read_stream(&mut c, "/TLM Raw Data/MS Raw Data")?;
-        let times = read_stream(&mut c, "/TLM Raw Data/Retention Time")?;
+        let idx = c.read("/TLM Raw Data/Spectrum Index")?;
+        let raw = c.read("/TLM Raw Data/MS Raw Data")?;
+        let times = c.read("/TLM Raw Data/Retention Time")?;
         let n = idx.len() / INDEX_RECORD;
         if n == 0 || !idx.len().is_multiple_of(INDEX_RECORD) || times.len() != 4 * n {
             return Err(malformed(format!(
@@ -229,17 +229,14 @@ impl ScanFile {
             .into(),
         );
         let system_name = if c.exists("/GUMM_Information/GUMMSubStg/SystemInformation") {
-            parse_system_name(&read_stream(
-                &mut c,
-                "/GUMM_Information/GUMMSubStg/SystemInformation",
-            )?)
+            parse_system_name(&c.read("/GUMM_Information/GUMMSubStg/SystemInformation")?)
         } else {
             None
         }
         // empty is an unknown instrument, like a name without a known model
         .unwrap_or_default();
         let analysis_date = if c.exists("/File Property") {
-            parse_analysis_date(&read_stream(&mut c, "/File Property")?)
+            parse_analysis_date(&c.read("/File Property")?)
         } else {
             None
         };

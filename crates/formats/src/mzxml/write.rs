@@ -799,8 +799,8 @@ fn write_scans(
                     Ok(s) => s,
                     Err(e) if continue_on_error => {
                         let sid = sl
-                            .spectrum_identity(i)
-                            .map(|s| s.id.clone())
+                            .make_spectrum_identity(i)
+                            .map(|s| s.id)
                             .unwrap_or_default();
                         log(&format!("Skipping spectrum {i} \"{sid}\": {e}"));
                         continue;

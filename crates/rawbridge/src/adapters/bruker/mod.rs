@@ -110,7 +110,7 @@ fn read_data(
         let mut sf = SourceFile::new(format!("{leaf}\\{name}"), name.clone(), location.clone());
         sf.set_cv(nativeid);
         sf.set_cv(format_cv);
-        if let Some(sha1) = case_insensitive_sha1(rootpath, &name)? {
+        if let Some(sha1) = case_insensitive_sha1(rootpath, &name, config)? {
             sf.set_value(MS_SHA_1, sha1);
         }
         let sf = Arc::new(sf);
@@ -142,11 +142,10 @@ fn read_data(
     cl.set_data_processing_ptr(dp);
 
     let (mut has_ms1, mut has_msn) = (false, false);
-    for i in 0..data.spectrum_count() {
+    for level in data.ms_levels_in_order() {
         if has_ms1 && has_msn {
             break;
         }
-        let level = data.ms_level(i)?;
         if !has_ms1 && level == 1 {
             has_ms1 = true;
             msd.file_description.file_content.set_cv(MS_MS1_spectrum);
