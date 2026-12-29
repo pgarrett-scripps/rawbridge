@@ -410,6 +410,14 @@ impl Spectrum {
         self.mz.is_empty()
     }
 
+    /// Drop the peaks and every per-peak array.
+    pub(crate) fn clear_peaks(&mut self) {
+        self.mz.clear();
+        self.intensity.clear();
+        self.ion_mobility = None;
+        self.quadrupole_range = None;
+    }
+
     /// The per-peak arrays beside m/z and intensity.
     fn per_peak(&mut self) -> impl Iterator<Item = &mut Vec<f64>> {
         let mobility = self.ion_mobility.iter_mut().map(|a| &mut a.values);

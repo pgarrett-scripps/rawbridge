@@ -16,6 +16,7 @@ pub struct LocalMaximumPeakDetector {
 
 impl LocalMaximumPeakDetector {
     /// pwiz `LocalMaximumPeakDetector(windowSize)`.
+    /// A window size of 0 counts as 1.
     pub fn new(window_size: usize) -> Self {
         LocalMaximumPeakDetector {
             window: window_size,
@@ -80,7 +81,7 @@ impl LocalMaximumPeakDetector {
         }
 
         // the size of the window in either direction
-        let flank = self.window.wrapping_sub(1) / 2;
+        let flank = self.window.saturating_sub(1) / 2;
 
         // fill in missing samples based on window size
         // note: we don't need all the missing samples because a window full of zeros

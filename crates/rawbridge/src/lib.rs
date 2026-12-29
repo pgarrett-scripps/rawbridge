@@ -392,6 +392,10 @@ impl Run {
     fn count(&self, index: usize, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
             Ok((mut s, mut remarks)) => {
+                if s.metadata_only {
+                    // some readers decode arrays even when no peaks are asked for
+                    s.clear_peaks();
+                }
                 // a combined frame keeps the order of its mobility scans
                 if s.ion_mobility.is_none() {
                     s.sort_by_mz();

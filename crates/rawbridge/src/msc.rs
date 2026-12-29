@@ -578,8 +578,9 @@ impl Backend for MscBackend {
 impl MscBackend {
     /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
-        let s = self
-            .list
+        // The peak picking filter decodes and picks even at this detail level, as pwiz's does.
+        let list = if peaks { &self.list } else { &self.unfiltered };
+        let s = list
             .spectrum(index, peaks)
             .map_err(|e| self.spectrum_error(index, e.to_string()))?;
         let mut out = convert(&s);
