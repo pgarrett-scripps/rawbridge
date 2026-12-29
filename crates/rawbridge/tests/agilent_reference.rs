@@ -296,3 +296,53 @@ fn zero_intensity_mrm_spectrum_has_no_lowest_observed_mz() {
         assert_eq!(s.has_cv_param(MS_lowest_observed_m_z), has, "{index}");
     }
 }
+
+/// An MS/MS scan whose `MzOfInterest` is not a positive finite number is refused when the file is
+/// opened, as one with 0 is: a NaN passed for a neutral-loss scan, whose spectrum then panicked,
+/// and left a product-ion scan without its precursor.
+#[test]
+fn msms_scan_without_a_finite_mz_of_interest_is_refused() {
+    for name in ["RS080806_NL_448.2_001", "RS080806_APCI_PIscan_CE35"] {
+        let source = tarball_data().join(format!("{name}.d"));
+        if !present(&[&source]) {
+            continue;
+        }
+        let mz = rawbridge_agilent::AgilentDataset::open(&source)
+            .unwrap()
+            .records()[0]
+            .mz_of_interest
+            .unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let d = copy.path().join(format!("{name}.d"));
+        std::fs::create_dir_all(d.join("AcqData")).unwrap();
+        for entry in std::fs::read_dir(source.join("AcqData")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::write(d.join("AcqData").join(path.file_name().unwrap()), bytes).unwrap();
+            }
+        }
+        // the copy is read as long as its MzOfInterest is the stored one
+        let first = |d: &Path| {
+            let msd = ReaderAgilent
+                .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+                .map_err(|e| e.to_string())?;
+            let spectra = msd.run.spectrum_list_ptr.unwrap();
+            spectra.spectrum(0, true).map_err(|e| e.to_string())
+        };
+        assert_eq!(first(&d).unwrap().precursors.len(), 1, "{name}");
+        let scans = d.join("AcqData/MSScan.bin");
+        let bytes = std::fs::read(&scans).unwrap();
+        let at = bytes
+            .windows(8)
+            .position(|w| w == mz.to_le_bytes())
+            .unwrap();
+        for bad in [f64::NAN, -f64::NAN, f64::INFINITY, 0.0] {
+            let mut bytes = bytes.clone();
+            bytes[at..at + 8].copy_from_slice(&bad.to_le_bytes());
+            std::fs::write(&scans, bytes).unwrap();
+            let error = first(&d).expect_err(&format!("{name}: {bad} is read"));
+            assert!(error.contains("m/z of interest"), "{error}");
+        }
+    }
+}
