@@ -40,10 +40,12 @@ pub(crate) fn build(
     let config = list.config();
     let combine = data.combine && matches!(data.backend, Backend::Tdf(_));
 
-    let mut result = Spectrum::default();
-    result.identity = list
-        .make_spectrum_identity(index)
-        .map_err(|e| Error::Malformed(e.to_string()))?;
+    let mut result = Spectrum {
+        identity: list
+            .make_spectrum_identity(index)
+            .map_err(|e| Error::Malformed(e.to_string()))?,
+        ..Default::default()
+    };
 
     let mut scan = Scan {
         instrument_configuration_ptr: list.default_ic(),
