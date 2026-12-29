@@ -75,6 +75,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: SCIEX scans of an incomplete last cycle are counted in `ReadReport::excluded`.** An acquisition stopped within
+  a cycle leaves scans that msconvert leaves out; so does the library, and it now says how many. Spectra are unchanged.
+- **SCIEX: TOF samples after one with an incomplete last cycle are read.** The spectra of every later sample of the file
+  were refused.
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.

@@ -166,6 +166,10 @@ name = "sciex_dda"
 required-features = ["sciex"]
 
 [[test]]
+name = "sciex_left_out"
+required-features = ["sciex"]
+
+[[test]]
 name = "sciex_round2"
 required-features = ["sciex"]
 

@@ -351,3 +351,89 @@ fn a_scan_companion_finds_its_wiff_whatever_the_case() {
         Path::new("run/X_AQ.wiff")
     );
 }
+
+/// Two samples of a TOF method of two experiments. Sample 1 stopped in its third cycle: the record
+/// of that cycle is left out, but the block of sample 2 still follows its data.
+#[test]
+fn a_cut_cycle_does_not_move_the_next_sample() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = "MethodSubtree/Method1/DeviceMethod0/Period0";
+    let tof = |bin: u32, count: u8| {
+        let mut b = vec![0xFF; 4];
+        b.extend_from_slice(&bin.to_le_bytes());
+        b.push(count);
+        b
+    };
+    let block = |number: u32, scans: &[Vec<u8>]| {
+        let mut b = 0x1111_1111u32.to_le_bytes().to_vec();
+        b.extend_from_slice(&[0; 4]);
+        b.extend_from_slice(&number.to_le_bytes());
+        b.extend_from_slice(&[0; 12]);
+        let mut records = Vec::new();
+        for (i, s) in scans.iter().enumerate() {
+            let count = f64::from(s[8]);
+            let time = 100.0 * (i + 1) as f64;
+            records.push((
+                b.len() as u32 - 24,
+                s.len() as u32,
+                time,
+                count,
+                count,
+                1000.0,
+            ));
+            b.extend_from_slice(s);
+        }
+        (b, index(&records))
+    };
+    let (one, one_idx) = block(1, &[1, 2, 3, 4, 5].map(|n| tof(1000, n)));
+    let (two, two_idx) = block(2, &[6, 7].map(|n| tof(1000, n)));
+    let mut scan = vec![0u8; 0x2C - 24];
+    scan.extend(one);
+    scan.extend(two);
+
+    let mut cal = preamble();
+    for v in [0.5f64, 1.0] {
+        cal.extend_from_slice(&v.to_le_bytes());
+    }
+    cal.extend_from_slice(&0u32.to_le_bytes());
+    cal.extend_from_slice(&5u32.to_le_bytes());
+    for _ in 0..5 {
+        cal.extend_from_slice(&0.5f64.to_le_bytes());
+        cal.extend_from_slice(&2.0f64.to_le_bytes());
+        cal.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let mut tdc = preamble();
+    tdc.extend_from_slice(&0.025f64.to_le_bytes());
+    let mut header_ex = vec![0u8; 0x40];
+    header_ex[0x38] = 1;
+    let mut owned = Vec::new();
+    for (i, scan_type) in [(0, 8), (1, 9)] {
+        let dir = format!("{base}/Experiment{i}");
+        owned.push((
+            format!("{dir}/ExperimentHeader"),
+            experiment_header(scan_type, 0, 0),
+        ));
+        owned.push((format!("{dir}/ExperimentHeaderEx"), header_ex.clone()));
+    }
+    for (n, idx) in [(1, one_idx), (2, two_idx)] {
+        let dir = format!("SampleSubtree/Sample{n}");
+        owned.push((format!("{dir}/Idx"), idx));
+        owned.push((format!("{dir}/TOFCalibrationData"), cal.clone()));
+        owned.push((format!("{dir}/TDCInfo"), tdc.clone()));
+    }
+    let mut streams = sample_streams();
+    streams.extend(owned.iter().map(|(p, b)| (p.as_str(), b.clone())));
+    let wiff = tmp.path().join("two.wiff");
+    std::fs::write(&wiff, compound_file(&streams)).unwrap();
+    std::fs::write(tmp.path().join("two.wiff.scan"), scan).unwrap();
+
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let counts: Vec<u64> = ds.runs().iter().map(|r| r.scan_count).collect();
+    assert_eq!(counts, [4, 2]);
+    let mut most = |run, i| {
+        let s = ds.read_spectrum(run, i).unwrap();
+        s.intensity.iter().copied().fold(0.0, f32::max)
+    };
+    assert_eq!([most(0, 0), most(0, 3)], [1.0, 4.0]);
+    assert_eq!([most(1, 0), most(1, 1)], [6.0, 7.0]);
+}

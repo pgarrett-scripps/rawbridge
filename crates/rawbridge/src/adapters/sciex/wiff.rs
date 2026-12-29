@@ -300,6 +300,8 @@ pub(crate) struct Sample {
     scheduled_windows: Vec<Vec<(f64, f64)>>,
     /// Per experiment, whether `scheduled_windows` holds the method's windows.
     pub windows_from_method: Vec<bool>,
+    /// Scans with data of a cut last cycle, which are not in `index`.
+    pub cut_cycle_scans: usize,
     /// Length of its data in the `.wiff.scan`.
     data_len: u64,
     scan_base: u64,
@@ -1551,7 +1553,8 @@ fn open_sample(
             method.planned_records
         )));
     }
-    index.truncate(first_record + in_last);
+    let cut = index.split_off(first_record + in_last);
+    let cut_cycle_scans = cut.iter().filter(|r| r.byte_len > 0).count();
 
     let log: Vec<String> = read_stream(cfb, f, path, &format!("{sdir}/Log"))
         .map(|b| utf16_runs(&b, 2))
@@ -1635,6 +1638,7 @@ fn open_sample(
         dependent_charges: charges,
         scheduled_windows,
         windows_from_method,
+        cut_cycle_scans,
         data_len,
         scan_base: 0,
         rows: OnceLock::new(),

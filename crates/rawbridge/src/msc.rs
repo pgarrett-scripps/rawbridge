@@ -196,6 +196,17 @@ impl MscBackend {
         {
             excluded.extend(waters.left_out().iter().filter(|(_, n)| *n > 0).cloned());
         }
+        #[cfg(feature = "sciex")]
+        if let Some(sciex) = unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::sciex::SpectrumListABI>()
+            && sciex.cut_cycle_scans() > 0
+        {
+            excluded.push((
+                "SCIEX scans of an incomplete last cycle (msconvert leaves them out)".into(),
+                sciex.cut_cycle_scans(),
+            ));
+        }
         // The vendors with sim_as_spectra / srm_as_spectra settings.
         let srm_vendor = matches!(
             format,

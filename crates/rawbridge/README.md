@@ -140,7 +140,7 @@ failure kind and count, dropped peaks, spectra returned empty although the file 
 (`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
 and SIM ions read as chromatograms under msconvert's defaults; the other samples of a multi-sample
-WIFF; Waters lock mass scans with `ignore_calibration_scans = true`, and the scans of Waters functions
+WIFF, and SCIEX scans of an incomplete last cycle; Waters lock mass scans with `ignore_calibration_scans = true`, and the scans of Waters functions
 that give no spectra: SRM/MRM, SIM, neutral loss and gain, unknown types, no `.DAT` file, a lock mass
 function without a known calibration), and notes on how the file was read. The notes also hold every warning the reader printed to
 stderr, once each, as `warning: ...` (for example UIMF drift times that are not physical, or a TIC that
