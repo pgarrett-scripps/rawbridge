@@ -11,9 +11,10 @@ use crate::adapters::thermo::detail::{
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_thermo::controller_data::PdaScanInfo;
+use rawbridge_thermo::generic_data::StoredRecord;
 use rawbridge_thermo::scan_event::ScanEvent;
 use rawbridge_thermo::scan_index::ScanIndexEntry;
-use rawbridge_thermo::{OpenOptions, RawFileReader, ScanParams};
+use rawbridge_thermo::{OpenOptions, RawFileReader};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -119,11 +120,10 @@ impl RawFile {
     /// Opens `path` (pwiz `RawFile::create`).
     pub fn open(path: &Path) -> Result<RawFile> {
         let file = File::open(path)?;
-        let raw = RawFileReader::open_with(
-            BufReader::new(file),
-            OpenOptions::default().with_scan_parameters(),
-        )
-        .map_err(|e| raw_error("cannot open RAW file", e))?;
+        // the trailer records are read when a scan needs one (`RawFile::trailer`): kept, they
+        // take gigabytes on a run of some 100,000 scans
+        let raw = RawFileReader::open_with(BufReader::new(file), OpenOptions::default())
+            .map_err(|e| raw_error("cannot open RAW file", e))?;
         if !(57..=66).contains(&raw.version) {
             return Err(Error::Unsupported(format!(
                 "[Reader_Thermo] Thermo RAW file format version {} is not supported: only versions 57, 60 and 62 to 66 have been qualified against ProteoWizard",
@@ -405,9 +405,9 @@ impl RawFile {
         scan_type(self.event(scan)?, scan)
     }
 
-    /// Trailer record of a scan, `None` when the file has none for it.
-    pub fn trailer(&self, scan: u32) -> Result<Option<ScanParams<'_>>> {
-        match self.raw.scan_params(scan) {
+    /// Trailer record of a scan, read from the file; `None` when the file has none for it.
+    pub fn trailer(&self, scan: u32) -> Result<Option<StoredRecord<'_>>> {
+        match self.with_source(|src| Ok(self.raw.read_scan_parameters(src, scan)))? {
             Ok(p) => Ok(Some(p)),
             Err(rawbridge_thermo::Error::InvalidScanNumber(_)) => Ok(None),
             Err(e) => Err(raw_error(&format!("scan {scan} trailer"), e)),
@@ -418,7 +418,7 @@ impl RawFile {
     pub fn trailer_long(&self, scan: u32, label: &str, default: i64) -> Result<i64> {
         Ok(self
             .trailer(scan)?
-            .and_then(|t| t.0.get(label).and_then(|v| v.as_f64()))
+            .and_then(|t| t.get(label).and_then(|v| v.as_f64()))
             .map(|v| v as i64)
             .unwrap_or(default))
     }
@@ -856,7 +856,7 @@ pub struct ScanInfo<'a> {
     pub event: &'a ScanEvent,
     /// Scan index entry.
     pub entry: &'a ScanIndexEntry,
-    trailer: Option<ScanParams<'a>>,
+    trailer: Option<StoredRecord<'a>>,
     /// MS order.
     pub ms_order: i32,
     /// Scan type.
@@ -1252,9 +1252,9 @@ impl<'a> ScanInfo<'a> {
         let Some(t) = &self.trailer else {
             return Ok(String::new());
         };
-        Ok(match t.0.get(label) {
-            Some(V::String(s)) => s.clone(),
-            Some(V::Bool(b)) => if *b { "Yes" } else { "No" }.to_string(),
+        Ok(match t.get(label) {
+            Some(V::String(s)) => s,
+            Some(V::Bool(b)) => if b { "Yes" } else { "No" }.to_string(),
             Some(V::Int8(v)) => v.to_string(),
             Some(V::UInt8(v)) => v.to_string(),
             Some(V::Int16(v)) => v.to_string(),
@@ -1276,7 +1276,7 @@ impl<'a> ScanInfo<'a> {
     /// pwiz `trailerExtraValueDouble(label)`: `None` where pwiz throws (absent or not numeric).
     pub fn trailer_double(&self, label: &str) -> Option<f64> {
         use rawbridge_thermo::generic_data::GenericValue as V;
-        let v = self.trailer.as_ref()?.0.get(label)?;
+        let v = self.trailer.as_ref()?.get(label)?;
         match v {
             V::String(s) => s.trim().parse().ok(),
             other => other.as_f64(),
@@ -1304,7 +1304,7 @@ impl<'a> ScanInfo<'a> {
     pub fn has_trailer(&self, label: &str) -> bool {
         self.trailer
             .as_ref()
-            .is_some_and(|t| t.0.get(label).is_some())
+            .is_some_and(|t| t.get(label).is_some())
     }
 
     /// pwiz `isProfileScan`.
@@ -1416,7 +1416,7 @@ impl<'a> ScanInfo<'a> {
     pub fn faims_on(&self) -> bool {
         self.trailer.as_ref().is_some_and(|t| {
             matches!(
-                t.0.get("FAIMS Voltage On:"),
+                t.get("FAIMS Voltage On:"),
                 Some(rawbridge_thermo::generic_data::GenericValue::Bool(true))
             )
         })
