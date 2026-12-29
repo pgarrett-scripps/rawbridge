@@ -127,8 +127,9 @@ so later scans of another analyzer have none. Waters: always `None` (pwiz's Wate
 configuration has no components).
 
 Errors are one `thiserror` enum, `Error`, that fails closed and names the path: `Io`,
-`UnknownFormat`, `FeatureDisabled` (names the cargo feature to enable), `Unsupported`, `Reader`,
-`Spectrum`, `Decode`, `IndexOutOfRange`. `Decode` keeps a reader's typed error as its `source`
+`UnknownFormat`, `FeatureDisabled` (names the cargo feature to enable), `Unsupported`, `Truncated`,
+`Reader`, `Spectrum`, `Decode`, `Chromatogram`. Two are about the caller and name what was given:
+`Settings` (the setting) and `IndexOutOfRange`. `Decode` keeps a reader's typed error as its `source`
 (Thermo: a `rawbridge_thermo::Error` to downcast) with a category; `Error::kind()` gives every
 error's `ErrorKind` (`Io`, `Corrupt`, `Unsupported`, `InvalidInput`, `Other`). A spectrum that
 fails to decode is an `Err` item; the stream goes on.
