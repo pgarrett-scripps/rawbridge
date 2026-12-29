@@ -1,8 +1,8 @@
 //! timsTOF frames, tables and merged ddaPASEF precursors: `Run.tdf()`.
 
-use crate::{Run, detached, exceptions};
+use crate::{Run, arguments, detached, exceptions};
 use numpy::{AllowTypeChange, PyArray1, PyArrayLike1, PyArrayMethods};
-use pyo3::exceptions::{PyIndexError, PyKeyError};
+use pyo3::exceptions::{PyKeyError, PyOverflowError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use rawbridge::bruker::tdf::{Error, ErrorKind, MobilityModel, MzModel, Polarity, SqlValue};
@@ -73,7 +73,16 @@ fn windows<'py>(py: Python<'py>, rows: &[PasefFrameMsMsInfo]) -> PyResult<Bound<
     })
 }
 
-/// The timsTOF side of an open run.
+fn no_frame(id: impl std::fmt::Display) -> PyErr {
+    PyKeyError::new_err(format!("the run has no frame {id}"))
+}
+
+/// The timsTOF frames and tables of a run, as stored. Made by `Run.tdf`.
+///
+/// It reads through the run: once that is closed, reading is a `ValueError`. Scans count from 0 and
+/// scan ranges leave their end out. Tables are dictionaries of numpy columns, ready for a data
+/// frame, with the names of the Rust structs. A column whose values can be missing is float64, with
+/// NaN for a missing one.
 #[pyclass(module = "rawbridge", frozen)]
 pub(crate) struct TdfReader {
     run: Py<Run>,
@@ -95,7 +104,7 @@ impl TdfReader {
             Ok((info, frame, tdf.mz_model(id), tdf.mobility_model(id)))
         })?;
         let (Some(info), Some(frame)) = (info, frame) else {
-            return Err(PyKeyError::new_err(format!("the run has no frame {id}")));
+            return Err(no_frame(id));
         };
         TdfFrame::new(py, info, frame, mz, mobility)
     }
@@ -103,6 +112,7 @@ impl TdfReader {
 
 #[pymethods]
 impl TdfReader {
+    /// The acquisition type, from the MS/MS types of the frames.
     #[getter]
     fn acquisition_type(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(
@@ -114,6 +124,7 @@ impl TdfReader {
         )
     }
 
+    /// The `GlobalMetadata` table.
     #[getter]
     fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let entries: Vec<(String, SqlValue)> = read(py, self.run.get(), |tdf| {
@@ -133,12 +144,19 @@ impl TdfReader {
         Ok(metadata)
     }
 
-    fn frame(&self, py: Python<'_>, id: u64) -> PyResult<TdfFrame> {
-        self.frame_of(py, id)
+    /// Read the frame with this `Frames.Id`. `KeyError` when the run has none.
+    fn frame(&self, py: Python<'_>, id: &Bound<'_, PyAny>) -> PyResult<TdfFrame> {
+        match id.extract() {
+            Ok(id) => self.frame_of(py, id),
+            Err(e) if e.is_instance_of::<PyOverflowError>(py) => Err(no_frame(id)),
+            Err(e) => Err(e),
+        }
     }
 
+    /// Iterate over the frames by id, or over those of one MS level.
     #[pyo3(signature = (*, ms_level = None))]
-    fn frames(slf: Bound<'_, Self>, ms_level: Option<u8>) -> PyResult<TdfFrames> {
+    fn frames(slf: Bound<'_, Self>, ms_level: Option<&Bound<'_, PyAny>>) -> PyResult<TdfFrames> {
+        let ms_level = ms_level.map(arguments::ms_level).transpose()?;
         let ids = read(slf.py(), slf.get().run.get(), |tdf| {
             let wanted = |info: &&FrameInfo| ms_level.is_none() || info.ms_level() == ms_level;
             Ok(tdf.frames().filter(wanted).map(|info| info.id).collect())
@@ -150,6 +168,9 @@ impl TdfReader {
         })
     }
 
+    /// Return the `Frames` table: `id`, `rt` in seconds, `msms_type`, `ms_level`, `polarity`
+    /// (1 or -1), `scan_count`, `peak_count`, `max_intensity`, `summed_intensities`,
+    /// `accumulation_time_ms` and `ramp_time_ms`.
     fn frame_table<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let rows: Vec<FrameInfo> = read(py, self.run.get(), |tdf| {
             Ok(tdf.frames().cloned().collect())
@@ -173,11 +194,16 @@ impl TdfReader {
         })
     }
 
+    /// Return `PasefFrameMsMsInfo`, the isolations of a ddaPASEF run: `frame`, `scan_num_begin`,
+    /// `scan_num_end`, `isolation_mz`, `isolation_width`, `collision_energy` and `precursor`.
     fn pasef_windows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let rows = read(py, self.run.get(), Reader::pasef_frame_msms_info)?;
         windows(py, &rows)
     }
 
+    /// Return `Precursors` of a ddaPASEF run: `id`, `largest_peak_mz`, `average_mz`,
+    /// `monoisotopic_mz`, `charge`, `scan_number` (the apex, with a fraction), `intensity` and
+    /// `parent`, the survey frame.
     fn precursors<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let rows = read(py, self.run.get(), Reader::precursors)?;
         columns!(py, rows, {
@@ -192,6 +218,7 @@ impl TdfReader {
         })
     }
 
+    /// Return `DiaFrameMsMsInfo` of a diaPASEF run: `frame` and `window_group`.
     fn dia_frames<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let rows = read(py, self.run.get(), Reader::dia_frame_msms_info)?;
         columns!(py, rows, {
@@ -200,6 +227,8 @@ impl TdfReader {
         })
     }
 
+    /// Return `DiaFrameMsMsWindows` of a diaPASEF run: `window_group`, `scan_num_begin`,
+    /// `scan_num_end`, `isolation_mz`, `isolation_width` and `collision_energy`.
     fn dia_windows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let rows = read(py, self.run.get(), Reader::dia_frame_msms_windows)?;
         columns!(py, rows, {
@@ -212,17 +241,32 @@ impl TdfReader {
         })
     }
 
-    #[pyo3(signature = (*, smoothing_window = 1, centroiding_window = 1, ion_mobility = true))]
+    /// Return the MS2 spectra of a ddaPASEF run, merged per precursor over its frames.
+    ///
+    /// The points of equal TOF index are summed, every sum gets those up to `smoothing_window` TOF
+    /// indices away added, and of two peaks up to `centroiding_window` apart the more intense one
+    /// is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
+    ///
+    /// A mobility calibration that is not supported is an `UnsupportedError` when a spectrum is
+    /// read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` is `None`.
+    #[pyo3(
+        signature = (*, smoothing_window = None, centroiding_window = None, ion_mobility = true),
+        text_signature = "($self, *, smoothing_window=1, centroiding_window=1, ion_mobility=True)"
+    )]
     fn precursor_spectra(
         &self,
         py: Python<'_>,
-        smoothing_window: u32,
-        centroiding_window: u32,
+        smoothing_window: Option<&Bound<'_, PyAny>>,
+        centroiding_window: Option<&Bound<'_, PyAny>>,
         ion_mobility: bool,
     ) -> PyResult<PrecursorSpectra> {
+        let window = |name, given: Option<&Bound<'_, PyAny>>| match given {
+            Some(given) => arguments::number(name, "from 0 to 4294967295", given),
+            None => Ok(1),
+        };
         let merging = PrecursorMerging {
-            smoothing_window,
-            centroiding_window,
+            smoothing_window: window("smoothing_window", smoothing_window)?,
+            centroiding_window: window("centroiding_window", centroiding_window)?,
             ion_mobility,
         };
         let open = OpenRun(self.run.get().get_open()?);
@@ -239,7 +283,7 @@ impl TdfReader {
     }
 }
 
-/// An iterator over frames, one in memory at a time. Threads can share it.
+/// An iterator over the frames of a run, one in memory at a time.
 #[pyclass(module = "rawbridge", frozen)]
 pub(crate) struct TdfFrames {
     tdf: Py<TdfReader>,
@@ -265,17 +309,22 @@ impl TdfFrames {
     }
 }
 
-/// One frame. numpy owns the arrays.
+/// One timsTOF frame. The arrays belong to it and outlive the run.
+///
+/// The points of scan `i` are `scan_offsets[i]:scan_offsets[i + 1]`.
 #[pyclass(module = "rawbridge", frozen)]
 pub(crate) struct TdfFrame {
     info: FrameInfo,
+    /// Where each scan starts in the point arrays; one entry more than there are scans.
     #[pyo3(get)]
     scan_offsets: Py<PyArray1<usize>>,
+    /// The TOF index of every point, ascending within a scan.
     #[pyo3(get)]
     tof_indices: Py<PyArray1<u32>>,
+    /// The counts of every point as stored, not normalized to an accumulation time.
     #[pyo3(get)]
     intensities: Py<PyArray1<u32>>,
-    /// An unsupported calibration is an error when it is used, not when the frame is read.
+    /// Return the calibrated m/z of TOF indices, by default of every point of the frame.
     mz: PyResult<MzModel>,
     mobility: PyResult<MobilityModel>,
 }
@@ -323,26 +372,31 @@ fn convert<'py>(
 
 #[pymethods]
 impl TdfFrame {
+    /// `Frames.Id`.
     #[getter]
     fn id(&self) -> u64 {
         self.info.id
     }
 
+    /// Retention time in seconds.
     #[getter]
     fn rt(&self) -> f64 {
         self.info.retention_time_seconds
     }
 
+    /// 1, or 2 for a ddaPASEF or diaPASEF frame; `None` for other MS/MS types.
     #[getter]
     fn ms_level(&self) -> Option<u8> {
         self.info.ms_level()
     }
 
+    /// Accumulation time in milliseconds.
     #[getter]
     fn accumulation_time_ms(&self) -> Option<f64> {
         self.info.accumulation_time_ms
     }
 
+    /// Return the scan of every point.
     fn scan_indices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray1<u32>>> {
         let offsets = self.scan_offsets.bind(py).to_vec()?;
         let points = self.tof_indices.bind(py).len()?;
@@ -355,6 +409,7 @@ impl TdfFrame {
         Ok(PyArray1::from_vec(py, scans))
     }
 
+    /// Return the calibrated m/z of TOF indices, by default of every point of the frame.
     #[pyo3(signature = (tof_indices = None))]
     fn mz<'py>(
         &self,
@@ -373,6 +428,9 @@ impl TdfFrame {
         Ok(PyArray1::from_vec(py, mz))
     }
 
+    /// Return the calibrated 1/K0 of scans in V·s/cm², by default of every scan of the frame.
+    ///
+    /// `frame.one_over_k0()[frame.scan_indices()]` has one value per point.
     #[pyo3(signature = (scans = None))]
     fn one_over_k0<'py>(
         &self,
@@ -390,6 +448,7 @@ impl TdfFrame {
         Ok(PyArray1::from_vec(py, k0))
     }
 
+    /// Return the TOF indices, with a fraction, of m/z values.
     fn tof_index<'py>(
         &self,
         py: Python<'py>,
@@ -399,6 +458,7 @@ impl TdfFrame {
         convert(py, mz, move |mz| model.tof_index(mz))
     }
 
+    /// Return the scans, with a fraction, of 1/K0 values.
     fn scan_number<'py>(
         &self,
         py: Python<'py>,
@@ -435,7 +495,7 @@ impl Borrow<Reader> for OpenRun {
     }
 }
 
-/// The MS2 spectra of a ddaPASEF run, merged per precursor.
+/// The merged MS2 spectra of a ddaPASEF run, by precursor id. Each is read when asked for.
 #[pyclass(module = "rawbridge", frozen)]
 pub(crate) struct PrecursorSpectra {
     run: Py<Run>,
@@ -448,27 +508,21 @@ impl PrecursorSpectra {
         self.spectra.len()
     }
 
-    fn __getitem__(&self, py: Python<'_>, index: isize) -> PyResult<PrecursorSpectrum> {
+    fn __getitem__<'py>(&self, index: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         self.run.get().get_open()?;
-        let len = self.spectra.len();
-        let at = if index < 0 {
-            len.checked_sub(index.unsigned_abs())
-        } else {
-            Some(index.unsigned_abs())
-        };
-        let at = at.filter(|&at| at < len).ok_or_else(|| {
-            PyIndexError::new_err(format!(
-                "precursor spectrum {index} is out of range: the run has {len}"
-            ))
-        })?;
-        let (spectrum, mz) = compute(py, || {
-            let spectrum = self.spectra.get(at)?;
-            let mz = self.spectra.mz(&spectrum)?;
-            Ok((spectrum, mz))
-        })?;
-        PrecursorSpectrum::new(py, spectrum, mz)
+        let py = index.py();
+        let names = ("precursor spectrum", "precursor spectra");
+        arguments::items(index, self.spectra.len(), names, |at| {
+            let (spectrum, mz) = compute(py, || {
+                let spectrum = self.spectra.get(at)?;
+                let mz = self.spectra.mz(&spectrum)?;
+                Ok((spectrum, mz))
+            })?;
+            PrecursorSpectrum::new(py, spectrum, mz)
+        })
     }
 
+    /// `Precursors.Id` of every spectrum.
     #[getter]
     fn precursor_ids<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<u64>> {
         let ids = (0..self.spectra.len()).filter_map(|at| self.spectra.precursor_id(at));
@@ -480,20 +534,34 @@ impl PrecursorSpectra {
     }
 }
 
-/// One merged MS2 spectrum. numpy owns the arrays.
+/// The MS2 spectrum of one ddaPASEF precursor, merged over its frames.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 pub(crate) struct PrecursorSpectrum {
+    /// `Precursors.Id`.
     precursor_id: u64,
+    /// The precursor's monoisotopic m/z as recorded, when it was found.
     monoisotopic_mz: Option<f64>,
+    /// The precursor's charge state, when known.
     charge: Option<i64>,
+    /// The scan of the precursor's apex, with a fraction.
     scan_number: Option<f64>,
+    /// The precursor's intensity in the survey frame.
     precursor_intensity: f64,
+    /// The survey frame.
     parent: Option<u64>,
+    /// The precursor's isolations, with the columns of `TdfReader.pasef_windows`.
     windows: Py<PyDict>,
+    /// The frame of each isolation, without the frames that have no points.
     frames: Py<PyArray1<u64>>,
+    /// The TOF index of every peak, ascending.
     tof_indices: Py<PyArray1<u32>>,
+    /// The summed counts of every peak, not normalized to an accumulation time.
     intensities: Py<PyArray1<u64>>,
+    /// The calibrated m/z of every peak.
     mz: Py<PyArray1<f64>>,
+    /// The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts.
+    ///
+    /// `None` when read with `ion_mobility=False`.
     one_over_k0: Option<Py<PyArray1<f64>>>,
 }
 

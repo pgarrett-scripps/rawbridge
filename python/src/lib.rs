@@ -2,13 +2,16 @@
 //!
 //! Every read runs without the GIL. A panic becomes a `rawbridge.Error`, never an interpreter crash.
 
+mod arguments;
 mod guard;
+mod pickling;
+mod settings;
 mod tdf;
 
 use numpy::{PyArray1, PyArrayMethods};
-use pyo3::exceptions::{PyIndexError, PyValueError};
+use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::types::{PyString, PyTuple};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::CString;
 use std::path::PathBuf;
@@ -78,12 +81,20 @@ fn name(value: impl serde::Serialize) -> String {
     }
 }
 
+/// The unit variant with this name, the reverse of [`name`].
+fn value_named<T: serde::de::DeserializeOwned>(name: String) -> PyResult<T> {
+    let value = serde_json::from_value(serde_json::Value::String(name));
+    value.map_err(|e| exceptions::Error::new_err(e.to_string()))
+}
+
 /// An ion mobility value and its unit.
 #[pyclass(module = "rawbridge", frozen, eq)]
 #[derive(Clone, PartialEq)]
 struct IonMobility {
+    /// The value, in `unit`.
     #[pyo3(get)]
     value: f64,
+    /// 1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds.
     #[pyo3(get)]
     unit: String,
 }
@@ -107,6 +118,7 @@ impl From<rawbridge::IonMobility> for IonMobility {
 /// The ion mobility of every peak and their unit.
 #[pyclass(module = "rawbridge", frozen)]
 struct IonMobilityArray {
+    /// One value per peak, in `unit`.
     #[pyo3(get)]
     values: Py<PyArray1<f64>>,
     unit: rawbridge::IonMobilityUnit,
@@ -114,6 +126,7 @@ struct IonMobilityArray {
 
 #[pymethods]
 impl IonMobilityArray {
+    /// 1/K0 in V·s/cm² (timsTOF), or drift time in milliseconds.
     #[getter]
     fn unit(&self) -> String {
         name(self.unit)
@@ -131,7 +144,9 @@ impl IonMobilityArray {
 /// The m/z range a scanning quadrupole passed for each peak.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 struct QuadrupoleRangeArray {
+    /// Lower end of the range in m/z, one per peak.
     lower: Py<PyArray1<f64>>,
+    /// Upper end of the range in m/z, one per peak.
     upper: Py<PyArray1<f64>>,
 }
 
@@ -150,16 +165,19 @@ struct MassAnalyzer(rawbridge::MassAnalyzer);
 
 #[pymethods]
 impl MassAnalyzer {
+    /// The PSI-MS accession, such as `MS:1000484`.
     #[getter]
     fn accession(&self) -> &str {
         self.0.accession()
     }
 
+    /// The PSI-MS name, such as `orbitrap`.
     #[getter]
     fn name(&self) -> &str {
         self.0.name()
     }
 
+    /// Whether it is an ion trap. An Orbitrap or an FT-ICR cell is not one here.
     #[getter]
     fn is_ion_trap(&self) -> bool {
         self.0.is_ion_trap()
@@ -181,51 +199,64 @@ struct Precursor(rawbridge::Precursor);
 
 #[pymethods]
 impl Precursor {
+    /// The selected ion's m/z, else the target of the isolation window.
     #[getter]
     fn mz(&self) -> Option<f64> {
         self.0.mz()
     }
 
+    /// The isolation window as an m/z range (lower, upper); `None` when it is not known.
     #[getter]
     fn isolation_window(&self) -> Option<(f64, f64)> {
         self.0.isolation_window()
     }
 
+    /// The selected ion's m/z; `None` for all-ion fragmentation.
     #[getter]
     fn selected_mz(&self) -> Option<f64> {
         self.0.selected_mz
     }
 
+    /// The target m/z of the isolation window.
     #[getter]
     fn isolation_target_mz(&self) -> Option<f64> {
         self.0.isolation_target_mz
     }
 
+    /// Distance from the target to the lower end of the window, a positive number.
     #[getter]
     fn isolation_lower_offset(&self) -> Option<f64> {
         self.0.isolation_lower_offset
     }
 
+    /// Distance from the target to the upper end of the window, a positive number.
     #[getter]
     fn isolation_upper_offset(&self) -> Option<f64> {
         self.0.isolation_upper_offset
     }
 
+    /// The charge state, when known.
     #[getter]
     fn charge(&self) -> Option<i32> {
         self.0.charge
     }
 
+    /// The precursor's intensity, when the file has it.
     #[getter]
     fn intensity(&self) -> Option<f64> {
         self.0.intensity
     }
 
+    /// The precursor's ion mobility, when the file has it.
+    ///
+    /// timsTOF: 1/K0 of the precursor's apex (ddaPASEF), or the value the method states for the
+    /// target (prmPASEF). None for diaPASEF.
     #[getter]
     fn ion_mobility(&self) -> Option<IonMobility> {
         self.0.ion_mobility.map(Into::into)
     }
 
+    /// The dissociation methods in file order: `"cid"`, `"hcd"`, `"etd"`, `"ecd"`, ...
     #[getter]
     fn activation<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -237,19 +268,29 @@ impl Precursor {
         )
     }
 
+    /// Collision energy in eV, or normalized (see `collision_energy_is_normalized`).
     #[getter]
     fn collision_energy(&self) -> Option<f64> {
         self.0.collision_energy
     }
 
+    /// Whether `collision_energy` is a normalized collision energy (Thermo NCE).
     #[getter]
     fn collision_energy_is_normalized(&self) -> bool {
         self.0.collision_energy_is_normalized
     }
 
+    /// The native id of the precursor's spectrum, for `Run.find`.
     #[getter]
     fn spectrum_ref(&self) -> Option<&str> {
         self.0.spectrum_ref.as_deref()
+    }
+
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        self.reduce(py)
     }
 
     fn __repr__(&self) -> String {
@@ -269,18 +310,28 @@ fn text(value: Option<impl std::fmt::Display>) -> String {
     value.map_or("None".into(), |v| v.to_string())
 }
 
-/// One spectrum. `meta` has everything but the arrays, which numpy owns.
+/// One spectrum. The arrays belong to it and outlive the run.
 #[pyclass(module = "rawbridge", frozen)]
 struct Spectrum {
+    /// Everything but the arrays, which numpy owns.
     meta: rawbridge::Spectrum,
+    /// m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead.
+    ///
+    /// For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
     #[pyo3(get)]
     mz: Py<PyArray1<f64>>,
+    /// Intensities, one per m/z value.
     #[pyo3(get)]
     intensity: Py<PyArray1<f32>>,
+    /// The ion mobility of every peak, when the spectrum has one.
     #[pyo3(get)]
     ion_mobility: Option<Py<IonMobilityArray>>,
+    /// The m/z range a scanning quadrupole passed for each peak.
+    ///
+    /// Combined Waters SONAR and Bruker Synchro-PASEF frames have it.
     #[pyo3(get)]
     quadrupole_range: Option<Py<QuadrupoleRangeArray>>,
+    /// The precursors, empty for MS1.
     #[pyo3(get)]
     precursors: Py<PyTuple>,
 }
@@ -290,35 +341,36 @@ impl Spectrum {
     fn new(py: Python<'_>, mut s: rawbridge::Spectrum) -> PyResult<Self> {
         let mz = PyArray1::from_vec(py, std::mem::take(&mut s.mz)).unbind();
         let intensity = PyArray1::from_vec(py, std::mem::take(&mut s.intensity)).unbind();
-        let ion_mobility = s
-            .ion_mobility
-            .take()
-            .map(|array| {
-                let values = PyArray1::from_vec(py, array.values).unbind();
-                let unit = array.unit;
-                Py::new(py, IonMobilityArray { values, unit })
-            })
-            .transpose()?;
-        let quadrupole_range = s
-            .quadrupole_range
-            .take()
-            .map(|array| {
-                let lower = PyArray1::from_vec(py, array.lower).unbind();
-                let upper = PyArray1::from_vec(py, array.upper).unbind();
-                Py::new(py, QuadrupoleRangeArray { lower, upper })
-            })
-            .transpose()?;
-        let precursors = s
+        let ion_mobility = s.ion_mobility.take().map(|array| IonMobilityArray {
+            values: PyArray1::from_vec(py, array.values).unbind(),
+            unit: array.unit,
+        });
+        let quadrupole_range = s.quadrupole_range.take().map(|array| QuadrupoleRangeArray {
+            lower: PyArray1::from_vec(py, array.lower).unbind(),
+            upper: PyArray1::from_vec(py, array.upper).unbind(),
+        });
+        Self::with_arrays(py, s, mz, intensity, ion_mobility, quadrupole_range)
+    }
+
+    fn with_arrays(
+        py: Python<'_>,
+        meta: rawbridge::Spectrum,
+        mz: Py<PyArray1<f64>>,
+        intensity: Py<PyArray1<f32>>,
+        ion_mobility: Option<IonMobilityArray>,
+        quadrupole_range: Option<QuadrupoleRangeArray>,
+    ) -> PyResult<Self> {
+        let precursors = meta
             .precursors
             .iter()
             .map(|p| Py::new(py, Precursor(p.clone())))
             .collect::<PyResult<Vec<_>>>()?;
         Ok(Spectrum {
-            meta: s,
+            meta,
             mz,
             intensity,
-            ion_mobility,
-            quadrupole_range,
+            ion_mobility: ion_mobility.map(|a| Py::new(py, a)).transpose()?,
+            quadrupole_range: quadrupole_range.map(|a| Py::new(py, a)).transpose()?,
             precursors: PyTuple::new(py, precursors)?.unbind(),
         })
     }
@@ -326,97 +378,121 @@ impl Spectrum {
 
 #[pymethods]
 impl Spectrum {
+    /// Position in the run, from 0.
     #[getter]
     fn index(&self) -> usize {
         self.meta.index
     }
 
+    /// The id msconvert writes, such as `controllerType=0 controllerNumber=1 scan=17`.
     #[getter]
     fn native_id(&self) -> &str {
         &self.meta.native_id
     }
 
+    /// The MS level, 1 for a survey spectrum.
+    ///
+    /// 0 only for what is not a mass spectrum: a spectrum of a diode array detector, whose `mz`
+    /// holds wavelengths. A mass spectrum whose file states no level, or 0, has 1.
     #[getter]
     fn ms_level(&self) -> u8 {
         self.meta.ms_level
     }
 
+    /// Retention time in seconds.
     #[getter]
     fn rt(&self) -> f64 {
         self.meta.rt
     }
 
+    /// Retention time in minutes.
     #[getter]
     fn rt_minutes(&self) -> f64 {
         self.meta.rt_minutes()
     }
 
+    /// The polarity of the scan.
     #[getter]
     fn polarity(&self) -> String {
         name(self.meta.polarity)
     }
 
+    /// Whether the peaks are centroids; false for profile data.
     #[getter]
     fn centroided(&self) -> bool {
         self.meta.centroided
     }
 
+    /// The ion mobility of the whole scan; `None` for a combined frame.
     #[getter]
     fn scan_ion_mobility(&self) -> Option<IonMobility> {
         self.meta.scan_ion_mobility.map(Into::into)
     }
 
+    /// The mobility range (lower, upper) a combined timsTOF spectrum covers, as 1/K0 in V·s/cm².
+    /// For PASEF MS2 it is the range of the isolation.
     #[getter]
     fn ion_mobility_range(&self) -> Option<(f64, f64)> {
         self.meta.ion_mobility_range
     }
 
+    /// FAIMS compensation voltage in volts.
     #[getter]
     fn faims_cv(&self) -> Option<f64> {
         self.meta.faims_cv
     }
 
+    /// Ion injection time in milliseconds.
     #[getter]
     fn injection_time_ms(&self) -> Option<f64> {
         self.meta.injection_time_ms
     }
 
+    /// Total ion current.
     #[getter]
     fn tic(&self) -> Option<f64> {
         self.meta.tic
     }
 
+    /// m/z of the most intense peak.
     #[getter]
     fn base_peak_mz(&self) -> Option<f64> {
         self.meta.base_peak_mz
     }
 
+    /// Intensity of the most intense peak.
     #[getter]
     fn base_peak_intensity(&self) -> Option<f64> {
         self.meta.base_peak_intensity
     }
 
+    /// The scanned m/z range (lower, upper).
     #[getter]
     fn scan_window(&self) -> Option<(f64, f64)> {
         self.meta.scan_window
     }
 
+    /// The Thermo filter string, or another vendor's description of the scan.
     #[getter]
     fn filter_string(&self) -> Option<&str> {
         self.meta.filter_string.as_deref()
     }
 
+    /// The analyzer that recorded the spectrum; `None` when the file does not say.
     #[getter]
     fn mass_analyzer(&self) -> Option<MassAnalyzer> {
         self.meta.mass_analyzer.clone().map(MassAnalyzer)
     }
 
+    /// Whether the peaks were left out on purpose.
     #[getter]
     fn metadata_only(&self) -> bool {
         self.meta.metadata_only
     }
 
-    /// A copy of this spectrum without its points of zero intensity.
+    /// Return a copy without the points of zero intensity.
+    ///
+    /// m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
     fn drop_zero_intensity(&self, py: Python<'_>) -> PyResult<Spectrum> {
         let mut s = self.meta.clone();
         s.mz = self.mz.bind(py).to_vec()?;
@@ -448,6 +524,13 @@ impl Spectrum {
         true
     }
 
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        self.reduce(py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "Spectrum(index={}, native_id={}, ms_level={}, rt={}, {} peaks)",
@@ -463,18 +546,33 @@ impl Spectrum {
 /// What a run has read so far.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 struct ReadReport {
+    /// The detected format.
     format: Option<String>,
+    /// Spectra in the run.
     spectra: usize,
+    /// Spectra read with peaks.
     read: usize,
+    /// Spectra read without peaks.
     metadata_only: usize,
+    /// Spectra read, by MS level.
     by_ms_level: BTreeMap<u8, usize>,
+    /// Spectra that could not be read.
     failed: usize,
+    /// Each kind of failure (digits masked) and how often it happened.
     failures: BTreeMap<String, usize>,
+    /// Peaks left out for an invalid m/z or intensity.
     dropped_peaks: usize,
+    /// Peaks removed by the `denoise` rules.
     denoised_peaks: usize,
+    /// Spectra returned without peaks because the file has only a profile of them (Thermo).
+    ///
+    /// With `{"peak_picking": {"enabled": True}}` they are centroided instead.
     empty_profile_only: usize,
+    /// MSn spectra without a selected ion m/z.
     msn_without_precursor_mz: usize,
+    /// What the file has that is not a spectrum of this run, why, and how many.
     excluded: BTreeMap<String, usize>,
+    /// How the file was read, and every warning once.
     notes: Vec<String>,
 }
 
@@ -492,7 +590,13 @@ impl ReadReport {
     }
 }
 
-/// An open acquisition.
+/// What the items of a run are called.
+const SPECTRA: (&str, &str) = ("spectrum", "spectra");
+
+/// An open acquisition. Only the index is in memory; spectra are read when asked for.
+///
+/// One run can be read from several threads at once: reading does not hold the GIL. A run cannot
+/// be pickled: open the path in each process. Its spectra can be.
 #[pyclass(module = "rawbridge", frozen)]
 struct Run {
     /// `None` once closed. A read in another thread keeps the run alive until it returns.
@@ -539,11 +643,6 @@ impl Run {
         value
     }
 
-    /// `index` as Python counts: a negative one from the end.
-    fn position(&self, index: isize) -> PyResult<usize> {
-        position(index, self.get_open()?.len(), "spectr", ("um", "a"))
-    }
-
     fn iterate(run: Bound<'_, Self>, what: What) -> PyResult<Spectra> {
         run.get().get_open()?;
         Ok(Spectra {
@@ -556,38 +655,31 @@ impl Run {
 
 #[pymethods]
 impl Run {
+    /// The path that was opened (for a Bruker `analysis.tdf`, its `.d` directory).
     #[getter]
     fn path(&self) -> PathBuf {
         self.path.clone()
     }
 
+    /// The detected format, such as `"Thermo RAW"`, `"Bruker TDF"` or `"mzML"`.
     #[getter]
     fn format(&self) -> String {
         self.format.to_string()
     }
 
+    /// What the file says about the run: instrument, software, start time, acquisition type.
     #[getter]
     fn info(&self, py: Python<'_>) -> PyResult<RunInfo> {
-        let info = self.read(py, |run| run.info().cloned())?;
-        let software = info.software.into_iter().map(|s| Software {
-            name: s.name,
-            version: s.version,
-        });
-        let software: Vec<_> = software.map(|s| Py::new(py, s)).collect::<PyResult<_>>()?;
-        Ok(RunInfo {
-            instrument_model: info.instrument_model,
-            serial_number: info.serial_number,
-            start_time: info.start_time,
-            software: PyTuple::new(py, software)?.unbind(),
-            acquisition: name(info.acquisition),
-        })
+        RunInfo::new(py, self.read(py, |run| run.info().cloned())?)
     }
 
+    /// Whether the run was closed. Reading a closed run is a `ValueError`.
     #[getter]
     fn closed(&self) -> bool {
         self.get_open().is_err()
     }
 
+    /// Close the file. Spectra already read keep their arrays.
     fn close(&self, py: Python<'_>) {
         let run = self
             .open
@@ -616,14 +708,16 @@ impl Run {
         true
     }
 
-    fn __getitem__(&self, py: Python<'_>, index: isize) -> PyResult<Spectrum> {
-        let index = self.position(index)?;
-        let s = self.read(py, |run| run.get(index))?;
-        Spectrum::new(py, s)
+    fn __getitem__<'py>(&self, index: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let py = index.py();
+        arguments::items(index, self.get_open()?.len(), SPECTRA, |at| {
+            Spectrum::new(py, self.read(py, |run| run.get(at))?)
+        })
     }
 
-    fn get_metadata(&self, py: Python<'_>, index: isize) -> PyResult<Spectrum> {
-        let index = self.position(index)?;
+    /// Read the spectrum at `index` without its peaks (`metadata_only` is set).
+    fn header(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<Spectrum> {
+        let index = arguments::position(index, self.get_open()?.len(), SPECTRA)?;
         let s = self.read(py, |run| run.get_metadata(index))?;
         Spectrum::new(py, s)
     }
@@ -632,15 +726,24 @@ impl Run {
         Self::iterate(run, What::All)
     }
 
-    fn ms_level(run: Bound<'_, Self>, ms_level: u8) -> PyResult<Spectra> {
-        Self::iterate(run, What::Level(ms_level))
+    /// Iterate over the spectra of one MS level, with peaks.
+    ///
+    /// The peaks of other levels are not decoded. Level 0 holds the spectra that are not
+    /// mass spectra: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in
+    /// `mz`.
+    fn ms_level(run: Bound<'_, Self>, ms_level: &Bound<'_, PyAny>) -> PyResult<Spectra> {
+        Self::iterate(run, What::Level(arguments::ms_level(ms_level)?))
     }
 
+    /// Iterate over the spectra without their peaks: `header` of each.
     fn headers(run: Bound<'_, Self>) -> PyResult<Spectra> {
         Self::iterate(run, What::Headers)
     }
 
-    /// The chromatograms. A run that has none gives an empty sequence.
+    /// Return the chromatograms: TIC, SRM transitions, SIM ions, pump and detector traces.
+    ///
+    /// SRM data are chromatograms unless a setting of the vendor says otherwise, so such a run
+    /// can have no spectra at all.
     fn chromatograms(run: Bound<'_, Self>) -> PyResult<Chromatograms> {
         let count = |run: &rawbridge::Run| Ok(run.chromatograms()?.len());
         let len = run.get().read(run.py(), count)?;
@@ -650,15 +753,19 @@ impl Run {
         })
     }
 
+    /// Return the frames and tables of a timsTOF run. `UnsupportedError` for other formats.
     fn tdf(run: Bound<'_, Self>) -> PyResult<tdf::TdfReader> {
         tdf::TdfReader::new(run)
     }
 
+    /// Return the index of the spectrum with this native id, `None` when there is none.
+    ///
+    /// The whole id must match. If several spectra have it, the first one is returned.
     fn find(&self, py: Python<'_>, native_id: &str) -> PyResult<Option<usize>> {
         self.read(py, |run| Ok(run.find(native_id)))
     }
 
-    /// The settings the run was opened with, as the dictionary `open` takes.
+    /// Return the settings the run was opened with, defaults included.
     fn settings_used<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let run = self.get_open()?;
         let json = serde_json::to_string(run.settings_used())
@@ -666,6 +773,7 @@ impl Run {
         py.import("json")?.call_method1("loads", (json,))
     }
 
+    /// Return what has been read so far: counts, failures and warnings.
     fn read_report(&self) -> PyResult<ReadReport> {
         let report = self.get_open()?.read_report();
         Ok(ReadReport {
@@ -683,6 +791,12 @@ impl Run {
             excluded: report.excluded,
             notes: report.notes,
         })
+    }
+
+    fn __reduce__(&self) -> PyResult<()> {
+        Err(PyTypeError::new_err(
+            "an open run cannot be pickled: open the path in each process, rawbridge.open(run.path)",
+        ))
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -707,7 +821,10 @@ enum What {
     Headers,
 }
 
-/// An iterator over a run. It holds no spectrum, only the next index, so threads can share it.
+/// An iterator over the spectra of a run, one in memory at a time.
+///
+/// A spectrum that cannot be read raises. The iterator stays usable: `next` goes on with the
+/// spectrum after it. Threads may share one iterator; each spectrum goes to one of them.
 #[pyclass(module = "rawbridge", frozen)]
 struct Spectra {
     run: Py<Run>,
@@ -743,24 +860,69 @@ impl Spectra {
     }
 }
 
-/// Instrument, software, start time and acquisition type of a run, as the file states them.
-#[pyclass(module = "rawbridge", frozen, get_all)]
+/// What a file says about its run. A value it does not hold is `None`, never a stand-in.
+#[pyclass(module = "rawbridge", frozen)]
 struct RunInfo {
-    instrument_model: Option<String>,
-    serial_number: Option<String>,
-    start_time: Option<String>,
+    info: rawbridge::RunInfo,
+    /// The acquisition software.
+    #[pyo3(get)]
     software: Py<PyTuple>,
-    acquisition: String,
+}
+
+impl RunInfo {
+    fn new(py: Python<'_>, info: rawbridge::RunInfo) -> PyResult<Self> {
+        let software = info.software.iter().map(|s| Software {
+            name: s.name.clone(),
+            version: s.version.clone(),
+        });
+        let software: Vec<_> = software.map(|s| Py::new(py, s)).collect::<PyResult<_>>()?;
+        let software = PyTuple::new(py, software)?.unbind();
+        Ok(RunInfo { info, software })
+    }
 }
 
 #[pymethods]
 impl RunInfo {
+    /// Instrument model as the file names it.
+    #[getter]
+    fn instrument_model(&self) -> Option<&str> {
+        self.info.instrument_model.as_deref()
+    }
+
+    /// Instrument serial number.
+    #[getter]
+    fn serial_number(&self) -> Option<&str> {
+        self.info.serial_number.as_deref()
+    }
+
+    /// Start of the acquisition, ISO 8601. It has a time zone only when the file states one.
+    #[getter]
+    fn start_time(&self) -> Option<&str> {
+        self.info.start_time.as_deref()
+    }
+
+    /// The kind of acquisition, from what the file states.
+    ///
+    /// Ordinary data-independent runs of Thermo instruments are `"unknown"`: look at the isolation
+    /// windows of the spectra.
+    #[getter]
+    fn acquisition(&self) -> String {
+        name(self.info.acquisition)
+    }
+
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        self.reduce(py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        let model = self.instrument_model.as_ref().into_pyobject(py)?.repr()?;
-        let start = self.start_time.as_ref().into_pyobject(py)?.repr()?;
+        let model = self.instrument_model().into_pyobject(py)?.repr()?;
+        let start = self.start_time().into_pyobject(py)?.repr()?;
         Ok(format!(
             "RunInfo(instrument_model={model}, start_time={start}, acquisition='{}')",
-            self.acquisition
+            self.acquisition()
         ))
     }
 }
@@ -768,7 +930,9 @@ impl RunInfo {
 /// A program and its version.
 #[pyclass(module = "rawbridge", frozen, get_all)]
 struct Software {
+    /// Name of the program.
     name: String,
+    /// Version, when the file states one.
     version: Option<String>,
 }
 
@@ -784,28 +948,37 @@ impl Software {
     }
 }
 
-/// One chromatogram. `meta` has everything but the arrays, which numpy owns.
+/// One chromatogram. The arrays belong to it and outlive the run.
 #[pyclass(module = "rawbridge", frozen)]
 struct Chromatogram {
+    /// Everything but the arrays, which numpy owns.
     meta: rawbridge::Chromatogram,
+    /// Times in seconds.
     #[pyo3(get)]
     time: Py<PyArray1<f64>>,
+    /// Intensities or measured values in `unit`, one per time.
     #[pyo3(get)]
     values: Py<PyArray1<f64>>,
 }
 
 #[pymethods]
 impl Chromatogram {
+    /// Position in the run, from 0.
     #[getter]
     fn index(&self) -> usize {
         self.meta.index
     }
 
+    /// The id msconvert writes, such as `TIC` or `SRM SIC Q1=500.2 Q3=614.3`.
     #[getter]
     fn native_id(&self) -> &str {
         &self.meta.native_id
     }
 
+    /// What it shows.
+    ///
+    /// `"tic"`, `"base_peak"`, `"srm"`, `"sim"`, `"absorption"`, `"emission"`, `"pressure"`,
+    /// `"flow_rate"`, `"temperature"`, or the PSI-MS name of another kind.
     #[getter]
     fn kind(&self) -> String {
         match &self.meta.kind {
@@ -814,6 +987,10 @@ impl Chromatogram {
         }
     }
 
+    /// The unit of `values` as the file has it, `None` when it does not say.
+    ///
+    /// `"counts"`, `"absorbance_unit"`, `"pascal"`, `"bar"`, `"psi"`, `"microliters_per_minute"`,
+    /// `"degree_celsius"`, `"percent"`, or the name of another unit.
     #[getter]
     fn unit(&self) -> Option<String> {
         self.meta.unit.as_ref().map(|unit| match unit {
@@ -822,21 +999,25 @@ impl Chromatogram {
         })
     }
 
+    /// The polarity.
     #[getter]
     fn polarity(&self) -> String {
         name(self.meta.polarity)
     }
 
+    /// Q1 m/z of an SRM transition, or the m/z of a SIM ion.
     #[getter]
     fn precursor_mz(&self) -> Option<f64> {
         self.meta.precursor_mz
     }
 
+    /// Q3 m/z of an SRM transition.
     #[getter]
     fn product_mz(&self) -> Option<f64> {
         self.meta.product_mz
     }
 
+    /// Collision energy in eV.
     #[getter]
     fn collision_energy(&self) -> Option<f64> {
         self.meta.collision_energy
@@ -851,6 +1032,13 @@ impl Chromatogram {
         true
     }
 
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        self.reduce(py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "Chromatogram(index={}, native_id={}, kind='{}', {} points)",
@@ -862,7 +1050,7 @@ impl Chromatogram {
     }
 }
 
-/// The chromatograms of a run, a sequence that reads each when asked for.
+/// The chromatograms of a run, a sequence that reads each one when asked for.
 #[pyclass(module = "rawbridge", frozen, sequence)]
 struct Chromatograms {
     run: Py<Run>,
@@ -887,8 +1075,9 @@ impl Chromatograms {
         self.len
     }
 
-    fn __getitem__(&self, py: Python<'_>, index: isize) -> PyResult<Chromatogram> {
-        self.read(py, position(index, self.len, "chromatogram", ("", "s"))?)
+    fn __getitem__<'py>(&self, index: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let names = ("chromatogram", "chromatograms");
+        arguments::items(index, self.len, names, |at| self.read(index.py(), at))
     }
 
     fn __iter__(list: Bound<'_, Self>) -> ChromatogramIterator {
@@ -903,7 +1092,7 @@ impl Chromatograms {
     }
 }
 
-/// An iterator over chromatograms. A failed one raises, and the next call goes on after it.
+/// An iterator over chromatograms. One that cannot be read raises; `next` goes on after it.
 #[pyclass(module = "rawbridge", frozen)]
 struct ChromatogramIterator {
     list: Py<Chromatograms>,
@@ -925,22 +1114,6 @@ impl ChromatogramIterator {
     }
 }
 
-/// `index` as Python counts, a negative one from the end, among `len` items called `stem` with the
-/// singular or plural ending.
-fn position(index: isize, len: usize, stem: &str, ending: (&str, &str)) -> PyResult<usize> {
-    let from_start = if index < 0 {
-        len.checked_sub(index.unsigned_abs())
-    } else {
-        Some(index.unsigned_abs())
-    };
-    let (one, many) = ending;
-    from_start.filter(|&i| i < len).ok_or_else(|| {
-        PyIndexError::new_err(format!(
-            "{stem}{one} index {index} is out of range: the run has {len} {stem}{many}"
-        ))
-    })
-}
-
 /// Take the next index below `len`; it stays at the end, however often it is called after it.
 fn advance(next: &AtomicUsize, len: usize) -> Option<usize> {
     let step = |i| (i < len).then_some(i + 1);
@@ -948,29 +1121,21 @@ fn advance(next: &AtomicUsize, len: usize) -> Option<usize> {
         .ok()
 }
 
-/// `settings` (a dictionary) as the Rust settings. An unknown key or a wrong value is a ValueError.
-fn settings(settings: Option<&Bound<'_, PyDict>>) -> PyResult<rawbridge::Settings> {
-    let Some(settings) = settings else {
-        return Ok(rawbridge::Settings::default());
-    };
-    let json: String = settings
-        .py()
-        .import("json")?
-        .call_method1("dumps", (settings,))?
-        .extract()?;
-    serde_json::from_str(&json).map_err(|e| {
-        // serde names the key; the position in the JSON made here means nothing to the user
-        let text = e.to_string();
-        let what = text.split(" at line ").next().unwrap_or(&text);
-        PyValueError::new_err(format!("settings: {what}"))
-    })
-}
-
-/// Open an acquisition.
+/// Open an acquisition. The format is detected from the content, not the file name.
+///
+/// `settings` has the keys of the Rust `Settings`, for example
+/// `{"peak_picking": {"enabled": True}, "denoise": [{"ms_levels": "2-", "top_n": 150}]}`.
+/// What is not named keeps its default. An unknown key or a wrong value is an `InvalidInputError`,
+/// also a `ValueError`, that names the setting. Numbers and booleans of numpy are accepted.
 #[pyfunction]
 #[pyo3(signature = (path, *, settings = None))]
-fn open(py: Python<'_>, path: PathBuf, settings: Option<&Bound<'_, PyDict>>) -> PyResult<Run> {
-    let settings = self::settings(settings)?;
+fn open(
+    py: Python<'_>,
+    path: &Bound<'_, PyAny>,
+    settings: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Run> {
+    let path = arguments::path(path)?;
+    let settings = settings::settings(settings)?;
     let (run, warnings) = detached(py, || rawbridge::open_with(&path, &settings));
     let opened = run.map(|run| Run {
         path: run.path().to_path_buf(),
@@ -992,9 +1157,10 @@ fn open(py: Python<'_>, path: PathBuf, settings: Option<&Bound<'_, PyDict>>) -> 
     }
 }
 
-/// The format of a path, from its content.
+/// Return the format of a path, as `Run.format` names it, without opening it.
 #[pyfunction]
-fn detect(py: Python<'_>, path: PathBuf) -> PyResult<String> {
+fn detect(py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<String> {
+    let path = arguments::path(path)?;
     let (format, _) = detached(py, || rawbridge::detect(&path));
     Ok(format?.to_string())
 }
@@ -1022,5 +1188,6 @@ fn _rawbridge(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<tdf::PrecursorSpectra>()?;
     m.add_class::<tdf::PrecursorSpectrum>()?;
     m.add_function(wrap_pyfunction!(open, m)?)?;
-    m.add_function(wrap_pyfunction!(detect, m)?)
+    m.add_function(wrap_pyfunction!(detect, m)?)?;
+    pickling::add_functions(m)
 }

@@ -1091,7 +1091,7 @@ fn peak_picking_rejects_bad_ms_levels() {
         let e = rawbridge::open_with(&path, &settings).unwrap_err();
         assert_eq!(
             e.kind(),
-            rawbridge::ErrorKind::Unsupported,
+            rawbridge::ErrorKind::InvalidInput,
             "{levels:?}: {e}"
         );
         assert!(e.to_string().contains("peak_picking.ms_levels"), "{e}");

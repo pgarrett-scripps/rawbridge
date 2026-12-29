@@ -30,7 +30,7 @@ opening the file.
 
 ## What you get
 
-- **`Run`**: `run[i]`, `len(run)`, iteration, `ms_level(n)`, `headers()` and `get_metadata(i)` (no
+- **`Run`**: `run[i]`, `run[10:20]` (a list), `len(run)`, iteration, `ms_level(n)`, `headers()` and `header(i)` (no
   peaks), `find(native_id)`, `read_report()`. Iteration holds one spectrum at a time.
 - **`Spectrum`**: `mz` (float64) and `intensity` (float32) as numpy arrays, `ion_mobility` per peak
   where the file has it, `rt` in **seconds**, `ms_level`, `polarity`, `centroided`, `precursors` and more.
@@ -47,8 +47,8 @@ opening the file.
 - **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
   `charge`, `activation`, `collision_energy` and the stored fields.
 
-Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` lists the names; the type
-stubs, which editors show, describe each one.
+Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` describes
+each one, as do the type stubs that editors show.
 
 ## timsTOF frames
 
@@ -78,8 +78,8 @@ spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": {"per_pre
 
 ## Settings
 
-A dictionary with the keys of the Rust `Settings`. Name only what you change; an unknown key is a
-`ValueError`.
+A dictionary with the keys of the Rust `Settings`. Name only what you change. An unknown key or a wrong
+value is a `ValueError` that names the setting: `settings.peak_picking: expected a dictionary, got True`.
 
 ```python
 run = rawbridge.open(
@@ -93,6 +93,9 @@ run = rawbridge.open(
 run.settings_used()  # all of them, defaults included
 ```
 
+The `denoise` rules are for centroided spectra. They leave profile spectra as they are, with a
+warning, so switch `peak_picking` on for the same MS levels when the file has profile spectra.
+
 [The library's README](https://github.com/pgarrett-scripps/rawbridge/blob/main/crates/rawbridge/README.md#settings)
 describes every setting.
 
@@ -105,7 +108,8 @@ describes every setting.
 | `rawbridge.MissingFileError`, also a `FileNotFoundError` | the path does not exist |
 | `rawbridge.CorruptError` | the file is damaged |
 | `rawbridge.UnsupportedError` | not a known format, or a mode that is not read |
-| `IndexError`, `ValueError` | a wrong index; a wrong setting, or a closed run |
+| `rawbridge.InvalidInputError`, also a `ValueError` | a wrong setting |
+| `IndexError`, `ValueError` | an index out of range; a number out of range, or a closed run |
 
 What a reader leaves out is a `rawbridge.ReaderWarning`, once per run, and stays in
 `run.read_report().notes`.
@@ -133,6 +137,9 @@ with rawbridge.open("sample.raw") as run, ThreadPoolExecutor() as pool:
 ```
 
 `pool.map` can read ahead of the loop, so keep the range short when memory matters.
+
+With processes, open the path in each one: a `Run` cannot be pickled. `Spectrum`, `Precursor`,
+`Chromatogram` and `RunInfo` can, so a process can return them.
 
 ## Building
 

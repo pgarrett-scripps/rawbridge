@@ -108,7 +108,7 @@ impl MscBackend {
             reader.as_ref(),
             &settings.reader_config(format),
             run_index(format, settings),
-            peak_picking_filter(path, format, &settings.peak_picking)?.as_deref(),
+            peak_picking_filter(&settings.peak_picking)?.as_deref(),
         )
     }
 
@@ -288,52 +288,40 @@ impl MscBackend {
 }
 
 /// The msconvert `--filter` of `settings.peak_picking`, checked, or `None` when it is off.
-fn peak_picking_filter(
-    path: &Path,
-    format: Format,
-    settings: &crate::PeakPickingSettings,
-) -> Result<Option<String>> {
+fn peak_picking_filter(settings: &crate::PeakPickingSettings) -> Result<Option<String>> {
     if !settings.enabled {
         return Ok(None);
     }
-    let invalid = |why: String| Error::Unsupported {
-        path: path.to_path_buf(),
-        format: Some(format),
-        reason: format!("peak_picking.ms_levels {:?}: {why}", settings.ms_levels),
-    };
-    let levels = settings.ms_levels.trim();
-    // One filter argument: whitespace inside it would split it into further arguments.
-    if levels.is_empty() || levels.contains(char::is_whitespace) {
-        return Err(invalid(
-            "must be one int_set without spaces, e.g. \"1-\" or \"2-\"".into(),
-        ));
-    }
-    rawbridge_filters::IntegerSet::parsed(levels).map_err(|e| invalid(e.to_string()))?;
+    levels(settings)?;
     Ok(settings.msconvert_filter())
+}
+
+/// The MS levels of `settings`.
+fn levels(settings: &crate::PeakPickingSettings) -> Result<rawbridge_filters::IntegerSet> {
+    let text = settings.ms_levels.trim();
+    // One filter argument: whitespace inside it would split it into further arguments.
+    let one = !text.is_empty() && !text.contains(char::is_whitespace);
+    let levels = one.then(|| rawbridge_filters::IntegerSet::parsed(text).ok());
+    levels.flatten().ok_or_else(|| Error::Settings {
+        setting: "peak_picking.ms_levels".into(),
+        reason: format!(
+            "{:?} must be a level or a range of levels, e.g. \"2\", \"1-2\" or \"2-\"",
+            settings.ms_levels
+        ),
+    })
 }
 
 /// The picker and MS levels of `settings` for spectra read without a msconvert spectrum list
 /// (Thermo), or `None` when picking is off. The detectors are those `--filter`
 /// [`crate::PeakPickingSettings::msconvert_filter`] builds.
 #[cfg(feature = "thermo")]
-pub(crate) fn peak_picker(
-    path: &Path,
-    format: Format,
-    settings: &crate::PeakPickingSettings,
-) -> Result<Option<PeakPicker>> {
+pub(crate) fn peak_picker(settings: &crate::PeakPickingSettings) -> Result<Option<PeakPicker>> {
     use rawbridge_filters::spectrum::peak_picking::{
         CwtPeakDetector, GaussianFitPeakDetector, LocalMaximumPeakDetector,
     };
-    if peak_picking_filter(path, format, settings)?.is_none() {
+    if !settings.enabled {
         return Ok(None);
     }
-    let levels = rawbridge_filters::IntegerSet::parsed(settings.ms_levels.trim()).map_err(|e| {
-        Error::Unsupported {
-            path: path.to_path_buf(),
-            format: Some(format),
-            reason: e.to_string(),
-        }
-    })?;
     Ok(Some(PeakPicker {
         detector: match settings.algorithm {
             crate::PeakPickingAlgorithm::LocalMaximum => Box::new(LocalMaximumPeakDetector::new(3)),
@@ -341,7 +329,7 @@ pub(crate) fn peak_picker(
             crate::PeakPickingAlgorithm::Gaussian => Box::new(GaussianFitPeakDetector::default()),
         },
         ms_levels: settings.ms_levels.trim().to_string(),
-        levels,
+        levels: levels(settings)?,
     }))
 }
 

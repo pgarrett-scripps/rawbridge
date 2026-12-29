@@ -176,9 +176,8 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     let format = detect(path.as_ref())?;
     let path = detect::normalise(path.as_ref());
     let denoiser =
-        denoise::Denoiser::new(&settings.denoise).map_err(|reason| Error::Unsupported {
-            path: path.clone(),
-            format: Some(format),
+        denoise::Denoiser::new(&settings.denoise).map_err(|(rule, reason)| Error::Settings {
+            setting: format!("denoise[{rule}]"),
             reason,
         })?;
     let (backend, warnings) = with_warnings(|| backend(&path, format, settings));
@@ -270,12 +269,9 @@ fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn B
             (settings.bruker.ddapasef_ms2, format.vendor())
         {
             if !settings.combine_ion_mobility_spectra {
-                return Err(Error::Unsupported {
-                    path: path.to_path_buf(),
-                    format: Some(format),
-                    reason: "bruker.ddapasef_ms2 = per_precursor needs \
-                             combine_ion_mobility_spectra = true"
-                        .into(),
+                return Err(Error::Settings {
+                    setting: "bruker.ddapasef_ms2".into(),
+                    reason: "per_precursor needs combine_ion_mobility_spectra = true".into(),
                 });
             }
             let per_frame = msc::MscBackend::open(path, format, settings)?;

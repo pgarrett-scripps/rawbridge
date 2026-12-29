@@ -379,7 +379,10 @@ fn a_bad_denoising_rule_is_refused_at_open() {
         (r#"{"ms_levels": "2"}"#, "does nothing"),
     ] {
         let error = rawbridge::open_with(&path, &rule(json)).unwrap_err();
-        assert!(error.to_string().contains(what), "{json}: {error}");
+        assert_eq!(error.kind(), rawbridge::ErrorKind::InvalidInput);
+        let text = error.to_string();
+        assert!(text.starts_with("settings.denoise[0]: "), "{json}: {text}");
+        assert!(text.contains(what), "{json}: {text}");
     }
 }
 

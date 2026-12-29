@@ -72,7 +72,7 @@ fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -
 impl ThermoBackend {
     pub(crate) fn open(path: &Path, settings: &Settings) -> Result<Self> {
         #[cfg(feature = "msc")]
-        let picker = crate::msc::peak_picker(path, crate::Format::Thermo, &settings.peak_picking)?;
+        let picker = crate::msc::peak_picker(&settings.peak_picking)?;
         // the picker is part of the msconvert layer, which every other format brings in
         #[cfg(not(feature = "msc"))]
         if settings.peak_picking.enabled {

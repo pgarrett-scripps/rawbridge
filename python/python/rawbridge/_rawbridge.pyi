@@ -3,31 +3,34 @@
 from os import PathLike
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self, SupportsIndex, final
+from typing import Any, Literal, NoReturn, Self, SupportsIndex, final, overload
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 __version__: str
 
+type _Path = str | bytes | PathLike[str] | PathLike[bytes]
 type _Unit = Literal["inverse_k0_vs_per_cm2", "drift_time_ms"]
 
-def open(path: str | PathLike[str], *, settings: dict[str, Any] | None = None) -> Run:
+def open(path: _Path, *, settings: dict[str, Any] | None = None) -> Run:
     """Open an acquisition. The format is detected from the content, not the file name.
 
     `settings` has the keys of the Rust `Settings`, for example
     `{"peak_picking": {"enabled": True}, "denoise": [{"ms_levels": "2-", "top_n": 150}]}`.
-    What is not named keeps its default. An unknown key or a wrong value is a `ValueError`.
+    What is not named keeps its default. An unknown key or a wrong value is an `InvalidInputError`,
+    also a `ValueError`, that names the setting. Numbers and booleans of numpy are accepted.
     """
 
-def detect(path: str | PathLike[str]) -> str:
+def detect(path: _Path) -> str:
     """Return the format of a path, as `Run.format` names it, without opening it."""
 
 @final
 class Run:
     """An open acquisition. Only the index is in memory; spectra are read when asked for.
 
-    One run can be read from several threads at once: reading does not hold the GIL.
+    One run can be read from several threads at once: reading does not hold the GIL. A run cannot
+    be pickled: open the path in each process. Its spectra can be.
     """
 
     @property
@@ -54,9 +57,13 @@ class Run:
     ) -> None: ...
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> Spectrum: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[Spectrum]: ...
     def __iter__(self) -> Spectra: ...
-    def get_metadata(self, index: SupportsIndex) -> Spectrum:
+    def __reduce__(self) -> NoReturn: ...
+    def header(self, index: SupportsIndex) -> Spectrum:
         """Read the spectrum at `index` without its peaks (`metadata_only` is set)."""
     def ms_level(self, ms_level: int) -> Spectra:
         """Iterate over the spectra of one MS level, with peaks.
@@ -66,7 +73,7 @@ class Run:
         `mz`.
         """
     def headers(self) -> Spectra:
-        """Iterate over the metadata of every spectrum, without peaks."""
+        """Iterate over the spectra without their peaks: `header` of each."""
     def chromatograms(self) -> Chromatograms:
         """Return the chromatograms: TIC, SRM transitions, SIM ions, pump and detector traces.
 
@@ -310,7 +317,10 @@ class Chromatograms:
     """The chromatograms of a run, a sequence that reads each one when asked for."""
 
     def __len__(self) -> int: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> Chromatogram: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[Chromatogram]: ...
     def __iter__(self) -> ChromatogramIterator: ...
 
 @final
@@ -542,7 +552,10 @@ class PrecursorSpectra:
     def precursor_ids(self) -> NDArray[np.uint64]:
         """`Precursors.Id` of every spectrum."""
     def __len__(self) -> int: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> PrecursorSpectrum: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[PrecursorSpectrum]: ...
 
 @final
 class PrecursorSpectrum:
