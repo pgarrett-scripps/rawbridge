@@ -107,11 +107,9 @@ fn single_quadrupole_mtbls1960() {
         ab.spectra.first().map(|s| format!("{s:?}")),
         ba.spectra.first().map(|s| format!("{s:?}")),
     );
-    // the spectra hold centroids only; their number is stated without reading them too
-    for i in 0..a.size() {
-        let points = |peaks| a.spectrum(i, peaks).unwrap().default_array_length;
-        assert_eq!(points(false), points(true), "{i}");
-    }
+    // the spectra hold centroids only, and pwiz states their number only with the peaks:
+    // msconvert's filter `defaultArrayLength 100-` drops all 2,400
+    assert!((0..a.size()).all(|i| a.spectrum(i, false).unwrap().default_array_length == 0));
     assert_metadata(&ours, &theirs);
     // the TIC is left out (documented difference)
     assert_eq!(ours.run.chromatogram_list_ptr.as_ref().unwrap().size(), 0);

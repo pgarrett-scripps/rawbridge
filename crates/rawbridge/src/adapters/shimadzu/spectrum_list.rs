@@ -189,9 +189,9 @@ impl SpectrumListShimadzu {
             result.set_cv(MS_centroid_spectrum);
         }
 
-        // pwiz states 0 without the peaks when only centroids are stored; every reader of the
-        // number takes 0 for unknown and reads the peaks
-        result.default_array_length = if do_centroid || must_centroid {
+        // 0 when only centroids are stored (must_centroid), until the peaks are read. msconvert's
+        // `defaultArrayLength` filter drops such spectra for it, so it stays as pwiz has it
+        result.default_array_length = if do_centroid {
             spectrum.centroid.0.len()
         } else {
             spectrum.profile.0.len()

@@ -113,11 +113,14 @@ fn compare(accession: &str, name: &str) -> Option<(usize, usize, usize)> {
         );
         for (i, s) in range.zip(&a_part.spectra) {
             let full = a.spectrum(i, false).unwrap();
-            assert_eq!(full.default_array_length, s.default_array_length);
             if !s.has_cv_param(MS_profile_spectrum) {
+                // as in pwiz: `--filter "defaultArrayLength 1-100000"` keeps 7,304 of the 8,765
+                // spectra of the SIM file in msconvert, all but the 1,461 SIM scans
+                assert_eq!(full.default_array_length, 0);
                 sim += 1;
                 continue;
             }
+            assert_eq!(full.default_array_length, s.default_array_length);
             let y = &s.get_intensity_array().unwrap().data;
             points += y.len();
             // base peak and TIC are those of the profile
