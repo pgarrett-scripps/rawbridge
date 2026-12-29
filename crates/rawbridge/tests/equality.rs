@@ -279,6 +279,12 @@ fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
             ));
         }
     }
+    if a.spectrum_type != b.spectrum_type {
+        return Some(format!(
+            "spectrum type {:?} vs {:?}",
+            a.spectrum_type, b.spectrum_type
+        ));
+    }
     if a.mass_analyzer != b.mass_analyzer {
         return Some(format!(
             "mass analyzer {:?} vs {:?}",

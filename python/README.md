@@ -22,7 +22,7 @@ with rawbridge.open("sample.raw") as run:
 
     survey = run[0]  # by index; run[-1] is the last
     index = run.find(survey.native_id)  # by native id; None when no spectrum has it
-    print(run.read_report())  # what was read, what failed and why
+    print(run.read_report())  # how often what was read, what failed and why
 ```
 
 The format is found from the content, not from the file name. `rawbridge.detect(path)` gives it without
@@ -36,6 +36,13 @@ opening the file.
   where the file has it, `rt` in **seconds**, `ms_level`, `polarity`, `centroided`, `precursors` and more.
   The arrays belong to the spectrum and stay valid after the run is closed. They are the reader's own
   memory, not a copy.
+- **SIM scans have MS level 1**, so `ms_level(1)` returns them among the survey scans. `spectrum_type` tells them apart
+  (`"ms1"`, `"msn"`, `"sim"`, `"srm"`, ...): `[s for s in run.ms_level(1) if s.spectrum_type != "sim"]`. For Thermo,
+  `settings={"thermo": {"include_sim": False}}` leaves them out of the run.
+- **Peaks with ion mobility are not in m/z order**, and combined frames are the default. Select them with a mask
+  (`(s.mz > 400) & (s.mz < 500)`), or call `s.sorted_by_mz()` before `numpy.searchsorted`; it returns a copy with all
+  arrays in step. Spectra without ion mobility are in m/z order.
+- **`tic` and the base peak** are from before `denoise`, so the peaks can add up to less.
 - **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
 - **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,
@@ -103,7 +110,7 @@ describes every setting.
 | `rawbridge.Error` | the base of the others; a reader refused the file or a spectrum |
 | `rawbridge.IoError`, also an `OSError` | the file system refused a read |
 | `rawbridge.MissingFileError`, also a `FileNotFoundError` | the path does not exist |
-| `rawbridge.CorruptError` | the file is damaged |
+| `rawbridge.CorruptError` | the file is damaged, or cut short: then copy it again |
 | `rawbridge.UnsupportedError` | not a known format, or a mode that is not read |
 | `IndexError`, `ValueError` | a wrong index; a wrong setting, or a closed run |
 

@@ -131,7 +131,7 @@ fn srm_transitions_are_chromatograms() {
         let run = rawbridge::open(&path).unwrap();
         assert!(run.is_empty(), "{name}");
         let notes = run.read_report().notes;
-        assert!(notes.iter().any(|n| n.contains("Run::chromatograms")));
+        assert!(notes.iter().any(|n| n.contains("The run has no spectra")));
         assert_eq!(count(&run, &ChromatogramKind::Tic), 1, "{name}");
         assert_eq!(count(&run, &ChromatogramKind::Srm), transitions, "{name}");
         for c in run.chromatograms().unwrap().iter().map(Result::unwrap) {

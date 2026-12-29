@@ -293,6 +293,39 @@ def test_quadrupole_range_stays_with_its_peaks() -> None:
     assert len(dropped.quadrupole_range.lower) == len(dropped) < len(s)
 
 
+def test_sorted_by_mz_keeps_the_arrays_in_step(timstof: Path) -> None:
+    s = rawbridge.open(timstof)[0]
+    assert s.ion_mobility is not None
+    assert np.any(np.diff(s.mz) < 0)
+    by_mz = s.sorted_by_mz()
+    order = np.argsort(s.mz, kind="stable")
+    assert by_mz.ion_mobility is not None
+    assert np.array_equal(by_mz.mz, s.mz[order])
+    assert np.array_equal(by_mz.intensity, s.intensity[order])
+    assert np.array_equal(by_mz.ion_mobility.values, s.ion_mobility.values[order])
+    assert by_mz.tic == s.tic
+
+
+def test_spectrum_type(timstof: Path) -> None:
+    run = rawbridge.open(timstof)
+    assert {(s.ms_level, s.spectrum_type) for s in run} == {(1, "ms1"), (2, "msn")}
+
+
+@pytest.mark.parametrize("keep", [0.5, 0.98])
+def test_a_cut_file_is_corrupt(timstof: Path, mzml: Path, tmp_path: Path, keep: float) -> None:
+    folder = tmp_path / "cut.d"
+    shutil.copytree(timstof, folder)
+    shutil.copy(mzml, tmp_path / "cut.mzML")
+    for path, data in (
+        (folder, folder / "analysis.tdf_bin"),
+        (tmp_path / "cut.mzML", tmp_path / "cut.mzML"),
+    ):
+        content = data.read_bytes()
+        data.write_bytes(content[: int(len(content) * keep)])
+        with pytest.raises(rawbridge.CorruptError, match="copy it again"):
+            list(rawbridge.open(path))
+
+
 def test_denoise(timstof: Path) -> None:
     run = rawbridge.open(timstof, settings={"denoise": [{"ms_levels": "1", "top_n": 5}]})
     assert len(run[0]) == 5
@@ -306,7 +339,9 @@ def test_repr(timstof: Path) -> None:
     assert "ms_level=2" in repr(s)
     assert "charge=" in repr(s.precursors[0])
     assert "values" in repr(s.ion_mobility)
-    assert "read=1" in repr(run.read_report())
+    report = run.read_report()
+    assert "read=1" in repr(report)
+    assert all(note in str(report) for note in report.notes)
 
 
 def test_reader_warnings_are_python_warnings_once(capfd: pytest.CaptureFixture[str]) -> None:

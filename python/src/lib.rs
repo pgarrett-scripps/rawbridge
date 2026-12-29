@@ -56,7 +56,11 @@ fn detached<T: Send>(
     f: impl FnOnce() -> rawbridge::Result<T> + Send,
 ) -> (PyResult<T>, Vec<String>) {
     match py.detach(|| guard::guarded(|| rawbridge_msdata::warning::capture(f))) {
-        Ok((result, warnings)) => (result.map_err(|e| exception(&e)), warnings),
+        Ok((result, warnings)) => {
+            let plain = |w: &String| rawbridge_msdata::warning::without_source(w).to_string();
+            let warnings = warnings.iter().map(plain).collect();
+            (result.map_err(|e| exception(&e)), warnings)
+        }
         Err(panic) => {
             let text = format!("rawbridge failed internally, please report this: {panic}");
             (Err(exceptions::Error::new_err(text)), Vec::new())
@@ -322,6 +326,28 @@ impl Spectrum {
             precursors: PyTuple::new(py, precursors)?.unbind(),
         })
     }
+
+    /// The spectrum as the library has it, with a copy of the arrays.
+    fn copied(&self, py: Python<'_>) -> PyResult<rawbridge::Spectrum> {
+        let mut s = self.meta.clone();
+        s.mz = self.mz.bind(py).to_vec()?;
+        s.intensity = self.intensity.bind(py).to_vec()?;
+        if let Some(array) = &self.ion_mobility {
+            let array = array.get();
+            s.ion_mobility = Some(rawbridge::IonMobilityArray {
+                values: array.values.bind(py).to_vec()?,
+                unit: array.unit,
+            });
+        }
+        if let Some(array) = &self.quadrupole_range {
+            let array = array.get();
+            let mut ranges = rawbridge::QuadrupoleRangeArray::default();
+            ranges.lower = array.lower.bind(py).to_vec()?;
+            ranges.upper = array.upper.bind(py).to_vec()?;
+            s.quadrupole_range = Some(ranges);
+        }
+        Ok(s)
+    }
 }
 
 #[pymethods]
@@ -339,6 +365,14 @@ impl Spectrum {
     #[getter]
     fn ms_level(&self) -> u8 {
         self.meta.ms_level
+    }
+
+    #[getter]
+    fn spectrum_type(&self) -> Option<String> {
+        self.meta.spectrum_type.as_ref().map(|kind| match kind {
+            rawbridge::SpectrumType::Other(name) => name.clone(),
+            known => name(known),
+        })
     }
 
     #[getter]
@@ -418,24 +452,15 @@ impl Spectrum {
 
     /// A copy of this spectrum without its points of zero intensity.
     fn drop_zero_intensity(&self, py: Python<'_>) -> PyResult<Spectrum> {
-        let mut s = self.meta.clone();
-        s.mz = self.mz.bind(py).to_vec()?;
-        s.intensity = self.intensity.bind(py).to_vec()?;
-        if let Some(array) = &self.ion_mobility {
-            let array = array.get();
-            s.ion_mobility = Some(rawbridge::IonMobilityArray {
-                values: array.values.bind(py).to_vec()?,
-                unit: array.unit,
-            });
-        }
-        if let Some(array) = &self.quadrupole_range {
-            let array = array.get();
-            let mut ranges = rawbridge::QuadrupoleRangeArray::default();
-            ranges.lower = array.lower.bind(py).to_vec()?;
-            ranges.upper = array.upper.bind(py).to_vec()?;
-            s.quadrupole_range = Some(ranges);
-        }
+        let mut s = self.copied(py)?;
         s.drop_zero_intensity();
+        Spectrum::new(py, s)
+    }
+
+    /// A copy of this spectrum with its peaks in m/z order.
+    fn sorted_by_mz(&self, py: Python<'_>) -> PyResult<Spectrum> {
+        let mut s = self.copied(py)?;
+        s.sort_by_mz();
         Spectrum::new(py, s)
     }
 
@@ -470,6 +495,7 @@ struct ReadReport {
     by_ms_level: BTreeMap<u8, usize>,
     failed: usize,
     failures: BTreeMap<String, usize>,
+    centroided: usize,
     dropped_peaks: usize,
     denoised_peaks: usize,
     empty_profile_only: usize,
@@ -489,6 +515,24 @@ impl ReadReport {
             self.failed,
             self.notes.len()
         )
+    }
+
+    /// The counts, then a line for everything left out or failed and for every note.
+    fn __str__(&self) -> String {
+        let mut text = format!(
+            "{} spectra in the run; {} reads with peaks, {} without, {} failed",
+            self.spectra, self.read, self.metadata_only, self.failed
+        );
+        for (kind, n) in &self.failures {
+            text += &format!("\nfailed: {kind} ({n})");
+        }
+        for (why, n) in &self.excluded {
+            text += &format!("\nnot in the run: {why} ({n})");
+        }
+        for note in &self.notes {
+            text += &format!("\n{note}");
+        }
+        text
     }
 }
 
@@ -676,6 +720,7 @@ impl Run {
             by_ms_level: report.by_ms_level,
             failed: report.failed,
             failures: report.failures,
+            centroided: report.centroided,
             dropped_peaks: report.dropped_peaks,
             denoised_peaks: report.denoised_peaks,
             empty_profile_only: report.empty_profile_only,

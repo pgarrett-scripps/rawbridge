@@ -61,7 +61,8 @@ class Run:
     def ms_level(self, ms_level: int) -> Spectra:
         """Iterate over the spectra of one MS level, with peaks.
 
-        The peaks of other levels are not decoded. Level 0 holds the spectra that are not
+        The peaks of other levels are not decoded. Level 1 includes SIM scans, which
+        `Spectrum.spectrum_type` tells from survey scans. Level 0 holds the spectra that are not
         mass spectra: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in
         `mz`.
         """
@@ -146,7 +147,16 @@ class Spectrum:
         """The MS level, 1 for a survey spectrum.
 
         0 only for what is not a mass spectrum: a spectrum of a diode array detector, whose `mz`
-        holds wavelengths. A mass spectrum whose file states no level, or 0, has 1.
+        holds wavelengths. A mass spectrum whose file states no level, or 0, has 1. A SIM scan has 1
+        too: see `spectrum_type`.
+        """
+    @property
+    def spectrum_type(self) -> str | None:
+        """The PSI-MS spectrum type; `None` when the file does not say.
+
+        `"ms1"`, `"msn"`, `"sim"`, `"srm"`, `"crm"`, `"precursor_ion"`, `"constant_neutral_loss"`,
+        `"constant_neutral_gain"`, `"calibration"`, `"electromagnetic_radiation"`, `"absorption"`,
+        `"emission"`, or the PSI-MS name of another type.
         """
     @property
     def rt(self) -> float:
@@ -162,7 +172,7 @@ class Spectrum:
         """Whether the peaks are centroids; false for profile data."""
     @property
     def mz(self) -> NDArray[np.float64]:
-        """m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead.
+        """m/z values, ascending. With `ion_mobility` they are not in m/z order: see `sorted_by_mz`.
 
         For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
         """
@@ -194,13 +204,13 @@ class Spectrum:
         """Ion injection time in milliseconds."""
     @property
     def tic(self) -> float | None:
-        """Total ion current."""
+        """Total ion current, from before `denoise`: the peaks can add up to less."""
     @property
     def base_peak_mz(self) -> float | None:
-        """m/z of the most intense peak."""
+        """m/z of the most intense peak, from before `denoise`."""
     @property
     def base_peak_intensity(self) -> float | None:
-        """Intensity of the most intense peak."""
+        """Intensity of the most intense peak, from before `denoise`."""
     @property
     def scan_window(self) -> tuple[float, float] | None:
         """The scanned m/z range (lower, upper)."""
@@ -220,6 +230,12 @@ class Spectrum:
         """Return a copy without the points of zero intensity.
 
         m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
+        """
+    def sorted_by_mz(self) -> Spectrum:
+        """Return a copy with the peaks in m/z order, for example for `numpy.searchsorted`.
+
+        Intensity, ion mobility and quadrupole range stay in step. Peaks of equal m/z keep their
+        order.
         """
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
@@ -381,7 +397,10 @@ class MassAnalyzer:
 
 @final
 class ReadReport:
-    """What a run has read so far."""
+    """What a run has read so far. `str` gives the counts and the notes.
+
+    The counts are of reads: a spectrum read twice counts twice.
+    """
 
     @property
     def format(self) -> str | None:
@@ -391,34 +410,37 @@ class ReadReport:
         """Spectra in the run."""
     @property
     def read(self) -> int:
-        """Spectra read with peaks."""
+        """Reads of a spectrum with peaks."""
     @property
     def metadata_only(self) -> int:
-        """Spectra read without peaks."""
+        """Reads of a spectrum without peaks."""
     @property
     def by_ms_level(self) -> dict[int, int]:
-        """Spectra read, by MS level."""
+        """Both kinds of reads, by MS level."""
     @property
     def failed(self) -> int:
-        """Spectra that could not be read."""
+        """Reads that failed."""
     @property
     def failures(self) -> dict[str, int]:
         """Each kind of failure (digits masked) and how often it happened."""
     @property
+    def centroided(self) -> int:
+        """Reads of a spectrum that `peak_picking` centroided. The notes name the algorithm."""
+    @property
     def dropped_peaks(self) -> int:
-        """Peaks left out for an invalid m/z or intensity."""
+        """Peaks left out for an invalid m/z or intensity, over all reads."""
     @property
     def denoised_peaks(self) -> int:
-        """Peaks removed by the `denoise` rules."""
+        """Peaks removed by the `denoise` rules, over all reads."""
     @property
     def empty_profile_only(self) -> int:
-        """Spectra returned without peaks because the file has only a profile of them (Thermo).
+        """Reads without peaks because the file has only a profile of them (Thermo).
 
         With `{"peak_picking": {"enabled": True}}` they are centroided instead.
         """
     @property
     def msn_without_precursor_mz(self) -> int:
-        """MSn spectra without a selected ion m/z."""
+        """Reads of an MSn spectrum without a selected ion m/z."""
     @property
     def excluded(self) -> dict[str, int]:
         """What the file has that is not a spectrum of this run, why, and how many."""

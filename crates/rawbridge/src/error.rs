@@ -87,6 +87,25 @@ pub enum Error {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
+    /// The file is shorter than its own content says: a copy or a download that stopped early.
+    #[error(
+        "{}: {format}: {}{detail}. The file is shorter than it should be; copy it again",
+        path.display(),
+        index.map(|i| format!("spectrum {i}: ")).unwrap_or_default()
+    )]
+    Truncated {
+        /// The path.
+        path: PathBuf,
+        /// The format.
+        format: Format,
+        /// The spectrum index, when one spectrum failed; `None` when opening failed.
+        index: Option<usize>,
+        /// What is missing.
+        detail: String,
+        /// The reader's error, when it has a type (a `rawbridge_thermo::Error`, to downcast).
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
     /// A chromatogram could not be read.
     #[error("{}: chromatogram {index}: {message}", path.display())]
     Chromatogram {
@@ -135,6 +154,7 @@ impl Error {
             | Error::FeatureDisabled { .. }
             | Error::Unsupported { .. } => ErrorKind::Unsupported,
             Error::Decode { kind, .. } => *kind,
+            Error::Truncated { .. } => ErrorKind::Corrupt,
             Error::IndexOutOfRange { .. } => ErrorKind::InvalidInput,
             Error::Reader { .. } | Error::Spectrum { .. } | Error::Chromatogram { .. } => {
                 ErrorKind::Other

@@ -80,7 +80,7 @@ pub(crate) fn per_precursor(
     let Some(data) = data else {
         let mut per_frame = per_frame;
         per_frame.notes.push(
-            "bruker.ddapasef_ms2 has no effect: this is not a ddaPASEF acquisition".to_string(),
+            "bruker.ddapasef_ms2 has no effect: this is not a ddaPASEF acquisition.".to_string(),
         );
         return Ok(Box::new(per_frame));
     };
@@ -114,11 +114,7 @@ impl PerPrecursorBackend {
     }
 
     fn error(&self, index: usize, message: impl ToString) -> Error {
-        Error::Spectrum {
-            path: self.per_frame.path.clone(),
-            index,
-            message: message.to_string(),
-        }
+        self.per_frame.spectrum_error(index, message.to_string())
     }
 
     fn merged(&self, index: usize, merged: &Merged, peaks: bool) -> Result<Spectrum> {
@@ -313,6 +309,6 @@ impl Backend for PerPrecursorBackend {
         }
         report
             .notes
-            .push("ddaPASEF MS2 spectra are merged per precursor (bruker.ddapasef_ms2)".into());
+            .push("ddaPASEF MS2 spectra are merged per precursor (bruker.ddapasef_ms2).".into());
     }
 }

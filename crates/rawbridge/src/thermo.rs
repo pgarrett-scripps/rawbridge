@@ -4,7 +4,7 @@
 //! thread borrows its own file handle from a small pool, so `get` takes `&self` and the run is
 //! `Send + Sync` without a lock around the decoding.
 
-use crate::spectrum::{Dissociation, MassAnalyzer, Polarity, Precursor, Spectrum};
+use crate::spectrum::{Dissociation, MassAnalyzer, Polarity, Precursor, Spectrum, SpectrumType};
 use crate::{Backend, Error, ErrorKind, Remarks, Result, Settings, ThermoSettings};
 use rawbridge_thermo::{
     OpenOptions, PrecursorInfo, RawFileReader, ScanMetadata, ScanMode, scan_metadata,
@@ -60,6 +60,15 @@ fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -
         K::InvalidInput => ErrorKind::InvalidInput,
         _ => ErrorKind::Other,
     };
+    if ends_early(path, &e) {
+        return Error::Truncated {
+            path: path.to_path_buf(),
+            format: crate::Format::Thermo,
+            index,
+            detail: e.to_string(),
+            source: Some(Box::new(e)),
+        };
+    }
     Error::Decode {
         path: path.to_path_buf(),
         format: crate::Format::Thermo,
@@ -67,6 +76,19 @@ fn thermo_error(path: &Path, index: Option<usize>, e: rawbridge_thermo::Error) -
         kind,
         source: Box::new(e),
     }
+}
+
+/// Whether `e` is a read past the end of the file, not of a record inside it.
+fn ends_early(path: &Path, e: &rawbridge_thermo::Error) -> bool {
+    use rawbridge_thermo::Error as E;
+    let end = match e.root_cause() {
+        E::UnexpectedEof { offset, needed } => offset.saturating_add(*needed as u64),
+        E::AllocationTooLarge {
+            offset, requested, ..
+        } => offset.saturating_add(*requested),
+        _ => return false,
+    };
+    std::fs::metadata(path).is_ok_and(|file| end > file.len())
 }
 
 impl ThermoBackend {
@@ -164,6 +186,17 @@ impl ThermoBackend {
         )
     }
 
+    /// As the Thermo adapter, and so msconvert, has it.
+    fn spectrum_type(&self, index: usize, ms_level: u8) -> Option<SpectrumType> {
+        let event = self.raw.scan_event_at(*self.scans.get(index)? as usize)?;
+        Some(match event.preamble.scan_type() {
+            Some(rawbridge_thermo::ScanType::Sim) => SpectrumType::Sim,
+            Some(rawbridge_thermo::ScanType::Srm) => SpectrumType::Srm,
+            _ if ms_level == 1 => SpectrumType::Ms1,
+            _ => SpectrumType::Msn,
+        })
+    }
+
     fn take_handle(&self) -> Result<BufReader<File>> {
         let pooled = self
             .handles
@@ -258,7 +291,7 @@ impl Backend for ThermoBackend {
             .collect();
         report
             .notes
-            .push(format!("Thermo scans by type: {}", kinds.join(", ")));
+            .push(format!("Scans in the file by type: {}.", kinds.join(", ")));
         let masters = rawbridge_thermo::check_master_scans(&self.raw);
         if let Some((scan, master)) = masters.first {
             let message = format!(
@@ -384,6 +417,7 @@ impl ThermoBackend {
         let (mut s, remarks) = self.read(index, peaks)?;
         s.index = index;
         s.mass_analyzer = self.mass_analyzer(index);
+        s.spectrum_type = self.spectrum_type(index, s.ms_level);
         #[cfg(feature = "thermo-msconvert")]
         if let Some(list) = &self.msconvert {
             // By native id: msconvert leaves SIM scans out, so its indices can differ. A scan
@@ -485,7 +519,9 @@ impl ThermoBackend {
             ..Remarks::default()
         };
         if self.settings.centroid && s.mz.is_empty() {
+            let was_centroided = s.centroided;
             remarks.profile = self.profile_only(index, &meta, &mut s)?;
+            remarks.picked = s.centroided && !was_centroided;
         }
         Ok((s, remarks))
     }
@@ -501,6 +537,7 @@ fn from_metadata(m: &ScanMetadata, mode: Option<ScanMode>) -> Spectrum {
         index: m.index,
         native_id: native_id(m.scan_number),
         ms_level: u8::try_from(m.ms_level).unwrap_or(u8::MAX),
+        spectrum_type: None,
         rt: m.retention_time_min * 60.0,
         polarity: match m.polarity {
             Some(rawbridge_thermo::Polarity::Positive) => Polarity::Positive,

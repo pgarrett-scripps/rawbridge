@@ -31,6 +31,7 @@ mod error;
 mod report;
 mod settings;
 mod spectrum;
+mod truncated;
 
 #[cfg(feature = "msc")]
 mod msc;
@@ -57,7 +58,7 @@ pub use settings::{
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, QuadrupoleRangeArray, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum, SpectrumType,
 };
 
 use report::Recorder;
@@ -83,10 +84,13 @@ pub mod bruker {
     /// Open the frame-level reader of a timsTOF `.d` (or its `analysis.tdf`).
     pub fn open_tdf(path: impl AsRef<std::path::Path>) -> crate::Result<TdfReader> {
         let path = crate::detect::normalise(path.as_ref());
-        TdfReader::open(&path).map_err(|e| crate::Error::Reader {
-            path,
-            format: crate::Format::BrukerTdf,
-            message: e.to_string(),
+        TdfReader::open(&path).map_err(|e| {
+            let format = crate::Format::BrukerTdf;
+            crate::truncated::check(&path, format, None).unwrap_or_else(|| crate::Error::Reader {
+                path,
+                format,
+                message: e.to_string(),
+            })
         })
     }
 }
@@ -110,6 +114,8 @@ pub(crate) struct Remarks {
     pub(crate) wavelengths: bool,
     /// Peaks removed by the denoising rules.
     pub(crate) denoised: usize,
+    /// `Settings::peak_picking` centroided the spectrum.
+    pub(crate) picked: bool,
 }
 
 /// How a run reads its spectra.
@@ -189,33 +195,21 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         ..ReadReport::default()
     };
     backend.describe(&mut report);
-    report.notes.push(match format {
-        Format::Thermo => format!(
-            "read directly by rawbridge-thermo; centroid={}, decode_ms1={}, include_sim={}, precursors={:?}",
-            settings.thermo.centroid,
-            settings.thermo.decode_ms1,
-            settings.thermo.include_sim,
-            settings.thermo.precursors
-        ) + &match settings.peak_picking.msconvert_filter() {
-            Some(filter) if settings.thermo.centroid => {
-                format!("; scans without stored centroids: --filter \"{filter}\" (peak_picking)")
-            }
-            _ => String::new(),
-        },
-        _ => match settings.peak_picking.msconvert_filter() {
-            Some(filter) => format!(
-                "read through the msconvert-rs adapter (msconvert's conversion) with --filter \"{filter}\" (peak_picking)"
-            ),
-            None => "read through the msconvert-rs adapter (msconvert's conversion)".to_string(),
-        },
-    });
+    let source = match format {
+        Format::Thermo if settings.thermo.centroid => {
+            "Peaks are the centroids the instrument stored in the file."
+        }
+        Format::Thermo => "Scans recorded as profiles are returned as profiles.",
+        _ => "The file is converted as msconvert does.",
+    };
+    report.notes.push(source.into());
     report::add_warnings(&mut report, warnings);
     Ok(Run {
         path,
         format,
         settings: settings.clone(),
         backend,
-        recorder: Recorder::new(report),
+        recorder: Recorder::new(report, picker_note(format, settings)),
         denoiser,
         profile_not_denoised: std::sync::Once::new(),
         info: std::sync::OnceLock::new(),
@@ -224,6 +218,25 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
     })
+}
+
+/// What the read report says about the peak picking of `settings`, before the number of spectra it
+/// centroided. `None` when it centroids nothing.
+fn picker_note(format: Format, settings: &Settings) -> Option<String> {
+    let picking = &settings.peak_picking;
+    // profiles were asked for
+    if !picking.enabled || (format == Format::Thermo && !settings.thermo.centroid) {
+        return None;
+    }
+    let algorithm = match picking.algorithm {
+        PeakPickingAlgorithm::LocalMaximum => "msconvert's local maximum picker",
+        PeakPickingAlgorithm::Cwt => "msconvert's wavelet picker (CWT)",
+        PeakPickingAlgorithm::Gaussian => "rawbridge's Gaussian fit picker",
+    };
+    Some(format!(
+        "Profile spectra of MS levels {} are centroided by {algorithm}",
+        picking.ms_levels.trim()
+    ))
 }
 
 /// Instrument, software and start time of the acquisition at `path`, for a caller that needs no
@@ -251,7 +264,11 @@ pub(crate) fn print_warning(message: &str) {
 /// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
 fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[cfg(feature = "msc")]
-    return rawbridge_msdata::warning::collect(f);
+    {
+        let (out, warnings) = rawbridge_msdata::warning::collect(f);
+        let plain = |w: &String| rawbridge_msdata::warning::without_source(w).to_string();
+        (out, warnings.iter().map(plain).collect())
+    }
     // rawbridge-thermo, the only reader without the msconvert layer, prints nothing.
     #[cfg(not(feature = "msc"))]
     (f(), Vec::new())
@@ -295,6 +312,7 @@ fn failure_kind(e: &Error) -> String {
     let text = match e {
         Error::Spectrum { message, .. } => message.clone(),
         Error::Decode { source, .. } => source.to_string(),
+        Error::Truncated { detail, .. } => detail.clone(),
         other => other.to_string(),
     };
     text.chars()
@@ -380,7 +398,10 @@ impl Run {
     fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
             Ok((mut s, mut remarks)) => {
-                s.sort_by_mz();
+                // a combined frame keeps the order of its mobility scans
+                if s.ion_mobility.is_none() {
+                    s.sort_by_mz();
+                }
                 remarks.denoised = self.denoise(&mut s);
                 if self.recorder.ok(&s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
@@ -447,6 +468,8 @@ impl Run {
     /// The read report counts each spectrum yielded once, and the spectra of other levels not at
     /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
+    ///
+    /// Level 1 includes SIM scans; [`Spectrum::spectrum_type`] tells them from survey scans.
     ///
     /// Level 0 holds the spectra that are not mass spectra: those of a diode array detector (Waters,
     /// Agilent, mzML), with wavelengths in `mz`.
@@ -528,10 +551,12 @@ impl Run {
         self.tdf
             .get_or_init(|| bruker::TdfReader::open(&self.path).map_err(|e| e.to_string()))
             .as_ref()
-            .map_err(|message| Error::Reader {
-                path: self.path.clone(),
-                format: self.format,
-                message: message.clone(),
+            .map_err(|message| {
+                truncated::check(&self.path, self.format, None).unwrap_or_else(|| Error::Reader {
+                    path: self.path.clone(),
+                    format: self.format,
+                    message: message.clone(),
+                })
             })
     }
 }
@@ -573,7 +598,7 @@ mod tests {
             format: Format::Mgf,
             settings: Settings::default(),
             backend: Box::new(Warning),
-            recorder: Recorder::new(report),
+            recorder: Recorder::new(report, None),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
             info: std::sync::OnceLock::new(),
@@ -656,7 +681,7 @@ mod tests {
             format: super::Format::Mgf,
             settings: super::Settings::default(),
             backend: Box::new(backend),
-            recorder: super::Recorder::new(super::ReadReport::default()),
+            recorder: super::Recorder::new(super::ReadReport::default(), None),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
             info: std::sync::OnceLock::new(),
