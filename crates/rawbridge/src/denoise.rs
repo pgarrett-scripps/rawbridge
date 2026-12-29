@@ -149,14 +149,14 @@ pub(crate) struct Denoiser {
 }
 
 impl Denoiser {
-    /// The rules, or what is wrong with one.
-    pub(crate) fn new(rules: &[DenoiseRule]) -> Result<Self, String> {
+    /// The rules, or the position of a wrong one and what is wrong with it.
+    pub(crate) fn new(rules: &[DenoiseRule]) -> Result<Self, (usize, String)> {
         let checked = rules
             .iter()
             .enumerate()
             .map(|(i, rule)| match rule.check() {
                 Ok(levels) => Ok((levels, rule.clone())),
-                Err(why) => Err(format!("denoise[{i}]: {why}")),
+                Err(why) => Err((i, why)),
             });
         Ok(Denoiser {
             rules: checked.collect::<Result<_, _>>()?,

@@ -29,6 +29,18 @@ pub fn warn(msg: &str) {
     });
 }
 
+/// `message` without the name of the reader class that gives it, which pwiz's messages start with
+/// (`[SpectrumList_Thermo::spectrum()] `).
+pub fn without_source(message: &str) -> &str {
+    let rest = message.strip_prefix('[').and_then(|m| m.split_once(']'));
+    match rest {
+        Some((source, text)) if source.contains('_') && !source.contains(' ') => {
+            text.strip_prefix(':').unwrap_or(text).trim_start()
+        }
+        _ => message,
+    }
+}
+
 /// `result`'s value, or `None` with the warning `<what> left out: <error>`.
 ///
 /// For what the spectra do not need: an LC or detector trace, a label, a date, method text. Such a

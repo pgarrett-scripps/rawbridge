@@ -30,12 +30,19 @@ opening the file.
 
 ## What you get
 
-- **`Run`**: `run[i]`, `len(run)`, iteration, `ms_level(n)`, `headers()` and `get_metadata(i)` (no
+- **`Run`**: `run[i]`, `run[10:20]` (a list), `len(run)`, iteration, `ms_level(n)`, `headers()` and `header(i)` (no
   peaks), `find(native_id)`, `read_report()`. Iteration holds one spectrum at a time.
 - **`Spectrum`**: `mz` (float64) and `intensity` (float32) as numpy arrays, `ion_mobility` per peak
   where the file has it, `rt` in **seconds**, `ms_level`, `polarity`, `centroided`, `precursors` and more.
   The arrays belong to the spectrum and stay valid after the run is closed. They are the reader's own
   memory, not a copy.
+- **SIM scans have MS level 1**, so `ms_level(1)` returns them among the survey scans. `spectrum_type` tells them apart
+  (`"ms1"`, `"msn"`, `"sim"`, `"srm"`, ...): `[s for s in run.ms_level(1) if s.spectrum_type != "sim"]`. For Thermo,
+  `settings={"thermo": {"include_sim": False}}` leaves them out of the run.
+- **Peaks with ion mobility are not in m/z order**, and combined frames are the default. Select them with a mask
+  (`(s.mz > 400) & (s.mz < 500)`), or call `s.sorted_by_mz()` before `numpy.searchsorted`; it returns a copy with all
+  arrays in step. Spectra without ion mobility are in m/z order.
+- **`tic` and the base peak** are from before `denoise`, so the peaks can add up to less.
 - **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
 - **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,
@@ -47,8 +54,8 @@ opening the file.
 - **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
   `charge`, `activation`, `collision_energy` and the stored fields.
 
-Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` lists the names; the type
-stubs, which editors show, describe each one.
+Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` describes
+each one, as do the type stubs that editors show.
 
 ## timsTOF frames
 
@@ -69,17 +76,19 @@ tdf.precursors()  # tables as dictionaries of columns, for example for pandas.Da
 tdf.pasef_windows(), tdf.dia_windows(), tdf.dia_frames(), tdf.frame_table()
 
 for spectrum in tdf.precursor_spectra():  # ddaPASEF MS2, one per precursor
-    print(spectrum.precursor_id, spectrum.charge)
+    print(spectrum.precursor_id, spectrum.charge, spectrum.rt, spectrum.precursor_one_over_k0)
     spectrum.mz, spectrum.intensities, spectrum.one_over_k0  # one value per peak
 ```
 
 Scans count from 0 and scan ranges leave their end out. To get the merged ddaPASEF spectra as ordinary
-spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}`.
+spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": "per_precursor"}}`. That run
+normalizes every frame to 100 ms before it merges, `precursor_spectra` gives stored counts, and a few
+peaks can differ.
 
 ## Settings
 
-A dictionary with the keys of the Rust `Settings`. Name only what you change; an unknown key is a
-`ValueError`.
+A dictionary with the keys of the Rust `Settings`. Name only what you change. An unknown key or a wrong
+value is a `ValueError` that names the setting: `settings.peak_picking: expected a dictionary, got True`.
 
 ```python
 run = rawbridge.open(
@@ -93,6 +102,9 @@ run = rawbridge.open(
 run.settings_used()  # all of them, defaults included
 ```
 
+The `denoise` rules are for centroided spectra. They leave profile spectra as they are, with a
+warning, so switch `peak_picking` on for the same MS levels when the file has profile spectra.
+
 [The library's README](https://github.com/pgarrett-scripps/rawbridge/blob/main/crates/rawbridge/README.md#settings)
 describes every setting.
 
@@ -103,9 +115,10 @@ describes every setting.
 | `rawbridge.Error` | the base of the others; a reader refused the file or a spectrum |
 | `rawbridge.IoError`, also an `OSError` | the file system refused a read |
 | `rawbridge.MissingFileError`, also a `FileNotFoundError` | the path does not exist |
-| `rawbridge.CorruptError` | the file is damaged |
+| `rawbridge.CorruptError` | the file is damaged, or cut short: then copy it again |
 | `rawbridge.UnsupportedError` | not a known format, or a mode that is not read |
-| `IndexError`, `ValueError` | a wrong index; a wrong setting, or a closed run |
+| `rawbridge.InvalidInputError`, also a `ValueError` | a wrong setting |
+| `IndexError`, `ValueError` | an index out of range; a number out of range, or a closed run |
 
 What a reader leaves out is a `rawbridge.ReaderWarning`, once per run, and stays in
 `run.read_report().notes`.
@@ -133,6 +146,9 @@ with rawbridge.open("sample.raw") as run, ThreadPoolExecutor() as pool:
 ```
 
 `pool.map` can read ahead of the loop, so keep the range short when memory matters.
+
+With processes, open the path in each one: a `Run` cannot be pickled. `Spectrum`, `Precursor`,
+`Chromatogram` and `RunInfo` can, so a process can return them.
 
 ## Building
 

@@ -279,6 +279,12 @@ fn difference(a: &Spectrum, b: &Spectrum) -> Option<String> {
             ));
         }
     }
+    if a.spectrum_type != b.spectrum_type {
+        return Some(format!(
+            "spectrum type {:?} vs {:?}",
+            a.spectrum_type, b.spectrum_type
+        ));
+    }
     if a.mass_analyzer != b.mass_analyzer {
         return Some(format!(
             "mass analyzer {:?} vs {:?}",
@@ -1072,7 +1078,7 @@ fn peak_picking_centroids_agilent_profile_ms2() {
         run.read_report()
             .notes
             .iter()
-            .any(|n| n.contains("peakPicking false 1-")),
+            .any(|n| n.contains("MS levels 1- are centroided by msconvert's local maximum")),
         "{:?}",
         run.read_report().notes
     );
@@ -1091,7 +1097,7 @@ fn peak_picking_rejects_bad_ms_levels() {
         let e = rawbridge::open_with(&path, &settings).unwrap_err();
         assert_eq!(
             e.kind(),
-            rawbridge::ErrorKind::Unsupported,
+            rawbridge::ErrorKind::InvalidInput,
             "{levels:?}: {e}"
         );
         assert!(e.to_string().contains("peak_picking.ms_levels"), "{e}");

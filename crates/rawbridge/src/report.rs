@@ -2,12 +2,14 @@
 
 use crate::Format;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// What a run has read so far. Counts cover the spectra requested through
-/// [`crate::Run::get`], [`crate::Run::spectra`] and [`crate::Run::par_spectra`].
+/// What a run has read so far.
+///
+/// Every spectrum counts once, at the best it was read: with peaks, else without, else failed. Reading
+/// it again adds nothing to any count. A failed read of peaks is thus not counted when the spectrum's
+/// metadata could be read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ReadReport {
@@ -17,14 +19,20 @@ pub struct ReadReport {
     pub spectra: usize,
     /// Spectra returned with peaks.
     pub read: usize,
-    /// Spectra returned metadata-only, by setting ([`Settings::decode_ms1`](crate::Settings::decode_ms1)).
+    /// Spectra returned only without peaks: by [`crate::Run::get_metadata`] or [`crate::Run::headers`], or
+    /// by setting ([`Settings::decode_ms1`](crate::Settings::decode_ms1)).
     pub metadata_only: usize,
-    /// Spectra read, by MS level.
+    /// Spectra returned with or without peaks, by MS level.
     pub by_ms_level: BTreeMap<u8, usize>,
-    /// Spectra that failed to decode and were returned as errors.
+    /// Spectra that could not be read.
     pub failed: usize,
-    /// The first error message for each distinct failure kind, with its count.
+    /// Each kind of failure (its message with the digits masked) and its number of
+    /// spectra.
     pub failures: BTreeMap<String, usize>,
+    /// Spectra that [`Settings::peak_picking`](crate::Settings::peak_picking) centroided.
+    /// The notes name the algorithm.
+    #[serde(default)]
+    pub centroided: usize,
     /// Peaks the reader dropped for an invalid m/z or intensity.
     pub dropped_peaks: usize,
     /// Peaks removed by the rules of [`Settings::denoise`](crate::Settings::denoise).
@@ -43,8 +51,8 @@ pub struct ReadReport {
     /// scans that msconvert reports as chromatograms under the current settings). Filled at open
     /// when the reader can count them.
     pub excluded: BTreeMap<String, usize>,
-    /// Notes about how the file was read, and every warning the reader printed to stderr, once each
-    /// (from opening the run and from the spectra read so far), as `warning: ...`.
+    /// How the file was read, in sentences, and every warning of the reader once (from opening the run
+    /// and from the spectra read so far), as `warning: ...`.
     pub notes: Vec<String>,
 }
 
@@ -62,77 +70,126 @@ pub(crate) fn add_warnings(report: &mut ReadReport, messages: Vec<String>) {
     }
 }
 
-#[derive(Debug, Default)]
+/// The best a spectrum was read so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+enum State {
+    NotRead,
+    Failed,
+    Metadata,
+    Peaks,
+}
+
+#[derive(Debug)]
+struct Counts {
+    report: ReadReport,
+    /// One per spectrum: a run can have millions.
+    states: Vec<State>,
+    /// The kind of failure of each spectrum in [`State::Failed`].
+    failures: HashMap<usize, Arc<str>>,
+}
+
+#[derive(Debug)]
 pub(crate) struct Recorder {
-    report: Mutex<ReadReport>,
-    /// Spectra read whose m/z array holds wavelengths.
-    wavelengths: AtomicUsize,
+    counts: Mutex<Counts>,
+    /// The note about peak picking, without its count.
+    picker: Option<String>,
 }
 
 impl Recorder {
-    pub(crate) fn new(report: ReadReport) -> Self {
+    /// For a run of `report.spectra` spectra.
+    pub(crate) fn new(report: ReadReport, picker: Option<String>) -> Self {
         Recorder {
-            report: Mutex::new(report),
-            wavelengths: AtomicUsize::new(0),
+            counts: Mutex::new(Counts {
+                states: vec![State::NotRead; report.spectra],
+                report,
+                failures: HashMap::new(),
+            }),
+            picker,
         }
     }
 
-    fn with(&self, f: impl FnOnce(&mut ReadReport)) {
-        let mut guard = self
-            .report
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&mut guard);
+    fn counts(&self) -> MutexGuard<'_, Counts> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Count a spectrum that was read. True for the first one whose profile was left out.
-    pub(crate) fn ok(&self, s: &crate::Spectrum, remarks: crate::Remarks) -> bool {
-        let mut first = false;
-        if remarks.wavelengths {
-            self.wavelengths.fetch_add(1, Relaxed);
+    /// Count the spectrum at `index`, which was read. True for the first one whose profile was left
+    /// out.
+    pub(crate) fn ok(&self, index: usize, s: &crate::Spectrum, remarks: crate::Remarks) -> bool {
+        let state = if s.metadata_only {
+            State::Metadata
+        } else {
+            State::Peaks
+        };
+        let mut counts = self.counts();
+        let before = counts.states[index];
+        if before >= state {
+            return false;
         }
-        self.with(|r| {
-            if s.metadata_only {
-                r.metadata_only += 1;
-            } else {
-                r.read += 1;
+        counts.states[index] = state;
+        let failure = match before {
+            State::Failed => counts.failures.remove(&index),
+            _ => None,
+        };
+        let r = &mut counts.report;
+        if let Some(kind) = failure {
+            r.failed -= 1;
+            if let Some(n) = r.failures.get_mut(&*kind) {
+                *n -= 1;
             }
+            r.failures.retain(|_, n| *n > 0);
+        }
+        if before == State::Metadata {
+            r.metadata_only -= 1;
+        } else {
+            // what the metadata tell
             *r.by_ms_level.entry(s.ms_level).or_default() += 1;
-            r.dropped_peaks += remarks.peaks;
-            r.denoised_peaks += remarks.denoised;
-            if remarks.profile {
-                first = r.empty_profile_only == 0;
-                r.empty_profile_only += 1;
-            }
             if s.ms_level > 1 && s.precursors.iter().all(|p| p.selected_mz.is_none()) {
                 r.msn_without_precursor_mz += 1;
             }
-        });
-        first
+        }
+        if state == State::Metadata {
+            r.metadata_only += 1;
+            return false;
+        }
+        r.read += 1;
+        r.dropped_peaks += remarks.peaks;
+        r.denoised_peaks += remarks.denoised;
+        r.centroided += usize::from(remarks.picked);
+        r.empty_profile_only += usize::from(remarks.profile);
+        remarks.profile && r.empty_profile_only == 1
     }
 
     /// Add the reader's warnings to the notes, each once.
     pub(crate) fn warnings(&self, messages: Vec<String>) {
         if !messages.is_empty() {
-            self.with(|r| add_warnings(r, messages));
+            add_warnings(&mut self.counts().report, messages);
         }
     }
 
-    pub(crate) fn failed(&self, kind: String) {
-        self.with(|r| {
-            r.failed += 1;
-            *r.failures.entry(kind).or_default() += 1;
-        });
+    /// Count the spectrum at `index`, which could not be read.
+    pub(crate) fn failed(&self, index: usize, kind: &str) {
+        let mut counts = self.counts();
+        if counts.states[index] != State::NotRead {
+            return;
+        }
+        counts.states[index] = State::Failed;
+        counts.report.failed += 1;
+        *counts.report.failures.entry(kind.into()).or_default() += 1;
+        // a cut file fails for thousands of spectra in the same words
+        let same = counts.failures.values().next().filter(|k| ***k == *kind);
+        let kind = same.cloned().unwrap_or_else(|| kind.into());
+        counts.failures.insert(index, kind);
     }
 
     pub(crate) fn snapshot(&self) -> ReadReport {
-        let mut report = self
-            .report
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let wavelengths = self.wavelengths.load(Relaxed);
-        if wavelengths > 0 {
+        let mut report = self.counts().report.clone();
+        if let Some(picker) = &self.picker {
+            let n = report.centroided;
+            report.notes.push(format!("{picker}: {n} so far."));
+        }
+        // no mass spectrum has MS level 0
+        if let Some(wavelengths) = report.by_ms_level.get(&0) {
             report.notes.push(format!(
                 "{wavelengths} of the spectra read are of a diode array detector (ms_level 0): mz holds wavelengths in nm"
             ));

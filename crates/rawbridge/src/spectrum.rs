@@ -198,6 +198,40 @@ impl MassAnalyzer {
     }
 }
 
+/// The kind of scan a spectrum comes from: a PSI-MS spectrum type term (MS:1000559).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SpectrumType {
+    /// MS:1000579 MS1 spectrum.
+    Ms1,
+    /// MS:1000580 MSn spectrum.
+    Msn,
+    /// MS:1000582 SIM spectrum: selected ion monitoring, a narrow m/z range around chosen ions. Its MS
+    /// level is 1, but it is no survey scan.
+    Sim,
+    /// MS:1000583 SRM spectrum: selected reaction monitoring.
+    Srm,
+    /// MS:1000581 CRM spectrum: consecutive reaction monitoring.
+    Crm,
+    /// MS:1000341 precursor ion spectrum.
+    PrecursorIon,
+    /// MS:1000326 constant neutral loss spectrum.
+    ConstantNeutralLoss,
+    /// MS:1000325 constant neutral gain spectrum.
+    ConstantNeutralGain,
+    /// MS:1000928 calibration spectrum.
+    Calibration,
+    /// MS:1000804 electromagnetic radiation spectrum, of a diode array detector.
+    ElectromagneticRadiation,
+    /// MS:1000806 absorption spectrum.
+    Absorption,
+    /// MS:1000805 emission spectrum.
+    Emission,
+    /// Another spectrum type, by its PSI-MS name.
+    Other(String),
+}
+
 /// One precursor of an MSn spectrum.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -290,7 +324,13 @@ pub struct Spectrum {
     /// MS level (1 = survey). 0 only for what is not a mass spectrum: a spectrum of a diode array
     /// detector, whose `mz` holds wavelengths. A mass spectrum whose file states no level, or 0
     /// (msconvert does for Shimadzu single quadrupole scans), has 1.
+    ///
+    /// A SIM scan has MS level 1 too: [`spectrum_type`](Self::spectrum_type) tells it from a survey
+    /// scan.
     pub ms_level: u8,
+    /// The spectrum type; `None` when the file does not say.
+    #[serde(default)]
+    pub spectrum_type: Option<SpectrumType>,
     /// Retention time (scan start time) in **seconds**.
     pub rt: f64,
     /// Polarity.
@@ -302,7 +342,7 @@ pub struct Spectrum {
     ///
     /// The exception is a spectrum with `ion_mobility`, a frame combined over its mobility scans:
     /// its peaks keep msconvert's order, in general not by m/z (by mobility for Agilent, Waters and
-    /// Mobilion). Once such a frame is centroided by
+    /// Mobilion). [`sort_by_mz`](Self::sort_by_mz) puts them in m/z order. Once such a frame is centroided by
     /// [`Settings::peak_picking`](crate::Settings::peak_picking) it is in m/z order too, peaks of
     /// equal m/z in the order of their scans.
     ///
@@ -336,13 +376,14 @@ pub struct Spectrum {
     pub faims_cv: Option<f64>,
     /// Ion injection (fill) time in milliseconds.
     pub injection_time_ms: Option<f64>,
-    /// Total ion current.
+    /// Total ion current, from before [`Settings::denoise`](crate::Settings::denoise): the peaks can add
+    /// up to less.
     pub tic: Option<f64>,
     /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
     /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
-    /// read.
+    /// read. From before denoising, like `tic`.
     pub base_peak_mz: Option<f64>,
-    /// Base peak intensity.
+    /// Base peak intensity. From before denoising, like `tic`.
     pub base_peak_intensity: Option<f64>,
     /// Scan window (lower, upper) m/z.
     pub scan_window: Option<(f64, f64)>,
@@ -424,10 +465,14 @@ impl Spectrum {
         self.intensity = intensity;
     }
 
-    /// Put the peaks in m/z order, as [`Spectrum::mz`] says.
-    pub(crate) fn sort_by_mz(&mut self) {
+    /// Put the peaks in m/z order, with their intensity, ion mobility and quadrupole range. Peaks of
+    /// equal m/z keep their order.
+    ///
+    /// Only spectra with [`ion_mobility`](Self::ion_mobility) need it, before a binary search for
+    /// example; the others are in m/z order already.
+    pub fn sort_by_mz(&mut self) {
         let sorted = self.mz.windows(2).all(|pair| pair[0] <= pair[1]);
-        if sorted || self.ion_mobility.is_some() || !self.is_parallel() {
+        if sorted || !self.is_parallel() {
             return;
         }
         let mut order: Vec<usize> = (0..self.mz.len()).collect();
@@ -536,10 +581,23 @@ mod tests {
     }
 
     #[test]
-    fn combined_ion_mobility_spectra_keep_their_order() {
-        let mut s = spectrum(Some(vec![1.0, 1.0, 2.0, 2.0]));
-        let before = s.clone();
+    fn mobility_and_quadrupole_range_are_sorted_with_their_peaks() {
+        let mut s = spectrum(Some(vec![1.0, 2.0, 3.0, 4.0]));
+        s.quadrupole_range = Some(QuadrupoleRangeArray {
+            lower: vec![10.0, 20.0, 30.0, 40.0],
+            upper: vec![11.0, 21.0, 31.0, 41.0],
+        });
         s.sort_by_mz();
-        assert_eq!(s, before);
+        assert_eq!(s.mz, [100.0, 200.0, 200.0, 300.0]);
+        assert_eq!(s.intensity, [1.0, 2.0, 4.0, 3.0]);
+        assert_eq!(s.ion_mobility.unwrap().values, [1.0, 3.0, 4.0, 2.0]);
+        let range = s.quadrupole_range.unwrap();
+        assert_eq!(range.lower, [10.0, 30.0, 40.0, 20.0]);
+        assert_eq!(range.upper, [11.0, 31.0, 41.0, 21.0]);
+
+        let mut unequal = spectrum(Some(vec![1.0]));
+        let before = unequal.clone();
+        unequal.sort_by_mz();
+        assert_eq!(unequal, before);
     }
 }

@@ -131,7 +131,7 @@ fn srm_transitions_are_chromatograms() {
         let run = rawbridge::open(&path).unwrap();
         assert!(run.is_empty(), "{name}");
         let notes = run.read_report().notes;
-        assert!(notes.iter().any(|n| n.contains("Run::chromatograms")));
+        assert!(notes.iter().any(|n| n.contains("The run has no spectra")));
         assert_eq!(count(&run, &ChromatogramKind::Tic), 1, "{name}");
         assert_eq!(count(&run, &ChromatogramKind::Srm), transitions, "{name}");
         for c in run.chromatograms().unwrap().iter().map(Result::unwrap) {
@@ -379,7 +379,10 @@ fn a_bad_denoising_rule_is_refused_at_open() {
         (r#"{"ms_levels": "2"}"#, "does nothing"),
     ] {
         let error = rawbridge::open_with(&path, &rule(json)).unwrap_err();
-        assert!(error.to_string().contains(what), "{json}: {error}");
+        assert_eq!(error.kind(), rawbridge::ErrorKind::InvalidInput);
+        let text = error.to_string();
+        assert!(text.starts_with("settings.denoise[0]: "), "{json}: {text}");
+        assert!(text.contains(what), "{json}: {text}");
     }
 }
 

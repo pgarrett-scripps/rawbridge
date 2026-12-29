@@ -3,31 +3,34 @@
 from os import PathLike
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self, SupportsIndex, final
+from typing import Any, Literal, NoReturn, Self, SupportsIndex, final, overload
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 __version__: str
 
+type _Path = str | bytes | PathLike[str] | PathLike[bytes]
 type _Unit = Literal["inverse_k0_vs_per_cm2", "drift_time_ms"]
 
-def open(path: str | PathLike[str], *, settings: dict[str, Any] | None = None) -> Run:
+def open(path: _Path, *, settings: dict[str, Any] | None = None) -> Run:
     """Open an acquisition. The format is detected from the content, not the file name.
 
     `settings` has the keys of the Rust `Settings`, for example
     `{"peak_picking": {"enabled": True}, "denoise": [{"ms_levels": "2-", "top_n": 150}]}`.
-    What is not named keeps its default. An unknown key or a wrong value is a `ValueError`.
+    What is not named keeps its default. An unknown key or a wrong value is an `InvalidInputError`,
+    also a `ValueError`, that names the setting. Numbers and booleans of numpy are accepted.
     """
 
-def detect(path: str | PathLike[str]) -> str:
+def detect(path: _Path) -> str:
     """Return the format of a path, as `Run.format` names it, without opening it."""
 
 @final
 class Run:
     """An open acquisition. Only the index is in memory; spectra are read when asked for.
 
-    One run can be read from several threads at once: reading does not hold the GIL.
+    One run can be read from several threads at once: reading does not hold the GIL. A run cannot
+    be pickled: open the path in each process. Its spectra can be.
     """
 
     @property
@@ -54,19 +57,24 @@ class Run:
     ) -> None: ...
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> Spectrum: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[Spectrum]: ...
     def __iter__(self) -> Spectra: ...
-    def get_metadata(self, index: SupportsIndex) -> Spectrum:
+    def __reduce__(self) -> NoReturn: ...
+    def header(self, index: SupportsIndex) -> Spectrum:
         """Read the spectrum at `index` without its peaks (`metadata_only` is set)."""
     def ms_level(self, ms_level: int) -> Spectra:
         """Iterate over the spectra of one MS level, with peaks.
 
-        The peaks of other levels are not decoded. Level 0 holds the spectra that are not
+        The peaks of other levels are not decoded. Level 1 includes SIM scans, which
+        `Spectrum.spectrum_type` tells from survey scans. Level 0 holds the spectra that are not
         mass spectra: those of a diode array detector (Waters, Agilent, mzML), with wavelengths in
         `mz`.
         """
     def headers(self) -> Spectra:
-        """Iterate over the metadata of every spectrum, without peaks."""
+        """Iterate over the spectra without their peaks: `header` of each."""
     def chromatograms(self) -> Chromatograms:
         """Return the chromatograms: TIC, SRM transitions, SIM ions, pump and detector traces.
 
@@ -146,7 +154,16 @@ class Spectrum:
         """The MS level, 1 for a survey spectrum.
 
         0 only for what is not a mass spectrum: a spectrum of a diode array detector, whose `mz`
-        holds wavelengths. A mass spectrum whose file states no level, or 0, has 1.
+        holds wavelengths. A mass spectrum whose file states no level, or 0, has 1. A SIM scan has 1
+        too: see `spectrum_type`.
+        """
+    @property
+    def spectrum_type(self) -> str | None:
+        """The PSI-MS spectrum type; `None` when the file does not say.
+
+        `"ms1"`, `"msn"`, `"sim"`, `"srm"`, `"crm"`, `"precursor_ion"`, `"constant_neutral_loss"`,
+        `"constant_neutral_gain"`, `"calibration"`, `"electromagnetic_radiation"`, `"absorption"`,
+        `"emission"`, or the PSI-MS name of another type.
         """
     @property
     def rt(self) -> float:
@@ -162,13 +179,17 @@ class Spectrum:
         """Whether the peaks are centroids; false for profile data."""
     @property
     def mz(self) -> NDArray[np.float64]:
-        """m/z values, ascending. With `ion_mobility` they can be ordered by mobility instead.
+        """m/z values, ascending. With `ion_mobility` they are not in m/z order: see `sorted_by_mz`.
 
         For a spectrum of a diode array detector (`ms_level` 0) these are wavelengths in nm.
         """
     @property
     def intensity(self) -> NDArray[np.float32]:
-        """Intensities, one per m/z value."""
+        """Intensities, one per m/z value.
+
+        timsTOF: normalized to an accumulation time of 100 ms, frame by frame. The intensities of
+        `Run.tdf()` are stored counts, not normalized.
+        """
     @property
     def ion_mobility(self) -> IonMobilityArray | None:
         """The ion mobility of every peak, when the spectrum has one."""
@@ -194,13 +215,13 @@ class Spectrum:
         """Ion injection time in milliseconds."""
     @property
     def tic(self) -> float | None:
-        """Total ion current."""
+        """Total ion current, from before `denoise`: the peaks can add up to less."""
     @property
     def base_peak_mz(self) -> float | None:
-        """m/z of the most intense peak."""
+        """m/z of the most intense peak, from before `denoise`."""
     @property
     def base_peak_intensity(self) -> float | None:
-        """Intensity of the most intense peak."""
+        """Intensity of the most intense peak, from before `denoise`."""
     @property
     def scan_window(self) -> tuple[float, float] | None:
         """The scanned m/z range (lower, upper)."""
@@ -220,6 +241,12 @@ class Spectrum:
         """Return a copy without the points of zero intensity.
 
         m/z, ion mobility and quadrupole range stay in step. `tic` and the base peak are unchanged.
+        """
+    def sorted_by_mz(self) -> Spectrum:
+        """Return a copy with the peaks in m/z order, for example for `numpy.searchsorted`.
+
+        Intensity, ion mobility and quadrupole range stay in step. Peaks of equal m/z keep their
+        order.
         """
     def __len__(self) -> int: ...
     def __bool__(self) -> Literal[True]: ...
@@ -310,7 +337,10 @@ class Chromatograms:
     """The chromatograms of a run, a sequence that reads each one when asked for."""
 
     def __len__(self) -> int: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> Chromatogram: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[Chromatogram]: ...
     def __iter__(self) -> ChromatogramIterator: ...
 
 @final
@@ -381,7 +411,10 @@ class MassAnalyzer:
 
 @final
 class ReadReport:
-    """What a run has read so far."""
+    """What a run has read so far. `str` gives the counts and the notes.
+
+    Every spectrum counts once, at the best it was read: with peaks, else without, else failed.
+    """
 
     @property
     def format(self) -> str | None:
@@ -394,16 +427,19 @@ class ReadReport:
         """Spectra read with peaks."""
     @property
     def metadata_only(self) -> int:
-        """Spectra read without peaks."""
+        """Spectra read only without peaks."""
     @property
     def by_ms_level(self) -> dict[int, int]:
-        """Spectra read, by MS level."""
+        """Spectra read with or without peaks, by MS level."""
     @property
     def failed(self) -> int:
         """Spectra that could not be read."""
     @property
     def failures(self) -> dict[str, int]:
         """Each kind of failure (digits masked) and how often it happened."""
+    @property
+    def centroided(self) -> int:
+        """Spectra that `peak_picking` centroided. The notes name the algorithm."""
     @property
     def dropped_peaks(self) -> int:
         """Peaks left out for an invalid m/z or intensity."""
@@ -437,7 +473,7 @@ class TdfReader:
     """
 
     @property
-    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "unknown"]:
+    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "prm_pasef", "unknown"]:
         """The acquisition type, from the MS/MS types of the frames."""
     @property
     def metadata(self) -> dict[str, int | float | str | bytes | None]:
@@ -480,7 +516,8 @@ class TdfReader:
         is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
 
         A mobility calibration that is not supported is an `UnsupportedError` when a spectrum is
-        read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` is `None`.
+        read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` and
+        `precursor_one_over_k0` are `None`.
         """
 
 @final
@@ -541,8 +578,13 @@ class PrecursorSpectra:
     @property
     def precursor_ids(self) -> NDArray[np.uint64]:
         """`Precursors.Id` of every spectrum."""
+    def find(self, precursor_id: int) -> int | None:
+        """Return the index of the spectrum of this precursor. None when it was not isolated."""
     def __len__(self) -> int: ...
+    @overload
     def __getitem__(self, index: SupportsIndex, /) -> PrecursorSpectrum: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> list[PrecursorSpectrum]: ...
 
 @final
 class PrecursorSpectrum:
@@ -567,8 +609,22 @@ class PrecursorSpectrum:
     def parent(self) -> int | None:
         """The survey frame."""
     @property
+    def rt(self) -> float | None:
+        """The retention time of the survey frame in seconds, when the file has the frame."""
+    @property
+    def polarity(self) -> Literal["positive", "negative", "unknown"]:
+        """The polarity of the precursor's MS2 frames."""
+    @property
+    def precursor_one_over_k0(self) -> float | None:
+        """The 1/K0 of the precursor's apex in V·s/cm².
+
+        `None` when the file has no apex, or when read with `ion_mobility=False`.
+        """
+    @property
     def windows(self) -> dict[str, NDArray[Any]]:
-        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`."""
+        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`: scans,
+        isolation window and collision energy.
+        """
     @property
     def frames(self) -> NDArray[np.uint64]:
         """The frame of each isolation, without the frames that have no points."""
@@ -577,7 +633,11 @@ class PrecursorSpectrum:
         """The TOF index of every peak, ascending."""
     @property
     def intensities(self) -> NDArray[np.uint64]:
-        """The summed counts of every peak, not normalized to an accumulation time."""
+        """The summed stored counts of every peak, not normalized to an accumulation time.
+
+        A run opened with `ddapasef_ms2` normalizes every frame to 100 ms before it merges. That can
+        change the more intense of two neighbouring points, so a few peaks can differ.
+        """
     @property
     def mz(self) -> NDArray[np.float64]:
         """The calibrated m/z of every peak."""

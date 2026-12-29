@@ -31,6 +31,7 @@ mod error;
 mod report;
 mod settings;
 mod spectrum;
+mod truncated;
 
 #[cfg(feature = "msc")]
 mod msc;
@@ -57,7 +58,7 @@ pub use settings::{
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
-    Precursor, QuadrupoleRangeArray, Spectrum,
+    Precursor, QuadrupoleRangeArray, Spectrum, SpectrumType,
 };
 
 use report::Recorder;
@@ -83,10 +84,13 @@ pub mod bruker {
     /// Open the frame-level reader of a timsTOF `.d` (or its `analysis.tdf`).
     pub fn open_tdf(path: impl AsRef<std::path::Path>) -> crate::Result<TdfReader> {
         let path = crate::detect::normalise(path.as_ref());
-        TdfReader::open(&path).map_err(|e| crate::Error::Reader {
-            path,
-            format: crate::Format::BrukerTdf,
-            message: e.to_string(),
+        TdfReader::open(&path).map_err(|e| {
+            let format = crate::Format::BrukerTdf;
+            crate::truncated::check(&path, format, None).unwrap_or_else(|| crate::Error::Reader {
+                path,
+                format,
+                message: e.to_string(),
+            })
         })
     }
 }
@@ -106,10 +110,10 @@ pub(crate) struct Remarks {
     pub(crate) peaks: usize,
     /// The file stores a profile signal and no centroids; the spectrum has no peaks.
     pub(crate) profile: bool,
-    /// The m/z array holds wavelengths (a diode array detector).
-    pub(crate) wavelengths: bool,
     /// Peaks removed by the denoising rules.
     pub(crate) denoised: usize,
+    /// `Settings::peak_picking` centroided the spectrum.
+    pub(crate) picked: bool,
 }
 
 /// How a run reads its spectra.
@@ -176,9 +180,8 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     let format = detect(path.as_ref())?;
     let path = detect::normalise(path.as_ref());
     let denoiser =
-        denoise::Denoiser::new(&settings.denoise).map_err(|reason| Error::Unsupported {
-            path: path.clone(),
-            format: Some(format),
+        denoise::Denoiser::new(&settings.denoise).map_err(|(rule, reason)| Error::Settings {
+            setting: format!("denoise[{rule}]"),
             reason,
         })?;
     let (backend, warnings) = with_warnings(|| backend(&path, format, settings));
@@ -189,32 +192,21 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         ..ReadReport::default()
     };
     backend.describe(&mut report);
-    report.notes.push(match format {
-        Format::Thermo => format!(
-            "read directly by rawbridge-thermo; centroid={}, include_sim={}, precursors={:?}",
-            settings.thermo.centroid,
-            settings.thermo.include_sim,
-            settings.thermo.precursors
-        ) + &match settings.peak_picking.msconvert_filter() {
-            Some(filter) if settings.thermo.centroid => {
-                format!("; scans without stored centroids: --filter \"{filter}\" (peak_picking)")
-            }
-            _ => String::new(),
-        },
-        _ => match settings.peak_picking.msconvert_filter() {
-            Some(filter) => format!(
-                "read through the msconvert-rs adapter (msconvert's conversion) with --filter \"{filter}\" (peak_picking)"
-            ),
-            None => "read through the msconvert-rs adapter (msconvert's conversion)".to_string(),
-        },
-    });
+    let source = match format {
+        Format::Thermo if settings.thermo.centroid => {
+            "Peaks are the centroids the instrument stored in the file."
+        }
+        Format::Thermo => "Scans recorded as profiles are returned as profiles.",
+        _ => "The file is converted as msconvert does.",
+    };
+    report.notes.push(source.into());
     report::add_warnings(&mut report, warnings);
     Ok(Run {
         path,
         format,
         settings: settings.clone(),
         backend,
-        recorder: Recorder::new(report),
+        recorder: Recorder::new(report, picker_note(format, settings)),
         denoiser,
         profile_not_denoised: std::sync::Once::new(),
         info: std::sync::OnceLock::new(),
@@ -223,6 +215,25 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
         #[cfg(feature = "bruker-frames")]
         tdf: std::sync::OnceLock::new(),
     })
+}
+
+/// What the read report says about the peak picking of `settings`, before the number of spectra it
+/// centroided. `None` when it centroids nothing.
+fn picker_note(format: Format, settings: &Settings) -> Option<String> {
+    let picking = &settings.peak_picking;
+    // profiles were asked for
+    if !picking.enabled || (format == Format::Thermo && !settings.thermo.centroid) {
+        return None;
+    }
+    let algorithm = match picking.algorithm {
+        PeakPickingAlgorithm::LocalMaximum => "msconvert's local maximum picker",
+        PeakPickingAlgorithm::Cwt => "msconvert's wavelet picker (CWT)",
+        PeakPickingAlgorithm::Gaussian => "rawbridge's Gaussian fit picker",
+    };
+    Some(format!(
+        "Profile spectra of MS levels {} are centroided by {algorithm}",
+        picking.ms_levels.trim()
+    ))
 }
 
 /// Instrument, software and start time of the acquisition at `path`, for a caller that needs no
@@ -250,7 +261,11 @@ pub(crate) fn print_warning(message: &str) {
 /// Run `f`; its result and the warnings the readers printed to stderr meanwhile.
 fn with_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[cfg(feature = "msc")]
-    return rawbridge_msdata::warning::collect(f);
+    {
+        let (out, warnings) = rawbridge_msdata::warning::collect(f);
+        let plain = |w: &String| rawbridge_msdata::warning::without_source(w).to_string();
+        (out, warnings.iter().map(plain).collect())
+    }
     // rawbridge-thermo, the only reader without the msconvert layer, prints nothing.
     #[cfg(not(feature = "msc"))]
     (f(), Vec::new())
@@ -269,12 +284,9 @@ fn backend(path: &Path, format: Format, settings: &Settings) -> Result<Box<dyn B
             (settings.bruker.ddapasef_ms2, format.vendor())
         {
             if !settings.combine_ion_mobility_spectra {
-                return Err(Error::Unsupported {
-                    path: path.to_path_buf(),
-                    format: Some(format),
-                    reason: "bruker.ddapasef_ms2 = per_precursor needs \
-                             combine_ion_mobility_spectra = true"
-                        .into(),
+                return Err(Error::Settings {
+                    setting: "bruker.ddapasef_ms2".into(),
+                    reason: "per_precursor needs combine_ion_mobility_spectra = true".into(),
                 });
             }
             let per_frame = msc::MscBackend::open(path, format, settings)?;
@@ -294,6 +306,7 @@ fn failure_kind(e: &Error) -> String {
     let text = match e {
         Error::Spectrum { message, .. } => message.clone(),
         Error::Decode { source, .. } => source.to_string(),
+        Error::Truncated { detail, .. } => detail.clone(),
         other => other.to_string(),
     };
     text.chars()
@@ -328,7 +341,7 @@ impl Run {
         if index >= len {
             return Err(Error::IndexOutOfRange { index, len });
         }
-        self.count(self.read(index, peaks))
+        self.count(index, self.read(index, peaks))
     }
 
     /// The spectrum at `index < len` and what to report about it, not counted in the read
@@ -376,18 +389,21 @@ impl Run {
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
-    fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
+    fn count(&self, index: usize, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
             Ok((mut s, mut remarks)) => {
-                s.sort_by_mz();
+                // a combined frame keeps the order of its mobility scans
+                if s.ion_mobility.is_none() {
+                    s.sort_by_mz();
+                }
                 remarks.denoised = self.denoise(&mut s);
-                if self.recorder.ok(&s, remarks) {
+                if self.recorder.ok(index, &s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
                 }
                 Ok(s)
             }
             Err(e) => {
-                self.recorder.failed(failure_kind(&e));
+                self.recorder.failed(index, &failure_kind(&e));
                 Err(e)
             }
         }
@@ -443,9 +459,10 @@ impl Run {
     /// The spectra of one MS level in order, with peaks: the ones [`Run::spectra`] yields at that
     /// level. The peaks of other levels are not asked for.
     ///
-    /// The read report counts each spectrum yielded once, and the spectra of other levels not at
-    /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
+    /// The read report counts the spectra yielded, and those of other levels not at all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
+    ///
+    /// Level 1 includes SIM scans; [`Spectrum::spectrum_type`] tells them from survey scans.
     ///
     /// Level 0 holds the spectra that are not mass spectra: those of a diode array detector (Waters,
     /// Agilent, mzML), with wavelengths in `mz`.
@@ -467,7 +484,7 @@ impl Run {
             Some(level) => level,
             None => match self.read(index, false) {
                 Ok((s, _)) => s.ms_level,
-                Err(e) => return self.count(Err(e)).map(Some),
+                Err(e) => return self.count(index, Err(e)).map(Some),
             },
         };
         if level != ms_level {
@@ -527,10 +544,12 @@ impl Run {
         self.tdf
             .get_or_init(|| bruker::TdfReader::open(&self.path).map_err(|e| e.to_string()))
             .as_ref()
-            .map_err(|message| Error::Reader {
-                path: self.path.clone(),
-                format: self.format,
-                message: message.clone(),
+            .map_err(|message| {
+                truncated::check(&self.path, self.format, None).unwrap_or_else(|| Error::Reader {
+                    path: self.path.clone(),
+                    format: self.format,
+                    message: message.clone(),
+                })
             })
     }
 }
@@ -553,7 +572,11 @@ mod tests {
                     rawbridge_msdata::warning::warn("before the error");
                     return Err(Error::IndexOutOfRange { index, len: 0 });
                 }
-                Ok((Spectrum::default(), Remarks::default()))
+                let s = Spectrum {
+                    ms_level: 1,
+                    ..Spectrum::default()
+                };
+                Ok((s, Remarks::default()))
             }
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
@@ -565,14 +588,17 @@ mod tests {
                 unreachable!()
             }
         }
-        let mut report = ReadReport::default();
+        let mut report = ReadReport {
+            spectra: 4,
+            ..ReadReport::default()
+        };
         report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
         let run = Run {
             path: "test".into(),
             format: Format::Mgf,
             settings: Settings::default(),
             backend: Box::new(Warning),
-            recorder: Recorder::new(report),
+            recorder: Recorder::new(report, None),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
             info: std::sync::OnceLock::new(),
@@ -650,12 +676,16 @@ mod tests {
     }
 
     fn run_of(backend: impl super::Backend + 'static) -> super::Run {
+        let report = super::ReadReport {
+            spectra: backend.len(),
+            ..super::ReadReport::default()
+        };
         super::Run {
             path: "test".into(),
             format: super::Format::Mgf,
             settings: super::Settings::default(),
             backend: Box::new(backend),
-            recorder: super::Recorder::new(super::ReadReport::default()),
+            recorder: super::Recorder::new(report, None),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
             info: std::sync::OnceLock::new(),
@@ -773,6 +803,32 @@ mod tests {
     }
 
     #[test]
+    fn a_spectrum_counts_once_at_its_best() {
+        let run = run_of(Levels::default());
+        let counts = || {
+            let r = run.read_report();
+            assert_eq!(
+                r.by_ms_level.values().sum::<usize>(),
+                r.read + r.metadata_only
+            );
+            assert_eq!(r.failures.values().sum::<usize>(), r.failed);
+            (r.read, r.metadata_only, r.failed, r.dropped_peaks)
+        };
+        // index 5: the peaks fail, then the metadata are read; index 4 fails always
+        assert!(run.get(5).is_err() && run.get(4).is_err() && run.get(4).is_err());
+        assert_eq!(counts(), (0, 0, 2, 0));
+        assert!(run.get_metadata(5).is_ok() && run.get(5).is_err());
+        assert_eq!(counts(), (0, 1, 1, 0));
+        assert_eq!(run.headers().filter(Result::is_ok).count(), 5);
+        assert_eq!(counts(), (0, 5, 1, 0));
+        for _ in 0..2 {
+            assert_eq!(run.spectra().filter(Result::is_ok).count(), 4);
+            assert_eq!(counts(), (4, 1, 1, 4));
+            assert!(run.get_metadata(0).is_ok());
+        }
+    }
+
+    #[test]
     fn find_gives_the_first_spectrum_with_the_id() {
         let run = run_of(Levels::default());
         let found: Vec<_> = ["a", "b", "c", "d", "e"].map(|id| run.find(id)).into();
@@ -781,7 +837,11 @@ mod tests {
             assert_eq!(run.find(absent), None, "{absent:?}");
         }
         // nothing was read
-        assert_eq!(run.read_report(), super::ReadReport::default());
+        let report = run.read_report();
+        assert_eq!(
+            (report.read, report.metadata_only, report.failed),
+            (0, 0, 0)
+        );
     }
 
     /// A reader that prints with `eprintln!` hides the warning from library users.

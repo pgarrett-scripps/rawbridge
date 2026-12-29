@@ -75,12 +75,12 @@ pub struct FrameInfo {
 }
 
 impl FrameInfo {
-    /// MS level from `MsMsType`, as timsrust maps it: 0 is MS1, 8 (ddaPASEF) and
-    /// 9 (diaPASEF) are MS2, anything else is unknown.
+    /// MS level from `MsMsType`: 0 is MS1, 8 (ddaPASEF), 9 (diaPASEF) and 10 (prmPASEF) are MS2,
+    /// anything else is unknown.
     pub fn ms_level(&self) -> Option<u8> {
         match self.msms_type {
             0 => Some(1),
-            8 | 9 => Some(2),
+            8..=10 => Some(2),
             _ => None,
         }
     }
@@ -94,12 +94,14 @@ impl FrameInfo {
     }
 }
 
-/// Acquisition mode inferred from `Frames.MsMsType`, as timsrust does: ddaPASEF
-/// if any frame is type 8, else diaPASEF if any frame is type 9.
+/// Acquisition mode inferred from `Frames.MsMsType`: ddaPASEF if any frame is type 8, else
+/// diaPASEF if any is type 9, as timsrust does, else prmPASEF if any is type 10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AcquisitionType {
     DdaPasef,
     DiaPasef,
+    PrmPasef,
     Unknown,
 }
 

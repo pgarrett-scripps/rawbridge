@@ -47,6 +47,14 @@ pub enum Error {
         /// What is unsupported.
         reason: String,
     },
+    /// A setting has a value that cannot be used, whatever the file.
+    #[error("settings.{setting}: {reason}")]
+    Settings {
+        /// The setting, such as `peak_picking.ms_levels`.
+        setting: String,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// The reader rejected the file or a spectrum in it.
     #[error("{}: {format}: {message}", path.display())]
     Reader {
@@ -87,6 +95,25 @@ pub enum Error {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
+    /// The file is shorter than its own content says: a copy or a download that stopped early.
+    #[error(
+        "{}: {format}: {}{detail}. The file is shorter than it should be; copy it again",
+        path.display(),
+        index.map(|i| format!("spectrum {i}: ")).unwrap_or_default()
+    )]
+    Truncated {
+        /// The path.
+        path: PathBuf,
+        /// The format.
+        format: Format,
+        /// The spectrum index, when one spectrum failed; `None` when opening failed.
+        index: Option<usize>,
+        /// What is missing.
+        detail: String,
+        /// The reader's error, when it has a type (a `rawbridge_thermo::Error`, to downcast).
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
     /// A chromatogram could not be read.
     #[error("{}: chromatogram {index}: {message}", path.display())]
     Chromatogram {
@@ -120,7 +147,8 @@ pub enum ErrorKind {
     Corrupt,
     /// The format, a version or a mode inside the file is not supported.
     Unsupported,
-    /// The caller asked for something that does not exist (an index past the end).
+    /// The caller asked for something that does not exist (an index past the end) or gave a setting
+    /// a value that cannot be used.
     InvalidInput,
     /// Anything else.
     Other,
@@ -135,7 +163,8 @@ impl Error {
             | Error::FeatureDisabled { .. }
             | Error::Unsupported { .. } => ErrorKind::Unsupported,
             Error::Decode { kind, .. } => *kind,
-            Error::IndexOutOfRange { .. } => ErrorKind::InvalidInput,
+            Error::Truncated { .. } => ErrorKind::Corrupt,
+            Error::IndexOutOfRange { .. } | Error::Settings { .. } => ErrorKind::InvalidInput,
             Error::Reader { .. } | Error::Spectrum { .. } | Error::Chromatogram { .. } => {
                 ErrorKind::Other
             }

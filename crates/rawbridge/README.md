@@ -127,13 +127,15 @@ so later scans of another analyzer have none. Waters: always `None` (pwiz's Wate
 configuration has no components).
 
 Errors are one `thiserror` enum, `Error`, that fails closed and names the path: `Io`,
-`UnknownFormat`, `FeatureDisabled` (names the cargo feature to enable), `Unsupported`, `Reader`,
-`Spectrum`, `Decode`, `IndexOutOfRange`. `Decode` keeps a reader's typed error as its `source`
+`UnknownFormat`, `FeatureDisabled` (names the cargo feature to enable), `Unsupported`, `Truncated`,
+`Reader`, `Spectrum`, `Decode`, `Chromatogram`. Two are about the caller and name what was given:
+`Settings` (the setting) and `IndexOutOfRange`. `Decode` keeps a reader's typed error as its `source`
 (Thermo: a `rawbridge_thermo::Error` to downcast) with a category; `Error::kind()` gives every
 error's `ErrorKind` (`Io`, `Corrupt`, `Unsupported`, `InvalidInput`, `Other`). A spectrum that
 fails to decode is an `Err` item; the stream goes on.
 
-`ReadReport` (serde): spectra in the run, read, metadata-only, by MS level, failed with each
+`ReadReport` (serde) counts every spectrum once, at the best it was read (with peaks, else metadata
+only, else failed), however often it is read: spectra in the run, read, metadata-only, by MS level, failed with each
 failure kind and count, dropped peaks, spectra returned empty although the file has a profile for them
 (`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions
@@ -237,7 +239,8 @@ centroiding. The limits of a rule apply in this order:
 ```
 
 The rules only remove peaks, with their ion mobility and quadrupole range. Profile spectra are left as
-they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. msconvert's own filters are in
+they are, with a warning. `ReadReport::denoised_peaks` counts what was removed. `tic` and the base peak stay
+those from before. msconvert's own filters are in
 `rawbridge convert --filter`.
 
 ### One MS2 spectrum per ddaPASEF precursor (`bruker.ddapasef_ms2`)
@@ -251,8 +254,10 @@ in a peak, weighted by their counts. `rt` is that of the survey frame. `ion_mobi
 peaks without 1/K0; with `precursor_spectra` the mobility calibration is then not read at all, so a run
 whose calibration is not supported still gives its spectra. The run needs it for its other values.
 
-`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` gives the same spectra in TOF indices and
-stored counts, for a caller with its own m/z scale. `rawbridge convert` has no such option.
+`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` merges the same frames in TOF indices and
+stored counts, for a caller with its own m/z scale. The peaks can differ: the run normalizes every
+frame to 100 ms before it merges, which can change the more intense of two neighbouring points (in 58
+of 13,052 precursors of one run). `rawbridge convert` has no such option.
 
 ### Centroiding profile spectra (`peak_picking`)
 
@@ -268,8 +273,8 @@ conversion with:
 | `cwt` | `--filter "peakPicking cwt msLevel=<ms_levels>"` |
 | `gaussian` | `--filter "peakPicking gaussian msLevel=<ms_levels>"`, in `rawbridge convert` only |
 
-`PeakPickingSettings::msconvert_filter()` returns that filter, and the read report's notes name
-it. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
+`PeakPickingSettings::msconvert_filter()` returns that filter. The read report's notes name the
+algorithm, and `ReadReport::centroided` counts the spectra it centroided. Spectra already centroided, and MS levels outside `ms_levels`, pass through unchanged. Except
 for `gaussian`, this is pwiz's own peak picking, on every vendor's files. It never returns stored vendor centroids; those
 are what `rawbridge convert --filter "peakPicking vendor"` writes (see docs/DIFFERENCES.md, also for
 the PSM comparison).
@@ -307,6 +312,24 @@ Agilent All Ions, Mobilion, Bruker bbCID), UIMF, and constant neutral loss scans
 placeholder selected ion there (the middle of the scan window, or the loss), and so does
 `rawbridge convert`; the library does not pass it on. The isolation window, activation and collision
 energy are returned as the file has them.
+
+### MS level and spectrum type
+
+A SIM scan has MS level 1, so `Run::ms_level(1)` returns it among the survey scans.
+`Spectrum::spectrum_type`, a PSI-MS spectrum type term (`Ms1`, `Msn`, `Sim`, `Srm`, ...), tells them apart;
+it is `None` when the file does not say. To leave SIM scans out:
+
+```rust
+let surveys = run.ms_level(1).filter(|s| !matches!(s, Ok(s) if s.spectrum_type == Some(SpectrumType::Sim)));
+```
+
+`thermo.include_sim = false` leaves them out of a Thermo run altogether.
+
+### Order of the peaks
+
+Peaks are in m/z order, except in a spectrum with `ion_mobility`: a combined frame keeps the order msconvert
+writes, mostly by mobility. `Spectrum::sort_by_mz()` puts such a spectrum in m/z order, with its mobility and
+quadrupole range in step.
 
 ## Layering
 

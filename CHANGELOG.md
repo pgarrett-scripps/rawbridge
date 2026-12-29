@@ -26,10 +26,26 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: basic denoising,** `Settings::denoise`, off by default: rules by MS level for centroided spectra, by
   absolute or relative intensity, the most intense peaks, or the most intense of every m/z window.
 
+- **Library: `Spectrum::spectrum_type`**, the PSI-MS spectrum type: a SIM scan has MS level 1 and could not be told from a
+  survey scan. **`Spectrum::sort_by_mz`** (Python `sorted_by_mz()`) puts the peaks of a combined ion mobility frame in m/z
+  order.
+- **Library: a file cut short is `Error::Truncated`**, of kind `Corrupt` (Python `CorruptError`), for Thermo, timsTOF and mzML.
+  The message says to copy the file again.
+- **Library: the read report counts every spectrum once**, however often it is read. It also counts the spectra that peak picking centroided and names the algorithm; its notes are plain
+  sentences, and Python's `str(report)` prints them.
+
+- **Library: a setting that cannot be used is `Error::Settings`**, of kind `InvalidInput`, and names the setting. It was
+  `Unsupported`, as if the file were at fault.
+- **Python: easier to use.** `help()` has the texts of the type stubs. A wrong setting says which one, what it takes and
+  what it was given, always as a `ValueError`; numpy numbers are accepted. `Spectrum`, `Precursor`, `Chromatogram` and
+  `RunInfo` can be pickled. `run[2:5]` is a list of spectra. `get_metadata(i)` is now `header(i)`.
+
 - **timsTOF: one MS2 spectrum per ddaPASEF precursor**, summed over its frames, with the mobility of every
   peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
   `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.
   `PrecursorMerging::ion_mobility = false` reads them without 1/K0, also when the mobility calibration is not supported.
+  A merged spectrum has the retention time, polarity and 1/K0 of its precursor, and `find` looks one up by precursor id.
+- **timsTOF: `TdfReader::acquisition_type` knows prmPASEF,** and `FrameInfo::ms_level` gives 2 for its MS/MS frames. They were unknown.
 - **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
   copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
 

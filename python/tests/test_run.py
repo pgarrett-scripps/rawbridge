@@ -1,8 +1,13 @@
 import ast
+import copy
 import gc
+import inspect
+import multiprocessing
+import os
+import pickle
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -62,11 +67,60 @@ def test_index(timstof: Path) -> None:
         with pytest.raises(IndexError, match="out of range"):
             run[index]
         with pytest.raises(IndexError):
-            run.get_metadata(index)
+            run.header(index)
+    with pytest.raises(IndexError, match="out of range"):
+        run[10**30]
     with pytest.raises(TypeError):
         run["0"]  # ty: ignore[invalid-argument-type]
+
+
+def test_slices(timstof: Path) -> None:
+    run = rawbridge.open(timstof)
+    n = len(run)
+    for part in (slice(2, 5), slice(None, 3), slice(-2, None), slice(6, 1, -2), slice(n, n + 5)):
+        spectra = run[part]
+        assert isinstance(spectra, list)
+        assert [s.index for s in spectra] == list(range(n))[part]
+    assert len(run[1:2][0]) == len(run[1]) > 0
+    chromatograms = run.chromatograms()
+    assert [c.index for c in chromatograms[:2]] == [0, 1]
+    merged = run.tdf().precursor_spectra()
+    assert [p.precursor_id for p in merged[1:3]] == merged.precursor_ids[1:3].tolist()
+
+
+def test_a_number_out_of_range(timstof: Path) -> None:
+    run = rawbridge.open(timstof)
+    tdf = run.tdf()
+    for level in (-1, 256, 10**30):
+        with pytest.raises(ValueError, match=f"ms_level must be from 0 to 255, got {level}"):
+            run.ms_level(level)
+        with pytest.raises(ValueError, match="ms_level"):
+            tdf.frames(ms_level=level)
+    for frame in (-1, 10**30):
+        with pytest.raises(KeyError, match=f"no frame {frame}"):
+            tdf.frame(frame)
+    with pytest.raises(ValueError, match="smoothing_window must be from 0 .*, got -1"):
+        tdf.precursor_spectra(smoothing_window=-1)
+    with pytest.raises(ValueError, match="centroiding_window"):
+        tdf.precursor_spectra(centroiding_window=-1)
+    merged = tdf.precursor_spectra()
+    assert (merged.find(-1), merged.find(10**30)) == (None, None)
     with pytest.raises(TypeError):
-        run[0:2]  # ty: ignore[invalid-argument-type]
+        run.ms_level("2")  # ty: ignore[invalid-argument-type]
+
+
+def test_paths(mzml: Path) -> None:
+    for path in (str(mzml), os.fsencode(mzml), mzml):
+        assert rawbridge.open(path).path == mzml
+        assert rawbridge.detect(path) == "mzML"
+    for call in (rawbridge.open, rawbridge.detect):
+        with pytest.raises(FileNotFoundError, match="the path is empty"):
+            call("")
+        with pytest.raises(FileNotFoundError, match="expanduser") as raised:
+            call("~/no-such-folder/a.raw")
+        assert raised.value.filename == "~/no-such-folder/a.raw"
+        with pytest.raises(TypeError, match="not int"):
+            call(3)  # ty: ignore[invalid-argument-type]
 
 
 def test_headers_and_find(timstof: Path) -> None:
@@ -126,8 +180,130 @@ def test_unknown_settings(timstof: Path) -> None:
         with pytest.raises(ValueError, match=key) as raised:
             rawbridge.open(timstof, settings=settings)
         assert "line" not in str(raised.value)
-    with pytest.raises(TypeError):
-        rawbridge.open(timstof, settings={"thermo": object()})
+
+
+def test_a_wrong_setting_is_named(timstof: Path) -> None:
+    itself: dict[str, object] = {}
+    itself["thermo"] = itself
+    window = {"n": 10, "width": "x"}
+    for settings, text in (
+        ({"peak_picking": True}, "settings.peak_picking: expected a dictionary, got True"),
+        (
+            {"peak_picking": {"enabled": "yes"}},
+            "settings.peak_picking.enabled: expected True or False, got 'yes'",
+        ),
+        (
+            {"peak_picking": {"ms_levels": 2}},
+            "settings.peak_picking.ms_levels: expected text, got 2",
+        ),
+        (
+            {"peak_picking": {"enabled": True, "ms_levels": "foo"}},
+            'settings.peak_picking.ms_levels: "foo" must be a level or a range of levels',
+        ),
+        ({"peak_picking": {"algorithm": "best"}}, "settings.peak_picking.algorithm: unknown value"),
+        ({"peak_pickin": {}}, "settings: unknown key `peak_pickin`"),
+        ({"thermo": {"centroids": True}}, "settings.thermo: unknown key `centroids`"),
+        ({"denoise": {"top_n": 5}}, "settings.denoise: expected a list, got {'top_n': 5}"),
+        (
+            {"denoise": [{"top_n": 5}, {"top_n": -1}]},
+            "settings.denoise[1].top_n: expected a whole number of 0 or more, got -1",
+        ),
+        (
+            {"denoise": [{"top_n_per_window": window}]},
+            "settings.denoise[0].top_n_per_window.width: expected a number, got 'x'",
+        ),
+        ({"denoise": [{"min_intensity": -1}]}, "settings.denoise[0]: min_intensity must be 0"),
+        ({"denoise": [{"min_intensity": float("nan")}]}, "settings.denoise[0].min_intensity: "),
+        ({"sciex": {"sample": 1.5}}, "settings.sciex.sample: expected a whole number"),
+        ({"sciex": {"sample": 10**30}}, "settings.sciex.sample: expected a finite number"),
+        ({"thermo": object()}, "settings.thermo: expected text, a number"),
+        ({"thermo": None}, "settings.thermo: expected a dictionary, got None"),
+        ({"bruker": {"ddapasef_ms2": 1}}, 'settings.bruker.ddapasef_ms2: expected "per_frame", '),
+        ({"bruker": {"ddapasef_ms2": "x"}}, "settings.bruker.ddapasef_ms2: unknown value `x`"),
+        ({1: 2}, "settings: a key must be text, got 1"),
+        ([1], "settings: expected a dictionary, got [1]"),
+        (itself, "nested too deeply"),
+        (
+            {
+                "combine_ion_mobility_spectra": False,
+                "bruker": {"ddapasef_ms2": {"per_precursor": {}}},
+            },
+            "settings.bruker.ddapasef_ms2: per_precursor needs combine_ion_mobility_spectra",
+        ),
+    ):
+        with pytest.raises(rawbridge.InvalidInputError) as raised:
+            rawbridge.open(timstof, settings=settings)  # ty: ignore[invalid-argument-type]
+        assert isinstance(raised.value, ValueError)
+        assert text in str(raised.value)
+
+
+def test_numpy_values_in_settings(timstof: Path) -> None:
+    rule = {"ms_levels": np.str_("1-"), "top_n": np.int64(5), "min_intensity": np.float32(1.5)}
+    settings = {"combine_ion_mobility_spectra": np.bool_(True), "denoise": (rule,)}
+    used = rawbridge.open(timstof, settings=settings).settings_used()
+    assert used["combine_ion_mobility_spectra"] is True
+    assert (used["denoise"][0]["top_n"], used["denoise"][0]["min_intensity"]) == (5, 1.5)
+    # what a run used can be given back
+    assert rawbridge.open(timstof, settings=used).settings_used() == used
+
+
+def same(a: object, b: object) -> bool:
+    """Whether every public value of `a` and `b` is equal, arrays bit for bit."""
+    if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+        return a.dtype == b.dtype and a.tobytes() == b.tobytes()
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
+    if not type(a).__module__.startswith("rawbridge"):
+        return a == b
+    names = [n for n in dir(a) if not n.startswith("_") and not callable(getattr(a, n))]
+    return len(names) > 0 and all(same(getattr(a, n), getattr(b, n)) for n in names)
+
+
+def test_pickling(timstof: Path, mzml: Path) -> None:
+    for path in (timstof, mzml):
+        with rawbridge.open(path) as run:
+            values: list[object] = [
+                run[0],
+                run[-1],
+                run.header(0),
+                run.info,
+                run.chromatograms()[0],
+            ]
+            values += next(run.ms_level(2)).precursors
+        for value in values:
+            for protocol in (2, pickle.HIGHEST_PROTOCOL):
+                assert same(value, pickle.loads(pickle.dumps(value, protocol)))
+            assert same(value, copy.deepcopy(value))
+    assert values[-1] == pickle.loads(pickle.dumps(values[-1]))
+    run = rawbridge.open(timstof)
+    assert not same(run[0], run[1])
+
+
+def test_pickling_keeps_the_quadrupole_range() -> None:
+    run = rawbridge.open(vendor_file("Waters", "SONAR_Short.raw"))
+    s = next(s for s in run if len(s))
+    assert s.quadrupole_range is not None
+    assert same(s, pickle.loads(pickle.dumps(s)))
+
+
+def test_a_run_cannot_be_pickled(timstof: Path) -> None:
+    with pytest.raises(TypeError, match="open the path in each process"):
+        pickle.dumps(rawbridge.open(timstof))
+
+
+def read_first(path: Path) -> tuple[rawbridge.Spectrum, rawbridge.RunInfo]:
+    """Run in another process."""
+    with rawbridge.open(path) as run:
+        return run[0], run.info
+
+
+def test_a_process_returns_a_spectrum(timstof: Path) -> None:
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        spectrum, info = pool.submit(read_first, timstof).result()
+    run = rawbridge.open(timstof)
+    assert same(spectrum, run[0]) and same(info, run.info)
 
 
 def test_missing_file(tmp_path: Path) -> None:
@@ -218,7 +394,7 @@ def test_reading_releases_the_gil(timstof: Path) -> None:
         # no read holds the GIL for the 5 ms after which Python asks a thread to give it up,
         # so ticks alone prove little; closing in one thread while others read must not hang
         with ThreadPoolExecutor(4) as pool:
-            reads = [pool.submit(run.get_metadata, i % len(run)) for i in range(400)]
+            reads = [pool.submit(run.header, i % len(run)) for i in range(400)]
             run.close()
             done = [r.exception() for r in reads]
     finally:
@@ -248,6 +424,24 @@ def test_stubs_name_what_is_there() -> None:
         public = {name for name in members if not name.startswith("_")}
         assert {name for name in described if not name.startswith("_")} == public, node.name
         assert described <= set(members), node.name
+
+
+def test_help_is_the_text_of_the_stubs() -> None:
+    package = Path(rawbridge.__file__).parent
+    stub = ast.parse((package / "_rawbridge.pyi").read_text("utf-8"))
+    compared = 0
+    for node in stub.body:
+        if not isinstance(node, ast.ClassDef | ast.FunctionDef):
+            continue
+        there = getattr(rawbridge, node.name)
+        assert inspect.getdoc(there) == ast.get_docstring(node), node.name
+        for member in node.body if isinstance(node, ast.ClassDef) else ():
+            if isinstance(member, ast.FunctionDef) and not member.name.startswith("_"):
+                name = f"{node.name}.{member.name}"
+                text = ast.get_docstring(member)
+                assert text and inspect.getdoc(getattr(there, member.name)) == text, name
+                compared += 1
+    assert compared > 100
 
 
 def test_info(timstof: Path) -> None:
@@ -293,6 +487,39 @@ def test_quadrupole_range_stays_with_its_peaks() -> None:
     assert len(dropped.quadrupole_range.lower) == len(dropped) < len(s)
 
 
+def test_sorted_by_mz_keeps_the_arrays_in_step(timstof: Path) -> None:
+    s = rawbridge.open(timstof)[0]
+    assert s.ion_mobility is not None
+    assert np.any(np.diff(s.mz) < 0)
+    by_mz = s.sorted_by_mz()
+    order = np.argsort(s.mz, kind="stable")
+    assert by_mz.ion_mobility is not None
+    assert np.array_equal(by_mz.mz, s.mz[order])
+    assert np.array_equal(by_mz.intensity, s.intensity[order])
+    assert np.array_equal(by_mz.ion_mobility.values, s.ion_mobility.values[order])
+    assert by_mz.tic == s.tic
+
+
+def test_spectrum_type(timstof: Path) -> None:
+    run = rawbridge.open(timstof)
+    assert {(s.ms_level, s.spectrum_type) for s in run} == {(1, "ms1"), (2, "msn")}
+
+
+@pytest.mark.parametrize("keep", [0.5, 0.98])
+def test_a_cut_file_is_corrupt(timstof: Path, mzml: Path, tmp_path: Path, keep: float) -> None:
+    folder = tmp_path / "cut.d"
+    shutil.copytree(timstof, folder)
+    shutil.copy(mzml, tmp_path / "cut.mzML")
+    for path, data in (
+        (folder, folder / "analysis.tdf_bin"),
+        (tmp_path / "cut.mzML", tmp_path / "cut.mzML"),
+    ):
+        content = data.read_bytes()
+        data.write_bytes(content[: int(len(content) * keep)])
+        with pytest.raises(rawbridge.CorruptError, match="copy it again"):
+            list(rawbridge.open(path))
+
+
 def test_denoise(timstof: Path) -> None:
     run = rawbridge.open(timstof, settings={"denoise": [{"ms_levels": "1", "top_n": 5}]})
     assert len(run[0]) == 5
@@ -306,7 +533,11 @@ def test_repr(timstof: Path) -> None:
     assert "ms_level=2" in repr(s)
     assert "charge=" in repr(s.precursors[0])
     assert "values" in repr(s.ion_mobility)
-    assert "read=1" in repr(run.read_report())
+    report = run.read_report()
+    assert "read=1," in repr(report)
+    run[s.index]
+    assert run.read_report().read == 1
+    assert all(note in str(report) for note in report.notes)
 
 
 def test_reader_warnings_are_python_warnings_once(capfd: pytest.CaptureFixture[str]) -> None:
