@@ -19,8 +19,7 @@
 //!
 //! Layering: Thermo `.raw` is read directly through `rawbridge-thermo`; timsTOF frames come
 //! directly from `rawbridge-bruker` ([`Run::tdf`], [`bruker`]); every other format, and the
-//! Bruker spectra view, goes through msconvert-rs's parity-tested reader adapters. See the
-//! README for why.
+//! Bruker spectra view, goes through the adapters `rawbridge convert` uses. See the README for why.
 //!
 //! rawbridge is not affiliated with or endorsed by Thermo Fisher Scientific, Bruker, Waters,
 //! SCIEX, Agilent or Shimadzu.
@@ -64,7 +63,7 @@ pub use spectrum::{
 use report::Recorder;
 use std::path::{Path, PathBuf};
 
-/// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`, formerly sage-plus-tdf),
+/// timsTOF frame-level access: the TDF/TSF reader of `rawbridge-bruker` (module `tdf`),
 /// re-exported whole. `TdfReader` is `Send + Sync` and reads frames through `&self`.
 ///
 /// Frames and PASEF/diaPASEF metadata are returned as stored. The one thing computed from them is the MS2
@@ -92,7 +91,7 @@ pub mod bruker {
     }
 }
 
-/// A msconvert-rs spectrum as a rawbridge [`Spectrum`]: the conversion the adapter-backed formats
+/// A spectrum of the msconvert layer as a [`Spectrum`]: the conversion the adapter-backed formats
 /// use. For tests that compare against msconvert in memory.
 #[cfg(feature = "msc")]
 #[doc(hidden)]

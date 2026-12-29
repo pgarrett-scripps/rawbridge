@@ -120,7 +120,7 @@ for c in run.chromatograms()?.iter() {
 is the last analyzer of the instrument configuration msconvert assigns the scan (its
 `instrumentConfigurationRef`), so a Q-TOF scan is `Tof`, and on an Orbitrap Fusion an FTMS scan
 is `Orbitrap` and an ITMS scan `RadialEjectionLinearIonTrap`. Thermo follows ProteoWizard
-exactly, through `rawbridge_thermo::pwiz` (shared with msconvert-rs's Thermo adapter): the
+exactly, through `rawbridge_thermo::pwiz` (shared with the Thermo adapter): the
 model comes from the InstID block, and a file whose model pwiz does not recognise (anonymised
 files) gets FT-ICR for FTMS scans and a single configuration from the first scan's analyzer,
 so later scans of another analyzer have none. Waters: always `None` (pwiz's Waters
@@ -162,7 +162,7 @@ From content, not the extension:
 | HDF5 file with mz5's datasets (`FileInformation`, `Run`, ...) | mz5 (feature `mzmlb`) |
 | `<mzML` / `<indexedmzML` in the first 64 KiB | mzML |
 | a `BEGIN IONS` line | MGF |
-| `.wiff2` extension (no fixed signature) | SCIEX WIFF2 (recognised, refused as unsupported, as msconvert-rs does) |
+| `.wiff2` extension (no fixed signature) | SCIEX WIFF2 (recognised, refused as unsupported, as `rawbridge convert` does) |
 
 ## Features
 
@@ -283,7 +283,7 @@ full MS1, SIM and MSn scans. `thermo.centroid = false` returns every profile and
 build with the `thermo` feature alone has no picker and refuses `enabled = true`; any other format's
 feature, or `thermo-msconvert`, brings it in.
 
-Measured (`tests/equality.rs`): equal to msconvert-rs with the same filter on Waters MSe_Short,
+Measured (`tests/equality.rs`): equal to `rawbridge convert` with the same filter on Waters MSe_Short,
 Minimal_DDA, HDDDA_Short_noLM, DDA_IsolationWindow and Agilent RS080806_APCI_PIscan_CE35 (170
 MS2, all centroided); equal to pwiz 3.0.26121 itself on RS080806 (local maximum, 170 of 170) and
 MSe_Short (local maximum and CWT). One known difference from pwiz: Waters drift-bin (ion
@@ -324,7 +324,7 @@ energy are returned as the file has them.
   (`TdfReader::precursor_spectra`), with the same peaks as sage-plus. The simple spectra view of a `.d` (`Run::get`) is msconvert's: per frame / per precursor
   with `combine_ion_mobility_spectra`, else per TIMS scan.
 - **Everything else** (Waters, SCIEX, Agilent, Shimadzu, Mobilion, Bruker BAF/TSF, mzML, mzMLb, MGF, and
-  the Bruker spectra view): msconvert-rs's `SpectrumList` adapters, which are parity-tested against
+  the Bruker spectra view): the `SpectrumList` adapters of `rawbridge convert`, which are parity-tested against
   ProteoWizard (tier A on the vendor corpus). The adapter builds each spectrum on request through
   `&self`; rawbridge only reads the PSI-MS terms off it. The per-vendor conversion logic exists
   once, in the adapter, so the API's values are msconvert's by construction. Rebuilding those
@@ -333,10 +333,10 @@ energy are returned as the file has them.
 
 ## Tests
 
-- `tests/equality.rs`: for one or more fixtures per vendor, msconvert-rs converts the file to mzML
+- `tests/equality.rs`: for one or more fixtures per vendor, `rawbridge convert` converts the file to mzML
   and every spectrum rawbridge reads from the vendor file must equal the one it reads from that
   mzML: native id, MS level, RT, m/z, intensity and precursors, at tier A's relative tolerance
-  (1e-6). With `peak_picking` on, the Waters and Agilent profile fixtures equal msconvert-rs with
+  (1e-6). With `peak_picking` on, the Waters and Agilent profile fixtures equal `rawbridge convert` with
   the same `peakPicking` filter, and pwiz's own output (cached oracle cells and pwiz reference
   mzML) for one Agilent and two Waters files. Also MGF and mzMLb round trips, detection by content, typed errors, the read report, parallel ==
   sequential, and timsTOF frame access. Fixtures: the pwiz vendor-reader test data under

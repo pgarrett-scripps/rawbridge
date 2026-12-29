@@ -241,7 +241,7 @@ fn reads_the_same_from_memory() {
 
 /// `WatersRawDataset::raw_points`: one scan's points as stored, before sorting, lock-mass
 /// correction or single-precision rounding, with the reader's calibration applied alongside
-/// and the 12-byte point flags (msconvert-rs lock-mass correction needs these).
+/// and the 12-byte point flags (the lock-mass correction of `rawbridge convert` needs these).
 #[test]
 #[allow(clippy::float_cmp)]
 fn raw_points_of_a_scan() {

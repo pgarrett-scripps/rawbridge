@@ -1,4 +1,4 @@
-//! Thermo `.raw`, read directly through rawbridge-thermo (the reader sage-plus-raw became).
+//! Thermo `.raw`, read directly through rawbridge-thermo.
 //!
 //! The file structure (scan index, events, trailers) is parsed once and shared; each reading
 //! thread borrows its own file handle from a small pool, so `get` takes `&self` and the run is
@@ -34,7 +34,7 @@ pub(crate) struct ThermoBackend {
     /// configuration msconvert writes for it (for `Spectrum::mass_analyzer`).
     pwiz_model: rawbridge_thermo::pwiz::InstrumentModelType,
     configured_analyzers: Vec<rawbridge_thermo::pwiz::MassAnalyzerType>,
-    /// msconvert-rs's Thermo spectrum list, for `precursors = "msconvert"`.
+    /// The Thermo adapter's spectrum list, for `precursors = "msconvert"`.
     #[cfg(feature = "thermo-msconvert")]
     msconvert: Option<rawbridge_msdata::model::SpectrumListPtr>,
 }
@@ -144,7 +144,7 @@ impl ThermoBackend {
 
     /// The analyzer msconvert writes for spectrum `index`: the scan event's analyzer as pwiz
     /// translates it, when one of the run's instrument configurations ends in it
-    /// (`rawbridge_thermo::pwiz`, shared with msconvert-rs's Thermo adapter).
+    /// (`rawbridge_thermo::pwiz`, shared with the Thermo adapter).
     fn mass_analyzer(&self, index: usize) -> Option<MassAnalyzer> {
         use rawbridge_thermo::pwiz::{self, MassAnalyzerType as T};
         let event = self.raw.scan_events.get(*self.scans.get(index)? as usize)?;
@@ -206,7 +206,7 @@ impl ThermoBackend {
 impl ThermoBackend {
     /// A profile scan as msconvert writes it: the stored bins plus the zero-intensity bins
     /// RawFileReader adds around each chunk (`Profile::padded_mz_intensity`, shared with
-    /// msconvert-rs's Thermo adapter). `None` when the packet has no profile block.
+    /// the Thermo adapter). `None` when the packet has no profile block.
     #[allow(clippy::type_complexity)]
     fn padded_profile(
         &self,
@@ -570,7 +570,7 @@ fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
     }
 }
 
-/// msconvert-rs's Thermo adapter.
+/// The Thermo adapter as a backend.
 #[cfg(feature = "thermo-msconvert")]
 fn msconvert_backend(path: &Path) -> Result<crate::msc::MscBackend> {
     crate::msc::MscBackend::open_with_reader(

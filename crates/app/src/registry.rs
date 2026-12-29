@@ -1,4 +1,4 @@
-//! Composition root registries. Owner: coordinator. One line per reader/writer.
+//! Composition root registries. One line per reader/writer.
 //! Reader order is pwiz `ExtendedReaderList` order: `DefaultReaderList` (mzML, mzXML, MGF,
 //! MS1, MS2, BTDX, mzMLb, mz5) then the vendor readers (ABI, ABI WIFF2, ABI T2D, Agilent,
 //! Bruker BAF/TDF/TSF/FID/YEP/U2, Mobilion, Shimadzu, Thermo, UIMF, UNIFI, Waters).

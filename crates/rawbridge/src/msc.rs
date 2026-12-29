@@ -1,4 +1,4 @@
-//! Formats read through msconvert-rs's parity-tested `SpectrumList` adapters.
+//! Formats read through the `SpectrumList` adapters that `rawbridge convert` uses.
 //!
 //! The adapter builds each spectrum on request (`SpectrumList::spectrum(i, true)` takes `&self`
 //! and the list is `Send + Sync`), and this module turns its PSI-MS terms into a

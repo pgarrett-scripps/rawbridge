@@ -514,7 +514,7 @@ mod tests {
         );
     }
 
-    /// With the HDF5 reader: real files written by msconvert-rs's writers.
+    /// With the HDF5 reader: real files written by `rawbridge convert`.
     #[cfg(feature = "mzmlb")]
     #[test]
     fn hdf5_datasets_decide_mzmlb_or_mz5() {

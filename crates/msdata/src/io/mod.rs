@@ -3,9 +3,6 @@
 
 //! Interfaces shared by readers, writers and the conversion driver.
 //!
-//! Owner: coordinator. This crate is small and frozen like `rawbridge_msdata::model`; ask the
-//! coordinator for changes.
-//!
 //! | pwiz | here |
 //! | --- | --- |
 //! | `Reader`, `Reader::Config` | [`Reader`], [`ReaderConfig`] |

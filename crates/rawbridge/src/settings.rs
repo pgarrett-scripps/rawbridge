@@ -1,8 +1,8 @@
 //! Reader settings: one serde struct per vendor.
 //!
 //! Every field has a default, and `#[serde(default)]` lets a config file name only what it
-//! changes. Thermo and Bruker defaults reproduce sage-plus's behaviour as of sage-plus-raw /
-//! sage-plus-tdf 0.3.0; the others reproduce msconvert's defaults (pwiz `Reader::Config`).
+//! changes. The defaults are msconvert's (pwiz `Reader::Config`) except where a field says
+//! otherwise.
 
 use serde::{Deserialize, Serialize};
 
@@ -96,7 +96,7 @@ impl Default for Settings {
 }
 
 /// Centroiding of profile spectra with msconvert's `peakPicking` filter (pwiz
-/// `SpectrumList_PeakPicker`, ported in msconvert-rs's filters crate), applied on top of the
+/// `SpectrumList_PeakPicker`, ported in rawbridge-filters), applied on top of the
 /// reader exactly as `msconvert --filter` applies it. Spectra already centroided pass through
 /// unchanged, as do spectra whose MS level is not in [`PeakPickingSettings::ms_levels`].
 ///
@@ -177,25 +177,24 @@ impl PeakPickingSettings {
 #[non_exhaustive]
 pub struct ThermoSettings {
     /// Return the instrument's centroid peak list for profile scans (the centroids the
-    /// instrument stores beside the profile). Default `true`: sage-plus reads with
-    /// `include_profile = false`; this is also what pwiz msconvert's `peakPicking vendor` gives
+    /// instrument stores beside the profile). Default `true`, which is also what
+    /// pwiz msconvert's `peakPicking vendor` gives
     /// for FT scans, and rawbridge's. A scan stored without centroids comes back without peaks,
     /// with a warning and counted in [`crate::ReadReport::empty_profile_only`], unless
     /// [`PeakPickingSettings::enabled`] picks it. `false` returns profile scans as msconvert writes them without
     /// peak picking:
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,
-    /// Decode the peaks of MS1 scans. Default `true`. sage-plus sets this from
-    /// `requires_ms1`: a search that reads only MS2 skips MS1 peak decoding but keeps the MS1
-    /// scans (metadata only, [`crate::Spectrum::metadata_only`]) so the run is still dated.
+    /// Decode the peaks of MS1 scans. Default `true`. A search that reads only MS2
+    /// can skip MS1 peak decoding and still keep the MS1 scans (metadata only,
+    /// [`crate::Spectrum::metadata_only`]) so the run is still dated.
     pub decode_ms1: bool,
-    /// Keep SIM scans as spectra. Default `true`: sage-plus-raw returns every scan. `false`
+    /// Keep SIM scans as spectra. Default `true`. `false`
     /// leaves them out as msconvert does (it reports SIM scans as chromatograms); the read report
     /// counts them under `excluded`.
     pub include_sim: bool,
-    /// Where precursors come from. Default `reader`: the reader's one precursor per scan, as
-    /// sage-plus-raw returns it. `msconvert` (cargo feature `thermo-msconvert`) takes them from
-    /// msconvert-rs's Thermo adapter, which applies pwiz's rules: one precursor per MSX/SPS
+    /// Where precursors come from. Default `reader`: the reader's one precursor per scan.
+    /// `msconvert` (cargo feature `thermo-msconvert`) takes them from the Thermo adapter, which applies pwiz's rules: one precursor per MSX/SPS
     /// window, a monoisotopic m/z outside the isolation window reset to the isolation m/z,
     /// precursor intensity from the survey scan, and the precursor scan found by search.
     pub precursors: ThermoPrecursors,
@@ -206,10 +205,10 @@ pub struct ThermoSettings {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ThermoPrecursors {
-    /// rawbridge-thermo's precursor (sage-plus-raw's).
+    /// rawbridge-thermo's precursor.
     #[default]
     Reader,
-    /// msconvert-rs's Thermo adapter (pwiz's precursor rules).
+    /// The Thermo adapter's (pwiz's precursor rules).
     Msconvert,
 }
 
@@ -225,10 +224,8 @@ impl Default for ThermoSettings {
 }
 
 /// Bruker `.d`. The frame-level timsTOF API ([`crate::Run::tdf`], [`crate::bruker`]) returns
-/// frames as stored and is not affected by these settings; sage-plus keeps its own
-/// `BrukerProcessingConfig` (MS2 merging per precursor, diaPASEF window splitting, MS1
-/// centroiding, 1/K0 scale, dnoise) on top of the frames. These settings shape only the
-/// spectra view, which comes from msconvert-rs's Bruker adapters.
+/// frames as stored and is not affected by these settings. They shape only the
+/// spectra view, which comes from the Bruker adapters.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
