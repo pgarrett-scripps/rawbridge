@@ -78,6 +78,27 @@ fn mini_parity_inputs_round_trip_at_tier_a() {
     }
 }
 
+/// The writer's own entry in the software list is not mzML software: it is left out on reading, also
+/// under its first key.
+#[test]
+fn the_writers_software_entry_is_not_read_back() {
+    let mut msd = MSData::new();
+    examples::initialize_tiny(&mut msd);
+    let writer = [("rawbridge_mzpeak".to_string(), "0.1.0".to_string())];
+    let written = crate::mzpeak::meta::build(&msd, &writer).to_string();
+    let key = "opt_rawbridge_writer";
+    let ids =
+        |m: &MSData| -> Vec<String> { m.software_ptrs.iter().map(|x| x.id.clone()).collect() };
+    assert_eq!(written.matches(key).count(), 1);
+    for text in [
+        written.clone(),
+        written.replace(key, "opt_msconvert_rs_writer"),
+    ] {
+        let header = crate::mzpeak::meta::parse(&serde_json::from_str(&text).unwrap());
+        assert_eq!(ids(&header.msd), ids(&msd));
+    }
+}
+
 #[test]
 fn archive_is_conformant_shape() {
     let dir = tempfile::tempdir().unwrap();

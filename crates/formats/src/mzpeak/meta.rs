@@ -130,7 +130,7 @@ pub fn build(msd: &MSData, software: &[(String, String)]) -> Value {
             "version": version,
             "parameters": [{"name": "custom unreleased software tool", "accession": "MS:1000799",
                             "value": "rawbridge mzPeak writer"}],
-            "opt_msconvert_rs_writer": true,
+            "opt_rawbridge_writer": true,
         }));
     }
     m.insert("software_list".into(), Value::Array(sw));
@@ -344,7 +344,10 @@ pub fn parse(meta: &Value) -> Header {
         .collect();
     msd.software_ptrs = arr(meta, "software_list")
         .iter()
-        .filter(|x| x.get("opt_msconvert_rs_writer").is_none())
+        // the second key is that of files written under the project's first name, msconvert-rs
+        .filter(|x| {
+            x.get("opt_rawbridge_writer").is_none() && x.get("opt_msconvert_rs_writer").is_none()
+        })
         .map(|x| {
             Arc::new(Software {
                 id: s(x, "id"),
