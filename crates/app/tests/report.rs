@@ -456,3 +456,87 @@ fn threaded_writer_gives_the_same_stats() {
     assert_eq!(one, many);
     assert!(one["spectra"]["total"].as_u64().unwrap() > 0);
 }
+
+/// A report path that names an input, or any other file that is not an earlier report, is
+/// refused before anything is created.
+#[test]
+fn report_never_replaces_other_files() {
+    let s = Scratch::new("clobber");
+    s.input("BSA-FT-ETD.mzML");
+    let input = s.0.join("in/BSA-FT-ETD.mzML");
+    let data = std::fs::read(&input).unwrap();
+    std::fs::hard_link(&input, s.0.join("hard.json")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("in/BSA-FT-ETD.mzML", s.0.join("soft.json")).unwrap();
+    let paths = [
+        "in/BSA-FT-ETD.mzML",
+        "in/../in/BSA-FT-ETD.mzML",
+        "hard.json",
+        #[cfg(unix)]
+        "soft.json",
+    ];
+    let refused = |args: &[&str]| {
+        let out = msconvert(&s.0, args);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(err.contains("--report"), "{args:?}: {err}");
+        assert!(
+            std::fs::read(&input).unwrap() == data,
+            "{args:?} changed the input"
+        );
+        assert!(!s.0.join("out").exists(), "{args:?} converted");
+    };
+    for path in &paths {
+        refused(&["in/BSA-FT-ETD.mzML", "-o", "out", "--report", path]);
+        // also when the command line has another error
+        refused(&[
+            "in/BSA-FT-ETD.mzML",
+            "missing.mzML",
+            "-o",
+            "out",
+            "--report",
+            path,
+        ]);
+        refused(&["in/*.mzML", "missing.mzML", "-o", "out", "--report", path]);
+    }
+
+    // the other half of an input, a list of inputs
+    std::fs::write(s.0.join("in/a.wiff.scan"), b"scans").unwrap();
+    refused(&[
+        "in/BSA-FT-ETD.mzML",
+        "-o",
+        "out",
+        "--report",
+        "in/a.wiff.scan",
+    ]);
+    assert_eq!(std::fs::read(s.0.join("in/a.wiff.scan")).unwrap(), b"scans");
+    std::fs::write(s.0.join("files.txt"), "in/BSA-FT-ETD.mzML\n").unwrap();
+    refused(&["-f", "files.txt", "-o", "out", "--report", "files.txt"]);
+
+    // a folder is an input too: no file in it is replaced or added
+    let folder = s.0.join("run.d");
+    std::fs::create_dir_all(folder.join("AcqData")).unwrap();
+    std::fs::write(folder.join("AcqData/MSScan.bin"), b"scan").unwrap();
+    for path in [
+        "run.d/AcqData/MSScan.bin",
+        "run.d/new.json",
+        "run.d/AcqData/new.json",
+    ] {
+        refused(&["run.d", "-o", "out", "--report", path]);
+    }
+    assert_eq!(
+        std::fs::read(folder.join("AcqData/MSScan.bin")).unwrap(),
+        b"scan"
+    );
+    assert!(!folder.join("new.json").exists());
+    assert!(!folder.join("AcqData/new.json").exists());
+
+    // an earlier report and an empty file are replaced
+    std::fs::write(s.0.join("r.json"), b"").unwrap();
+    for _ in 0..2 {
+        let args = ["in/BSA-FT-ETD.mzML", "-o", "out", "--report", "r.json"];
+        assert_eq!(msconvert(&s.0, &args).status.code(), Some(0));
+        let r = std::fs::read_to_string(s.0.join("r.json")).unwrap();
+        assert_valid(&serde_json::from_str(&r).unwrap());
+    }
+}

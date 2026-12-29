@@ -17,7 +17,8 @@ pub use report::{Recorder, Report, ReportOptions, ReportingEngine, SCHEMA, extra
 
 use crate::cli::{Console, Engine, emit_outcome, parse_args};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Where the report goes.
@@ -31,12 +32,49 @@ fn report_error(message: &str) -> i32 {
     1
 }
 
+/// Refuses a report path that would destroy data: an existing file that is not an earlier
+/// report (an input under any name, its companion files, a file list), and any file in an input
+/// folder. Empty files and devices are fine.
+fn check_path(path: &Path, inputs: &[String]) -> Result<(), String> {
+    if let Ok(m) = std::fs::metadata(path)
+        && m.is_file()
+        && m.len() > 0
+    {
+        let mut head = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(200).read_to_end(&mut head))
+            .map_err(|e| format!("cannot read the existing file: {e}"))?;
+        let head = String::from_utf8_lossy(&head);
+        if !head.trim_start().starts_with('{') || !head.contains("\"msconvert-report/") {
+            return Err("this file exists and is not a report; it is left as it is".into());
+        }
+    }
+    // the folder the report goes to: that of the file itself, or of the new one
+    let folder = std::fs::canonicalize(path)
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            let parent = path.parent()?;
+            let here = parent.as_os_str().is_empty();
+            std::fs::canonicalize(if here { Path::new(".") } else { parent }).ok()
+        });
+    for input in inputs {
+        if let (Some(folder), Ok(input_folder)) = (&folder, std::fs::canonicalize(input))
+            && input_folder.is_dir()
+            && folder.starts_with(input_folder)
+        {
+            return Err(format!("this path is inside the input {input}"));
+        }
+    }
+    Ok(())
+}
+
 /// msconvert's `main` with a report: `original` is the full argv, `opts` what
 /// [`extract_args`] took from it and `argv` the rest. `make_engine` builds the conversion
 /// engine with the given observer installed. Returns the exit code, which is msconvert's.
 ///
 /// Errors that only the report can cause (`--report -` together with `-o -`, a report path
-/// that cannot be created) exit 1 before anything is converted.
+/// that cannot be created or that would replace other data) exit 1 before anything is converted.
 pub fn run_reported(
     original: &[OsString],
     argv: &[OsString],
@@ -61,6 +99,10 @@ pub fn run_reported(
     let sink = if path == "-" {
         Sink::Stdout
     } else {
+        let inputs = parsed.as_ref().map_or(&[][..], |c| &c.filenames);
+        if let Err(why) = check_path(Path::new(&path), inputs) {
+            return report_error(&format!("[msconvert] --report {path}: {why}"));
+        }
         match std::fs::File::create(&path) {
             Ok(f) => Sink::File(f, path.clone()),
             Err(e) => {

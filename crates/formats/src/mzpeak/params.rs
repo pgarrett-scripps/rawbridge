@@ -636,10 +636,10 @@ fn demote(spec: &Promo, value: &PromoValue, variant: usize) -> Option<CVParam> {
             units: CVID_Unknown,
         },
         (Kind::Term, PromoValue::Str(s)) => CVParam::new(cvid_of(s)?),
-        (Kind::Polarity, PromoValue::Int(i)) => CVParam::new(if *i < 0 {
-            rawbridge_cv::MS_negative_scan
-        } else {
-            rawbridge_cv::MS_positive_scan
+        (Kind::Polarity, PromoValue::Int(i)) => CVParam::new(match i {
+            1 => rawbridge_cv::MS_positive_scan,
+            -1 => rawbridge_cv::MS_negative_scan,
+            _ => return None,
         }),
         (Kind::IonMobility, PromoValue::Im(f, cvid)) => {
             let unit = ION_MOBILITY_TERMS
@@ -857,6 +857,21 @@ mod tests {
         ];
         let enc = encode(&params, SPECS);
         assert!(enc.order.is_none());
+    }
+
+    /// Only 1 and -1 name a polarity; another program may write 0 for an unknown one.
+    #[test]
+    fn unknown_polarity_is_no_term() {
+        let spec = Promo {
+            column: "scan_polarity",
+            term: MS_scan_polarity,
+            kind: Kind::Polarity,
+            units: &[],
+        };
+        let term = |i| demote(&spec, &PromoValue::Int(i), 0).map(|p| p.cvid);
+        assert_eq!(term(1), Some(MS_positive_scan));
+        assert_eq!(term(-1), Some(rawbridge_cv::MS_negative_scan));
+        assert_eq!(term(0), None);
     }
 
     #[test]

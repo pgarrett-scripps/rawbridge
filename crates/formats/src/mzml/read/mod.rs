@@ -24,7 +24,7 @@ mod handlers;
 mod index;
 mod lists;
 pub(crate) mod sax;
-mod source;
+pub(crate) mod source;
 
 pub use lists::{ChromatogramListMzML, SpectrumListMzML};
 pub use sax::xml_root_element;

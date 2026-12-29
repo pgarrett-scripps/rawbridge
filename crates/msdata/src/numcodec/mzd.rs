@@ -57,8 +57,8 @@ pub fn decompress(bytes: &[u8], limit: Option<usize>) -> Result<Vec<u8>, ZstdErr
     use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
     use std::io::Read;
     // One byte past the limit, so overflow is detected without decoding the rest.
-    let cap = limit.map_or(u64::MAX, |l| l as u64 + 1);
-    let mut out = Vec::with_capacity(limit.unwrap_or(bytes.len() * 4));
+    let cap = limit.map_or(u64::MAX, |l| (l as u64).saturating_add(1));
+    let mut out = Vec::with_capacity(super::first_capacity(bytes.len(), limit));
     let mut input = bytes;
     while !input.is_empty() && (out.len() as u64) < cap {
         let decoder = match StreamingDecoder::new_with_max_window_size(&mut input, MAX_WINDOW) {

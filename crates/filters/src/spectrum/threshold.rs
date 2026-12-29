@@ -263,7 +263,7 @@ impl ThresholdFilter {
             ThresholdingByType::Count => {
                 // pwiz indexes begin + (size_t) threshold without a bounds check
                 // when defaultArrayLength disagrees with the data; fail closed
-                if threshold < 0.0 || threshold >= n as f64 {
+                if !(0.0..n as f64).contains(&threshold) {
                     return Err(runtime(
                         "[ThresholdFilter] count threshold outside the spectrum's data points",
                     ));
@@ -276,7 +276,7 @@ impl ThresholdFilter {
                 k
             }
             ThresholdingByType::CountAfterTies => {
-                if threshold < 1.0 || threshold > n as f64 {
+                if !(1.0..=n as f64).contains(&threshold) {
                     return Err(runtime(
                         "[ThresholdFilter] count threshold outside the spectrum's data points",
                     ));

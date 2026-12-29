@@ -20,6 +20,7 @@
 
 use super::connection::ConnectionMzMLb;
 use crate::hdf5fmt::pure::HDF5_SIGNATURE;
+use crate::mzml::read::source::Source;
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::cv::{
     CVID, MS_binary_data_compression_type, MS_binary_data_type, MS_external_HDF5_dataset,
@@ -28,7 +29,7 @@ use rawbridge_msdata::model::cv::{
 };
 use rawbridge_msdata::model::*;
 use rawbridge_msdata::numcodec::{ArrayKind, Format, Numpress, TermClass};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -111,15 +112,12 @@ impl ArrayXml {
 /// Parses the `<binaryDataArray>` elements of the spectrum or chromatogram element starting
 /// at `offset` in the XML.
 fn parse_arrays(
-    xml: &std::fs::File,
+    xml: &Source,
     offset: u64,
     element: &[u8],
 ) -> rawbridge_msdata::model::Result<Vec<ArrayXml>> {
     use quick_xml::events::Event;
-    let mut f = xml.try_clone().map_err(|e| rt(e.to_string()))?;
-    f.seek(SeekFrom::Start(offset))
-        .map_err(|e| rt(e.to_string()))?;
-    let mut r = quick_xml::Reader::from_reader(BufReader::with_capacity(1 << 16, f));
+    let mut r = quick_xml::Reader::from_reader(xml.reader_at(offset));
     let mut buf = Vec::new();
     let mut arrays = Vec::new();
     let mut current: Option<ArrayXml> = None;
@@ -202,7 +200,8 @@ fn is_primary(pc: &ParamContainer) -> bool {
 /// State shared by the lists of one mzMLb file.
 struct Shared {
     conn: Mutex<ConnectionMzMLb>,
-    xml: std::fs::File,
+    /// Read at given positions, so that threads do not share a cursor.
+    xml: Source,
     groups: Vec<ParamGroupPtr>,
 }
 
@@ -443,7 +442,7 @@ impl ChromatogramList for ChromatogramListMzMLb {
 }
 
 /// Copies the `mzML` dataset to an anonymous temporary file and opens it.
-fn extract_xml(conn: &ConnectionMzMLb) -> IoResult<(tempfile::NamedTempFile, std::fs::File)> {
+fn extract_xml(conn: &ConnectionMzMLb) -> IoResult<(tempfile::NamedTempFile, Source)> {
     let dir = match std::env::var_os("TMPDIR") {
         Some(d) if !d.is_empty() => std::path::PathBuf::from(d),
         _ => std::env::temp_dir(),
@@ -467,8 +466,8 @@ fn extract_xml(conn: &ConnectionMzMLb) -> IoResult<(tempfile::NamedTempFile, std
         }
         out.flush()?;
     }
-    let f = tmp.reopen()?;
-    Ok((tmp, f))
+    let xml = Source::open(tmp.path())?;
+    Ok((tmp, xml))
 }
 
 /// pwiz `Reader_mzMLb::read` (with `fillInCommonMetadata` when `common_metadata`).
@@ -479,7 +478,7 @@ pub fn read_mzmlb(path: &Path, common_metadata: bool) -> IoResult<MSData> {
     // the root element decides indexed or not, as in pwiz (rawbridge_formats::mzml checks it the same way)
     {
         let mut head = Vec::with_capacity(512);
-        (&xml).take(512).read_to_end(&mut head)?;
+        xml.reader_at(0).take(512).read_to_end(&mut head)?;
         if crate::mzml::read::xml_root_element(&head).is_none() {
             return Err(IoError::Malformed(
                 "[Reader_mzMLb::read] the mzML dataset is not mzML".into(),

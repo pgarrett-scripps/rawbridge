@@ -595,3 +595,46 @@ fn length_checks_and_decompression_caps() {
         .is_err()
     );
 }
+
+/// A stated array length is not trusted with an allocation: a few bytes that claim an enormous
+/// array are an error, not a panic or gigabytes of memory.
+#[test]
+fn huge_stated_length_is_an_error() {
+    let mut zlib = Config::msconvert_defaults();
+    zlib.compression = Compression::Zlib;
+    let c = numpress_all_zlib();
+    let mut cases = vec![
+        (
+            vec![acc::FLOAT_64, acc::ZSTD],
+            b"KLUv/SAIQQAAAAAAAAAA+D8=".to_vec(),
+        ),
+        (
+            vec![acc::FLOAT_64, acc::DICTIONARY_ZSTD],
+            b"KLUv/SAIQQAAAAAAAAAA+D8=".to_vec(),
+        ),
+    ];
+    for config in [&zlib, &c] {
+        let e = encode(&[1.5, 2.5], config, acc::M_Z_ARRAY).unwrap();
+        cases.push((accs(&e), e.data));
+    }
+    for (terms, data) in cases {
+        for n in [1 << 60, usize::MAX / 8, usize::MAX] {
+            let r = decode(
+                &data,
+                terms.iter().copied(),
+                Format::MzML,
+                builtin_term_class,
+                Some(n),
+            );
+            assert!(r.is_err(), "{terms:?} {n}");
+        }
+    }
+    let zstd = decode(
+        b"KLUv/SAIQQAAAAAAAAAA+D8=",
+        [acc::FLOAT_64, acc::ZSTD],
+        Format::MzML,
+        builtin_term_class,
+        Some(1),
+    );
+    assert_eq!(zstd.unwrap(), DecodedArray::Float(vec![1.5]));
+}

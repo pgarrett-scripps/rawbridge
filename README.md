@@ -128,7 +128,7 @@ rawbridge convert sample.raw --filter "peakPicking true 1-" -o out --report run.
 rawbridge convert -f files.txt -o out --report - --report-hash   # report on stdout, with input SHA-256
 ```
 
-Writes one JSON document per invocation to `PATH` (`-` is stdout, after msconvert's own status lines; not allowed with `-o -`, where stdout carries the converted data). Format: [docs/report.schema.json](docs/report.schema.json) (`"schema": "msconvert-report/1"`). Per input file it records:
+Writes one JSON document per invocation to `PATH` (`-` is stdout, after msconvert's own status lines; not allowed with `-o -`, where stdout carries the converted data). An existing file is replaced only if it is an earlier report or empty, and a path inside an input folder is refused. Format: [docs/report.schema.json](docs/report.schema.json) (`"schema": "msconvert-report/1"`). Per input file it records:
 
 - the input path, size, SHA-256 (only with `--report-hash`, since hashing a large file takes time), the reader that identified it and the vendor, the file format CV term, and the instrument model and serial number when the file has them;
 - the output paths and their sizes;

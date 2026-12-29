@@ -104,6 +104,29 @@ fn mzmlb_output_and_input_work() {
     assert!(mgf.contains("BEGIN IONS"), "{mgf}");
 }
 
+/// `--mzMLb -o -` writes plain mzML, as pwiz does: only the recorded command line and the
+/// checksum over it differ from `--mzML -o -` (checked against pwiz 3.0.26121).
+#[test]
+fn mzmlb_to_stdout_is_mzml() {
+    let s = Scratch::new("stdout");
+    let run = |format: &str| {
+        let out = rawbridge(
+            &s.0,
+            &["convert", input().to_str().unwrap(), format, "-o", "-"],
+        );
+        assert_ok(&out, format);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("</indexedmzML>"), "{text}");
+        text.replace(format, "FORMAT")
+            .lines()
+            .filter(|l| !l.contains("<fileChecksum>") && !l.contains("<indexListOffset>"))
+            .filter(|l| !l.contains("<offset "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run("--mzMLb"), run("--mzML"));
+}
+
 /// mz5 input (written by libhdf5: rawbridge_formats::hdf5fmt's committed `tiny.mz5`).
 #[test]
 fn mz5_input_works() {

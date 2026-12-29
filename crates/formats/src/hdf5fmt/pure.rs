@@ -833,8 +833,16 @@ impl H5Dataset {
                 }
                 FILTER_SHUFFLE => unshuffle(&data, self.elem),
                 FILTER_FLETCHER32 => {
-                    let keep = data.len().saturating_sub(4);
-                    data.truncate(keep);
+                    let sum = data.split_off(data.len().saturating_sub(4));
+                    let computed = fletcher32(&data);
+                    // HDF5 before 1.6.3 swapped the bytes of each half on little-endian
+                    // machines; libhdf5 accepts both
+                    let [a, b, c, d] = computed.to_le_bytes();
+                    if sum != [a, b, c, d] && sum != [b, a, d, c] {
+                        return Err(bad(format!(
+                            "chunk at byte {addr} is damaged: its Fletcher32 checksum does not match"
+                        )));
+                    }
                     data
                 }
                 other => {
@@ -975,6 +983,21 @@ enum Num {
     I(i64),
     U(u64),
     F(f64),
+}
+
+/// HDF5's Fletcher32 (`H5_checksum_fletcher32`): big-endian 16-bit words, an odd last byte padded.
+fn fletcher32(data: &[u8]) -> u32 {
+    let fold = |s: u32| (s & 0xffff) + (s >> 16);
+    let (mut sum1, mut sum2) = (0u32, 0u32);
+    // 360 words are the most whose sums fit in 32 bits
+    for block in data.chunks(720) {
+        for word in block.chunks(2) {
+            sum1 += u32::from(word[0]) << 8 | u32::from(word.get(1).copied().unwrap_or(0));
+            sum2 += sum1;
+        }
+        (sum1, sum2) = (fold(sum1), fold(sum2));
+    }
+    fold(sum2) << 16 | fold(sum1)
 }
 
 /// HDF5 byte shuffle, undone (`elem` bytes per element).

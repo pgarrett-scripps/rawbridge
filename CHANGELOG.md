@@ -83,6 +83,18 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.
 - **SCIEX: TOF samples after one with an incomplete last cycle are read.** The spectra of every later sample of the file
   were refused.
+- **mzMLb and mzPeak input could give a spectrum the peaks of another one** when several threads read it, which
+  `rawbridge convert` does by default on a machine with several cores. All threads moved one shared position in the file; now each read has its own.
+- **`--report PATH` no longer overwrites other files.** With the path of an input, also through a link, it emptied that input.
+  An existing file is replaced only if it is an earlier report or empty, and a path inside an input folder is refused.
+- **mzMLb: damaged Blosc arrays with a Fletcher32 checksum are an error.** The checksum was not checked, so the damaged
+  values were returned.
+- **`--mzMLb -o -` writes plain mzML,** as msconvert does. It always failed.
+- **A small damaged file can no longer ask for gigabytes** with the array length it states: compressed mzML and mzXML arrays
+  first get only the memory their compressed bytes can fill.
+- **mzPeak: a polarity of 0 is unknown,** not positive.
+- **Library: a `count` or `count-after-ties` threshold of NaN is an error,** not a panic or an empty spectrum.
+
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.
