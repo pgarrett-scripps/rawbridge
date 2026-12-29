@@ -25,7 +25,7 @@ thermo-msconvert = ["thermo", "msc"]
 # spectra view. Lean.
 bruker-frames = ["dep:rawbridge-bruker"]
 # Bruker .d: the frame-level API plus the spectra view (TDF, TSF, BAF) via the msconvert adapters.
-bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "dep:sha1", "dep:serde_json"]
+bruker = ["bruker-frames", "msc", "rawbridge-bruker/baf", "rawbridge-bruker/serde", "dep:sha1", "dep:serde_json"]
 # ProteoScape miniTDF spectra (Parquet) in the frame-level module: rawbridge::bruker::MiniTdfReader.
 bruker-minitdf = ["bruker-frames", "rawbridge-bruker/minitdf"]
 waters = ["msc", "dep:rawbridge-waters"]
@@ -129,6 +129,10 @@ required-features = ["bruker"]
 [[test]]
 name = "tims_mobility"
 required-features = ["bruker", "bruker-frames"]
+
+[[test]]
+name = "ddapasef"
+required-features = ["bruker"]
 
 [[test]]
 name = "bruker_public_slices"

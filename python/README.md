@@ -44,6 +44,32 @@ opening the file.
 Field names and units are those of the Rust library. `help(rawbridge.Spectrum)` lists the names; the type
 stubs, which editors show, describe each one.
 
+## timsTOF frames
+
+`run.tdf()` gives the frames and tables of a timsTOF run as stored:
+
+```python
+import numpy as np
+
+tdf = run.tdf()
+for frame in tdf.frames(ms_level=1):
+    frame.scan_offsets, frame.tof_indices, frame.intensities  # the reader's memory, not a copy
+    mz = frame.mz()  # calibrated, one per point
+    k0 = frame.one_over_k0()[frame.scan_indices()]  # 1/K0 per point
+    xic = frame.intensities[np.abs(mz - 622.03) < 0.01].sum()
+
+tdf.frame(17)  # by Frames.Id
+tdf.precursors()  # tables as dictionaries of columns, for example for pandas.DataFrame
+tdf.pasef_windows(), tdf.dia_windows(), tdf.dia_frames(), tdf.frame_table()
+
+for spectrum in tdf.precursor_spectra():  # ddaPASEF MS2, one per precursor
+    print(spectrum.precursor_id, spectrum.charge)
+    spectrum.mz, spectrum.intensities, spectrum.one_over_k0  # one value per peak
+```
+
+Scans count from 0 and scan ranges leave their end out. To get the merged ddaPASEF spectra as ordinary
+spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}`.
+
 ## Settings
 
 A dictionary with the keys of the Rust `Settings`. Name only what you change; an unknown key is a

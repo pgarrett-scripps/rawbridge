@@ -150,6 +150,8 @@ pub(crate) struct Isolation {
     pub intensity: f64,
     /// Charge (0 when unknown).
     pub charge: i32,
+    /// ddaPASEF: `Precursors.Id`.
+    pub precursor_id: Option<u64>,
     /// ddaPASEF precursor apex as a fractional 0-based scan number.
     pub precursor_scan: Option<f64>,
     /// prm-PASEF: `PrmTargets.OneOverK0`, the 1/K0 the method states for the target.
@@ -228,7 +230,7 @@ pub(crate) struct Tdf {
     pub dia_windows: Vec<(u32, Window)>,
     /// Whether intensities are normalized by their frame's AccumulationTime (see
     /// [`intensity_rule`]).
-    normalize_intensity: bool,
+    pub normalize_intensity: bool,
     /// diaPASEF frames are passed whole (`isPassEntireDiaPasefFrame`): set by
     /// `--passEntireDiaPasefFrame`, or by the SDK's heuristic for diagonal schemes
     /// (Synchro-PASEF), where a window group has nearly one window per scan.
@@ -356,6 +358,7 @@ fn frame_msms_info(db: &MetadataDatabase) -> Result<HashMap<u64, Isolation>> {
                 charge,
                 precursor_scan: None,
                 target_one_over_k0: None,
+                precursor_id: None,
             },
         );
     }
@@ -522,6 +525,7 @@ fn prm_frame_msms_info(db: &MetadataDatabase) -> Result<Vec<(u64, Window)>> {
                     charge: nullable_i64(target, "PrmTargets", "Charge")? as i32,
                     precursor_scan: Some(0.0),
                     target_one_over_k0: row_f64(target, "OneOverK0").filter(|k| *k > 0.0),
+                    precursor_id: None,
                 },
             },
         ));
@@ -641,6 +645,7 @@ impl Tdf {
                 collision_energy: row.collision_energy,
                 intensity: p.intensity,
                 charge: p.charge.unwrap_or(0) as i32,
+                precursor_id: Some(p.id),
                 precursor_scan: p.scan_number,
                 target_one_over_k0: None,
             };
@@ -665,6 +670,7 @@ impl Tdf {
                     collision_energy: w.collision_energy,
                     intensity: 0.0,
                     charge: 0,
+                    precursor_id: None,
                     precursor_scan: None,
                     target_one_over_k0: None,
                 },
@@ -786,6 +792,7 @@ impl Tdf {
                             collision_energy: 0.0,
                             intensity: 0.0,
                             charge: 0,
+                            precursor_id: None,
                             precursor_scan: None,
                             target_one_over_k0: None,
                         },
@@ -1623,6 +1630,7 @@ mod tests {
                 collision_energy: 30.0,
                 intensity: 0.0,
                 charge: 0,
+                precursor_id: None,
                 precursor_scan: None,
                 target_one_over_k0: None,
             },

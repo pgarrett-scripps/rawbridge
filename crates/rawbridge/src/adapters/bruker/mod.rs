@@ -14,7 +14,7 @@ pub(crate) mod chromatogram_list;
 pub(crate) mod common;
 mod spectrum;
 mod spectrum_list;
-mod tims;
+pub(crate) mod tims;
 
 pub use chromatogram_list::ChromatogramListBruker;
 pub use spectrum_list::SpectrumListBruker;
