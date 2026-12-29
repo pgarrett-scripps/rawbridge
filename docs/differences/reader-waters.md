@@ -18,6 +18,8 @@ refused when:
   stored (160109 functions 13-24, equal to pwiz);
 - `_HEADER.TXT`, `_FUNCTNS.INF` or a `.STS` file exists but cannot be read;
 - the scans of a function do not step through its `.DAT` file, or their index flags differ;
+- a `_FUNCnnn.IDX` file is cut short: it ends inside a record, or its scans do not account for the whole
+  `.DAT` file (they do in all 7,711 functions with scans on hand). The scans it lacks would be missing without a message;
 - the `.STS` file of an MS/MS function or of function 2 does not describe its records, has fewer records than
   scans, or holds a Set Mass or Collision Energy that is not a number; a TOF MS/MS function has no Set Mass; or function 2 is an
   MS function without a `.STS` file (its collision energy decides between MS1 and MSe MS2);
