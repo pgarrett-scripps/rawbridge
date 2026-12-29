@@ -440,3 +440,79 @@ fn absent_position_array_is_refused() {
     baf[offs..offs + 4].fill(0);
     assert_eq!(read_code(&copy("pos", &baf, true), 1), 4);
 }
+
+/// Offset of the record of spectrum `id` (record size, tag, header size, segment, id).
+fn spectrum_record(baf: &[u8], id: u32) -> usize {
+    all(baf, &0xBFA0_2002u32.to_le_bytes())
+        .into_iter()
+        .map(|i| i - 4)
+        .find(|&i| baf[i + 16..i + 20] == id.to_le_bytes())
+        .unwrap()
+}
+
+/// Broad-band CID (scan mode 5) fragments every ion of the scan range and names no precursor. It
+/// is MS2, as in the vendor library, not MS1.
+#[test]
+fn broad_band_cid_is_ms2() {
+    let mut baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = spectrum_record(&baf, 1);
+    baf[at + 34] = 5;
+    let mut ds = BafDataset::open(copy("bbcid", &baf, true)).unwrap();
+    let s = ds.read_spectrum(0, 0).unwrap();
+    assert_eq!((s.ms_level, s.precursor_mz), (2, None));
+    assert_eq!(s.scan_window_mz, Some([50.0, 1500.0]));
+    assert_eq!(s.isolation_window_mz, s.scan_window_mz);
+    assert_eq!(ds.runs()[0].ms_levels, [2]);
+}
+
+/// An index entry that leads to no record loses a spectrum or its data: the run is refused.
+#[test]
+fn index_entry_that_leads_nowhere_is_refused() {
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let trailer = usize::try_from(u64::from_le_bytes(baf[28..36].try_into().unwrap())).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(baf[at..at + 4].try_into().unwrap()) as usize;
+    let entries = trailer + u32_at(trailer + 12)..trailer + u32_at(trailer) - 11;
+    let mut tried = 0;
+    for p in entries.step_by(12) {
+        let tag = u32_at(u32_at(p + 4) + 4);
+        if ![0xBFA0_2002, 0xBFA0_1001, 0xBFA0_1002].contains(&tag) {
+            continue;
+        }
+        for offset in [baf.len() as u64 + 100, u64::MAX] {
+            let mut lost = baf.clone();
+            lost[p + 4..p + 12].copy_from_slice(&offset.to_le_bytes());
+            let d = copy("lost", &lost, false);
+            let e = BafDataset::open(&d).map(|ds| ds.len());
+            let e = e.expect_err("opened").to_string();
+            assert!(e.contains("trailer index"), "{tag:#x}: {e}");
+            tried += 1;
+        }
+    }
+    assert!(tried >= 8, "{tried}");
+}
+
+/// A residual polynomial whose m/z range is not a number is damage, in the acquisition's
+/// calibration and in `Calibrator.ami`: an error, not a panic.
+#[test]
+fn residual_range_that_is_not_a_number_is_refused() {
+    let nan = f64::NAN.to_le_bytes();
+    let baf = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    for (tag, bounds) in [("both", 0..2), ("low", 0..1), ("high", 1..2)] {
+        // the payload follows the calibration record's 12-byte head; its bounds are at 56 + 16
+        let at = spectrum_record(&baf, 1);
+        let at = at + all(&baf[at..], &0xBFA0_0006u32.to_le_bytes())[0] - 4 + 12;
+        assert_eq!(baf[at..at + 4], [3, 0, 1, 0]);
+        let mut odd = baf.clone();
+        for k in bounds.clone() {
+            odd[at + 72 + 8 * k..at + 80 + 8 * k].copy_from_slice(&nan);
+        }
+        assert_eq!(read_code(&copy("range", &odd, false), 0), 6, "{tag}");
+        // `Calibrator.ami` has its block at 68
+        let d = edited_ami("range-ami", |a| {
+            for k in bounds {
+                a[PAYLOAD + 84 + 8 * k..PAYLOAD + 92 + 8 * k].copy_from_slice(&nan);
+            }
+        });
+        assert_eq!(read_code(&d, 0), 6, "{tag}, Calibrator.ami");
+    }
+}
