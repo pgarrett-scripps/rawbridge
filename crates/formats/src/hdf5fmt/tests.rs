@@ -605,7 +605,10 @@ fn blosc_datasets_check_fletcher32() {
     let f = hdf5_pure::File::open(&path).unwrap();
     for name in ["spectrum_MS_1000514_fletcher", "spectrum_MS_1000515_blosc"] {
         let c = &f.dataset(name).unwrap().chunks().unwrap()[0];
-        for at in [c.address + 805, c.address + c.storage_size - 1] {
+        for at in [
+            c.address + c.storage_size / 2,
+            c.address + c.storage_size - 1,
+        ] {
             let mut bad = good.clone();
             bad[at as usize] ^= 0x10;
             let copy = scratch("fletcher.mzMLb");

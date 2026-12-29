@@ -960,9 +960,16 @@ fn zlib_compress(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     })
 }
 
+/// First allocation for decompressing `len` bytes: what the stated array length needs, but no more
+/// than deflate can make of them (1032:1). The length comes from the file, so it is not trusted;
+/// output beyond this grows the buffer.
+fn first_capacity(len: usize, limit: Option<usize>) -> usize {
+    limit.map_or(len.saturating_mul(4), |l| l.min(len.saturating_mul(1032)))
+}
+
 fn zlib_decompress(bytes: &[u8], limit: Option<usize>) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::with_capacity(limit.unwrap_or(bytes.len() * 4));
-    let cap = limit.map_or(u64::MAX, |l| l as u64 + 1);
+    let mut out = Vec::with_capacity(first_capacity(bytes.len(), limit));
+    let cap = limit.map_or(u64::MAX, |l| (l as u64).saturating_add(1));
     flate2::read::ZlibDecoder::new(bytes)
         .take(cap)
         .read_to_end(&mut out)
@@ -1137,10 +1144,10 @@ impl Encoder {
         let width = self.config.element_width();
         if numpress {
             // linear: 16 + 4.5 bytes per value; pic: 4.5; slof: 8 + 2.
-            16 + n.saturating_mul(5)
+            n.saturating_mul(5).saturating_add(16)
         } else if self.config.compression == Compression::DictZstd {
             // header, dictionary values, and indices of at most 8 bytes each
-            16 + n.saturating_mul(width + 8)
+            n.saturating_mul(width + 8).saturating_add(16)
         } else {
             n.saturating_mul(width)
         }

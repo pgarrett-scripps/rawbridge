@@ -465,17 +465,16 @@ fn report_never_replaces_other_files() {
     s.input("BSA-FT-ETD.mzML");
     let input = s.0.join("in/BSA-FT-ETD.mzML");
     let data = std::fs::read(&input).unwrap();
-    let mut paths = vec![
+    std::fs::hard_link(&input, s.0.join("hard.json")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("in/BSA-FT-ETD.mzML", s.0.join("soft.json")).unwrap();
+    let paths = [
         "in/BSA-FT-ETD.mzML",
         "in/../in/BSA-FT-ETD.mzML",
         "hard.json",
+        #[cfg(unix)]
+        "soft.json",
     ];
-    std::fs::hard_link(&input, s.0.join("hard.json")).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("in/BSA-FT-ETD.mzML", s.0.join("soft.json")).unwrap();
-        paths.push("soft.json");
-    }
     let refused = |args: &[&str]| {
         let out = msconvert(&s.0, args);
         let err = String::from_utf8_lossy(&out.stderr).into_owned();

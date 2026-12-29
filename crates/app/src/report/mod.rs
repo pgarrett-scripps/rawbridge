@@ -74,7 +74,7 @@ fn check_path(path: &Path, inputs: &[String]) -> Result<(), String> {
 /// engine with the given observer installed. Returns the exit code, which is msconvert's.
 ///
 /// Errors that only the report can cause (`--report -` together with `-o -`, a report path
-/// that cannot be created or that [`check_path`] refuses) exit 1 before anything is converted.
+/// that cannot be created or that would replace other data) exit 1 before anything is converted.
 pub fn run_reported(
     original: &[OsString],
     argv: &[OsString],
