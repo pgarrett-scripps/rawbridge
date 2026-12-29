@@ -794,7 +794,7 @@ impl BafData {
 
         // The decoder's scan window (Mode_ScanBegin/Mode_ScanEnd of TOF segments,
         // MW_low/MW_high of FT-ICR acquisitions).
-        let mut dataset = BafDataset::open(dir).map_err(decoder)?;
+        let dataset = BafDataset::open(dir).map_err(decoder)?;
         let mut windows: BTreeMap<u64, Option<[f64; 2]>> = BTreeMap::new();
         dataset
             .visit_scan_headers(0, 0, &mut |h| {
@@ -1170,7 +1170,7 @@ impl BafData {
         if want.data_size == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
-        let mut ds = self
+        let ds = self
             .dataset
             .lock()
             .map_err(|_| malformed("decoder lock poisoned"))?;

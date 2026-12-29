@@ -13,7 +13,7 @@ use rawbridge_bruker::baf::{BafDataset, Error, SpectrumView};
 const BUNDLE_SEP: &[u8] = b"\n=====FUZZ-NEXT-FILE=====\n";
 
 fn exercise(dir: &std::path::Path) -> Vec<Error> {
-    let mut ds = match BafDataset::open(dir) {
+    let ds = match BafDataset::open(dir) {
         Ok(ds) => ds,
         Err(e) => return vec![e],
     };

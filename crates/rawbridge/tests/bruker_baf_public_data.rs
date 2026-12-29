@@ -591,7 +591,7 @@ fn assert_decoder_matches(d: &Path, reference: &Path) {
     let theirs = rawbridge_formats::mzml::read::read_mzml(reference).expect("read oracle");
     let theirs = theirs.run.spectrum_list_ptr.as_ref().unwrap();
     assert!(theirs.size() >= 2);
-    let mut ds = rawbridge_bruker::baf::BafDataset::open(d).unwrap();
+    let ds = rawbridge_bruker::baf::BafDataset::open(d).unwrap();
     let mut points = 0;
     for i in 0..theirs.size() {
         let b = theirs.spectrum(i, true).unwrap();
