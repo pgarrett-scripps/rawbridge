@@ -1078,7 +1078,7 @@ fn peak_picking_centroids_agilent_profile_ms2() {
         run.read_report()
             .notes
             .iter()
-            .any(|n| n.contains("peakPicking false 1-")),
+            .any(|n| n.contains("MS levels 1- are centroided by msconvert's local maximum")),
         "{:?}",
         run.read_report().notes
     );

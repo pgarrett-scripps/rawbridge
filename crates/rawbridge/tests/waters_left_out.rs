@@ -257,7 +257,7 @@ fn lost_scans_give_one_warning() {
             &[lock, (NO_DAT, 6)],
         ),
         &[
-            "[Reader_Waters] files are missing, and the scans that need them are left out: \
+            "files are missing, and the scans that need them are left out: \
            function 3 (4 scans, no _FUNC003.DAT), function 5 (2 scans, no _FUNC005.DAT)",
         ],
     );
@@ -265,7 +265,7 @@ fn lost_scans_give_one_warning() {
     check(
         changed("w-no-idx", |d| remove(d, "_FUNC003.IDX"), 34, &[lock]),
         &[
-            "[Reader_Waters] files are missing, and the scans that need them are left out: \
+            "files are missing, and the scans that need them are left out: \
            function 3 (unknown number of scans, no _FUNC003.IDX)",
         ],
     );
@@ -294,10 +294,8 @@ fn lost_scans_give_one_warning() {
             32,
             &[lock, (NEUTRAL, 6)],
         ),
-        &[
-            "[SpectrumList_Waters] neutral loss and neutral gain scans are left out, as in \
-           msconvert: function 3 (4 scans), function 5 (2 scans)",
-        ],
+        &["neutral loss and neutral gain scans are left out, as in \
+           msconvert: function 3 (4 scans), function 5 (2 scans)"],
     );
     check(
         changed(
@@ -307,7 +305,7 @@ fn lost_scans_give_one_warning() {
             &[lock, (UNKNOWN, 4)],
         ),
         &[
-            "[Reader_Waters] Unable to translate function type \"ASP CNL\": function 3 (4 scans) \
+            "Unable to translate function type \"ASP CNL\": function 3 (4 scans) \
            is left out",
         ],
     );
