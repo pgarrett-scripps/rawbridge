@@ -6,6 +6,17 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Fixed
+
+- **mzMLb and mzPeak input read by several threads** (`--threads`, or a library run shared between threads) could give a
+  spectrum the peaks of another one. All threads moved one shared position in the file; now each read has its own.
+- **`--report PATH` no longer overwrites other files.** With the path of an input, also through a link, it emptied that input.
+  An existing file is replaced only if it is an earlier report or empty, and a path inside an input folder is refused.
+- **mzMLb: damaged Blosc arrays with a Fletcher32 checksum are an error.** The checksum was not checked, so the damaged
+  values were returned.
+- **`--mzMLb -o -` writes plain mzML,** as msconvert does. It always failed.
+- **Library: a `count` or `count-after-ties` threshold of NaN is an error,** not a panic or an empty spectrum.
+
 ### Added
 
 - **`rawbridge info --json FILE...`** and `rawbridge::read_run_info`: instrument model, serial number, acquisition software

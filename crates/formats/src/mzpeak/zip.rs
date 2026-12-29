@@ -384,10 +384,35 @@ impl FileSlice {
         FileSlice { file, start, len }
     }
 
+    /// `len` bytes at `at` of the file.
+    fn read_exact_at(&self, at: u64, len: usize) -> io::Result<Vec<u8>> {
+        let mut buf = vec![0u8; len];
+        let file = self.file.clone();
+        FileAt { file, pos: at }.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+
     /// Reads the whole range.
     pub fn read_all(&self) -> io::Result<Vec<u8>> {
-        let mut f = self.file.try_clone()?;
-        read_at(&mut f, self.start, self.len as usize)
+        self.read_exact_at(self.start, self.len as usize)
+    }
+}
+
+/// Reads the shared file from its own position: the slices of an archive are read by several
+/// threads, and clones of a [`File`] share one cursor.
+pub struct FileAt {
+    file: Arc<File>,
+    pos: u64,
+}
+
+impl Read for FileAt {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.pos)?;
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_read(&*self.file, buf, self.pos)?;
+        self.pos += n as u64;
+        Ok(n)
     }
 }
 
@@ -398,11 +423,13 @@ impl parquet::file::reader::Length for FileSlice {
 }
 
 impl parquet::file::reader::ChunkReader for FileSlice {
-    type T = io::Take<File>;
+    type T = io::Take<FileAt>;
 
     fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
-        let mut f = self.file.try_clone()?;
-        f.seek(SeekFrom::Start(self.start + start))?;
+        let f = FileAt {
+            file: self.file.clone(),
+            pos: self.start + start,
+        };
         Ok(f.take(self.len.saturating_sub(start)))
     }
 
@@ -413,8 +440,7 @@ impl parquet::file::reader::ChunkReader for FileSlice {
                 self.len
             )));
         }
-        let mut f = self.file.try_clone()?;
-        Ok(read_at(&mut f, self.start + start, length)?.into())
+        Ok(self.read_exact_at(self.start + start, length)?.into())
     }
 }
 
@@ -443,6 +469,32 @@ mod tests {
             .unwrap();
         assert_eq!(got, [1, 2, 3, 4]);
         assert_eq!(members[2].len, 0);
+    }
+
+    /// Every read has its own position in the shared file.
+    #[test]
+    fn concurrent_reads_keep_their_ranges() {
+        use parquet::file::reader::ChunkReader;
+        const LEN: usize = 512;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x");
+        let bytes: Vec<u8> = (0..16u8).flat_map(|i| [i; LEN]).collect();
+        std::fs::write(&path, bytes).unwrap();
+        let file = Arc::new(File::open(&path).unwrap());
+        std::thread::scope(|scope| {
+            for t in 0..16u8 {
+                let slice = FileSlice::new(file.clone(), u64::from(t) * LEN as u64, LEN as u64);
+                scope.spawn(move || {
+                    for _ in 0..2000 {
+                        assert_eq!(slice.read_all().unwrap(), [t; LEN]);
+                        assert_eq!(slice.get_bytes(12, 100).unwrap()[..], [t; 100]);
+                        let mut rest = Vec::new();
+                        slice.get_read(12).unwrap().read_to_end(&mut rest).unwrap();
+                        assert_eq!(rest, [t; LEN - 12]);
+                    }
+                });
+            }
+        });
     }
 
     #[test]

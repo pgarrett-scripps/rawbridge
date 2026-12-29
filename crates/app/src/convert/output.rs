@@ -42,7 +42,10 @@ pub fn write_stream(
                     .to_string(),
             ));
         }
-        Format::MzMLb => writer_for(writers, Format::MzML)?,
+        Format::MzMLb => {
+            config.format = Format::MzML;
+            writer_for(writers, Format::MzML)?
+        }
         f => writer_for(writers, f)?,
     };
     writer.write(msd, out, &config, progress)?;

@@ -539,3 +539,82 @@ fn mzmlb_reads_blosc_arrays() {
     let dump = verify::read_pure(path.to_str().unwrap()).unwrap();
     assert_eq!(dump.datasets["spectrum_MS_1000515_blosc"].values.len(), 365);
 }
+
+/// Spectra read by several threads at once keep their own arrays: every read of the XML has its
+/// own position.
+#[test]
+fn mzmlb_concurrent_reads_keep_their_arrays() {
+    const N: usize = 64;
+    let mut msd = tiny();
+    let mut list = SpectrumListSimple::default();
+    for i in 0..N {
+        let mut s = Spectrum::default();
+        s.identity.index = i;
+        s.identity.id = format!("scan={}", i + 1);
+        s.set_mz_intensity_arrays(
+            &[100.0 + i as f64, 1000.0 + i as f64],
+            &[1.0 + i as f64, 2.0 + i as f64],
+            MS_number_of_detector_counts,
+        )
+        .unwrap();
+        list.spectra.push(std::sync::Arc::new(s));
+    }
+    msd.run.spectrum_list_ptr = Some(std::sync::Arc::new(list));
+    let path = scratch("concurrent.mzMLb");
+    let config = WriteConfig {
+        format: Format::MzMLb,
+        ..Default::default()
+    };
+    write_mzmlb_with(&msd, &path, &config, mzmlb::Backend::Pure);
+    let back = mzmlb::read_mzmlb(&path, false).unwrap();
+    let list = back.run.spectrum_list_ptr.as_ref().unwrap();
+    assert_eq!(list.size(), N);
+    std::thread::scope(|scope| {
+        for t in 0..8 {
+            scope.spawn(move || {
+                for k in 0..20 * N {
+                    let i = (k * 7 + t * 11) % N;
+                    let s = list.spectrum(i, true).unwrap();
+                    assert_eq!(s.identity.index, i);
+                    let mz = &s.get_mz_array().unwrap().data;
+                    assert_eq!(mz, &[100.0 + i as f64, 1000.0 + i as f64], "spectrum {i}");
+                    let intensity = &s.get_intensity_array().unwrap().data;
+                    assert_eq!(intensity, &[1.0 + i as f64, 2.0 + i as f64], "spectrum {i}");
+                }
+            });
+        }
+    });
+    std::fs::remove_file(&path).ok();
+}
+
+/// Chunks with Blosc and Fletcher32 (read here, not by hdf5-pure): intact ones are read, a
+/// changed byte is an error. `tests/data/blosc_fletcher32.mzMLb` stores the m/z chunk without
+/// Blosc, so nothing but the checksum can tell.
+#[test]
+fn blosc_datasets_check_fletcher32() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/hdf5fmt/data/blosc_fletcher32.mzMLb");
+    let good = std::fs::read(&path).unwrap();
+    let msd = mzmlb::read_mzmlb(&path, false).unwrap();
+    let s = msd.run.spectrum_list_ptr.as_ref().unwrap();
+    let s = s.spectrum(0, true).unwrap();
+    let mz: Vec<f64> = (0..365).map(f64::from).collect();
+    assert_eq!(s.get_mz_array().unwrap().data, mz);
+    assert_eq!(s.get_intensity_array().unwrap().data[..2], [999.0, 998.0]);
+
+    let f = hdf5_pure::File::open(&path).unwrap();
+    for name in ["spectrum_MS_1000514_fletcher", "spectrum_MS_1000515_blosc"] {
+        let c = &f.dataset(name).unwrap().chunks().unwrap()[0];
+        for at in [c.address + 805, c.address + c.storage_size - 1] {
+            let mut bad = good.clone();
+            bad[at as usize] ^= 0x10;
+            let copy = scratch("fletcher.mzMLb");
+            std::fs::write(&copy, &bad).unwrap();
+            let msd = mzmlb::read_mzmlb(&copy, false).unwrap();
+            let list = msd.run.spectrum_list_ptr.as_ref().unwrap();
+            let e = list.spectrum(0, true).expect_err(name).to_string();
+            assert!(e.contains("Fletcher32"), "{name}: {e}");
+            std::fs::remove_file(&copy).ok();
+        }
+    }
+}

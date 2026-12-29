@@ -744,6 +744,22 @@ fn count_zero_clears_everything() {
     assert!(s.get_intensity_array().unwrap().data.is_empty());
 }
 
+/// The command line cannot give NaN; a library caller can.
+#[test]
+fn nan_count_is_an_error() {
+    for by_type in [Count, CountAfterTies] {
+        let list = one_spectrum_list(1, &[1.0], &[3.0]);
+        let f = ThresholdFilter::with_all_levels(by_type, f64::NAN, MostIntense);
+        let e = SpectrumListPeakFilter::new(list, Box::new(f))
+            .spectrum(0, true)
+            .unwrap_err();
+        assert!(
+            e.to_string().contains("count threshold"),
+            "{by_type:?}: {e}"
+        );
+    }
+}
+
 #[test]
 fn processing_method_user_param() {
     // pwiz describe(): one userParam named by type and orientation, value lexical_cast<string>(threshold)

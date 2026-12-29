@@ -1,4 +1,4 @@
-"""Writes blosc.mzMLb: an mzMLb file whose intensity array is a Blosc-compressed dataset
+"""Writes blosc.mzMLb and blosc_fletcher32.mzMLb. The first is an mzMLb file whose intensity array is a Blosc-compressed dataset
 (HDF5 filter 32001), for the Blosc read path of rawbridge_formats::hdf5fmt.
 
 No Blosc encoder is needed (none is installed here, and hdf5plugin is not available offline):
@@ -8,7 +8,11 @@ typesize 4, 365 int32 values, 400-byte blocks), stored verbatim with h5py's
 write_direct_chunk under a filter pipeline that names Blosc (optional flag, so libhdf5
 accepts the pipeline without the plugin). The m/z array is 0..364 as doubles.
 
-    python3 -I make_blosc_mzmlb.py <blosc-decode crate dir> <output .mzMLb>
+In the second both arrays have the pipeline Blosc, Fletcher32: the m/z chunk is stored with
+Blosc masked off (plain doubles and the checksum), the intensity chunk is the same Blosc chunk
+and its checksum. libhdf5 reads the m/z array back below, which checks the checksum made here.
+
+    python3 -I make_blosc_mzmlb.py <blosc-decode crate dir> <blosc.mzMLb> <blosc_fletcher32.mzMLb>
 """
 
 import sys
@@ -16,7 +20,7 @@ import sys
 import h5py
 import numpy as np
 
-crate, out = sys.argv[1], sys.argv[2]
+crate, out, out_fletcher = sys.argv[1:4]
 chunk = open(f"{crate}/tests/fixtures/blosc_reference/lz4_shuffle_i4_365_bs400.blosc", "rb").read()
 n = 365
 assert chunk[0] == 2 and chunk[3] == 4, "Blosc 1.x header, typesize 4"
@@ -92,3 +96,33 @@ with h5py.File(out, "w") as f:
     space = h5py.h5s.create_simple((n,), (n,))
     ds = h5py.h5d.create(f.id, b"spectrum_MS_1000515_blosc", h5py.h5t.STD_I32LE, space, dcpl=dcpl)
     ds.write_direct_chunk((0,), chunk, 0)
+
+
+def fletcher32(data):
+    """H5_checksum_fletcher32: big-endian 16-bit words, sums modulo 65535 (0 only for all-zero data)."""
+    s1 = s2 = 0
+    for i in range(0, len(data), 2):
+        s1 += int.from_bytes(data[i : i + 2].ljust(2, b"\0"), "big")
+        s2 += s1
+    fold = lambda s: (s % 65535 or 65535) if s else 0
+    return (fold(s2) << 16 | fold(s1)).to_bytes(4, "little")
+
+
+with h5py.File(out_fletcher, "w") as f:
+    text = xml.replace(b"spectrum_MS_1000514_double", b"spectrum_MS_1000514_fletcher")
+    d = f.create_dataset("mzML", data=np.frombuffer(text, dtype="i1"), chunks=(4096,), maxshape=(None,))
+    d.attrs.create("version", np.bytes_("mzMLb 1.0"), dtype="S10")
+    mz = np.arange(n, dtype="<f8").tobytes()
+    for name, dtype, size, data, mask in (
+        (b"spectrum_MS_1000514_fletcher", h5py.h5t.IEEE_F64LE, 8, mz, 1),
+        (b"spectrum_MS_1000515_blosc", h5py.h5t.STD_I32LE, 4, chunk, 0),
+    ):
+        dcpl = h5py.h5p.create(h5py.h5p.DATASET_CREATE)
+        dcpl.set_chunk((n,))
+        dcpl.set_filter(32001, h5py.h5z.FLAG_OPTIONAL, (2, 2, size, n * size, 5, 1, 1))
+        dcpl.set_fletcher32()
+        space = h5py.h5s.create_simple((n,), (n,))
+        ds = h5py.h5d.create(f.id, name, dtype, space, dcpl=dcpl)
+        ds.write_direct_chunk((0,), data + fletcher32(data), mask)
+with h5py.File(out_fletcher, "r") as f:
+    assert (f["spectrum_MS_1000514_fletcher"][:] == np.arange(n)).all()
