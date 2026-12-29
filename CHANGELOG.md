@@ -37,6 +37,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **The conversion report and mzPeak files name rawbridge as the program that wrote them,** no longer msconvert-rs:
+  the value of `msconvert_version` in the report, and the writer and column descriptions in mzPeak. The
+  mzPeak key `opt_msconvert_rs_writer` is now `opt_rawbridge_writer`; files with the old key still read the same. The
+  keys and the schema id of the report are unchanged.
 - **Library: one spectrum per scan or frame for every vendor.** `Settings::combine_ion_mobility_spectra`, on by
   default, replaces the setting of the same name in the Bruker, Waters, Agilent and Mobilion sections; Waters, Agilent,
   Mobilion and UIMF gave one spectrum per mobility scan before. The `mobilion` section, now empty, is gone. A config file with a
