@@ -733,6 +733,45 @@ fn a_second_mobility_calibration_leaves_the_window_table_out() {
     assert!(msd.run.spectrum_list_ptr.unwrap().size() > 0);
 }
 
+/// A diaPASEF run whose `Frames` table is empty has no spectra, and no calibration to write the
+/// window table with. Only an LZF file gets that far.
+#[test]
+fn a_diapasef_run_without_frames_opens_empty() {
+    let name = "PXD037766_SyS_frames_601-611.d";
+    let d = edited_page("noframes", name, 14, |page, _| {
+        assert_eq!((page[0], page[4]), (13, 11));
+        page[3..5].fill(0);
+    });
+    let p = d.join("analysis.tdf");
+    let mut b = std::fs::read(&p).unwrap();
+    // FramesTimeIndex
+    b[25 * 4096 + 3..25 * 4096 + 5].fill(0);
+    for (from, to) in [
+        ("TimsCompressionType2", "TimsCompressionType1"),
+        ("SchemaVersionMajor3", "SchemaVersionMajor2"),
+    ] {
+        let at = b.windows(from.len()).position(|w| w == from.as_bytes());
+        let at = at.unwrap();
+        b[at..at + to.len()].copy_from_slice(to.as_bytes());
+    }
+    std::fs::write(&p, b).unwrap();
+    let (msd, warnings) = read_with_warnings(&d);
+    let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("window table left out: the file has no frames")),
+        "{warnings:?}"
+    );
+    let params = &msd.instrument_configuration_ptrs[0].user_params;
+    assert!(params.iter().all(|p| p.name != "DiaFrameMsMsWindowsTable"));
+    assert_eq!(msd.run.spectrum_list_ptr.unwrap().size(), 0);
+    let chromatograms = msd.run.chromatogram_list_ptr.unwrap();
+    for i in 0..chromatograms.size() {
+        chromatograms.chromatogram(i, true).unwrap();
+    }
+}
+
 /// An isolation of a frame that is not in the file (an excerpt) belongs to no spectrum.
 #[test]
 fn an_isolation_of_a_missing_frame_is_skipped() {

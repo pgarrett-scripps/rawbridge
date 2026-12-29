@@ -75,6 +75,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **Library: drift and injection times of an mzML file are converted to milliseconds.** A time stated in seconds was passed on
+  as milliseconds. A time whose unit is no unit of time is left out.
+- **Library: ion mobility arrays and dissociation methods named in a `referenceableParamGroup`** of an mzML file are read. The
+  array and the method were missing without a word.
+- **timsTOF: a diaPASEF file without any frame opens as an empty run.** It panicked.
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.
