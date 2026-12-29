@@ -43,6 +43,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   default, replaces the setting of the same name in the Bruker, Waters, Agilent and Mobilion sections; Waters, Agilent,
   Mobilion and UIMF gave one spectrum per mobility scan before. The `mobilion` section, now empty, is gone. A config file with a
   former key is refused. `rawbridge convert` is unchanged.
+- **Library: `decode_ms1` is a setting of every format,** `Settings::decode_ms1`, no longer of the Thermo section only. `false`
+  returns MS1 spectra as metadata and all others with peaks, reading each once. A config file with `thermo.decode_ms1` is refused.
 - **Library: a combined frame has no `scan_ion_mobility`.** It held msconvert's middle of the mobility range, which is no
   measured value.
 - **Library: the settings structs are `#[non_exhaustive]`.** Assign to the fields of `Settings::default()`.

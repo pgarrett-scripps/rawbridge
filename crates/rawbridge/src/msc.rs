@@ -46,6 +46,8 @@ pub(crate) struct MscBackend {
     /// without reading the rest.
     pub(crate) unfiltered: SpectrumListPtr,
     chromatograms: MscChromatograms,
+    /// [`crate::Settings::decode_ms1`].
+    decode_ms1: bool,
     format: Format,
     /// The instrument, software and start time msconvert writes.
     metadata: rawbridge_msdata::model::MSData,
@@ -102,14 +104,16 @@ impl MscBackend {
             format,
             feature: format.feature(),
         })?;
-        Self::open_with_reader(
+        let mut run = Self::open_with_reader(
             path,
             format,
             reader.as_ref(),
             &settings.reader_config(format),
             run_index(format, settings),
             peak_picking_filter(path, format, &settings.peak_picking)?.as_deref(),
-        )
+        )?;
+        run.decode_ms1 = settings.decode_ms1;
+        Ok(run)
     }
 
     /// Open run `run` of `path` with a given msconvert reader and config, wrapping the spectrum
@@ -194,6 +198,7 @@ impl MscBackend {
             path: path.to_path_buf(),
             list,
             unfiltered,
+            decode_ms1: true,
             format,
             chromatograms: MscChromatograms {
                 path: path.to_path_buf(),
@@ -507,21 +512,15 @@ impl Backend for MscBackend {
     }
 
     fn get(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
-        let s = self
-            .list
-            .spectrum(index, peaks)
-            .map_err(|e| Error::Spectrum {
-                path: self.path.clone(),
-                index,
-                message: e.to_string(),
-            })?;
-        let mut out = convert(&s);
-        out.metadata_only = !peaks;
-        let remarks = crate::Remarks {
-            wavelengths: has_wavelengths(&s),
-            ..crate::Remarks::default()
-        };
-        Ok((out, remarks))
+        if peaks && !self.decode_ms1 {
+            let metadata = match self.ms_level(index) {
+                Some(1) => true,
+                Some(_) => false,
+                None => self.read(index, false)?.0.ms_level == 1,
+            };
+            return self.read(index, !metadata);
+        }
+        self.read(index, peaks)
     }
 
     fn ms_level(&self, index: usize) -> Option<u8> {
@@ -538,6 +537,27 @@ impl Backend for MscBackend {
     fn native_id(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
         let identity = self.list.make_spectrum_identity(index).ok()?;
         Some(identity.id.into())
+    }
+}
+
+impl MscBackend {
+    /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
+    fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
+        let s = self
+            .list
+            .spectrum(index, peaks)
+            .map_err(|e| Error::Spectrum {
+                path: self.path.clone(),
+                index,
+                message: e.to_string(),
+            })?;
+        let mut out = convert(&s);
+        out.metadata_only = !peaks;
+        let remarks = crate::Remarks {
+            wavelengths: has_wavelengths(&s),
+            ..crate::Remarks::default()
+        };
+        Ok((out, remarks))
     }
 }
 

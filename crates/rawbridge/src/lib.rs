@@ -191,9 +191,8 @@ pub fn open_with(path: impl AsRef<Path>, settings: &Settings) -> Result<Run> {
     backend.describe(&mut report);
     report.notes.push(match format {
         Format::Thermo => format!(
-            "read directly by rawbridge-thermo; centroid={}, decode_ms1={}, include_sim={}, precursors={:?}",
+            "read directly by rawbridge-thermo; centroid={}, include_sim={}, precursors={:?}",
             settings.thermo.centroid,
-            settings.thermo.decode_ms1,
             settings.thermo.include_sim,
             settings.thermo.precursors
         ) + &match settings.peak_picking.msconvert_filter() {

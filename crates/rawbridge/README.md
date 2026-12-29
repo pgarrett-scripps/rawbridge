@@ -84,7 +84,7 @@ Small lossless helpers on the values:
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
 | `mass_analyzer` | `Option<MassAnalyzer>` | the analyzer that recorded the spectrum, as msconvert reports it (below); `None` when the file does not say |
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |
-| `metadata_only` | `bool` | peaks deliberately not decoded (`get_metadata`, Thermo `decode_ms1 = false`) |
+| `metadata_only` | `bool` | peaks deliberately not decoded (`get_metadata`, MS1 with `decode_ms1 = false`) |
 
 `Run::info()` gives `RunInfo`: `instrument_model`, `serial_number`, `start_time` (ISO 8601, with a time zone only when the
 file states one), the acquisition `software` and the `acquisition` type (`Dda`, `Dia`, `Prm`, `Srm`), as the file states
@@ -200,9 +200,9 @@ matters (`Format::vendor()`).
 
 | Section | Field | Default | Why this default |
 |---|---|---|---|
-| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent, Mobilion and UIMF. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. msconvert has no combined UIMF frames; their native id here is `frame=N frameType=T`. Frames of `Run::tdf` are never affected. |
+| (all formats) | `combine_ion_mobility_spectra` | `true` | One spectrum per scan or frame (timsTOF: per frame, or precursor or window of a PASEF frame) with the ion mobility of every peak, for Bruker timsTOF, Waters, Agilent, Mobilion and UIMF. `false` gives one spectrum per mobility scan, msconvert's default and millions on a real run. msconvert has no combined UIMF frames; their native id here is `frame=N frameType=T`. No effect on the frames of `Run::tdf`. |
+| (all formats) | `decode_ms1` | `true` | `false` returns MS1 spectra as metadata only (retention time, no peaks) and the others with peaks, for searches of MS2 spectra. No effect on the frames of `Run::tdf`. |
 | `thermo` | `centroid` | `true` | sage-plus reads with `include_profile = false`: profile scans give the instrument's stored centroids. Scans stored without centroids: see `peak_picking`. `false` returns profile points, as msconvert writes without `peakPicking vendor`. |
-| `thermo` | `decode_ms1` | `true` | sage-plus sets it from `requires_ms1`; `false` returns MS1 as metadata only (dated, no peaks), as sage-plus does for MS2-only searches. |
 | `thermo` | `include_sim` | `true` | sage-plus-raw returns every scan. `false` leaves SIM scans out as msconvert does (it makes them chromatograms) and counts them in `ReadReport::excluded`. |
 | `thermo` | `precursors` | `"reader"` | sage-plus-raw's one precursor per scan. `"msconvert"` (feature `thermo-msconvert`) applies pwiz's rules: one precursor per MSX/SPS window, monoisotopic m/z outside the isolation window reset, isolation width from the method, precursor intensity, precursor scan by search. |
 | `bruker` | `pass_entire_dia_pasef_frame` | `false` | msconvert's default. |

@@ -22,7 +22,9 @@ fn text(s: &Spectrum) -> String {
 
 /// Check the helpers of the run `open` gives (opened anew for each count). Returns the number of
 /// spectra and peaks compared.
-fn check(name: &str, open: impl Fn() -> Run) -> (usize, usize) {
+fn check(name: &str, settings: &Settings, open: impl Fn(&Settings) -> Run) -> (usize, usize) {
+    let open_with = open;
+    let open = || open_with(settings);
     let run = open();
     let all: Vec<_> = run.spectra().collect();
     let mut peaks = 0;
@@ -78,6 +80,26 @@ fn check(name: &str, open: impl Fn() -> Run) -> (usize, usize) {
     }
     let absent = open();
     assert_eq!(absent.ms_level(99).filter(Result::is_ok).count(), 0);
+
+    // decode_ms1 = false: MS1 as get_metadata gives it, the others as get, each counted once
+    let mut no_ms1 = settings.clone();
+    no_ms1.decode_ms1 = false;
+    let run = open_with(&no_ms1);
+    for (index, s) in all.iter().enumerate() {
+        let read = run.get(index).map(|s| text(&s)).ok();
+        let expected = match s {
+            Ok(s) if s.ms_level != 1 => Some(text(s)),
+            _ => metadata[index].clone(),
+        };
+        assert!(
+            read == expected,
+            "{name}: spectrum {index} without MS1 peaks"
+        );
+    }
+    let ms1 = levels.get(&1).map_or(0, Vec::len);
+    let report = run.read_report();
+    assert_eq!(report.metadata_only, ms1, "{name}");
+    assert_eq!(report.read + ms1, all.iter().flatten().count(), "{name}");
     (all.len(), peaks)
 }
 
@@ -90,7 +112,9 @@ fn committed_timstof_slices() {
         "PXD070049_Ultra_ddaPASEF_frames_7521-7536.d",
         "PXD036594_prm_frames_3204-3224.d",
     ] {
-        let (spectra, peaks) = check(name, || rawbridge::open(dir.join(name)).unwrap());
+        let (spectra, peaks) = check(name, &Settings::default(), |s| {
+            rawbridge::open_with(dir.join(name), s).unwrap()
+        });
         assert!(spectra > 5 && peaks > 1000, "{name}: {spectra}, {peaks}");
     }
 }
@@ -101,7 +125,13 @@ fn mgf_with_equal_titles() {
     let path = std::env::temp_dir().join(format!("rawbridge-helpers-{}.mgf", std::process::id()));
     let ions = "BEGIN IONS\nTITLE=same\nPEPMASS=500.5\nCHARGE=2+\n100 1\n200 0\nEND IONS\n";
     std::fs::write(&path, ions.repeat(3)).unwrap();
-    assert_eq!(check("mgf", || rawbridge::open(&path).unwrap()), (3, 6));
+    assert_eq!(
+        check("mgf", &Settings::default(), |s| rawbridge::open_with(
+            &path, s
+        )
+        .unwrap()),
+        (3, 6)
+    );
     let mut s = rawbridge::open(&path).unwrap().get(0).unwrap();
     assert_eq!(s.precursors[0].mz(), Some(500.5));
     assert_eq!(s.precursors[0].isolation_window(), None);
@@ -155,7 +185,9 @@ fn check_vendor(vendor: &str) {
             continue;
         }
         let name = path.display().to_string();
-        let (s, p) = check(&name, || rawbridge::open_with(&path, &settings).unwrap());
+        let (s, p) = check(&name, &settings, |s| {
+            rawbridge::open_with(&path, s).unwrap()
+        });
         runs += 1;
         spectra += s;
         peaks += p;

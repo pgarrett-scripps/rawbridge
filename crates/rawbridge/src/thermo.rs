@@ -19,6 +19,8 @@ pub(crate) struct ThermoBackend {
     path: PathBuf,
     raw: RawFileReader,
     settings: ThermoSettings,
+    /// [`Settings::decode_ms1`].
+    decode_ms1: bool,
     /// `Settings::peak_picking`, for scans the file stores no centroids for.
     #[cfg(feature = "msc")]
     picker: Option<crate::msc::PeakPicker>,
@@ -82,6 +84,7 @@ impl ThermoBackend {
                 feature: "thermo-msconvert",
             });
         }
+        let decode_ms1 = settings.decode_ms1;
         let settings = &settings.thermo;
         let io = |source| Error::Io {
             path: path.to_path_buf(),
@@ -128,6 +131,7 @@ impl ThermoBackend {
             path: path.to_path_buf(),
             raw,
             settings: settings.clone(),
+            decode_ms1,
             #[cfg(feature = "msc")]
             picker,
             handles: Mutex::new(vec![source]),
@@ -444,7 +448,7 @@ impl ThermoBackend {
 
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
         let meta = self.metadata(index)?;
-        let decode = peaks && (self.settings.decode_ms1 || meta.ms_level != 1);
+        let decode = peaks && (self.decode_ms1 || meta.ms_level != 1);
         if !decode {
             let mut s = from_metadata(&meta, meta.scan_mode);
             s.metadata_only = true;
