@@ -38,7 +38,7 @@ use rawbridge_msdata::model::{
     MS_total_ion_current, MS_total_ion_current_chromatogram, MS_volt_second_per_square_centimeter,
     ParamContainer, ScanWindow, SpectrumListPtr, UO_absorbance_unit, UO_bar, UO_degree_Celsius,
     UO_microliters_per_minute, UO_millisecond, UO_pascal, UO_percent, UO_pounds_per_square_inch,
-    UO_second, cv_is_a, cv_term_info,
+    UO_second, cv_term_info, time_in_seconds_helper,
 };
 use std::path::{Path, PathBuf};
 
@@ -794,10 +794,25 @@ fn mobility(c: &ParamContainer) -> Option<IonMobility> {
             unit: IonMobilityUnit::InverseK0VsPerCm2,
         });
     }
-    f64_of(c, MS_ion_mobility_drift_time).map(|v| IonMobility {
+    milliseconds(c.cv_param_ref(MS_ion_mobility_drift_time)).map(|v| IonMobility {
         value: v,
         unit: IonMobilityUnit::DriftTimeMs,
     })
+}
+
+/// How many milliseconds one of `units` is; `None` when it is not a unit of time. A term without
+/// a unit is in milliseconds, as every vendor reader writes drift and injection times.
+fn milliseconds_per(units: CVID) -> Option<f64> {
+    if units == CVID_Unknown || units == UO_millisecond {
+        return Some(1.0);
+    }
+    let seconds = time_in_seconds_helper(units, 1.0);
+    (seconds > 0.0).then_some(seconds * 1e3)
+}
+
+/// A drift or injection time in milliseconds, whatever unit of time it is stated in.
+fn milliseconds(p: Option<&CVParam>) -> Option<f64> {
+    Some(value::<f64>(p)? * milliseconds_per(p?.units)?)
 }
 
 /// The 1/K0 range of a combined timsTOF spectrum, which msconvert writes as two user params.
@@ -884,13 +899,10 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         .map(|a| a.data.iter().map(|&v| v as f32).collect())
         .unwrap_or_default();
     let ion_mobility = s.binary_data_array_ptrs.iter().find_map(|a| {
-        let term =
-            a.params.cv_params.iter().find(|c| {
-                c.cvid == MS_ion_mobility_array || cv_is_a(c.cvid, MS_ion_mobility_array)
-            })?;
-        let unit = array_mobility_unit(term)?;
+        let term = a.params.cv_param_child_ref(MS_ion_mobility_array)?;
+        let (unit, factor) = array_mobility_unit(term)?;
         Some(IonMobilityArray {
-            values: a.data.clone(),
+            values: a.data.iter().map(|v| v * factor).collect(),
             unit,
         })
     });
@@ -968,7 +980,9 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         quadrupole_range,
         ion_mobility_range: mobility_range(p),
         faims_cv: from_scan_or_spectrum(MS_FAIMS_compensation_voltage),
-        injection_time_ms: from_scan_or_spectrum(MS_ion_injection_time),
+        injection_time_ms: scan_params
+            .and_then(|sp| milliseconds(sp.cv_param_ref(MS_ion_injection_time)))
+            .or_else(|| milliseconds(p.cv_param_ref(MS_ion_injection_time))),
         tic: f64_of(p, MS_total_ion_current),
         base_peak_mz,
         base_peak_intensity: f64_of(p, MS_base_peak_intensity),
@@ -1001,8 +1015,9 @@ fn mass_analyzer(scan: &rawbridge_msdata::model::Scan) -> Option<MassAnalyzer> {
 }
 
 /// The unit of an ion mobility array term: from the term itself (1/K0 or drift time arrays), or
-/// from its unit (the generic arrays Waters and Agilent write with milliseconds).
-fn array_mobility_unit(term: &CVParam) -> Option<IonMobilityUnit> {
+/// from its unit (the generic arrays Waters and Agilent write with milliseconds); and the factor
+/// that gives the values that unit.
+fn array_mobility_unit(term: &CVParam) -> Option<(IonMobilityUnit, f64)> {
     let k0 = [
         MS_mean_inverse_reduced_ion_mobility_array,
         MS_raw_inverse_reduced_ion_mobility_array,
@@ -1014,18 +1029,17 @@ fn array_mobility_unit(term: &CVParam) -> Option<IonMobilityUnit> {
         MS_deconvoluted_ion_mobility_drift_time_array,
     ];
     if k0.contains(&term.cvid) || term.units == MS_volt_second_per_square_centimeter {
-        Some(IonMobilityUnit::InverseK0VsPerCm2)
-    } else if drift.contains(&term.cvid) || term.units == UO_millisecond {
-        Some(IonMobilityUnit::DriftTimeMs)
+        Some((IonMobilityUnit::InverseK0VsPerCm2, 1.0))
+    } else if drift.contains(&term.cvid) || term.units != CVID_Unknown {
+        milliseconds_per(term.units).map(|factor| (IonMobilityUnit::DriftTimeMs, factor))
     } else {
         None
     }
 }
 
 fn dissociation(c: &ParamContainer) -> Vec<Dissociation> {
-    c.cv_params
+    c.cv_param_children(MS_dissociation_method)
         .iter()
-        .filter(|cp| cv_is_a(cp.cvid, MS_dissociation_method))
         .map(|cp| match cp.cvid {
             x if x == MS_collision_induced_dissociation => Dissociation::Cid,
             x if x == MS_beam_type_collision_induced_dissociation => Dissociation::Hcd,

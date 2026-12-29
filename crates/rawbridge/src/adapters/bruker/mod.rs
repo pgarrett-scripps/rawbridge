@@ -272,6 +272,12 @@ fn dia_windows_table(data: &CompassData) -> Result<Option<String>> {
     // The table is written with the first frame's mobility calibration; with several
     // TimsCalibration rows no single one describes the run, and the table is left out.
     if !t.dia_windows.is_empty() {
+        if t.frames.is_empty() {
+            warn(
+                "[Reader_Bruker] diaPASEF window table left out: the file has no frames, whose mobility calibration it needs",
+            );
+            return Ok(None);
+        }
         let n = t.reader.tims_calibrations().map_err(tims::tdf_err)?.len();
         if n != 1 {
             warn(&format!(
