@@ -102,7 +102,7 @@ fn props(
         .set_statistics_enabled(EnabledStatistics::Page)
         .set_max_row_group_row_count(Some(1 << 20))
         .set_created_by(format!(
-            "msconvert-rs {} (mzPeak {SPEC_VERSION})",
+            "rawbridge {} (mzPeak {SPEC_VERSION})",
             env!("CARGO_PKG_VERSION")
         ))
         .set_key_value_metadata(Some(
@@ -893,15 +893,15 @@ impl PrecursorTable {
         m.extend(tables::mappings(tables::ACTIVATION, "activation."));
         m.push(tables::opt_mapping(
             "opt_precursor_ordinal",
-            "msconvert-rs: position of the precursor in its entry's precursor list",
+            "rawbridge: position of the precursor in its entry's precursor list",
         ));
         m.push(tables::opt_mapping(
             "opt_external_spectrum_id",
-            "msconvert-rs: mzML precursor externalSpectrumID",
+            "rawbridge: mzML precursor externalSpectrumID",
         ));
         m.push(tables::opt_mapping(
             "opt_source_file_id",
-            "msconvert-rs: mzML precursor sourceFileRef",
+            "rawbridge: mzML precursor sourceFileRef",
         ));
         m.extend(tables::sidecar_mappings(""));
         m
@@ -967,7 +967,7 @@ impl SelectedIonTable {
         let mut m = tables::mappings(tables::SELECTED_ION, "");
         m.push(tables::opt_mapping(
             "opt_precursor_ordinal",
-            "msconvert-rs: position of the precursor in its entry's precursor list",
+            "rawbridge: position of the precursor in its entry's precursor list",
         ));
         m.extend(tables::sidecar_mappings(""));
         m
@@ -1324,7 +1324,7 @@ pub fn write_mzpeak(
     let header = meta::build(
         msd,
         &[(
-            "msconvert_rs_mzpeak".to_string(),
+            "rawbridge_mzpeak".to_string(),
             env!("CARGO_PKG_VERSION").to_string(),
         )],
     );
@@ -1381,16 +1381,16 @@ pub fn write_mzpeak(
     mapping.extend([
         tables::opt_mapping(
             "opt_scan_list_parameters",
-            "msconvert-rs: mzML scanList parameters",
+            "rawbridge: mzML scanList parameters",
         ),
-        tables::opt_mapping("opt_spot_id", "msconvert-rs: mzML spectrum spotID"),
+        tables::opt_mapping("opt_spot_id", "rawbridge: mzML spectrum spotID"),
         tables::opt_mapping(
             "opt_source_file_id",
-            "msconvert-rs: mzML spectrum sourceFileRef",
+            "rawbridge: mzML spectrum sourceFileRef",
         ),
         tables::opt_mapping(
             "opt_default_array_length",
-            "msconvert-rs: mzML defaultArrayLength when it differs from the stored point count",
+            "rawbridge: mzML defaultArrayLength when it differs from the stored point count",
         ),
     ]);
     mapping.extend(tables::sidecar_mappings(""));
@@ -1433,12 +1433,9 @@ pub fn write_mzpeak(
     mapping.extend([
         tables::opt_mapping(
             "opt_external_spectrum_id",
-            "msconvert-rs: mzML scan externalSpectrumID",
+            "rawbridge: mzML scan externalSpectrumID",
         ),
-        tables::opt_mapping(
-            "opt_source_file_id",
-            "msconvert-rs: mzML scan sourceFileRef",
-        ),
+        tables::opt_mapping("opt_source_file_id", "rawbridge: mzML scan sourceFileRef"),
     ]);
     mapping.extend(tables::sidecar_mappings(""));
     members.push(write_table(
@@ -1514,11 +1511,11 @@ pub fn write_mzpeak(
     mapping.extend([
         tables::opt_mapping(
             "opt_time_unit",
-            "msconvert-rs: unit of the source time array when not minutes (stored in minutes)",
+            "rawbridge: unit of the source time array when not minutes (stored in minutes)",
         ),
         tables::opt_mapping(
             "opt_default_array_length",
-            "msconvert-rs: mzML defaultArrayLength when it differs from the stored point count",
+            "rawbridge: mzML defaultArrayLength when it differs from the stored point count",
         ),
     ]);
     mapping.extend(tables::sidecar_mappings(""));

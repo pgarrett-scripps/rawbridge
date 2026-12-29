@@ -209,15 +209,15 @@ pub fn sidecar_mappings(prefix: &str) -> Vec<Value> {
     vec![
         opt_mapping(
             &format!("{prefix}opt_param_order"),
-            "msconvert-rs: position of promoted cvParams among each parameter container's cvParams",
+            "rawbridge: position of promoted cvParams among each parameter container's cvParams",
         ),
         opt_mapping(
             &format!("{prefix}opt_user_param_types"),
-            "msconvert-rs: xsd type of each userParam of the row, in order",
+            "rawbridge: xsd type of each userParam of the row, in order",
         ),
         opt_mapping(
             &format!("{prefix}opt_param_group_refs"),
-            "msconvert-rs: referenceableParamGroup ids of each parameter container (their parameters are also written inline)",
+            "rawbridge: referenceableParamGroup ids of each parameter container (their parameters are also written inline)",
         ),
     ]
 }
