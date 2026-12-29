@@ -102,3 +102,5 @@ repository, commit and SPDX licence.
   (MIT OR Apache-2.0), bytes (MIT), half, ahash, num-bigint, num-complex, seq-macro, const-random, base64
   (MIT OR Apache-2.0), crunchy (MIT), tiny-keccak (CC0-1.0), zstd 0.14 / zstd-safe 8 (BSD-3-Clause; the bundled
   Zstandard C library is BSD-3-Clause OR GPL-2.0, used under BSD-3-Clause)
+- python (the Python package `rawbridge`): serde_path_to_error (MIT OR Apache-2.0) names the setting in an error;
+  ciborium, ciborium-io and ciborium-ll 0.2 (Apache-2.0) write the values that are pickled
