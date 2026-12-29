@@ -523,10 +523,10 @@ impl<'a> ReportingEngine<'a> {
     }
 }
 
-/// `msconvert-rs <crate version> (ProteoWizard 3.0.26121 compatible)`.
+/// `rawbridge <crate version> (ProteoWizard 3.0.26121 compatible)`.
 pub fn version() -> String {
     format!(
-        "msconvert-rs {} (ProteoWizard 3.0.26121 compatible)",
+        "rawbridge {} (ProteoWizard 3.0.26121 compatible)",
         env!("CARGO_PKG_VERSION")
     )
 }

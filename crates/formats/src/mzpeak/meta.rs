@@ -129,7 +129,7 @@ pub fn build(msd: &MSData, software: &[(String, String)]) -> Value {
             "id": id,
             "version": version,
             "parameters": [{"name": "custom unreleased software tool", "accession": "MS:1000799",
-                            "value": "msconvert-rs mzPeak writer"}],
+                            "value": "rawbridge mzPeak writer"}],
             "opt_msconvert_rs_writer": true,
         }));
     }

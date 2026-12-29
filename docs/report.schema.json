@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/pgarrett-scripps/msconvert-rs/docs/report.schema.json",
-  "title": "msconvert-rs run report (msconvert-report/1)",
+  "title": "rawbridge run report (msconvert-report/1)",
   "description": "Written by `msconvert --report <PATH>`, an extra that ProteoWizard msconvert does not have. One document per invocation. The report flags are removed from the command line before pwiz's parser sees it, so output files, console text and the exit code are those of the same command without them. Statistics describe the spectra the writer pulled; they are collected while writing, with no second pass over the data.",
   "type": "object",
   "required": ["schema", "msconvert_version", "started", "finished", "args", "files", "merged", "totals"],
@@ -12,7 +12,7 @@
       "const": "msconvert-report/1"
     },
     "msconvert_version": {
-      "description": "Build that wrote the report, e.g. `msconvert-rs 0.1.0 (ProteoWizard 3.0.26121 compatible)`.",
+      "description": "Build that wrote the report, e.g. `rawbridge 0.1.0 (ProteoWizard 3.0.26121 compatible)`.",
       "type": "string"
     },
     "started": {
