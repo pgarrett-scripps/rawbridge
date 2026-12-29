@@ -196,6 +196,42 @@ fn truncated_data_is_an_error() {
     assert!(ds.read_spectrum(0, 3).is_err());
 }
 
+/// Scans missing from the index are in no list and no count, so the run must not open.
+#[test]
+fn a_cut_index_is_an_error() {
+    let peaks = |n: usize| values(&vec![(100.0, 10); n]);
+    let open = |counts: &[u32], keep: usize| {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("cut-index.raw");
+        write_raw(&dir);
+        let (mut idx, mut dat) = (Vec::new(), Vec::new());
+        for (i, &n) in counts.iter().enumerate() {
+            idx.extend(idx_record(dat.len() as u32, n, 0.0, 1.0 + i as f32));
+            dat.extend(peaks(n as usize));
+        }
+        std::fs::write(dir.join("_FUNC001.DAT"), dat).unwrap();
+        std::fs::write(dir.join("_FUNC001.IDX"), &idx[..keep]).unwrap();
+        WatersRawDataset::open(&dir).map(|ds| ds.len())
+    };
+    // with the scan of function 2 and that of function 3
+    assert_eq!(open(&[10, 10, 1], 66).unwrap(), 5);
+    assert_eq!(open(&[10, 10], 44).unwrap(), 4);
+    // inside a record, between two records, and nothing left; one of two equal scans left
+    for (counts, keep) in [
+        (&[10, 10, 1][..], 54),
+        (&[10, 10, 1], 44),
+        (&[10, 10, 1], 22),
+        (&[10, 10, 1], 10),
+        (&[10, 10, 1], 0),
+        (&[10, 10], 22),
+    ] {
+        match open(counts, keep) {
+            Ok(n) => panic!("{counts:?} cut to {keep} bytes: opened with {n} spectra"),
+            Err(e) => assert!(e.to_string().contains("_FUNC001.IDX"), "{e}"),
+        }
+    }
+}
+
 /// The files directly under `dir`, held in memory under the same paths.
 fn mirror(dir: &Path) -> Fs {
     let mut fs = MemFs::new();

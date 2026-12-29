@@ -29,6 +29,8 @@ use crate::layout::{
 
 /// Largest `.INF`/`.TXT` sidecar of a `.raw` folder that is read (they are a few KB).
 const MAX_SIDECAR: u64 = 16 << 20;
+/// The largest stored value of a scan, in bytes.
+const MAX_BYTES_PER_VALUE: u64 = 12;
 /// Largest `_FUNCnnn.IDX` / `_FUNCnnn.STS` loaded whole.
 const MAX_INDEX: u64 = 1 << 30;
 /// Largest single scan read from a DAT file.
@@ -319,6 +321,7 @@ fn scan_ms_level(function_type: u16) -> Option<u32> {
 /// that decides its m/z, intensities or precursors. No file of the corpus is refused
 /// (`docs/differences/reader-waters.md`, "Missing or unexpected values").
 fn check_function(f: &WatersFunction, stats_file: Option<&str>) -> Result<()> {
+    check_index_is_whole(f)?;
     check_scan_steps(f)?;
     let block_type = f.block.as_ref().map(FunctionBlock::function_type);
     // The statistics give the precursors and, for function 2, the MS level.
@@ -391,6 +394,47 @@ fn check_scan_steps(f: &WatersFunction) -> Result<()> {
             )));
         }
         at = at.saturating_add(bpv.saturating_mul(u64::from(s.count)));
+    }
+    Ok(())
+}
+
+/// The index must end with a whole record and its scans must account for the whole DAT file: the
+/// scans that a cut index lacks are otherwise missing without a word. A shorter DAT file is an
+/// error of the scans it lacks.
+fn check_index_is_whole(f: &WatersFunction) -> Result<()> {
+    let cut = |what: String| {
+        Err(Error::corrupt(
+            WATERS_ID,
+            format!(
+                "_FUNC{:03}.IDX is cut short, so scans are missing: {what}. Copy the run again",
+                f.number
+            ),
+        ))
+    };
+    let rest = f.idx_len % f.idx_record_len as u64;
+    if rest != 0 {
+        return cut(format!(
+            "{rest} bytes follow the last whole {}-byte record",
+            f.idx_record_len
+        ));
+    }
+    let Some(dat) = f.dat_len else {
+        return Ok(());
+    };
+    let values: u64 = f.scans.iter().map(|s| u64::from(s.count)).sum();
+    // The size of a value is DAT bytes over values, and only the steps of two scans confirm it
+    // (`check_scan_steps`): one scan left of several gives a size that no function has.
+    let confirmed = f.scans.iter().filter(|s| s.count > 0).nth(1).is_some();
+    let bpv = f
+        .bytes_per_value
+        .filter(|b| confirmed || *b <= MAX_BYTES_PER_VALUE);
+    let described = values.saturating_mul(bpv.unwrap_or(0));
+    if described < dat {
+        return cut(format!(
+            "its {} scans do not account for the {dat} bytes of _FUNC{:03}.DAT",
+            f.scans.len(),
+            f.number
+        ));
     }
     Ok(())
 }

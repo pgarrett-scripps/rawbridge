@@ -133,7 +133,8 @@ fn steps_past(b: &[u8], record_len: usize, dat: u64) -> bool {
 }
 
 /// Parse `_FUNCnnn.IDX` bytes with `record_len`-byte records (22 or 30); a trailing partial
-/// record is ignored.
+/// record is ignored, so the caller checks the length ([`WatersRawDataset`](crate::WatersRawDataset)
+/// refuses such an index).
 pub fn parse_idx(b: &[u8], record_len: usize) -> Vec<ScanIndex> {
     if record_len < IDX_RECORD {
         return Vec::new();
