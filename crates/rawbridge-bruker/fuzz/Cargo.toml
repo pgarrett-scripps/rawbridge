@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 rawbridge-bruker = { path = "..", default-features = false, features = ["tdf"] }
 serde_json = "1"
+tempfile = "3"
 
 [[bin]]
 name = "decoder"
@@ -29,6 +30,13 @@ bench = false
 [[bin]]
 name = "spectrum_blobs"
 path = "fuzz_targets/spectrum_blobs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sqlite"
+path = "fuzz_targets/sqlite.rs"
 test = false
 doc = false
 bench = false

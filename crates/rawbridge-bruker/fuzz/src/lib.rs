@@ -2,7 +2,9 @@
 //! The inputs of the fuzz targets. What they run is `rawbridge_bruker::tdf::fuzzing`, which exists
 //! only with `--cfg fuzzing`.
 pub use rawbridge_bruker::tdf::fuzzing::{decoder, spectrum_blobs};
-use rawbridge_bruker::tdf::{MetadataRow, SqlValue, fuzzing};
+use rawbridge_bruker::tdf::{
+    Limits, MetadataDatabase, MetadataLimits, MetadataRow, SqlValue, TdfReader, TsfReader, fuzzing,
+};
 
 /// A JSON object is one row of a table; 80 bytes or more are also ten mobility coefficients.
 pub fn schema_calibration(data: &[u8]) {
@@ -19,6 +21,61 @@ pub fn schema_calibration(data: &[u8]) {
         }
         fuzzing::mobility(coefficients);
     }
+}
+
+/// A whole SQLite file: every table through the crate's own SQLite reader, then the file as
+/// `analysis.tdf`, `analysis.tsf` and `calibration.sqlite` through the readers above it.
+pub fn sqlite(data: &[u8]) {
+    thread_local! {
+        static DIRECTORY: tempfile::TempDir = tempfile::tempdir().unwrap();
+    }
+    let metadata = MetadataLimits {
+        max_rows: 10_000,
+        max_value_bytes: 1 << 20,
+        max_materialized_bytes: 16 << 20,
+        max_pages_read: 10_000,
+        query_timeout: std::time::Duration::from_secs(2),
+        ..Default::default()
+    };
+    let limits = Limits {
+        max_compressed_bytes: 1 << 20,
+        max_decompressed_bytes: 1 << 20,
+        max_peaks: 1 << 16,
+        max_scans: 1 << 12,
+        metadata,
+    };
+    DIRECTORY.with(|directory| {
+        let directory = directory.path();
+        for name in ["analysis.tdf", "analysis.tsf", "calibration.sqlite"] {
+            std::fs::write(directory.join(name), data).unwrap();
+        }
+        for name in ["analysis.tdf_bin", "analysis.tsf_bin"] {
+            std::fs::write(directory.join(name), [0; 4096]).unwrap();
+        }
+        if let Ok(db) = MetadataDatabase::with_limits(directory.join("analysis.tdf"), metadata) {
+            for table in db.tables().unwrap_or_default() {
+                let _ = db.table(&table);
+                let _ = db.row(&table, 1);
+            }
+        }
+        if let Ok(reader) = TdfReader::with_limits(directory, limits) {
+            for frame in reader.frames().take(4) {
+                let _ = reader.mz_model(frame.id);
+                let _ = reader.mobility_model(frame.id);
+                let _ = reader.read_frame(frame.id);
+            }
+            let _ = reader.pasef_frame_msms_info();
+            let _ = reader.precursors();
+            let _ = reader.dia_frame_msms_info();
+            let _ = reader.dia_frame_msms_windows();
+        }
+        if let Ok(reader) = TsfReader::with_limits(directory, limits) {
+            for frame in reader.frames().take(4) {
+                let _ = reader.mz_model(frame.id);
+                let _ = reader.read_line_spectrum(frame.id);
+            }
+        }
+    });
 }
 
 /// A flat JSON object as one SQLite row, typed as SQLite would store it.
@@ -66,5 +123,20 @@ mod tests {
             }
         }
         assert!(super::json_row(br#"{"Id": 1, "Time": 1.0}"#).is_some());
+    }
+
+    /// The seeds of `sqlite` are the databases of the test fixtures.
+    #[test]
+    fn fixture_databases_are_read() {
+        for file in [
+            "synthetic.d/analysis.tdf",
+            "lzf.d/analysis.tdf",
+            "tsf.d/analysis.tsf",
+        ] {
+            let path = std::path::Path::new("../tests/fixtures/tdf").join(file);
+            let db = super::MetadataDatabase::open(&path).unwrap();
+            assert!(!db.table("Frames").unwrap().is_empty());
+            super::sqlite(&std::fs::read(path).unwrap());
+        }
     }
 }
