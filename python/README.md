@@ -50,7 +50,7 @@ opening the file.
   Thermo runs are `"unknown"`.
 - **`Run.chromatograms()`**: a sequence of `Chromatogram`: `kind` (`"tic"`, `"srm"`, `"pressure"`, ...), `time` in
   seconds, `values` with their `unit`, and for SRM `precursor_mz` and `product_mz`. An SRM run has its data here and
-  no spectra, unless `srm_as_spectra` is set.
+  no spectra, unless `srm_as_spectra` is set (SCIEX and Agilent).
 - **`Precursor`**: `mz` (the selected ion, else the isolation target), `isolation_window` as an m/z range,
   `charge`, `activation`, `collision_energy` and the stored fields.
 

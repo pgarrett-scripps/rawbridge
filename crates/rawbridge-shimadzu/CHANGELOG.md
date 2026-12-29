@@ -8,6 +8,8 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 - Opening a file and reading a scan take only the bytes needed. Every scan header read took up to 1 MiB of the
   file with it: 15 GB for a 101 MB file. The OLE2 container is read with rawbridge-core and no longer with the
   `cfb` crate.
+- A Q-TOF file whose intensity divisor makes every intensity 0 is refused at opening. A divisor of 2^63 panicked,
+  and larger ones could give wrong intensities.
 
 ## [0.1.0] - 2026-12-28
 

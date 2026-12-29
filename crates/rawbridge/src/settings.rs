@@ -44,8 +44,6 @@ pub struct Settings {
     pub sciex: SciexSettings,
     /// Agilent `.d`.
     pub agilent: AgilentSettings,
-    /// Shimadzu `.lcd`.
-    pub shimadzu: ShimadzuSettings,
     /// Centroiding of profile spectra with msconvert's `peakPicking` filter. For Thermo it covers
     /// the scans the file stores no centroids for; the others have
     /// [`ThermoSettings::centroid`]. Off by default.
@@ -108,7 +106,6 @@ impl Default for Settings {
             waters: WatersSettings::default(),
             sciex: SciexSettings::default(),
             agilent: AgilentSettings::default(),
-            shimadzu: ShimadzuSettings::default(),
             peak_picking: PeakPickingSettings::default(),
             denoise: Vec::new(),
             former_mobilion: Moved,
@@ -388,15 +385,6 @@ pub struct AgilentSettings {
     former_combine: Moved,
 }
 
-/// Shimadzu `.lcd`. Defaults are msconvert's.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-#[non_exhaustive]
-pub struct ShimadzuSettings {
-    /// Report SRM/MRM transitions as spectra. Default `false`.
-    pub srm_as_spectra: bool,
-}
-
 #[cfg(feature = "msc")]
 impl Settings {
     /// The msconvert `ReaderConfig` these settings mean for `format`.
@@ -423,8 +411,8 @@ impl Settings {
                 c.sim_as_spectra = self.agilent.sim_as_spectra;
                 c.srm_as_spectra = self.agilent.srm_as_spectra;
             }
-            Format::Shimadzu => c.srm_as_spectra = self.shimadzu.srm_as_spectra,
             Format::Thermo
+            | Format::Shimadzu
             | Format::Uimf
             | Format::MzML
             | Format::MzMLb

@@ -112,14 +112,18 @@ fn compare(accession: &str, name: &str) -> Option<(usize, usize, usize)> {
                 .map(|s| (&s.identity, &s.params, &s.precursors, &s.scan_list)),
         );
         for (i, s) in range.zip(&a_part.spectra) {
+            let full = a.spectrum(i, false).unwrap();
             if !s.has_cv_param(MS_profile_spectrum) {
+                // as in pwiz: `--filter "defaultArrayLength 1-100000"` keeps 7,304 of the 8,765
+                // spectra of the SIM file in msconvert, all but the 1,461 SIM scans
+                assert_eq!(full.default_array_length, 0);
                 sim += 1;
                 continue;
             }
+            assert_eq!(full.default_array_length, s.default_array_length);
             let y = &s.get_intensity_array().unwrap().data;
             points += y.len();
             // base peak and TIC are those of the profile
-            let full = a.spectrum(i, false).unwrap();
             let value = |cvid| full.cv_param(cvid).value_as::<f64>().unwrap();
             assert_eq!(value(MS_total_ion_current), y.iter().sum::<f64>());
             assert_eq!(
@@ -180,6 +184,33 @@ fn sim_and_product_ion_scans() {
     ) {
         assert_eq!(n, (8765, 86_922_204, 1461));
     }
+}
+
+/// msconvert writes a precursor for the MS1 and SIM scans too, the start of the range or the first
+/// ion. The library gives them none.
+#[test]
+fn library_ms1_scans_have_no_precursor() {
+    let Some(lcd) = path(
+        "MSV000095616",
+        "SM_Endo_Batch_TrialEtOAcExtracts_15_injection10_MeOHBlank_1_001.lcd",
+    ) else {
+        return;
+    };
+    let (msconvert, _) = read(&lcd);
+    let list = msconvert.run.spectrum_list_ptr.unwrap();
+    let (mut ms1, mut ms2) = (0, 0);
+    for (i, s) in rawbridge::open(&lcd).unwrap().headers().enumerate() {
+        let s = s.unwrap();
+        assert_eq!(list.spectrum(i, false).unwrap().precursors.len(), 1);
+        if s.ms_level == 1 {
+            ms1 += 1;
+            assert_eq!(s.precursors, [], "{}", s.native_id);
+        } else {
+            ms2 += 1;
+            assert!(s.precursors[0].selected_mz.is_some(), "{}", s.native_id);
+        }
+    }
+    assert!(ms1 > 0 && ms2 > 0, "{ms1} {ms2}");
 }
 
 /// No centroids are stored for the profiles, so vendor peak picking uses the open picker.
