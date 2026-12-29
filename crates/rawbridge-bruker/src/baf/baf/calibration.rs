@@ -203,6 +203,12 @@ fn residual_block(p: &[u8], at: usize, c: &mut TofCalibration) -> Result<usize, 
     for k in 0..n {
         c.poly.push(d(p, at + 40 + 8 * k)?);
     }
+    if n > 0 && !(c.poly_range.0.is_finite() && c.poly_range.1.is_finite()) {
+        return Err(CalibrationIssue::Damaged(format!(
+            "residual polynomial for m/z {} to {}",
+            c.poly_range.0, c.poly_range.1
+        )));
+    }
     Ok(at + 40 + 8 * n)
 }
 

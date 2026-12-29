@@ -247,11 +247,17 @@ impl BafDataset {
             }) if trailer > 0 && trailer < len => match read_record(&file, &baf, trailer, len) {
                 Ok((TAG_TRAILER, rec)) => {
                     for (id, off) in parse_trailer(&rec) {
-                        if off.saturating_add(8) <= len
-                            && let Ok((_, t)) = record_head(&file, &baf, off, len)
-                        {
-                            offsets.entry(t).or_default().insert(id, off);
-                        }
+                        // Skipping an entry would lose its spectrum, or turn a profile into
+                        // centroids.
+                        let (_, t) = (off.saturating_add(8) <= len)
+                            .then(|| record_head(&file, &baf, off, len).ok())
+                            .flatten()
+                            .ok_or_else(|| {
+                                bad(format!(
+                                    "the trailer index leads to no record at offset {off} (id {id})"
+                                ))
+                            })?;
+                        offsets.entry(t).or_default().insert(id, off);
                     }
                     if let Ok((TAG_SUMMARY, srec)) = read_record(&file, &baf, sum, len) {
                         match parse_summary(&srec) {
@@ -797,12 +803,18 @@ impl BafDataset {
             native_id: Some(format!("scan={}", s.id)),
             ..Spectrum::default()
         };
-        if let Some(&p) = s.precursors.last() {
-            let p = f64::from(p);
-            sp.precursor_mz = Some(p);
-            let res = self.defs_value(k, "Quadrupole_IsolationResolution_Act");
-            let half = res.filter(|v| *v > 0.0).map_or(1.0, |v| v / 2.0);
-            sp.isolation_window_mz = Some([p - half, p + half]);
+        sp.scan_window_mz = self.scan_window(k);
+        if sp.ms_level > 1 {
+            if let Some(&p) = s.precursors.last() {
+                let p = f64::from(p);
+                sp.precursor_mz = Some(p);
+                let res = self.defs_value(k, "Quadrupole_IsolationResolution_Act");
+                let half = res.filter(|v| *v > 0.0).map_or(1.0, |v| v / 2.0);
+                sp.isolation_window_mz = Some([p - half, p + half]);
+            } else {
+                // Broad-band CID: no ion is selected, the whole scan range is fragmented.
+                sp.isolation_window_mz = sp.scan_window_mz;
+            }
             sp.collision_energy = self.defs_value(k, "Collision_Energy_Act");
             let h = &self.header;
             if let Some(id) = h.variable_id("MSMS_FragmentationMode_Act")
@@ -831,7 +843,6 @@ impl BafDataset {
                 );
             }
         }
-        sp.scan_window_mz = self.scan_window(k);
         if let Some(sm) = &e.summary {
             sp.total_ion_current = Some(f64::from(sm.stats[4]));
             sp.base_peak_intensity = Some(f64::from(sm.stats[3]));

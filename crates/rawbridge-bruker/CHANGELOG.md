@@ -10,6 +10,12 @@ histories follow, unchanged, below the merge.
 - `#[non_exhaustive]` on `PrecursorMerging`, `PrecursorSpectrum`, `Limits`, `MetadataLimits`, `MzCalibration`, `Frame`,
   `DecodeBuffers`, `DiaFrameMsMsInfo`, `DiaFrameMsMsWindowGroup`, `MiniTdfPrecursor`, `MiniTdfSpectrum` and the BAF
   `DriftSettings`. `MzCalibration`, `DiaFrameMsMsInfo` and `DiaFrameMsMsWindowGroup` now have a `Default`.
+- BAF: `BafDataset` gives broad-band CID spectra (scan mode 5) as MS2, with the scan range as isolation window, the
+  collision energy and the activation. They were MS1 without any of these.
+- BAF: a trailer index entry that leads to no record is an error when the file is opened. It was skipped, so its spectrum
+  or its data were missing without a word. The `rawbridge` crate already refused such files.
+- BAF: a calibration whose residual polynomial has a range that is not finite is an error. NaN for both ends stopped the
+  program, and NaN for one gave wrong m/z.
 
 ## [0.1.0] - 2026-12-28
 

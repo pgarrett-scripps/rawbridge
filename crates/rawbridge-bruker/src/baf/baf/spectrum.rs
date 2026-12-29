@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rawbridge_core::bytes::{array, be_u32, le_f32, le_f64, le_u32};
+use rawbridge_core::bytes::{array, be_u32, le_f32, le_f64, le_u16, le_u32};
 use rawbridge_core::{Error, Result};
 
 use super::FORMAT_ID;
@@ -21,6 +21,9 @@ pub const ZLIB_CODING: u8 = 9;
 pub const PACKED_MARKER: u32 = 0xEE77;
 /// First word of the exponential-Golomb packed profile (micrOTOFcontrol 3.0, micrOTOF-Q II).
 pub const GOLOMB_MARKER: u32 = 0xBCA2;
+
+/// Scan mode (scan-type byte 2) of broad-band CID.
+const BROAD_BAND_CID: u8 = 5;
 
 /// A spectrum record.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -45,9 +48,21 @@ pub struct SpectrumRecord {
 }
 
 impl SpectrumRecord {
-    /// MS level: one more than the number of precursors.
+    /// MS level: one more than the number of precursors, and 2 for broad-band CID, which has none.
     pub fn ms_level(&self) -> u32 {
+        if self.is_broad_band_cid() {
+            return 2;
+        }
         1 + self.precursors.len() as u32
+    }
+
+    /// Whether this is a broad-band CID spectrum of a time-of-flight instrument: scan mode 5
+    /// without a precursor. The mode was not seen in FT-ICR files.
+    pub(crate) fn is_broad_band_cid(&self) -> bool {
+        let kind = self.calibration.as_deref().and_then(|p| le_u16(p, 0));
+        self.scan_type[2] == BROAD_BAND_CID
+            && self.precursors.is_empty()
+            && matches!(kind, Some(3 | 10))
     }
 }
 
