@@ -370,6 +370,80 @@ impl SpectrumList for SpectrumListError {
     }
 }
 
+/// The tiny example's spectra over and over, read in batches, one of them failing if asked.
+struct Repeated {
+    spectra: Vec<SpectrumPtr>,
+    batch: usize,
+    fails: Option<usize>,
+}
+impl SpectrumList for Repeated {
+    fn size(&self) -> usize {
+        self.spectra.len()
+    }
+    fn spectrum_identity(
+        &self,
+        index: usize,
+    ) -> rawbridge_msdata::model::Result<&SpectrumIdentity> {
+        Ok(&self.spectra[index].identity)
+    }
+    fn spectrum(&self, index: usize, _: bool) -> rawbridge_msdata::model::Result<SpectrumPtr> {
+        if self.fails == Some(index) {
+            return Err(rawbridge_msdata::model::Error::Runtime("damaged".into()));
+        }
+        Ok(self.spectra[index].clone())
+    }
+    fn read_ahead_batch(&self) -> usize {
+        self.batch
+    }
+}
+
+#[test]
+fn worker_threads_and_batches_write_the_same_bytes() {
+    let mut msd = tiny();
+    let tiny = msd.run.spectrum_list_ptr.take().unwrap();
+    let spectra: Vec<SpectrumPtr> = (0..203)
+        .map(|i| {
+            let mut s = (*tiny.spectrum(i % tiny.size(), true).unwrap()).clone();
+            s.identity.index = i;
+            s.identity.id = format!("scan={i}");
+            Arc::new(s)
+        })
+        .collect();
+    let mut write = |threads, batch, fails, continue_on_error| {
+        msd.run.spectrum_list_ptr = Some(Arc::new(Repeated {
+            spectra: spectra.clone(),
+            batch,
+            fails,
+        }));
+        let mut config = SerializerConfig {
+            threads,
+            continue_on_error,
+            ..Default::default()
+        };
+        config.binary_encoder.compression = Compression::Zlib;
+        let (mut out, mut log) = (Vec::new(), Vec::new());
+        let result = write_mzml_with_log(&msd, &mut out, &config, &mut NoProgress, &mut |m| {
+            log.push(m.to_string())
+        });
+        (
+            String::from_utf8(out).unwrap(),
+            log,
+            result.map_err(|e| e.to_string()),
+        )
+    };
+    for (fails, continue_on_error) in [(None, false), (Some(77), false), (Some(77), true)] {
+        let expected = write(1, 1, fails, continue_on_error);
+        assert_eq!(expected.2.is_err(), fails.is_some() && !continue_on_error);
+        if expected.2.is_ok() {
+            check_index(&expected.0);
+        }
+        for (threads, batch) in [(4, 1), (4, 16), (3, 500)] {
+            let got = write(threads, batch, fails, continue_on_error);
+            assert!(got == expected, "{threads} threads, {batch} at once");
+        }
+    }
+}
+
 #[test]
 fn write_skip_error() {
     let mut msd = tiny();

@@ -273,6 +273,13 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
         }
     }
 
+    /// Consecutive spectra a worker thread reads at once ([`crate::model::workers`]). More than 1
+    /// is for lists of very many small spectra, where handing over each costs more than reading it.
+    /// Speed and memory only, never content or order.
+    fn read_ahead_batch(&self) -> usize {
+        self.wrapper().map_or(1, |w| w.inner.read_ahead_batch())
+    }
+
     /// Ion-mobility interface, if implemented (replaces `dynamic_cast<SpectrumListIonMobilityBase*>`).
     fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
         None

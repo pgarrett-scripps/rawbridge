@@ -934,12 +934,26 @@ pub struct Encoder {
     config: Config,
 }
 
+thread_local! {
+    /// The thread's zlib encoder. Making one clears a quarter of a megabyte, which costs more than
+    /// compressing a small array does.
+    static ZLIB: std::cell::RefCell<Option<flate2::write::ZlibEncoder<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn zlib_compress(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut e = flate2::write::ZlibEncoder::new(
-        Vec::with_capacity(bytes.len() / 2 + 64),
-        flate2::Compression::default(),
-    );
-    e.write_all(bytes).and_then(|_| e.finish()).map_err(|err| {
+    let compressed = ZLIB.with_borrow_mut(|slot| {
+        // Out of the slot: after an error it is not used again.
+        let mut e = slot.take().unwrap_or_else(|| {
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default())
+        });
+        e.get_mut().reserve(bytes.len() / 2 + 64);
+        e.write_all(bytes)?;
+        let compressed = e.reset(Vec::new())?;
+        *slot = Some(e);
+        Ok(compressed)
+    });
+    compressed.map_err(|err: std::io::Error| {
         Error::Compression(format!(
             "[BinaryDataEncoder::encode()] Compression error? {err}"
         ))

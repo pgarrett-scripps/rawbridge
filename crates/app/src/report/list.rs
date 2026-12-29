@@ -162,6 +162,9 @@ impl SpectrumList for StatsSpectrumList {
     fn benefits_from_worker_threads(&self) -> bool {
         self.inner.benefits_from_worker_threads()
     }
+    fn read_ahead_batch(&self) -> usize {
+        self.inner.read_ahead_batch()
+    }
     fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
         self.inner.as_ion_mobility()
     }

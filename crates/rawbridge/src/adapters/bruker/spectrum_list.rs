@@ -147,6 +147,14 @@ impl SpectrumList for SpectrumListBruker {
         self.size
     }
 
+    /// One spectrum per TIMS scan has tens of points, and a frame about a thousand such spectra.
+    fn read_ahead_batch(&self) -> usize {
+        match &self.data.backend {
+            Backend::Tdf(_) if !self.data.combine => 64,
+            _ => 1,
+        }
+    }
+
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
         if index >= self.size {
             return Err(Error::Runtime(format!(

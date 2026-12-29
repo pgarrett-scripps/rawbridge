@@ -152,7 +152,49 @@ where
     })
 }
 
-/// [`ordered`] over `list.spectrum(i, true)` followed by `post` (run on the worker thread too).
+/// [`ordered`], with `batch` consecutive items claimed and handed over together. At most
+/// `threads * 4` batches are in flight or buffered.
+pub fn ordered_in_batches<T, R>(
+    size: usize,
+    threads: usize,
+    batch: usize,
+    work: impl Fn(usize) -> T + Sync,
+    body: impl FnOnce(&mut dyn FnMut(usize) -> T) -> R,
+) -> R
+where
+    T: Send,
+{
+    let batch = batch.max(1);
+    if threads <= 1 || batch == 1 {
+        return ordered(size, threads, work, body);
+    }
+    // A panic belongs to its item: the items before it are still handed out.
+    let one = |i| panic::catch_unwind(AssertUnwindSafe(|| work(i)));
+    let items = |b: usize| -> Vec<Option<thread::Result<T>>> {
+        let first = b * batch;
+        let end = (first + batch).min(size);
+        (first..end).map(|i| Some(one(i))).collect()
+    };
+    ordered(size.div_ceil(batch), threads, items, |next| {
+        let (mut current, mut items) = (None, Vec::new());
+        body(&mut |i| {
+            // As in `fetch`: batches are only asked for in increasing order.
+            if i < size && current.is_none_or(|b| b < i / batch) {
+                current = Some(i / batch);
+                items = next(i / batch);
+            }
+            let ready = match current {
+                Some(b) if b == i / batch => items.get_mut(i % batch).and_then(Option::take),
+                _ => None,
+            };
+            let item = ready.unwrap_or_else(|| one(i));
+            item.unwrap_or_else(|p| panic::resume_unwind(p))
+        })
+    })
+}
+
+/// [`ordered_in_batches`] over `list.spectrum(i, true)` followed by `post` (run on the worker
+/// thread too), with the batch size the list asks for.
 pub fn with_spectra<T, R>(
     list: &dyn SpectrumList,
     threads: usize,
@@ -162,9 +204,10 @@ pub fn with_spectra<T, R>(
 where
     T: Send,
 {
-    ordered(
+    ordered_in_batches(
         list.size(),
         threads,
+        list.read_ahead_batch(),
         |i| list.spectrum(i, true).map(&post),
         body,
     )
@@ -193,6 +236,64 @@ mod tests {
         assert_eq!(got, vec![0, 5, 3, 99]);
         let got = ordered(1_000_000, 8, |i| i, |get| get(0));
         assert_eq!(got, 0);
+    }
+
+    #[test]
+    fn batches_match_sequential() {
+        for (threads, batch) in [(1, 8), (3, 1), (3, 8), (4, 64), (2, 5000)] {
+            for size in [0, 1, 8, 1000] {
+                let got = ordered_in_batches(
+                    size,
+                    threads,
+                    batch,
+                    |i| i * i,
+                    |get| (0..size).map(get).collect::<Vec<_>>(),
+                );
+                assert_eq!(got, (0..size).map(|i| i * i).collect::<Vec<_>>());
+            }
+        }
+        let got = ordered_in_batches(
+            100,
+            4,
+            8,
+            |i| i,
+            |get| [0, 5, 5, 3, 99, 7].map(get).to_vec(),
+        );
+        assert_eq!(got, [0, 5, 5, 3, 99, 7]);
+    }
+
+    /// Worker threads take batches, not items, and stay within the window.
+    #[test]
+    fn batches_are_claimed_whole_and_bounded() {
+        let highest = std::sync::atomic::AtomicUsize::new(0);
+        let work = |i: usize| {
+            highest.fetch_max(i, std::sync::atomic::Ordering::SeqCst);
+            thread::current().id()
+        };
+        ordered_in_batches(100_000, 3, 10, work, |get| {
+            for b in 0..200 {
+                let first = get(b * 10);
+                assert!((1..10).all(|k| get(b * 10 + k) == first));
+                let read = highest.load(std::sync::atomic::Ordering::SeqCst);
+                assert!(read < (b + 1 + 3 * WINDOW_PER_THREAD) * 10, "{b}: {read}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_panic_in_a_batch_waits_for_its_item() {
+        let mut got = Vec::new();
+        let r = panic::catch_unwind(AssertUnwindSafe(|| {
+            let work = |i| {
+                assert!(i != 7, "boom");
+                i
+            };
+            ordered_in_batches(50, 4, 10, work, |get| {
+                (0..50).for_each(|i| got.push(get(i)));
+            });
+        }));
+        assert!(r.is_err());
+        assert_eq!(got, [0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

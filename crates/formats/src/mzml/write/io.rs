@@ -25,7 +25,7 @@ use rawbridge_msdata::model::{
     ComponentType, Contact, DataProcessing, FileContent, FileDescription, InstrumentConfiguration,
     IntegerDataArray, MSData, ParamContainer, ParamGroup, Precursor, ProcessingMethod, Product,
     Sample, Scan, ScanList, ScanSettings, ScanWindow, Software, SourceFile, Spectrum, SpectrumList,
-    Target, UserParam,
+    SpectrumPtr, Target, UserParam,
 };
 use rawbridge_msdata::numcodec::{ArrayKind, Config as CodecConfig, EncodedArray};
 use std::sync::Arc;
@@ -704,6 +704,14 @@ pub struct ListWriteOptions<'p> {
     pub threads: usize,
 }
 
+/// A spectrum as it comes to the writing thread.
+enum Ready {
+    /// Its element, and how writing that ended.
+    Written(Vec<u8>, Result<()>),
+    /// The spectrum, with its arrays encoded if a worker thread read it.
+    Read(SpectrumPtr, Option<PreEncoded>),
+}
+
 /// `write(SpectrumList, ...)`. Spectra are pulled one at a time, with binary data, in index
 /// order. `positions` receives the byte offset of each `<spectrum`, or -1 for a skipped one.
 pub fn write_spectrum_list(
@@ -723,20 +731,30 @@ pub fn write_spectrum_list(
     w.start_element("spectrumList", &a, NOT_EMPTY)?;
     let mut skipped = 0usize;
     let threads = opts.threads;
+    let context = w.context();
+    // With worker threads the worker writes the whole element (same bytes), unless spectra may be
+    // skipped: then its index depends on those before it, and only the arrays are encoded there.
+    let whole = threads > 1 && !opts.continue_on_error;
     rawbridge_msdata::model::workers::with_spectra(
         list,
         threads,
-        // with worker threads, encode the binary arrays on the worker too (same bytes)
         |s| {
+            let index = s.identity.index;
+            if whole {
+                let mut xml = Vec::new();
+                let mut fragment = XmlWriter::fragment(&mut xml, &context);
+                let written = write_spectrum(&mut fragment, &s, index, msd, config);
+                return (index, Ready::Written(xml, written));
+            }
             let pre = (threads > 1).then(|| pre_encode(&s, config));
-            (s, pre)
+            (index, Ready::Read(s, pre))
         },
         |get| -> Result<()> {
             for i in 0..size {
                 if !opts.progress.update(i, size, "writing spectra") {
                     break;
                 }
-                let (spectrum, pre) = match get(i) {
+                let (index, ready) = match get(i) {
                     Ok(s) => s,
                     Err(e) if opts.continue_on_error => {
                         let sid = list
@@ -755,10 +773,18 @@ pub fn write_spectrum_list(
                 if let Some(p) = positions.as_deref_mut() {
                     p.push(w.position_next() as i64);
                 }
-                if spectrum.identity.index != i {
+                if index != i {
                     return Err(malformed("[IO::write(SpectrumList)] Bad index."));
                 }
-                write_spectrum_pre_encoded(w, &spectrum, i - skipped, msd, config, pre)?;
+                match ready {
+                    Ready::Written(xml, written) => {
+                        w.write_fragment(&xml)?; // up to the error, if there is one
+                        written?;
+                    }
+                    Ready::Read(spectrum, pre) => {
+                        write_spectrum_pre_encoded(w, &spectrum, i - skipped, msd, config, pre)?;
+                    }
+                }
             }
             Ok(())
         },
