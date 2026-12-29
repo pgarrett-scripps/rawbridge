@@ -94,6 +94,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   first get only the memory their compressed bytes can fill.
 - **mzPeak: a polarity of 0 is unknown,** not positive.
 - **Library: a `count` or `count-after-ties` threshold of NaN is an error,** not a panic or an empty spectrum.
+- **Library: the precursor of a Thermo MS3 scan** is the ion isolated for the MS3, not the MS2 precursor: isolation target
+  and window, and the selected m/z where the file states no monoisotopic m/z. It was wrong on every MS3 scan with the
+  default `thermo.precursors = "reader"`, SPS-MS3 included, where it is the first of the ions isolated together.
+  `rawbridge convert` and `"msconvert"` had it right.
+- **Library: `Spectrum::mass_analyzer` of Thermo TSQ and LCQ files** is the quadrupole and the ion trap. It was `None`.
+- **Library: a normalized collision energy is marked as one** with `thermo.precursors = "msconvert"` too
+  (`collision_energy_is_normalized`). It read as electronvolts.
 
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept

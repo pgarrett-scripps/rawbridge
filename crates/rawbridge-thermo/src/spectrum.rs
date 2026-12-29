@@ -2,7 +2,7 @@
 use std::io::{Read, Seek};
 
 use crate::error::Result;
-use crate::scan_event::ScanEvent;
+use crate::scan_event::{Reaction, ScanEvent};
 use crate::types::{Activation, MsPower, Polarity};
 use crate::RawFileReader;
 
@@ -131,6 +131,27 @@ fn one_precursor(event: &ScanEvent) -> bool {
     })
 }
 
+/// The reaction of a level-`level` scan's own isolation: the last stage of an
+/// MSn chain, the first window of a multiplexed MS2 scan. An event has one
+/// reaction per stage, in order.
+fn last_stage(event: &ScanEvent, level: u32) -> Option<&Reaction> {
+    event.reactions.get(level.checked_sub(2)? as usize)
+}
+
+/// Isolation width of the last stage of an MS3 or higher scan. The trailer
+/// has the MS2 stage's only ("MS2 Isolation Width:"). In format 66 the reaction
+/// has it as a double: the first reaction's equals the trailer's (PRIDE
+/// PXD021708 and PXD016766, MassIVE MSV000095009, ProteoWizard's
+/// IT-HCD-SPS.raw), the second's the method's window for the second isolation
+/// (2 m/z in PXD021708, 1850 in MSV000095009). SPS scans have 2 there, also
+/// where the method says 3 (PXD016766); msconvert writes that, or the MS2 width
+/// where it is larger. In format 64 it is not the method's width (LTQ Velos: 1
+/// for 2), so it is not used.
+fn last_stage_width(reaction: &Reaction, version: u32) -> Option<f64> {
+    let width = reaction.unknown_double;
+    (version == 66 && width.is_finite() && width > 0.0).then_some(width)
+}
+
 /// How far back [`derived_master`] looks for the triggering scan.
 const MASTER_SEARCH_SCANS: u32 = 5000;
 
@@ -176,9 +197,10 @@ fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -
 /// This is the single place where per-scan fields are derived from the scan
 /// index, scan event and trailer; [`try_extract_spectrum`] builds on it.
 /// Returns `None` if `idx` is out of
-/// range. Every scan above MS1 has a precursor. For multiplexed (MSX) and
-/// multi-stage (EThcD, SPS-MS3) events it describes the first reaction, and
-/// every reaction remains available in `raw.scan_events`.
+/// range. Every scan above MS1 has a precursor: the ion isolated for the scan's
+/// last stage, so for an MS3 scan the MS2 fragment. For multiplexed (MSX) and
+/// SPS scans it is the first of the ions isolated together. Every reaction
+/// remains available in `raw.scan_events`.
 pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
     if idx >= raw.num_scans {
         return None;
@@ -226,9 +248,11 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
                 analyzer: raw.scan_analyzer(idx as usize),
             }
         } else {
-            let reaction = event.and_then(|e| e.reactions.first());
+            let reaction = event.and_then(|e| last_stage(e, level));
             let (tm, sm) = precursor_masses(
-                trailer.and_then(|t| t.isolation_target_mz),
+                trailer
+                    .filter(|_| level == 2)
+                    .and_then(|t| t.isolation_target_mz),
                 trailer.and_then(|t| t.monoisotopic_mz),
                 reaction.map(|r| match trailer {
                     Some(t) if level == 2 && event.is_some_and(one_precursor) => {
@@ -237,11 +261,18 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
                     _ => r.precursor_mz,
                 }),
             );
-            let iw = trailer.and_then(|t| t.isolation_width_mz);
+            let iw = if level == 2 {
+                trailer.and_then(|t| t.isolation_width_mz)
+            } else {
+                reaction.and_then(|r| last_stage_width(r, raw.version))
+            };
             let ch = trailer.and_then(|t| t.charge_state).filter(|&z| z > 0);
             let ae_from_params = trailer
                 .and_then(|t| t.activation_energy)
-                .filter(|&e| e > 0.0);
+                .filter(|&e| e > 0.0)
+                // "HCD Energy:" is an earlier stage's where the last one is not HCD
+                // (IT-HCD-SPS.raw: 27 for `599.77@hcd27.00 677.31@cid33.00`).
+                .filter(|&e| level == 2 || reaction.is_some_and(|r| (r.energy - e).abs() < 0.01));
             let ae_is_nce =
                 ae_from_params.is_some() && trailer.is_some_and(|t| t.activation_energy_is_nce);
             // Reaction energy has no qualified unit, so only labeled values are exported.
