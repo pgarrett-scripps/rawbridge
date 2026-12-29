@@ -14,6 +14,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Python: timsTOF frames** (`run.tdf()`): scan offsets, TOF indices and counts as numpy arrays without a
   copy, m/z and 1/K0 of each frame's calibration, the PASEF and diaPASEF tables, and the merged precursors.
 
+### Fixed
+
+- **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
+  conversion; now a scan's record is read from the file when the scan is converted. The output is the same.
+
 ## [0.1.0] - 2026-12-28
 
 ### Fixed

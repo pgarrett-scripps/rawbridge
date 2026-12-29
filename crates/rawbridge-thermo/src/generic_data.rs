@@ -2,6 +2,7 @@ use crate::binary_reader::BinaryReader;
 use crate::error::{Error, Result};
 use crate::types::GenericType;
 use std::io::{Cursor, Read, Seek};
+use std::sync::Arc;
 
 /// A field descriptor within a GenericDataHeader.
 #[derive(Debug, Clone)]
@@ -9,7 +10,8 @@ use std::io::{Cursor, Read, Seek};
 pub struct GenericDataDescriptor {
     pub field_type: GenericType,
     pub length: u32,
-    pub label: String,
+    /// Shared with every record of the stream.
+    pub label: Arc<str>,
 }
 
 /// Self-describing header for GenericRecord streams.
@@ -39,7 +41,27 @@ pub enum GenericValue {
 /// A single record decoded using a GenericDataHeader.
 #[derive(Debug)]
 pub struct GenericRecord {
-    pub values: Vec<(String, GenericValue)>,
+    /// Label and value of each field. The labels are the header's, shared.
+    pub values: Vec<(Arc<str>, GenericValue)>,
+}
+
+impl GenericDataDescriptor {
+    /// Bytes one value takes in a record.
+    fn stored_size(&self) -> usize {
+        match self.field_type {
+            GenericType::Gap => 0,
+            GenericType::Int8
+            | GenericType::Bool
+            | GenericType::BoolYesNo
+            | GenericType::BoolOnOff
+            | GenericType::UInt8 => 1,
+            GenericType::Int16 | GenericType::UInt16 => 2,
+            GenericType::Int32 | GenericType::UInt32 | GenericType::Float32 => 4,
+            GenericType::Float64 => 8,
+            GenericType::AsciiString => self.length as usize,
+            GenericType::WideString => self.length as usize * 2,
+        }
+    }
 }
 
 impl GenericDataHeader {
@@ -88,7 +110,7 @@ impl GenericDataHeader {
                     fields.push(GenericDataDescriptor {
                         field_type,
                         length,
-                        label,
+                        label: label.into(),
                     });
                 }
                 None => {
@@ -119,19 +141,7 @@ impl GenericDataHeader {
     pub(crate) fn fixed_record_size(&self) -> usize {
         self.fields
             .iter()
-            .map(|f| match f.field_type {
-                GenericType::Gap => 0,
-                GenericType::Int8
-                | GenericType::Bool
-                | GenericType::BoolYesNo
-                | GenericType::BoolOnOff
-                | GenericType::UInt8 => 1,
-                GenericType::Int16 | GenericType::UInt16 => 2,
-                GenericType::Int32 | GenericType::UInt32 | GenericType::Float32 => 4,
-                GenericType::Float64 => 8,
-                GenericType::AsciiString => f.length as usize,
-                GenericType::WideString => f.length as usize * 2,
-            })
+            .map(GenericDataDescriptor::stored_size)
             .sum()
     }
 
@@ -266,6 +276,48 @@ fn take_text(slot: &mut GenericValue) -> String {
     }
 }
 
+/// One record as its bytes, from [`crate::RawFileReader::read_scan_parameters`]. A field is decoded
+/// when it is asked for: a reader of a few fields of every scan does not pay for the rest.
+#[derive(Debug, Clone)]
+pub struct StoredRecord<'a> {
+    header: &'a GenericDataHeader,
+    bytes: Vec<u8>,
+}
+
+impl<'a> StoredRecord<'a> {
+    pub(crate) fn read<R: Read + Seek>(
+        r: &mut BinaryReader<R>,
+        header: &'a GenericDataHeader,
+    ) -> Result<Self> {
+        let bytes = r.read_bytes(header.fixed_record_size())?;
+        Ok(Self { header, bytes })
+    }
+
+    /// The value of a field, as [`GenericRecord::get`] gives it.
+    pub fn get(&self, label: &str) -> Option<GenericValue> {
+        let mut at = 0;
+        for field in &self.header.fields {
+            let end = at + field.stored_size();
+            if *field.label == *label {
+                let mut r = BinaryReader::new(Cursor::new(self.bytes.get(at..end)?));
+                let mut value = GenericValue::Gap;
+                read_field_into(&mut r, field, &mut value, &mut Vec::new()).ok()?;
+                return Some(value);
+            }
+            at = end;
+        }
+        None
+    }
+
+    /// The whole record, decoded.
+    pub fn decode(&self) -> Result<GenericRecord> {
+        GenericRecord::read(
+            &mut BinaryReader::new(Cursor::new(&self.bytes[..])),
+            self.header,
+        )
+    }
+}
+
 impl GenericRecord {
     pub(crate) fn read<R: Read + Seek>(
         r: &mut BinaryReader<R>,
@@ -278,10 +330,10 @@ impl GenericRecord {
 
     /// Read one record over the top of this one, for a caller walking a
     /// whole stream: a per-scan stream of 136k records then allocates
-    /// nothing per record instead of this record's `Vec`, one `String` per
-    /// field for the label, and one per string value.
+    /// nothing per record instead of this record's `Vec` and one `String` per
+    /// string value.
     ///
-    /// The labels are cloned from `header` only when this record does not
+    /// The labels are taken from `header` only when this record does not
     /// already carry exactly them, so passing the same header every time
     /// costs one comparison per field. `scratch` is a byte buffer for
     /// fixed-length string fields; its contents are not meaningful
@@ -317,7 +369,10 @@ impl GenericRecord {
 
     /// Look up a field by label and return a reference to its value.
     pub fn get(&self, label: &str) -> Option<&GenericValue> {
-        self.values.iter().find(|(l, _)| l == label).map(|(_, v)| v)
+        self.values
+            .iter()
+            .find(|(l, _)| **l == *label)
+            .map(|(_, v)| v)
     }
 
     /// Get a float64 field by label.
@@ -395,6 +450,20 @@ mod tests {
             out.extend_from_slice(&field_bytes(t, l, label));
         }
         out
+    }
+
+    /// The labels of a record are the header's own: a run has as many records as scans.
+    #[test]
+    fn records_share_the_labels_of_the_header() {
+        let header = mixed_header();
+        let size = header.fixed_record_size();
+        let mut r = BinaryReader::new(Cursor::new(vec![0u8; 2 * size]));
+        for _ in 0..2 {
+            let record = GenericRecord::read(&mut r, &header).unwrap();
+            for ((label, _), field) in record.values.iter().zip(&header.fields) {
+                assert!(Arc::ptr_eq(label, &field.label), "{label} was copied");
+            }
+        }
     }
 
     #[test]
@@ -544,8 +613,8 @@ mod tests {
         ]);
         let hdr = try_read(bytes).unwrap().expect("should parse");
         assert_eq!(hdr.fields.len(), 2);
-        assert_eq!(hdr.fields[0].label, "RT:");
-        assert_eq!(hdr.fields[1].label, "Scan:");
+        assert_eq!(&*hdr.fields[0].label, "RT:");
+        assert_eq!(&*hdr.fields[1].label, "Scan:");
         assert_eq!(hdr.fixed_record_size(), 8 + 4);
     }
 
@@ -684,17 +753,17 @@ mod tests {
                 GenericDataDescriptor {
                     field_type: GenericType::Int32,
                     length: 0,
-                    label: "Scan:".to_string(),
+                    label: "Scan:".into(),
                 },
                 GenericDataDescriptor {
                     field_type: GenericType::Float64,
                     length: 0,
-                    label: "RT:".to_string(),
+                    label: "RT:".into(),
                 },
                 GenericDataDescriptor {
                     field_type: GenericType::AsciiString,
                     length: 8,
-                    label: "Note:".to_string(),
+                    label: "Note:".into(),
                 },
             ],
         };
@@ -717,7 +786,7 @@ mod tests {
             fields: vec![GenericDataDescriptor {
                 field_type: GenericType::Float64,
                 length: 0,
-                label: "RT:".to_string(),
+                label: "RT:".into(),
             }],
         };
         let bytes = vec![0u8; 4]; // Float64 needs 8 bytes
