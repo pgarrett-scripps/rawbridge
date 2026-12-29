@@ -325,6 +325,9 @@ struct Spectrum {
     #[pyo3(get)]
     mz: Py<PyArray1<f64>>,
     /// Intensities, one per m/z value.
+    ///
+    /// timsTOF: normalized to an accumulation time of 100 ms, frame by frame. The intensities of
+    /// `Run.tdf()` are stored counts, not normalized.
     #[pyo3(get)]
     intensity: Py<PyArray1<f32>>,
     /// The ion mobility of every peak, when the spectrum has one.

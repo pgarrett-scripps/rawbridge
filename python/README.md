@@ -76,12 +76,14 @@ tdf.precursors()  # tables as dictionaries of columns, for example for pandas.Da
 tdf.pasef_windows(), tdf.dia_windows(), tdf.dia_frames(), tdf.frame_table()
 
 for spectrum in tdf.precursor_spectra():  # ddaPASEF MS2, one per precursor
-    print(spectrum.precursor_id, spectrum.charge)
+    print(spectrum.precursor_id, spectrum.charge, spectrum.rt, spectrum.precursor_one_over_k0)
     spectrum.mz, spectrum.intensities, spectrum.one_over_k0  # one value per peak
 ```
 
 Scans count from 0 and scan ranges leave their end out. To get the merged ddaPASEF spectra as ordinary
-spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}`.
+spectra of the run, open it with `settings={"bruker": {"ddapasef_ms2": "per_precursor"}}`. That run
+normalizes every frame to 100 ms before it merges, `precursor_spectra` gives stored counts, and a few
+peaks can differ.
 
 ## Settings
 

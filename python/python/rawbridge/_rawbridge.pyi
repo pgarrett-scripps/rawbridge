@@ -185,7 +185,11 @@ class Spectrum:
         """
     @property
     def intensity(self) -> NDArray[np.float32]:
-        """Intensities, one per m/z value."""
+        """Intensities, one per m/z value.
+
+        timsTOF: normalized to an accumulation time of 100 ms, frame by frame. The intensities of
+        `Run.tdf()` are stored counts, not normalized.
+        """
     @property
     def ion_mobility(self) -> IonMobilityArray | None:
         """The ion mobility of every peak, when the spectrum has one."""
@@ -469,7 +473,7 @@ class TdfReader:
     """
 
     @property
-    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "unknown"]:
+    def acquisition_type(self) -> Literal["dda_pasef", "dia_pasef", "prm_pasef", "unknown"]:
         """The acquisition type, from the MS/MS types of the frames."""
     @property
     def metadata(self) -> dict[str, int | float | str | bytes | None]:
@@ -512,7 +516,8 @@ class TdfReader:
         is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
 
         A mobility calibration that is not supported is an `UnsupportedError` when a spectrum is
-        read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` is `None`.
+        read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` and
+        `precursor_one_over_k0` are `None`.
         """
 
 @final
@@ -573,6 +578,8 @@ class PrecursorSpectra:
     @property
     def precursor_ids(self) -> NDArray[np.uint64]:
         """`Precursors.Id` of every spectrum."""
+    def find(self, precursor_id: int) -> int | None:
+        """Return the index of the spectrum of this precursor. None when it was not isolated."""
     def __len__(self) -> int: ...
     @overload
     def __getitem__(self, index: SupportsIndex, /) -> PrecursorSpectrum: ...
@@ -602,8 +609,22 @@ class PrecursorSpectrum:
     def parent(self) -> int | None:
         """The survey frame."""
     @property
+    def rt(self) -> float | None:
+        """The retention time of the survey frame in seconds, when the file has the frame."""
+    @property
+    def polarity(self) -> Literal["positive", "negative", "unknown"]:
+        """The polarity of the precursor's MS2 frames."""
+    @property
+    def precursor_one_over_k0(self) -> float | None:
+        """The 1/K0 of the precursor's apex in V·s/cm².
+
+        `None` when the file has no apex, or when read with `ion_mobility=False`.
+        """
+    @property
     def windows(self) -> dict[str, NDArray[Any]]:
-        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`."""
+        """The precursor's isolations, with the columns of `TdfReader.pasef_windows`: scans,
+        isolation window and collision energy.
+        """
     @property
     def frames(self) -> NDArray[np.uint64]:
         """The frame of each isolation, without the frames that have no points."""
@@ -612,7 +633,11 @@ class PrecursorSpectrum:
         """The TOF index of every peak, ascending."""
     @property
     def intensities(self) -> NDArray[np.uint64]:
-        """The summed counts of every peak, not normalized to an accumulation time."""
+        """The summed stored counts of every peak, not normalized to an accumulation time.
+
+        A run opened with `ddapasef_ms2` normalizes every frame to 100 ms before it merges. That can
+        change the more intense of two neighbouring points, so a few peaks can differ.
+        """
     @property
     def mz(self) -> NDArray[np.float64]:
         """The calibrated m/z of every peak."""

@@ -13,6 +13,7 @@ import rawbridge
 
 FIXTURES = Path(__file__).parents[2] / "crates/rawbridge/tests/bruker_fixtures"
 DIA = FIXTURES / "PXD037766_SyS_frames_601-611.d"
+PRM = FIXTURES / "PXD036594_prm_frames_3204-3224.d"
 
 
 @pytest.fixture
@@ -98,9 +99,16 @@ def test_dia_tables() -> None:
         tdf.precursor_spectra()
 
 
+def test_prm_frames() -> None:
+    tdf = rawbridge.open(PRM).tdf()
+    assert tdf.acquisition_type == "prm_pasef"
+    count = sql(PRM, "SELECT COUNT(*) FROM Frames WHERE MsMsType = 10")[0][0]
+    assert len(list(tdf.frames(ms_level=2))) == count > 0
+
+
 def test_merged_precursors(run: rawbridge.Run, timstof: Path) -> None:
     spectra = run.tdf().precursor_spectra()
-    settings = {"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}
+    settings = {"bruker": {"ddapasef_ms2": "per_precursor"}}
     merged = rawbridge.open(timstof, settings=settings)
     assert merged.settings_used()["bruker"]["ddapasef_ms2"] == {
         "per_precursor": {"smoothing_window": 1, "centroiding_window": 1, "ion_mobility": True}
@@ -115,6 +123,10 @@ def test_merged_precursors(run: rawbridge.Run, timstof: Path) -> None:
         assert s.one_over_k0 is not None
         assert np.array_equal(s.one_over_k0, same.ion_mobility.values)
         assert same.precursors[0].charge == s.charge
+        assert (s.rt, s.polarity) == (same.rt, same.polarity)
+        assert same.precursors[0].ion_mobility is not None
+        assert s.precursor_one_over_k0 == same.precursors[0].ion_mobility.value
+        assert spectra[spectra.find(s.precursor_id) or 0].precursor_id == s.precursor_id
         assert s.intensities.dtype == np.uint64
         assert len(s) == len(s.tof_indices) == len(s.intensities)
         assert set(s.frames) <= set(s.windows["frame"])
@@ -122,8 +134,10 @@ def test_merged_precursors(run: rawbridge.Run, timstof: Path) -> None:
     assert len(without) == len(spectra)
     for i in range(len(spectra)):
         assert without[i].one_over_k0 is None
+        assert without[i].precursor_one_over_k0 is None
         assert np.array_equal(without[i].mz, spectra[i].mz)
         assert np.array_equal(without[i].intensities, spectra[i].intensities)
+    assert spectra.find(0) is None
     with pytest.raises(IndexError, match="out of range"):
         spectra[len(spectra)]
     assert spectra[-1].precursor_id == spectra.precursor_ids[-1]

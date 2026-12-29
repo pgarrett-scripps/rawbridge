@@ -119,7 +119,8 @@ impl TdfReader {
             match read(py, self.run.get(), |tdf| Ok(tdf.acquisition_type()))? {
                 AcquisitionType::DdaPasef => "dda_pasef",
                 AcquisitionType::DiaPasef => "dia_pasef",
-                AcquisitionType::Unknown => "unknown",
+                AcquisitionType::PrmPasef => "prm_pasef",
+                _ => "unknown",
             },
         )
     }
@@ -248,7 +249,8 @@ impl TdfReader {
     /// is kept. 0 turns a step off. `UnsupportedError` for another acquisition type.
     ///
     /// A mobility calibration that is not supported is an `UnsupportedError` when a spectrum is
-    /// read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` is `None`.
+    /// read. With `ion_mobility=False` the calibration is not read, and `one_over_k0` and
+    /// `precursor_one_over_k0` are `None`.
     #[pyo3(
         signature = (*, smoothing_window = None, centroiding_window = None, ion_mobility = true),
         text_signature = "($self, *, smoothing_window=1, centroiding_window=1, ion_mobility=True)"
@@ -529,6 +531,16 @@ impl PrecursorSpectra {
         PyArray1::from_vec(py, ids.collect())
     }
 
+    /// Return the index of the spectrum of this precursor. None when it was not isolated.
+    fn find(&self, precursor_id: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        match precursor_id.extract() {
+            Ok(id) => Ok(self.spectra.find(id)),
+            // a number no id can be
+            Err(e) if e.is_instance_of::<PyOverflowError>(precursor_id.py()) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!("<rawbridge.PrecursorSpectra {}>", self.spectra.len())
     }
@@ -549,13 +561,25 @@ pub(crate) struct PrecursorSpectrum {
     precursor_intensity: f64,
     /// The survey frame.
     parent: Option<u64>,
-    /// The precursor's isolations, with the columns of `TdfReader.pasef_windows`.
+    /// The retention time of the survey frame in seconds, when the file has the frame.
+    rt: Option<f64>,
+    /// The polarity of the precursor's MS2 frames.
+    polarity: &'static str,
+    /// The 1/K0 of the precursor's apex in V·s/cm².
+    ///
+    /// `None` when the file has no apex, or when read with `ion_mobility=False`.
+    precursor_one_over_k0: Option<f64>,
+    /// The precursor's isolations, with the columns of `TdfReader.pasef_windows`: scans,
+    /// isolation window and collision energy.
     windows: Py<PyDict>,
     /// The frame of each isolation, without the frames that have no points.
     frames: Py<PyArray1<u64>>,
     /// The TOF index of every peak, ascending.
     tof_indices: Py<PyArray1<u32>>,
-    /// The summed counts of every peak, not normalized to an accumulation time.
+    /// The summed stored counts of every peak, not normalized to an accumulation time.
+    ///
+    /// A run opened with `ddapasef_ms2` normalizes every frame to 100 ms before it merges. That can
+    /// change the more intense of two neighbouring points, so a few peaks can differ.
     intensities: Py<PyArray1<u64>>,
     /// The calibrated m/z of every peak.
     mz: Py<PyArray1<f64>>,
@@ -575,6 +599,13 @@ impl PrecursorSpectrum {
             scan_number: precursor.scan_number,
             precursor_intensity: precursor.intensity,
             parent: precursor.parent,
+            rt: spectrum.rt,
+            polarity: match spectrum.polarity {
+                Polarity::Positive => "positive",
+                Polarity::Negative => "negative",
+                Polarity::Unknown => "unknown",
+            },
+            precursor_one_over_k0: spectrum.precursor_one_over_k0,
             windows: windows(py, &spectrum.windows)?.unbind(),
             frames: PyArray1::from_vec(py, spectrum.frames).unbind(),
             tof_indices: PyArray1::from_vec(py, spectrum.tof_indices).unbind(),

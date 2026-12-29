@@ -103,6 +103,8 @@ def test_a_number_out_of_range(timstof: Path) -> None:
         tdf.precursor_spectra(smoothing_window=-1)
     with pytest.raises(ValueError, match="centroiding_window"):
         tdf.precursor_spectra(centroiding_window=-1)
+    merged = tdf.precursor_spectra()
+    assert (merged.find(-1), merged.find(10**30)) == (None, None)
     with pytest.raises(TypeError):
         run.ms_level("2")  # ty: ignore[invalid-argument-type]
 
@@ -216,6 +218,8 @@ def test_a_wrong_setting_is_named(timstof: Path) -> None:
         ({"sciex": {"sample": 10**30}}, "settings.sciex.sample: expected a finite number"),
         ({"thermo": object()}, "settings.thermo: expected text, a number"),
         ({"thermo": None}, "settings.thermo: expected a dictionary, got None"),
+        ({"bruker": {"ddapasef_ms2": 1}}, 'settings.bruker.ddapasef_ms2: expected "per_frame", '),
+        ({"bruker": {"ddapasef_ms2": "x"}}, "settings.bruker.ddapasef_ms2: unknown value `x`"),
         ({1: 2}, "settings: a key must be text, got 1"),
         ([1], "settings: expected a dictionary, got [1]"),
         (itself, "nested too deeply"),

@@ -242,7 +242,7 @@ pub struct BrukerSettings {
 }
 
 /// See [`BrukerSettings::ddapasef_ms2`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DdaPasefMs2 {
@@ -262,13 +262,68 @@ pub enum DdaPasefMs2 {
     /// precursor stay as they are, and so do MS1 frames. It needs
     /// [`Settings::combine_ion_mobility_spectra`]; opening is an error without.
     ///
-    /// `Run::tdf()?.precursor_spectra(..)` gives the same spectra in TOF indices and stored counts.
+    /// `Run::tdf()?.precursor_spectra(..)` merges the same frames in TOF indices and stored counts,
+    /// not normalized. The peaks can differ: normalizing can change the more intense of two points.
+    ///
+    /// In a config file `"per_precursor"` is the default merging, and `{"per_precursor": {..}}` one
+    /// with other settings.
     ///
     /// With a `centroiding_window` of 0 the spectra are not marked as centroided. Only in builds
     /// with the `bruker` feature.
     #[cfg(feature = "bruker")]
     PerPrecursor(rawbridge_bruker::tdf::PrecursorMerging),
 }
+
+/// By hand, because the derived one refuses `"per_precursor"` without its settings.
+impl<'de> Deserialize<'de> for DdaPasefMs2 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DdaPasefMs2Visitor)
+    }
+}
+
+struct DdaPasefMs2Visitor;
+
+impl<'de> serde::de::Visitor<'de> for DdaPasefMs2Visitor {
+    type Value = DdaPasefMs2;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(if cfg!(feature = "bruker") {
+            r#""per_frame", "per_precursor" or {"per_precursor": {..}}"#
+        } else {
+            r#""per_frame""#
+        })
+    }
+
+    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<DdaPasefMs2, E> {
+        match name {
+            "per_frame" => Ok(DdaPasefMs2::PerFrame),
+            #[cfg(feature = "bruker")]
+            "per_precursor" => Ok(DdaPasefMs2::PerPrecursor(Default::default())),
+            _ => Err(E::unknown_variant(name, DDAPASEF_MS2)),
+        }
+    }
+
+    #[cfg(feature = "bruker")]
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<DdaPasefMs2, A::Error> {
+        use serde::de::Error;
+        let name = map.next_key::<String>()?;
+        let read = match name.as_deref() {
+            Some("per_precursor") => DdaPasefMs2::PerPrecursor(map.next_value()?),
+            Some(name) => return Err(A::Error::unknown_variant(name, &DDAPASEF_MS2[1..])),
+            None => return Err(A::Error::invalid_length(0, &self)),
+        };
+        match map.next_key::<String>()? {
+            None => Ok(read),
+            Some(_) => Err(A::Error::invalid_length(2, &self)),
+        }
+    }
+}
+
+const DDAPASEF_MS2: &[&str] = &[
+    "per_frame",
+    #[cfg(feature = "bruker")]
+    "per_precursor",
+];
 
 /// Waters `.raw`. Defaults are msconvert's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

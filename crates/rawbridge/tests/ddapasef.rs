@@ -269,6 +269,8 @@ fn spectra_without_mobility_do_not_need_its_calibration() {
         assert_eq!(spectrum.intensities, expected.intensities);
         assert_eq!(read.mz(&spectrum).unwrap(), read.mz(&expected).unwrap());
         assert_eq!(spectrum.one_over_k0, None);
+        assert_eq!(spectrum.precursor_one_over_k0, None);
+        assert_eq!(spectrum.rt, expected.rt);
         if expected.tof_indices.is_empty() {
             continue;
         }
@@ -312,13 +314,95 @@ fn the_setting_is_refused_or_noted_where_it_cannot_apply() {
     let error = run.tdf().unwrap().precursor_spectra(Default::default());
     assert!(error.is_err());
 
-    let read: Settings =
-        serde_json::from_str(r#"{"bruker": {"ddapasef_ms2": {"per_precursor": {}}}}"#).unwrap();
-    assert_eq!(read, settings(per_precursor));
     assert_eq!(
         Settings::default().bruker.ddapasef_ms2,
         DdaPasefMs2::PerFrame
     );
+}
+
+#[test]
+fn the_setting_is_read_from_a_config_file() {
+    let read = |value: &str| -> Result<DdaPasefMs2, String> {
+        let config = format!(r#"{{"bruker": {{"ddapasef_ms2": {value}}}}}"#);
+        let settings: Settings = serde_json::from_str(&config).map_err(|e| e.to_string())?;
+        Ok(settings.bruker.ddapasef_ms2)
+    };
+    let default = DdaPasefMs2::PerPrecursor(PrecursorMerging::default());
+    let unsmoothed = DdaPasefMs2::PerPrecursor(PrecursorMerging {
+        smoothing_window: 0,
+        ..Default::default()
+    });
+    assert_eq!(read(r#""per_frame""#), Ok(DdaPasefMs2::PerFrame));
+    assert_eq!(read(r#""per_precursor""#), Ok(default));
+    assert_eq!(read(r#"{"per_precursor": {}}"#), Ok(default));
+    assert_eq!(
+        read(r#"{"per_precursor": {"smoothing_window": 0}}"#),
+        Ok(unsmoothed)
+    );
+    for setting in [DdaPasefMs2::PerFrame, default, unsmoothed] {
+        assert_eq!(read(&serde_json::to_string(&setting).unwrap()), Ok(setting));
+    }
+    for (wrong, says) in [
+        (r#""per_scan""#, "per_scan"),
+        ("true", "per_precursor"),
+        ("{}", "per_precursor"),
+        (r#"{"per_precursor": {"smooth": 1}}"#, "smooth"),
+        (r#"{"per_precursor": {}, "per_frame": {}}"#, "per_precursor"),
+    ] {
+        let error = read(wrong).unwrap_err();
+        assert!(error.contains(says), "{wrong}: {error}");
+    }
+}
+
+/// What a merged spectrum says of its precursor is what the run says of it.
+#[test]
+fn a_merged_spectrum_has_its_precursors_details() {
+    for name in DDA {
+        let path = slice(name);
+        let tdf = TdfReader::open(&path).unwrap();
+        let spectra = tdf.precursor_spectra(Default::default()).unwrap();
+        let mut compared = 0;
+        for s in merged(&path, 1, 1).spectra().map(Result::unwrap) {
+            let Some(id) = precursor_id(&s) else {
+                continue;
+            };
+            let at = spectra.find(id).unwrap();
+            assert_eq!(spectra.precursor_id(at), Some(id));
+            let native = spectra.get(at).unwrap();
+            assert_eq!(native.rt, Some(s.rt), "{name} {id}");
+            let polarity = format!("{:?}", native.polarity);
+            assert_eq!(polarity, format!("{:?}", s.polarity), "{name} {id}");
+            assert_ne!(polarity, "Unknown");
+            let k0 = s.precursors[0].ion_mobility.as_ref().map(|k| k.value);
+            assert!(k0.is_some());
+            assert_eq!(native.precursor_one_over_k0, k0, "{name} {id}");
+            compared += 1;
+        }
+        assert!(compared > 0);
+        assert_eq!(spectra.find(0), None);
+        assert_eq!(spectra.find(u64::MAX), None);
+    }
+}
+
+#[test]
+fn the_reader_and_the_run_agree_on_the_acquisition_type() {
+    use rawbridge::AcquisitionType::{Dda, Dia, Prm};
+    use rawbridge::bruker::AcquisitionType::{DdaPasef, DiaPasef, PrmPasef};
+    for (name, reader, run) in [
+        (DDA[0], DdaPasef, Dda),
+        ("PXD037766_SyS_frames_601-611", DiaPasef, Dia),
+        ("PXD036594_prm_frames_3204-3224", PrmPasef, Prm),
+    ] {
+        let tdf = TdfReader::open(slice(name)).unwrap();
+        assert_eq!(
+            (tdf.acquisition_type(), tdf.info().acquisition),
+            (reader, run)
+        );
+        for frame in tdf.frames() {
+            let level = if frame.msms_type == 0 { 1 } else { 2 };
+            assert_eq!(frame.ms_level(), Some(level), "{name} {}", frame.id);
+        }
+    }
 }
 
 #[test]

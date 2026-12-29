@@ -252,8 +252,10 @@ in a peak, weighted by their counts. `rt` is that of the survey frame. `ion_mobi
 peaks without 1/K0; with `precursor_spectra` the mobility calibration is then not read at all, so a run
 whose calibration is not supported still gives its spectra. The run needs it for its other values.
 
-`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` gives the same spectra in TOF indices and
-stored counts, for a caller with its own m/z scale. `rawbridge convert` has no such option.
+`Run::tdf()?.precursor_spectra(PrecursorMerging::default())` merges the same frames in TOF indices and
+stored counts, for a caller with its own m/z scale. The peaks can differ: the run normalizes every
+frame to 100 ms before it merges, which can change the more intense of two neighbouring points (in 58
+of 13,052 precursors of one run). `rawbridge convert` has no such option.
 
 ### Centroiding profile spectra (`peak_picking`)
 
