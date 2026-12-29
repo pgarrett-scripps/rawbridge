@@ -805,6 +805,22 @@ fn errors_are_typed() {
     }
 }
 
+/// A scan the file calls centroid but stores as a profile only counts as centroided by the picker.
+#[cfg(all(feature = "thermo", feature = "msc"))]
+#[test]
+fn a_picked_scan_labelled_centroid_is_counted() {
+    let Some(path) = fixture("Thermo", "IT-HCD-SPS.raw") else {
+        return;
+    };
+    let stored = rawbridge::open(&path).unwrap().get(0).unwrap();
+    assert!(stored.centroided && stored.is_empty());
+    let mut settings = Settings::default();
+    settings.peak_picking.enabled = true;
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    assert!(!run.get(0).unwrap().is_empty());
+    assert_eq!(run.read_report().centroided, 1);
+}
+
 /// The read report counts what was read; `decode_ms1 = false` keeps MS1 as metadata.
 #[cfg(feature = "thermo")]
 #[test]
@@ -986,6 +1002,8 @@ fn thermo_scans_without_centroids_are_counted_or_picked() {
             assert_eq!(got.intensity, want.intensity, "{}", got.native_id);
         }
         assert_eq!(run.read_report().empty_profile_only, 0);
+        let empty = stored.iter().filter(|s| s.is_empty()).count();
+        assert_eq!(run.read_report().centroided, empty);
         assert!(warnings(&run).is_empty());
     }
 

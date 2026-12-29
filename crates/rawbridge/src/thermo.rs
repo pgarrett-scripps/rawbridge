@@ -445,19 +445,25 @@ impl ThermoBackend {
     /// Centroid a scan the file stores no centroids for from its profile, or say that its profile
     /// was left out: picking is off, or off for this MS level. `s` is unchanged when the scan has
     /// no signal.
-    fn profile_only(&self, index: usize, meta: &ScanMetadata, s: &mut Spectrum) -> Result<bool> {
+    fn profile_only(
+        &self,
+        index: usize,
+        meta: &ScanMetadata,
+        s: &mut Spectrum,
+        remarks: &mut Remarks,
+    ) -> Result<()> {
         if self.raw.scan_format.is_flat() {
-            return Ok(false);
+            return Ok(());
         }
         let mut handle = self.take_handle()?;
         let padded = self.padded_profile(&mut handle, meta, index);
         self.give_handle(handle);
         let Some(profile) = padded else {
-            return Ok(false);
+            return Ok(());
         };
         let (mz, intensity) = profile?;
         if !intensity.iter().any(|&v| v > 0.0) {
-            return Ok(false);
+            return Ok(());
         }
         #[cfg(feature = "msc")]
         if let Some(picked) = self
@@ -473,11 +479,13 @@ impl ThermoBackend {
             s.mz = mz;
             s.intensity = intensity.into_iter().map(|v| v as f32).collect();
             s.centroided = true;
-            return Ok(false);
+            remarks.picked = true;
+            return Ok(());
         }
         #[cfg(not(feature = "msc"))]
         let _ = (mz, s);
-        Ok(true)
+        remarks.profile = true;
+        Ok(())
     }
 
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, Remarks)> {
@@ -523,9 +531,7 @@ impl ThermoBackend {
             ..Remarks::default()
         };
         if self.settings.centroid && s.mz.is_empty() {
-            let was_centroided = s.centroided;
-            remarks.profile = self.profile_only(index, &meta, &mut s)?;
-            remarks.picked = s.centroided && !was_centroided;
+            self.profile_only(index, &meta, &mut s, &mut remarks)?;
         }
         Ok((s, remarks))
     }
