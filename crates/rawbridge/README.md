@@ -96,7 +96,7 @@ size, so the `acquisition` of a Thermo file is always `Unknown` there; files of 
 line: `rawbridge info --json FILE...`.
 
 `Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and
-`iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set, so an SRM run can have no
+`iter()`. SRM/MRM data are chromatograms unless `srm_as_spectra` is set (SCIEX and Agilent), so an SRM run can have no
 spectra at all.
 
 ```rust,no_run
@@ -212,7 +212,6 @@ matters (`Format::vendor()`).
 | `waters` | `ignore_calibration_scans` | `false` | msconvert's default: the scans of the lock mass function come back as MS1 spectra among the sample's. They hold the reference compound, not the sample, so in MS1 quantification they add points without the analyte to extracted ion chromatograms and add to the TIC. Set `true` for quantification: the scans are left out and counted in `ReadReport::excluded`. |
 | `sciex` | `sim_as_spectra`, `srm_as_spectra`, `ignore_zero_intensity_points`; `sample` | `false` ×3; `0` | msconvert's defaults. `sample` picks the sample of a multi-sample WIFF (0-based); the report lists the others. |
 | `agilent` | `sim_as_spectra`, `srm_as_spectra` | `false` ×2 | msconvert's defaults. |
-| `shimadzu` | `srm_as_spectra` | `false` | msconvert's default. |
 | (all formats) | `denoise` | `[]` | A list of rules for centroided spectra (timsTOF frames included), below. Off. |
 | `peak_picking` | `enabled` | `false` | Off: spectra come back as the reader gives them, profile included. On: profile spectra are centroided by msconvert's `peakPicking` filter (below); for Thermo, the scans stored without centroids. |
 | `peak_picking` | `algorithm` | `"local_maximum"` | pwiz's local maximum picker (window 3), `peakPicking true`. `"cwt"`: pwiz's CantWaiT wavelet picker with its defaults (snr 1, peak spacing 0.1). `"gaussian"`: rawbridge's own Gaussian fit picker (fitted m/z), not in pwiz. |

@@ -107,6 +107,11 @@ fn single_quadrupole_mtbls1960() {
         ab.spectra.first().map(|s| format!("{s:?}")),
         ba.spectra.first().map(|s| format!("{s:?}")),
     );
+    // the spectra hold centroids only; their number is stated without reading them too
+    for i in 0..a.size() {
+        let points = |peaks| a.spectrum(i, peaks).unwrap().default_array_length;
+        assert_eq!(points(false), points(true), "{i}");
+    }
     assert_metadata(&ours, &theirs);
     // the TIC is left out (documented difference)
     assert_eq!(ours.run.chromatogram_list_ptr.as_ref().unwrap().size(), 0);
@@ -257,6 +262,23 @@ fn srm_pwiz_fixture() {
     ) {
         assert_eq!(r, (143, 16377, 16377));
     }
+}
+
+/// SRM data as spectra are not supported, so no setting offers them and the read report names none.
+#[test]
+fn srm_report_names_no_setting() {
+    assert!(serde_json::from_str::<rawbridge::Settings>(r#"{"shimadzu": {}}"#).is_err());
+    let lcd = pwiz_fixtures().join("20140312_六mix_column_1 (scheduled) 一个试.lcd");
+    if !present(&[&lcd]) {
+        return;
+    }
+    let report = rawbridge::open(&lcd).unwrap().read_report();
+    let excluded: Vec<_> = report.excluded.iter().collect();
+    let [(why, 143)] = excluded[..] else {
+        panic!("{excluded:?}");
+    };
+    assert!(why.contains("SRM/MRM transitions"), "{why}");
+    assert!(!why.contains("srm_as_spectra"), "{why}");
 }
 
 fn public_srm(accession: &str, name: &str) -> Option<(usize, usize, usize)> {

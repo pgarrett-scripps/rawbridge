@@ -73,8 +73,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Bruker: the library opens a run without hashing its files.** It read all of `analysis.tdf_bin` for a SHA-1 only
   `convert` writes.
 
+- **Library: the `shimadzu` settings section is gone,** with `ShimadzuSettings`. Its one setting, `srm_as_spectra`, could only
+  fail: Shimadzu SRM data are read as chromatograms. A config file with the section is refused. `rawbridge convert` is unchanged.
+
 ### Fixed
 
+- **Library: Shimadzu triple-quadrupole MS1 and SIM scans have no precursor.** They had the one msconvert writes, the start of
+  the m/z range or the first ion. `rawbridge convert` still writes it.
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
   conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
   twice for every scan. The output is the same.

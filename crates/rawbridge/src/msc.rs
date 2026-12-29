@@ -196,7 +196,7 @@ impl MscBackend {
         {
             excluded.extend(waters.left_out().iter().filter(|(_, n)| *n > 0).cloned());
         }
-        // The vendors with sim_as_spectra / srm_as_spectra settings.
+        // The vendors whose SRM and SIM data are chromatograms.
         let srm_vendor = matches!(
             format,
             Format::SciexWiff | Format::Agilent | Format::Shimadzu
@@ -503,12 +503,15 @@ fn transitions_as_chromatograms(
         }
     }
     if srm > 0 && !config.srm_as_spectra {
-        excluded.push((
+        // Shimadzu SRM data as spectra are not supported, so there is no setting to name
+        let why = if vendor == "shimadzu" {
+            "SRM/MRM transitions read as chromatograms, not spectra".to_string()
+        } else {
             format!(
                 "SRM/MRM transitions read as chromatograms, not spectra ({vendor}.srm_as_spectra = false, msconvert's default)"
-            ),
-            srm,
-        ));
+            )
+        };
+        excluded.push((why, srm));
     }
     if sim > 0 && !config.sim_as_spectra {
         excluded.push((
@@ -896,8 +899,12 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         .and_then(|sp| sp.cv_param_ref(MS_filter_string))
         .or_else(|| p.cv_param_ref(MS_filter_string))
         .map(|c| c.value.clone());
+    let ms_level = stated_ms_level(s);
+    let spectrum_type = spectrum_type(s);
     let mut precursors = Vec::new();
-    for pre in &s.precursors {
+    // msconvert writes a precursor for Shimadzu triple-quadrupole MS1 scans: the start of the range
+    let ms1 = ms_level == Some(1) && spectrum_type == Some(SpectrumType::Ms1);
+    for pre in s.precursors.iter().filter(|_| !ms1) {
         let w = &pre.isolation_window.params;
         let activation = dissociation(&pre.activation.params);
         let collision_energy = f64_of(&pre.activation.params, MS_collision_energy);
@@ -940,8 +947,8 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),
-        ms_level: stated_ms_level(s).unwrap_or(1),
-        spectrum_type: spectrum_type(s),
+        ms_level: ms_level.unwrap_or(1),
+        spectrum_type,
         rt,
         polarity: polarity(p),
         centroided: p.has_cv_param(MS_centroid_spectrum),
@@ -1082,6 +1089,28 @@ mod tests {
         p.selected_ions.push(ion);
         s.precursors.push(p);
         convert(&s).precursors[0].selected_mz
+    }
+
+    #[test]
+    fn only_an_ms1_spectrum_loses_its_precursors() {
+        let precursors = |kind: Option<CVID>, level: Option<i32>| {
+            let mut s = model::Spectrum::default();
+            if let Some(kind) = kind {
+                s.params.set_cv(kind);
+            }
+            if let Some(level) = level {
+                s.params.set_value(MS_ms_level, level);
+            }
+            let mut p = model::Precursor::default();
+            let w = &mut p.isolation_window;
+            w.set(MS_isolation_window_target_m_z, 100.0, model::MS_m_z);
+            s.precursors.push(p);
+            convert(&s).precursors.len()
+        };
+        assert_eq!(precursors(Some(MS_MS1_spectrum), Some(1)), 0);
+        assert_eq!(precursors(Some(MS_MSn_spectrum), Some(2)), 1);
+        assert_eq!(precursors(Some(MS_SIM_spectrum), Some(1)), 1);
+        assert_eq!(precursors(None, None), 1);
     }
 
     #[test]
