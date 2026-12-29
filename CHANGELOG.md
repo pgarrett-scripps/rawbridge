@@ -31,7 +31,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   order.
 - **Library: a file cut short is `Error::Truncated`**, of kind `Corrupt` (Python `CorruptError`), for Thermo, timsTOF and mzML.
   The message says to copy the file again.
-- **Library: the read report** counts the spectra that peak picking centroided and names the algorithm; its notes are plain
+- **Library: the read report counts every spectrum once**, however often it is read. It also counts the spectra that peak picking centroided and names the algorithm; its notes are plain
   sentences, and Python's `str(report)` prints them.
 
 - **Library: a setting that cannot be used is `Error::Settings`**, of kind `InvalidInput`, and names the setting. It was

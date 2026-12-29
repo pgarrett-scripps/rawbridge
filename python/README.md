@@ -22,7 +22,7 @@ with rawbridge.open("sample.raw") as run:
 
     survey = run[0]  # by index; run[-1] is the last
     index = run.find(survey.native_id)  # by native id; None when no spectrum has it
-    print(run.read_report())  # how often what was read, what failed and why
+    print(run.read_report())  # what was read, what failed and why
 ```
 
 The format is found from the content, not from the file name. `rawbridge.detect(path)` gives it without

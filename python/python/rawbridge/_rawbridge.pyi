@@ -413,7 +413,7 @@ class MassAnalyzer:
 class ReadReport:
     """What a run has read so far. `str` gives the counts and the notes.
 
-    The counts are of reads: a spectrum read twice counts twice.
+    Every spectrum counts once, at the best it was read: with peaks, else without, else failed.
     """
 
     @property
@@ -424,37 +424,37 @@ class ReadReport:
         """Spectra in the run."""
     @property
     def read(self) -> int:
-        """Reads of a spectrum with peaks."""
+        """Spectra read with peaks."""
     @property
     def metadata_only(self) -> int:
-        """Reads of a spectrum without peaks."""
+        """Spectra read only without peaks."""
     @property
     def by_ms_level(self) -> dict[int, int]:
-        """Both kinds of reads, by MS level."""
+        """Spectra read with or without peaks, by MS level."""
     @property
     def failed(self) -> int:
-        """Reads that failed."""
+        """Spectra that could not be read."""
     @property
     def failures(self) -> dict[str, int]:
         """Each kind of failure (digits masked) and how often it happened."""
     @property
     def centroided(self) -> int:
-        """Reads of a spectrum that `peak_picking` centroided. The notes name the algorithm."""
+        """Spectra that `peak_picking` centroided. The notes name the algorithm."""
     @property
     def dropped_peaks(self) -> int:
-        """Peaks left out for an invalid m/z or intensity, over all reads."""
+        """Peaks left out for an invalid m/z or intensity."""
     @property
     def denoised_peaks(self) -> int:
-        """Peaks removed by the `denoise` rules, over all reads."""
+        """Peaks removed by the `denoise` rules."""
     @property
     def empty_profile_only(self) -> int:
-        """Reads without peaks because the file has only a profile of them (Thermo).
+        """Spectra returned without peaks because the file has only a profile of them (Thermo).
 
         With `{"peak_picking": {"enabled": True}}` they are centroided instead.
         """
     @property
     def msn_without_precursor_mz(self) -> int:
-        """Reads of an MSn spectrum without a selected ion m/z."""
+        """MSn spectra without a selected ion m/z."""
     @property
     def excluded(self) -> dict[str, int]:
         """What the file has that is not a spectrum of this run, why, and how many."""

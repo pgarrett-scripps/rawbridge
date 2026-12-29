@@ -542,7 +542,6 @@ impl Backend for MscBackend {
         let mut out = convert(&s);
         out.metadata_only = !peaks;
         let remarks = crate::Remarks {
-            wavelengths: has_wavelengths(&s),
             picked: peaks && self.is_picked(&s),
             ..crate::Remarks::default()
         };

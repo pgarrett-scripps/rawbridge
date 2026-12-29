@@ -534,7 +534,9 @@ def test_repr(timstof: Path) -> None:
     assert "charge=" in repr(s.precursors[0])
     assert "values" in repr(s.ion_mobility)
     report = run.read_report()
-    assert "read=1" in repr(report)
+    assert "read=1," in repr(report)
+    run[s.index]
+    assert run.read_report().read == 1
     assert all(note in str(report) for note in report.notes)
 
 

@@ -633,7 +633,7 @@ impl ReadReport {
     /// The counts, then a line for everything left out or failed and for every note.
     fn __str__(&self) -> String {
         let mut text = format!(
-            "{} spectra in the run; {} reads with peaks, {} without, {} failed",
+            "{} spectra in the run; read: {} with peaks, {} without; {} failed",
             self.spectra, self.read, self.metadata_only, self.failed
         );
         for (kind, n) in &self.failures {

@@ -134,7 +134,8 @@ Errors are one `thiserror` enum, `Error`, that fails closed and names the path: 
 error's `ErrorKind` (`Io`, `Corrupt`, `Unsupported`, `InvalidInput`, `Other`). A spectrum that
 fails to decode is an `Err` item; the stream goes on.
 
-`ReadReport` (serde): spectra in the run, read, metadata-only, by MS level, failed with each
+`ReadReport` (serde) counts every spectrum once, at the best it was read (with peaks, else metadata
+only, else failed), however often it is read: spectra in the run, read, metadata-only, by MS level, failed with each
 failure kind and count, dropped peaks, spectra returned empty although the file has a profile for them
 (`empty_profile_only`, Thermo), MSn without a precursor m/z, what the file holds that is not
 a spectrum of this run (`excluded`: Thermo SIM scans with `include_sim = false`; SRM/MRM transitions

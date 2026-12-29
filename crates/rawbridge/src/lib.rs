@@ -110,8 +110,6 @@ pub(crate) struct Remarks {
     pub(crate) peaks: usize,
     /// The file stores a profile signal and no centroids; the spectrum has no peaks.
     pub(crate) profile: bool,
-    /// The m/z array holds wavelengths (a diode array detector).
-    pub(crate) wavelengths: bool,
     /// Peaks removed by the denoising rules.
     pub(crate) denoised: usize,
     /// `Settings::peak_picking` centroided the spectrum.
@@ -343,7 +341,7 @@ impl Run {
         if index >= len {
             return Err(Error::IndexOutOfRange { index, len });
         }
-        self.count(self.read(index, peaks))
+        self.count(index, self.read(index, peaks))
     }
 
     /// The spectrum at `index < len` and what to report about it, not counted in the read
@@ -391,7 +389,7 @@ impl Run {
     }
 
     /// Finish a spectrum for the caller and count it in the read report.
-    fn count(&self, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
+    fn count(&self, index: usize, spectrum: Result<(Spectrum, Remarks)>) -> Result<Spectrum> {
         match spectrum {
             Ok((mut s, mut remarks)) => {
                 // a combined frame keeps the order of its mobility scans
@@ -399,13 +397,13 @@ impl Run {
                     s.sort_by_mz();
                 }
                 remarks.denoised = self.denoise(&mut s);
-                if self.recorder.ok(&s, remarks) {
+                if self.recorder.ok(index, &s, remarks) {
                     self.warn(&self.backend.empty_profile_only());
                 }
                 Ok(s)
             }
             Err(e) => {
-                self.recorder.failed(failure_kind(&e));
+                self.recorder.failed(index, &failure_kind(&e));
                 Err(e)
             }
         }
@@ -461,8 +459,7 @@ impl Run {
     /// The spectra of one MS level in order, with peaks: the ones [`Run::spectra`] yields at that
     /// level. The peaks of other levels are not asked for.
     ///
-    /// The read report counts each spectrum yielded once, and the spectra of other levels not at
-    /// all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
+    /// The read report counts the spectra yielded, and those of other levels not at all. A spectrum whose MS level cannot be read may be of any level: it is yielded as an
     /// `Err` and counted as failed.
     ///
     /// Level 1 includes SIM scans; [`Spectrum::spectrum_type`] tells them from survey scans.
@@ -487,7 +484,7 @@ impl Run {
             Some(level) => level,
             None => match self.read(index, false) {
                 Ok((s, _)) => s.ms_level,
-                Err(e) => return self.count(Err(e)).map(Some),
+                Err(e) => return self.count(index, Err(e)).map(Some),
             },
         };
         if level != ms_level {
@@ -575,7 +572,11 @@ mod tests {
                     rawbridge_msdata::warning::warn("before the error");
                     return Err(Error::IndexOutOfRange { index, len: 0 });
                 }
-                Ok((Spectrum::default(), Remarks::default()))
+                let s = Spectrum {
+                    ms_level: 1,
+                    ..Spectrum::default()
+                };
+                Ok((s, Remarks::default()))
             }
             fn native_id(&self, _index: usize) -> Option<std::borrow::Cow<'_, str>> {
                 None
@@ -587,7 +588,10 @@ mod tests {
                 unreachable!()
             }
         }
-        let mut report = ReadReport::default();
+        let mut report = ReadReport {
+            spectra: 4,
+            ..ReadReport::default()
+        };
         report::add_warnings(&mut report, vec!["at open\n".into(), "at open".into()]);
         let run = Run {
             path: "test".into(),
@@ -672,12 +676,16 @@ mod tests {
     }
 
     fn run_of(backend: impl super::Backend + 'static) -> super::Run {
+        let report = super::ReadReport {
+            spectra: backend.len(),
+            ..super::ReadReport::default()
+        };
         super::Run {
             path: "test".into(),
             format: super::Format::Mgf,
             settings: super::Settings::default(),
             backend: Box::new(backend),
-            recorder: super::Recorder::new(super::ReadReport::default(), None),
+            recorder: super::Recorder::new(report, None),
             denoiser: crate::denoise::Denoiser::default(),
             profile_not_denoised: std::sync::Once::new(),
             info: std::sync::OnceLock::new(),
@@ -795,6 +803,32 @@ mod tests {
     }
 
     #[test]
+    fn a_spectrum_counts_once_at_its_best() {
+        let run = run_of(Levels::default());
+        let counts = || {
+            let r = run.read_report();
+            assert_eq!(
+                r.by_ms_level.values().sum::<usize>(),
+                r.read + r.metadata_only
+            );
+            assert_eq!(r.failures.values().sum::<usize>(), r.failed);
+            (r.read, r.metadata_only, r.failed, r.dropped_peaks)
+        };
+        // index 5: the peaks fail, then the metadata are read; index 4 fails always
+        assert!(run.get(5).is_err() && run.get(4).is_err() && run.get(4).is_err());
+        assert_eq!(counts(), (0, 0, 2, 0));
+        assert!(run.get_metadata(5).is_ok() && run.get(5).is_err());
+        assert_eq!(counts(), (0, 1, 1, 0));
+        assert_eq!(run.headers().filter(Result::is_ok).count(), 5);
+        assert_eq!(counts(), (0, 5, 1, 0));
+        for _ in 0..2 {
+            assert_eq!(run.spectra().filter(Result::is_ok).count(), 4);
+            assert_eq!(counts(), (4, 1, 1, 4));
+            assert!(run.get_metadata(0).is_ok());
+        }
+    }
+
+    #[test]
     fn find_gives_the_first_spectrum_with_the_id() {
         let run = run_of(Levels::default());
         let found: Vec<_> = ["a", "b", "c", "d", "e"].map(|id| run.find(id)).into();
@@ -803,7 +837,11 @@ mod tests {
             assert_eq!(run.find(absent), None, "{absent:?}");
         }
         // nothing was read
-        assert_eq!(run.read_report(), super::ReadReport::default());
+        let report = run.read_report();
+        assert_eq!(
+            (report.read, report.metadata_only, report.failed),
+            (0, 0, 0)
+        );
     }
 
     /// A reader that prints with `eprintln!` hides the warning from library users.
