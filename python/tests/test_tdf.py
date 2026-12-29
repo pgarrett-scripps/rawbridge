@@ -13,6 +13,7 @@ import rawbridge
 
 FIXTURES = Path(__file__).parents[2] / "crates/rawbridge/tests/bruker_fixtures"
 DIA = FIXTURES / "PXD037766_SyS_frames_601-611.d"
+PRM = FIXTURES / "PXD036594_prm_frames_3204-3224.d"
 
 
 @pytest.fixture
@@ -96,6 +97,13 @@ def test_dia_tables() -> None:
     assert len(tdf.dia_frames()["frame"]) == len(list(tdf.frames(ms_level=2)))
     with pytest.raises(rawbridge.UnsupportedError, match="ddaPASEF"):
         tdf.precursor_spectra()
+
+
+def test_prm_frames() -> None:
+    tdf = rawbridge.open(PRM).tdf()
+    assert tdf.acquisition_type == "prm_pasef"
+    count = sql(PRM, "SELECT COUNT(*) FROM Frames WHERE MsMsType = 10")[0][0]
+    assert len(list(tdf.frames(ms_level=2))) == count > 0
 
 
 def test_merged_precursors(run: rawbridge.Run, timstof: Path) -> None:

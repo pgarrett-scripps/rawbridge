@@ -110,7 +110,7 @@ impl TdfReader {
                 AcquisitionType::DdaPasef => "dda_pasef",
                 AcquisitionType::DiaPasef => "dia_pasef",
                 AcquisitionType::PrmPasef => "prm_pasef",
-                AcquisitionType::Unknown => "unknown",
+                _ => "unknown",
             },
         )
     }

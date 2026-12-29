@@ -398,6 +398,10 @@ fn the_reader_and_the_run_agree_on_the_acquisition_type() {
             (tdf.acquisition_type(), tdf.info().acquisition),
             (reader, run)
         );
+        for frame in tdf.frames() {
+            let level = if frame.msms_type == 0 { 1 } else { 2 };
+            assert_eq!(frame.ms_level(), Some(level), "{name} {}", frame.id);
+        }
     }
 }
 
