@@ -995,7 +995,12 @@ impl WiffFile {
         // The decoder has what msconvert does not write, such as the version of Analyst.
         let mut info = SciexDataset::open(path)
             .map(|ds| ds.sample_info(sample))
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                warn(&format!(
+                    "[Reader_ABI] the start time and the software are missing from the run information: {e}"
+                ));
+                rawbridge_core::RunInfo::default()
+            });
         let instrument = &self.sample.instrument;
         info.instrument_model.clone_from(&instrument.name);
         info.serial_number.clone_from(&instrument.serial_number);
