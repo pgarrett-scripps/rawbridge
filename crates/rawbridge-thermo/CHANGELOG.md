@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- New `RawFileReader::read_scan_parameters`: the trailer record of one scan, read from the file when asked for. Nothing is kept, whatever `OpenOptions` says.
+- New `RawFileReader::read_scan_parameters`: the trailer record of one scan, read from the file when asked for, as a `StoredRecord` that decodes a field when asked for it. Nothing is kept, whatever `OpenOptions` says.
 - **Breaking (Rust):** the labels in `GenericRecord::values` and `GenericDataDescriptor::label` are `Arc<str>`, shared by all records of a file. Each record had its own copy of every label, which was most of the memory of `OpenOptions::with_records`.
 
 ## [0.1.0] - 2026-12-28

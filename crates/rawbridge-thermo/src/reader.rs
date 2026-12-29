@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::binary_reader::BinaryReader;
 use crate::error::{Error, Result};
 use crate::error_log::ErrorEntry;
-use crate::generic_data::{GenericDataHeader, GenericRecord};
+use crate::generic_data::{GenericDataHeader, GenericRecord, StoredRecord};
 use crate::header::FileHeader;
 use crate::metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};
 use crate::raw_file_info::RawFileInfo;
@@ -1282,7 +1282,8 @@ impl RawFileReader {
     /// Read the scan-parameter record of one scan from `source`, the file this
     /// reader was opened on. Nothing is kept, so this works whatever
     /// [`OpenOptions::keep_scan_parameters`] says and costs no memory per scan.
-    /// Wrap the record in [`ScanParams`] for the typed fields.
+    /// [`StoredRecord::get`] gives a field, [`StoredRecord::decode`] the whole record, for
+    /// [`ScanParams`].
     ///
     /// # Errors
     ///
@@ -1292,7 +1293,7 @@ impl RawFileReader {
         &self,
         source: &mut R,
         scan_number: u32,
-    ) -> Result<GenericRecord> {
+    ) -> Result<StoredRecord<'_>> {
         let first = self.run_header.sample_info.first_scan_number;
         let idx = scan_number
             .checked_sub(first)
@@ -1307,7 +1308,7 @@ impl RawFileReader {
             .scan_params_addr
             .saturating_add(u64::from(idx).saturating_mul(size));
         source.seek(SeekFrom::Start(at))?;
-        GenericRecord::read(&mut BinaryReader::at(source, at, self.file_len), header)
+        StoredRecord::read(&mut BinaryReader::at(source, at, self.file_len), header)
     }
 
     /// Return a typed view of the scan-parameter record for a given scan.

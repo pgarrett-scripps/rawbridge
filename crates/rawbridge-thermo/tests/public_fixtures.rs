@@ -670,7 +670,17 @@ fn dropping_the_per_scan_records_decodes_the_same_spectra() {
                 .read_scan_parameters(&mut source, scan_number)
                 .unwrap();
             let expected = kept.scan_parameters(scan_number).unwrap();
-            assert_eq!(format!("{read:?}"), format!("{expected:?}"), "{name}");
+            let decoded = read.decode().unwrap();
+            assert_eq!(format!("{decoded:?}"), format!("{expected:?}"), "{name}");
+            for (label, _) in &expected.values {
+                let (one, kept) = (read.get(label), expected.get(label));
+                assert_eq!(
+                    format!("{one:?}"),
+                    format!("{:?}", kept.cloned()),
+                    "{label}"
+                );
+            }
+            assert!(read.get("no such field").is_none());
         }
         for outside in [first.wrapping_sub(1), first + kept.num_scans, u32::MAX] {
             assert!(

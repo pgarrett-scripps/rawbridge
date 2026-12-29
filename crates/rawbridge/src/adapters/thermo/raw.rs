@@ -11,7 +11,7 @@ use crate::adapters::thermo::detail::{
 use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_thermo::controller_data::PdaScanInfo;
-use rawbridge_thermo::generic_data::GenericRecord;
+use rawbridge_thermo::generic_data::StoredRecord;
 use rawbridge_thermo::scan_event::ScanEvent;
 use rawbridge_thermo::scan_index::ScanIndexEntry;
 use rawbridge_thermo::{OpenOptions, RawFileReader};
@@ -406,7 +406,7 @@ impl RawFile {
     }
 
     /// Trailer record of a scan, read from the file; `None` when the file has none for it.
-    pub fn trailer(&self, scan: u32) -> Result<Option<GenericRecord>> {
+    pub fn trailer(&self, scan: u32) -> Result<Option<StoredRecord<'_>>> {
         match self.with_source(|src| Ok(self.raw.read_scan_parameters(src, scan)))? {
             Ok(p) => Ok(Some(p)),
             Err(rawbridge_thermo::Error::InvalidScanNumber(_)) => Ok(None),
@@ -856,7 +856,7 @@ pub struct ScanInfo<'a> {
     pub event: &'a ScanEvent,
     /// Scan index entry.
     pub entry: &'a ScanIndexEntry,
-    trailer: Option<GenericRecord>,
+    trailer: Option<StoredRecord<'a>>,
     /// MS order.
     pub ms_order: i32,
     /// Scan type.
@@ -1256,8 +1256,8 @@ impl<'a> ScanInfo<'a> {
             return Ok(String::new());
         };
         Ok(match t.get(label) {
-            Some(V::String(s)) => s.clone(),
-            Some(V::Bool(b)) => if *b { "Yes" } else { "No" }.to_string(),
+            Some(V::String(s)) => s,
+            Some(V::Bool(b)) => if b { "Yes" } else { "No" }.to_string(),
             Some(V::Int8(v)) => v.to_string(),
             Some(V::UInt8(v)) => v.to_string(),
             Some(V::Int16(v)) => v.to_string(),

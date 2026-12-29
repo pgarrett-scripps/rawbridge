@@ -45,6 +45,25 @@ pub struct GenericRecord {
     pub values: Vec<(Arc<str>, GenericValue)>,
 }
 
+impl GenericDataDescriptor {
+    /// Bytes one value takes in a record.
+    fn stored_size(&self) -> usize {
+        match self.field_type {
+            GenericType::Gap => 0,
+            GenericType::Int8
+            | GenericType::Bool
+            | GenericType::BoolYesNo
+            | GenericType::BoolOnOff
+            | GenericType::UInt8 => 1,
+            GenericType::Int16 | GenericType::UInt16 => 2,
+            GenericType::Int32 | GenericType::UInt32 | GenericType::Float32 => 4,
+            GenericType::Float64 => 8,
+            GenericType::AsciiString => self.length as usize,
+            GenericType::WideString => self.length as usize * 2,
+        }
+    }
+}
+
 impl GenericDataHeader {
     /// Try to read a GenericDataHeader. Returns `None` if the data at the
     /// current position does not look like a valid header (e.g. unreasonable
@@ -122,19 +141,7 @@ impl GenericDataHeader {
     pub(crate) fn fixed_record_size(&self) -> usize {
         self.fields
             .iter()
-            .map(|f| match f.field_type {
-                GenericType::Gap => 0,
-                GenericType::Int8
-                | GenericType::Bool
-                | GenericType::BoolYesNo
-                | GenericType::BoolOnOff
-                | GenericType::UInt8 => 1,
-                GenericType::Int16 | GenericType::UInt16 => 2,
-                GenericType::Int32 | GenericType::UInt32 | GenericType::Float32 => 4,
-                GenericType::Float64 => 8,
-                GenericType::AsciiString => f.length as usize,
-                GenericType::WideString => f.length as usize * 2,
-            })
+            .map(GenericDataDescriptor::stored_size)
             .sum()
     }
 
@@ -266,6 +273,48 @@ fn take_text(slot: &mut GenericValue) -> String {
     match std::mem::replace(slot, GenericValue::Gap) {
         GenericValue::String(existing) => existing,
         _ => String::new(),
+    }
+}
+
+/// One record as its bytes, from [`crate::RawFileReader::read_scan_parameters`]. A field is decoded
+/// when it is asked for: a reader of a few fields of every scan does not pay for the rest.
+#[derive(Debug, Clone)]
+pub struct StoredRecord<'a> {
+    header: &'a GenericDataHeader,
+    bytes: Vec<u8>,
+}
+
+impl<'a> StoredRecord<'a> {
+    pub(crate) fn read<R: Read + Seek>(
+        r: &mut BinaryReader<R>,
+        header: &'a GenericDataHeader,
+    ) -> Result<Self> {
+        let bytes = r.read_bytes(header.fixed_record_size())?;
+        Ok(Self { header, bytes })
+    }
+
+    /// The value of a field, as [`GenericRecord::get`] gives it.
+    pub fn get(&self, label: &str) -> Option<GenericValue> {
+        let mut at = 0;
+        for field in &self.header.fields {
+            let end = at + field.stored_size();
+            if *field.label == *label {
+                let mut r = BinaryReader::new(Cursor::new(self.bytes.get(at..end)?));
+                let mut value = GenericValue::Gap;
+                read_field_into(&mut r, field, &mut value, &mut Vec::new()).ok()?;
+                return Some(value);
+            }
+            at = end;
+        }
+        None
+    }
+
+    /// The whole record, decoded.
+    pub fn decode(&self) -> Result<GenericRecord> {
+        GenericRecord::read(
+            &mut BinaryReader::new(Cursor::new(&self.bytes[..])),
+            self.header,
+        )
     }
 }
 
