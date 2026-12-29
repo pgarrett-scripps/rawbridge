@@ -34,6 +34,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 - **Library: the read report** counts the spectra that peak picking centroided and names the algorithm; its notes are plain
   sentences, and Python's `str(report)` prints them.
 
+- **Library: a setting that cannot be used is `Error::Settings`**, of kind `InvalidInput`, and names the setting. It was
+  `Unsupported`, as if the file were at fault.
+- **Python: easier to use.** `help()` has the texts of the type stubs. A wrong setting says which one, what it takes and
+  what it was given, always as a `ValueError`; numpy numbers are accepted. `Spectrum`, `Precursor`, `Chromatogram` and
+  `RunInfo` can be pickled. `run[2:5]` is a list of spectra. `get_metadata(i)` is now `header(i)`.
+
 - **timsTOF: one MS2 spectrum per ddaPASEF precursor**, summed over its frames, with the mobility of every
   peak: `bruker.ddapasef_ms2 = per_precursor` in the library (off by default), and
   `TdfReader::precursor_spectra` in TOF indices and stored counts. `rawbridge convert` is unchanged.
