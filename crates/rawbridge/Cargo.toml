@@ -114,7 +114,11 @@ required-features = ["agilent", "waters"]
 
 [[test]]
 name = "native_ids"
-required-features = ["agilent", "waters"]
+required-features = ["agilent", "thermo-msconvert", "waters"]
+
+[[test]]
+name = "thermo_memory"
+required-features = ["thermo-msconvert"]
 
 [[test]]
 name = "agilent_ims"

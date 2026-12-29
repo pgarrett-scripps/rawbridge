@@ -1,4 +1,4 @@
-//! The Waters and Agilent spectrum lists make a native ID from the index and find the index from
+//! The Waters, Agilent and Thermo spectrum lists make a native ID from the index and find the index from
 //! the ID: every spectrum of a list is found by its own ID, and an ID that only resembles one of
 //! the list is not found. The first and last IDs are those msconvert writes.
 
@@ -8,6 +8,7 @@
 mod require_fixtures;
 
 use rawbridge::adapters::agilent::ReaderAgilent;
+use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge::adapters::waters::ReaderWaters;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use std::path::{Path, PathBuf};
@@ -148,5 +149,29 @@ fn agilent() {
         &plain,
         "scanId=1992",
         "merged=4029 row=1949",
+    );
+}
+
+#[test]
+fn thermo() {
+    let run = |path: &Path, config: &ReaderConfig, first, last| {
+        check(&ReaderThermo, path, config, first, last)
+    };
+    let pwiz = home().join(".cache/msconvert-rs/fixtures/Reader_Thermo_Test.data");
+    let public = home().join("Data/public/rawbridge/thermo");
+    let plain = ReaderConfig::default();
+    // every seventh scan is a SIM scan, which gives chromatograms and no spectrum
+    run(
+        &pwiz.join("090701-LTQVelos-unittest-01.raw"),
+        &plain,
+        "controllerType=0 controllerNumber=1 scan=1",
+        "controllerType=0 controllerNumber=1 scan=99",
+    );
+    // with diode array spectra
+    run(
+        &public.join("MSV000096510/20220301_OK_75_OK2_50_29_1_neg.raw"),
+        &plain,
+        "controllerType=0 controllerNumber=1 scan=1",
+        "controllerType=4 controllerNumber=1 scan=10801",
     );
 }

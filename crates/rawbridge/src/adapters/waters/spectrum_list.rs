@@ -419,20 +419,24 @@ impl SpectrumListWaters {
                 let level = f.and_then(|f| translate_function_type(f.function_type()));
                 level.is_some_and(|(level, _)| level == 1)
             };
-            let first = self.index.iter().position(|e| e.function == 1);
-            first.filter(|_| is_ms1(1)).is_some_and(|i| {
-                let s = self.spectrum_with_detail(i, DetailLevel::FastMetadata);
+            let first = self.index.iter().find(|s| s.function == 1);
+            first.filter(|_| is_ms1(1)).is_some_and(|scan| {
+                let s = self.spectrum_with_detail(scan.first, DetailLevel::FastMetadata);
                 s.is_ok_and(|s| s.params.cv_param(MS_ms_level).value == "2")
             })
         };
-        info.acquisition =
-            if self.raw.has_dda_function() || self.index.iter().any(|e| e.last_scan.is_some()) {
-                Dda
-            } else if self.has_sonar_functions() || high_energy() {
-                Dia
-            } else {
-                Unknown
-            };
+        info.acquisition = if self.raw.has_dda_function()
+            || self
+                .index
+                .iter()
+                .any(|s| matches!(s.kind, SpectraKind::Dda(_)))
+        {
+            Dda
+        } else if self.has_sonar_functions() || high_energy() {
+            Dia
+        } else {
+            Unknown
+        };
         info
     }
 

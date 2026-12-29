@@ -39,7 +39,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 ### Fixed
 
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole
-  conversion; now a scan's record is read from the file when the scan is converted. The output is the same.
+  conversion; now a scan's record is read from the file when the scan is converted. Native IDs are made when asked for, and not kept
+  twice for every scan. The output is the same.
 
 ## [0.1.0] - 2026-12-28
 
