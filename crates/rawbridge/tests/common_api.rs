@@ -522,6 +522,32 @@ fn all_ions_and_ida_runs_state_their_acquisition() {
     }
 }
 
+/// The model and serial number are read where the rest of the instrument block has another layout.
+#[test]
+fn run_info_has_the_instrument_of_every_thermo_block() {
+    let runs = [
+        (
+            pwiz("Thermo", "source_cid_test_3scans.raw"),
+            "Stellar",
+            "QLT-S-10158",
+            "1.1.4405",
+        ),
+        (
+            public("thermo/PXD000312/Elution_rest_a3.RAW"),
+            "LTQ XL",
+            "LTQ20227",
+            "2.6.0 SP1",
+        ),
+    ];
+    for (path, model, serial_number, version) in runs {
+        let Some(path) = path else { continue };
+        let info = rawbridge::read_run_info(&path).unwrap();
+        assert_eq!(info.instrument_model.as_deref(), Some(model));
+        assert_eq!(info.serial_number.as_deref(), Some(serial_number));
+        assert_eq!(info.software[0].version.as_deref(), Some(version));
+    }
+}
+
 /// [`rawbridge::read_run_info`] is [`Run::info`]; of a Thermo file, whose scans it does not read, all
 /// but the acquisition type.
 #[test]

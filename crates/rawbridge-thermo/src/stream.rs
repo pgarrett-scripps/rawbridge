@@ -31,7 +31,7 @@ use rawbridge_core::time::wall_clock_to_iso8601;
 use rawbridge_core::{AcquisitionType, RunInfo, Software};
 
 use crate::binary_reader::BinaryReader;
-use crate::controller_data::read_instrument;
+use crate::controller_data::read_instrument_names;
 use crate::error::{Error, Result};
 use crate::header::FileHeader;
 use crate::raw_file_info::RawFileInfo;
@@ -221,7 +221,7 @@ fn header_info<R: Read + Seek>(
         controllers
             .iter()
             .find(|c| c.is_ms_controller)
-            .map(|c| read_instrument(&mut r, version, c.run_header_addr))
+            .map(|c| read_instrument_names(&mut r, version, c.run_header_addr))
             .transpose()
     });
     match instrument {

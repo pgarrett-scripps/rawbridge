@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `SpectrumReader::info` gives the instrument model, serial number and software of files whose instrument block ends in another layout (PRIDE PXD000312, LTQ XL; Q Exactive UHMR; Stellar). They were missing, with a warning.
 - **Breaking (Rust):** `ScanEventPreamble::bytes` is an `Arc<[u8]>`, shared by scans with equal preambles: 50 MB less on a run of 353,359 scans, which has two.
 - New `read_run_info`: instrument, software and start time from the file head and run headers alone, without the scan index, events or trailers.
 - New `RawFileReader::read_scan_parameters`: the trailer record of one scan, read from the file when asked for, as a `StoredRecord` that decodes a field when asked for it. Nothing is kept, whatever `OpenOptions` says.

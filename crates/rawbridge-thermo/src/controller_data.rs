@@ -74,8 +74,13 @@ pub struct AnalogPoint {
     pub value: f64,
 }
 
-/// The instrument block of the controller whose run header is at `run_header_addr`.
-pub(crate) fn read_instrument<R: Read + Seek>(
+/// The start of the instrument block of the controller whose run header is at `run_header_addr`: the
+/// name, model, serial number and software version, the other fields empty.
+///
+/// What follows them is not the same in every mass spectrometer's block (PXD000312, LTQ XL, and the
+/// Stellar file of ProteoWizard's tests: no axis label where analog channels have it), so it is not
+/// read here.
+pub(crate) fn read_instrument_names<R: Read + Seek>(
     r: &mut BinaryReader<R>,
     version: u32,
     run_header_addr: u64,
@@ -93,18 +98,15 @@ pub(crate) fn read_instrument<R: Read + Seek>(
     let model = r.read_pascal_text()?;
     let serial_number = r.read_pascal_text()?;
     let software_version = r.read_pascal_text()?;
-    let hardware_version = r.read_pascal_text()?;
-    let flags = [r.read_u32()?, r.read_u32()?, r.read_u32()?];
-    let axis_label = r.read_pascal_text()?;
     Ok(ControllerInstrument {
         name,
         model,
         serial_number,
         software_version,
-        hardware_version,
-        flags,
+        hardware_version: String::new(),
+        flags: [0; 3],
         channel_code,
-        axis_label,
+        axis_label: String::new(),
     })
 }
 
@@ -135,7 +137,11 @@ impl RawFileReader {
     ) -> Result<ControllerInstrument> {
         let mut r = BinaryReader::new(source);
         let (addr, _) = self.controller_run_header(&mut r, controller)?;
-        read_instrument(&mut r, self.version, addr)
+        let mut instrument = read_instrument_names(&mut r, self.version, addr)?;
+        instrument.hardware_version = r.read_pascal_text()?;
+        instrument.flags = [r.read_u32()?, r.read_u32()?, r.read_u32()?];
+        instrument.axis_label = r.read_pascal_text()?;
+        Ok(instrument)
     }
 
     /// The (time, value) points of analog controller `controller`, one per scan, from its scan
