@@ -500,6 +500,23 @@ fn run_info_is_what_the_file_states() {
     }
 }
 
+/// The MSe type comes from a spectrum of the second function, which split frames put far down the
+/// list. Data-dependent runs have an index of their own.
+#[test]
+fn acquisition_does_not_depend_on_splitting_frames() {
+    for (name, acquisition) in [
+        ("HDMSe_Short_noLM.raw", AcquisitionType::Dia),
+        ("SONAR_Short.raw", AcquisitionType::Dia),
+        ("HDDDA_Short_noLM.raw", AcquisitionType::Dda),
+    ] {
+        let Some(path) = pwiz("Waters", name) else {
+            continue;
+        };
+        let found = per_scan(&path).info().unwrap().acquisition;
+        assert_eq!(found, acquisition, "{name}");
+    }
+}
+
 /// The acquisition types that only the vendor adapter knows, not the reader crate.
 #[test]
 fn all_ions_and_ida_runs_state_their_acquisition() {
