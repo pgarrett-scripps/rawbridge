@@ -308,7 +308,12 @@ impl MscBackend {
         match truncated {
             Some(missing) => {
                 // the spectrum can have failed for another reason
-                let detail = format!("{message}; {missing}");
+                // the error names the path already
+                let path = self.path.display();
+                let said = message
+                    .replace(&format!("{path}{}", std::path::MAIN_SEPARATOR), "")
+                    .replace(&format!("{path}: "), "");
+                let detail = format!("{said}; {missing}");
                 crate::truncated::error(&self.path, self.format, Some(index), detail)
             }
             None => Error::Spectrum {
