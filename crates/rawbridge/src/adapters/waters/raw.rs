@@ -459,7 +459,9 @@ impl RawData {
             .transpose()?
             .map(|b| parse_header_txt(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
-        for w in ds.warnings() {
+        // `analog_channels` has its own rules, and its own warnings, for `_CHRO*` files
+        let analog = |w: &str| w.to_ascii_uppercase().starts_with("_CHRO");
+        for w in ds.warnings().iter().filter(|w| !analog(w)) {
             warn(&format!("[Reader_Waters] {w}"));
         }
         // an unreadable file is among the warnings above

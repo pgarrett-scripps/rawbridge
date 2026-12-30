@@ -319,6 +319,45 @@ fn cut_statistics_of_an_ms1_function_give_a_warning() {
     }
 }
 
+/// Two analog channels of three samples and their `_CHROMS.INF`.
+fn write_channels(dir: &Path) {
+    let mut inf = vec![0u8; 128];
+    inf[0..2].copy_from_slice(&128u16.to_le_bytes());
+    inf[4..6].copy_from_slice(&85u16.to_le_bytes());
+    for (n, name) in [(1, "Pressure"), (2, "Flow")] {
+        let mut record = vec![0u8; 85];
+        record[4..4 + name.len()].copy_from_slice(name.as_bytes());
+        inf.extend(record);
+        let mut dat = vec![0u8; 128];
+        for v in [0.0f32, 5.0, 1.0, 6.0, 2.0, 7.0] {
+            dat.extend(v.to_le_bytes());
+        }
+        std::fs::write(dir.join(format!("_CHRO{n:03}.DAT")), dat).unwrap();
+    }
+    std::fs::write(dir.join("_CHROMS.INF"), inf).unwrap();
+}
+
+#[test]
+fn cut_analog_channel_files_give_a_warning() {
+    let ds = changed(write_channels).unwrap();
+    assert_eq!(ds.warnings(), [String::new(); 0]);
+    for (file, keep) in [
+        ("_CHRO002.DAT", 128 + 19),
+        ("_CHRO002.DAT", 100),
+        ("_CHROMS.INF", 128 + 85 + 9),
+        ("_CHROMS.INF", 128 + 85),
+        ("_CHROMS.INF", 0),
+    ] {
+        let ds = changed(|d| {
+            write_channels(d);
+            cut(d.join(file), keep);
+        })
+        .unwrap();
+        assert_eq!(ds.warnings().len(), 1, "{file} {keep}: {:?}", ds.warnings());
+        assert!(ds.warnings()[0].contains(file), "{:?}", ds.warnings());
+    }
+}
+
 /// The files directly under `dir`, held in memory under the same paths.
 fn mirror(dir: &Path) -> Fs {
     let mut fs = MemFs::new();

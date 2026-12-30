@@ -728,7 +728,9 @@ impl WatersRawDataset {
             }
         }
         functions.sort_by_key(|f| f.number);
-        let chroms = find(&files, "_CHROMS.INF")
+        let chroms_inf = find(&files, "_CHROMS.INF");
+        let chroms = chroms_inf
+            .as_ref()
             .and_then(|n| read_sidecar(fs, &path.join(n)).ok())
             .map(|b| parse_chroms(&b))
             .unwrap_or_default();
@@ -743,6 +745,11 @@ impl WatersRawDataset {
             // an unreadable trace stays a channel without samples
             let b = fs.read(&path.join(name)).unwrap_or_default();
             let body = b.get(CHRO_HEADER..).unwrap_or(&[]);
+            if b.len() < CHRO_HEADER || !body.len().is_multiple_of(8) {
+                warnings.push(format!(
+                    "{name} is cut short or not readable: samples of analog channel {n} are missing"
+                ));
+            }
             let points = body
                 .as_chunks::<8>()
                 .0
@@ -762,6 +769,17 @@ impl WatersRawDataset {
             });
         }
         analog.sort_by_key(|a| a.number);
+        if let Some(name) = &chroms_inf {
+            let unnamed = analog
+                .iter()
+                .filter(|a| a.number as usize > chroms.len())
+                .count();
+            if unnamed > 0 {
+                warnings.push(format!(
+                    "{name} is cut short or not readable: {unnamed} analog channels have no name or unit"
+                ));
+            }
+        }
         if functions.is_empty() && header.is_empty() {
             return Err(Error::corrupt(
                 WATERS_ID,
