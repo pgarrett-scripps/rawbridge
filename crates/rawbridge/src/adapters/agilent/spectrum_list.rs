@@ -140,6 +140,17 @@ impl SpectrumListAgilent {
         }
     }
 
+    /// Total ion current and base peak intensity on the scale of the peaks, for a scan whose
+    /// `ChromScaleFactor` is not 1: msconvert writes them times that factor.
+    pub(crate) fn unscaled_totals(&self, index: usize) -> Option<(f64, f64)> {
+        let entry = self.entry(index)?;
+        if entry.ims.is_some() || entry.scan_id < 0 {
+            return None;
+        }
+        let row = &self.data.rows[entry.row_number];
+        (row.chrom_scale != 1.0).then_some((row.rec.tic, row.rec.base_peak_value))
+    }
+
     pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
         let (index, size) = create_index(&data, &config)?;
         Ok(SpectrumListAgilent {

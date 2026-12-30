@@ -101,6 +101,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
     minute, a pressure in bar was given in pascal, and mAU was called absorbance units.
   - The collision energy of an MRM scan or transition is `None` when the file does not say it. It was 0.
   - A read without peaks has the base peak of an ion mobility spectrum.
+  - `tic` and `base_peak_intensity` of a Q-TOF spectrum are on the scale of its peaks. They were times a factor of the
+    scan, up to 9 for MS/MS, which msconvert applies.
 - **timsTOF: large imaging runs open.** A `Frames` table of more than about 1.05 million frames (TSF) or 710,000 (TDF) was
   refused; the limit on metadata now grows with the size of the file.
 - **timsTOF: in-source and broad-band CID (`ScanMode` 3 to 5 of a TDF) are written as in-source CID,** as msconvert writes

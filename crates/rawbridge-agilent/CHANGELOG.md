@@ -8,6 +8,8 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
   stored as MS1 and were returned so. `ScanRecord::is_all_ions` tells them; `ScanRecord::ms_level` is still as stored.
 - Fixed: the collision energy of MRM scans with an energy per product is `None`: it is in the acquisition method, and
   the record's 0 was returned.
+- Fixed: `read_spectrum` and `ims_profile` give the empty drift scans of demultiplexed 6560 files without points; they were
+  refused as cut short. A block that is really cut short, with a total ion current, is still refused.
 
 ## [0.1.0] - 2026-12-28
 

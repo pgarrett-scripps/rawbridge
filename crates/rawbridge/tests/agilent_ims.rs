@@ -280,6 +280,73 @@ fn ims_frame_size_and_energy_ramp_fail_closed() {
     }
 }
 
+/// A drift scan stored as the 20-byte grid alone with a total ion current of 0 is empty, as
+/// demultiplexed files store it (MSV000103159): `AgilentDataset` reads it without points and the
+/// spectrum list leaves it out. The same block with a total ion current is cut short, for both.
+#[test]
+fn ims_drift_scan_of_the_grid_alone() {
+    use rawbridge_agilent::AgilentDataset;
+    let Some(run) = corpus().map(|c| c.join("ImsSynthCCS.d")) else {
+        require_fixtures::skip("no HOME");
+        return;
+    };
+    if !run.is_dir() {
+        require_fixtures::skip(format!("{} is missing", run.display()));
+        return;
+    }
+    let listed = |d: &std::path::Path| {
+        ReaderAgilent
+            .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+            .map(|msd| {
+                let list = msd.run.spectrum_list_ptr.clone().unwrap();
+                let read = (0..list.size()).try_for_each(|i| list.spectrum(i, true).map(|_| ()));
+                (list.size(), read.map_err(|e| e.to_string()))
+            })
+            .unwrap()
+    };
+    let ds = AgilentDataset::open(&run).unwrap();
+    let k = ds.records().iter().position(|r| r.tic > 0.0).unwrap();
+    let record = ds.records()[k].record_offset;
+    let at = |name: &str| {
+        let field = ds.layout().0.fields.iter().find(|f| f.name == name);
+        usize::try_from(record).unwrap() + field.unwrap().offset
+    };
+    let (all, read) = listed(&run);
+    read.unwrap();
+    for (tic, empty) in [(0.0f64, true), (ds.records()[k].tic, false)] {
+        let tmp =
+            std::env::temp_dir().join(format!("agilent-ims-grid-{}-{empty}", std::process::id()));
+        let copy = tmp.join("ImsSynthCCS.d");
+        copy_dir(&run, &copy);
+        let path = copy.join("AcqData/MSScan.bin");
+        let mut scans = std::fs::read(&path).unwrap();
+        for name in ["MsProfByteCount", "MsProfFullByteCount"] {
+            scans[at(name)..][..4].copy_from_slice(&20i32.to_le_bytes());
+        }
+        scans[at("TIC")..][..8].copy_from_slice(&tic.to_le_bytes());
+        std::fs::write(&path, scans).unwrap();
+
+        let native = AgilentDataset::open(&copy)
+            .unwrap()
+            .read_spectrum(0, k as u64);
+        let (size, read) = listed(&copy);
+        if empty {
+            let s = native.unwrap();
+            assert!(s.mz.is_empty() && s.intensity.is_empty());
+            assert_eq!(s.total_ion_current, Some(0.0));
+            assert_eq!(size, all - 1);
+            read.unwrap();
+        } else {
+            let e = native.unwrap_err().to_string();
+            assert!(e.contains("cut short"), "{e}");
+            assert_eq!(size, all);
+            let e = read.unwrap_err();
+            assert!(e.contains("cut short"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
 /// pwiz's own reference for globalChromatogramsAreMs1Only on all-ions frames
 /// (ImsSynthAllIons-combineIMS-globalChromatogramsAreMs1Only.mzML in the pwiz checkout): the TIC
 /// keeps the 49 low-energy frames. Chromatograms only, as in Reader_Agilent_Test.cpp.

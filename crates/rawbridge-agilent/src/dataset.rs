@@ -708,6 +708,8 @@ impl AgilentDataset {
     /// The stored bins of an ion-mobility drift-bin record (`records()[index]`) and its m/z
     /// calibration: `None` for a record without a profile block.
     pub fn ims_profile(&self, index: usize) -> Result<Option<(ImsProfile, Calibration)>> {
+        /// The first flight time, the bin width and the header word, without the first bin.
+        const GRID_BYTES: usize = 20;
         let r = self
             .records
             .get(index)
@@ -728,7 +730,13 @@ impl AgilentDataset {
             .profile_path
             .as_ref()
             .ok_or_else(|| Error::corrupt(FORMAT_ID, "MSProfile.bin is missing"))?;
-        let bytes = Self::read_block_bytes(&self.fs, path, b.offset, b.byte_count)?;
+        let mut bytes = Self::read_block_bytes(&self.fs, path, b.offset, b.byte_count)?;
+        // Demultiplexed files store an empty drift scan as the grid alone, without the first bin
+        // (MSV000103159: 185501 scans, all with a total ion current of 0). With a total ion
+        // current the block is cut short.
+        if bytes.len() == GRID_BYTES && r.tic == 0.0 {
+            bytes.extend_from_slice(&0i32.to_le_bytes());
+        }
         let p = decode_ims_profile(&bytes).map_err(|e| {
             Error::unsupported(
                 FORMAT_ID,
