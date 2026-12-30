@@ -668,6 +668,7 @@ impl Source for MscChromatograms {
         let c = list
             .chromatogram(index, true)
             .map_err(|e| error(e.to_string()))?;
+        #[allow(unused_mut)] // changed below for some vendors only
         let mut c = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
         #[cfg(feature = "sciex")]
         if let Some(stated) = list
