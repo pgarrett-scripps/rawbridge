@@ -51,6 +51,11 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Thermo SRM in both polarities is written as msconvert writes it:** the negative chromatograms come first, and a positive
+  chromatogram also has the negative scans of its transition. The library keeps the polarities apart; `Run::chromatograms`
+  says how to get msconvert's. The warning that negative SRM was not compared is gone.
+- **Thermo SRM: a transition no scan was recorded for,** in a run stopped early, has an empty chromatogram, as in msconvert.
+  It was left out.
 - **Library: pump pressure and flow of SCIEX runs have the unit the file states:** `psi`, `bar`, nanoliters per minute. They had
   msconvert's pascal and microliters per minute beside numbers in psi and nL/min. `rawbridge convert` still writes those.
 - **SCIEX: a precursor charge table that is cut short keeps its whole records,** with a warning that says how many scans lack
@@ -246,8 +251,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a
   part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Agilent,
   Shimadzu, UIMF and Mobilion; each reader's page in `docs/differences` lists its cases.
-- **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models, SRM in negative
-  polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles of models that were
+- **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models,
+  prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles of models that were
   not compared are read with a warning. So are Agilent All Ions, Targeted MS/MS and 6560 ion mobility runs of any Q-TOF model and
   writer, and all three and profile-only runs in either polarity. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as

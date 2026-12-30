@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.
 - **Breaking (Rust):** `scan_filter::build_filter`, `build_filter_into` and `activation_str` are gone. They built a string of this crate's own from parts of a scan event; `RawFileReader::scan_filter` and `scan_filter_into` give msconvert's.
 - **Fixed:** `RawFileReader::scan_filter` is the filter string msconvert writes, rendered by the function `rawbridge convert` uses: `ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]`, was `... ms2 371.1010 [90.0000-385.0000]`. It has the file's m/z precision, every activation with its energy, and the tokens `cv=`, `t`, `r`, `w`, `sa`, `E`, `lock` and `msx`; the source CID voltage is the scan event's. It is `None` for an event with a part of no known spelling. New `render_scan_filter`, which also reports doubts, `scan_filter::fixed` and `RunHeader::filter_mass_precision`.
 - **Fixed:** `PrecursorInfo::activation` and `collision_energy` are there for CID, UVPD, PTR, IRMPD, SRM, MS3 and higher scans, and HCD below format 66, as msconvert has them; they were `None`. The energy is the scan event's, for EThcD and ETciD the supplemental step's. New `Activation::PTR`, `UVPD` and `IRMPD`, `Reaction::activation` and `is_chained`, `ScanEvent::supplemental_activation`, `isolations` and `is_multiplexed`.

@@ -195,6 +195,10 @@ pub struct ReaderConfig {
     /// chromatogram arrays described in a `referenceableParamGroup` and spectra the file's index
     /// leaves out. For the library; `rawbridge convert` never sets this.
     pub beyond_pwiz: bool,
+    /// Not in pwiz: keep the negative scans of a Thermo SRM transition out of its positive
+    /// chromatogram, where msconvert puts them as well as in the negative one. For the library;
+    /// `rawbridge convert` never sets this.
+    pub separate_srm_polarities: bool,
 }
 
 impl Default for ReaderConfig {
@@ -219,6 +223,7 @@ impl Default for ReaderConfig {
             selected_ion_mobility: false,
             skip_source_file_sha1: false,
             beyond_pwiz: false,
+            separate_srm_polarities: false,
         }
     }
 }

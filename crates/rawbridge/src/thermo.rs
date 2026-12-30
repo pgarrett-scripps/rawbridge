@@ -689,7 +689,10 @@ fn msconvert_backend(path: &Path) -> Result<crate::msc::MscBackend> {
         path,
         crate::Format::Thermo,
         &crate::adapters::thermo::ReaderThermo,
-        &rawbridge_msdata::io::ReaderConfig::default(),
+        &rawbridge_msdata::io::ReaderConfig {
+            separate_srm_polarities: true,
+            ..Default::default()
+        },
         0,
         None,
     )
