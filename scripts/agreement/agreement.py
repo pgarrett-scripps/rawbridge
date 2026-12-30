@@ -244,6 +244,55 @@ KNOWN = [
         lambda a, b, sa, sb, f: b is not None and b[0] >= b[1],
         "an impossible scan window (lower >= upper) is None in the library (O-vendors-3)",
     ),
+    # The lead's expected differences after the waters, agilent and sciex fixes (2026-12-29).
+    (
+        "tic",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Agilent MassHunter",
+        "Agilent Q-TOF: the library states the TIC without msconvert's ChromScaleFactor (lead, 2026-12-29)",
+    ),
+    (
+        "base_peak_intensity",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Agilent MassHunter",
+        "Agilent Q-TOF: the library states the base peak intensity without msconvert's ChromScaleFactor (lead, 2026-12-29)",
+    ),
+    (
+        "tic",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and drift_bin(sa),
+        "Waters drift bin: the whole scan's TIC is not the bin's, so None (lead, 2026-12-29)",
+    ),
+    (
+        "tic",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and near(a, b, 1e-4),
+        "Waters: the library's TIC is not rounded as msconvert's text (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.selected_mz",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and near(a, b, 1e-5),
+        "Waters: full precision in the library, msconvert rounds (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_target_mz",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and near(a, b, 1e-5),
+        "Waters: full precision in the library, msconvert rounds (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.collision_energy",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and near(a, b, 1e-4),
+        "Waters: full precision in the library, msconvert rounds (lead, 2026-12-29)",
+    ),
+    (
+        "mz",
+        "values",
+        lambda a, b, sa, sb, f: f.startswith("SCIEX") and cut_by_msconvert(a, b),
+        "SCIEX grid scan: the library's m/z is up to 0.001 higher where msconvert cuts it (lead, 2026-12-29)",
+    ),
     (
         "mass_analyzer",
         "missing_in_library",
@@ -654,6 +703,21 @@ def compare(sa: dict, sb: dict) -> list:
     return out
 
 
+def near(a, b, rel) -> bool:
+    return a is not None and b is not None and abs(a - b) <= rel * max(abs(a), abs(b))
+
+
+def drift_bin(s) -> bool:
+    m = s.get("scan_ion_mobility")
+    return bool(m) and m.get("unit") == "drift_time_ms"
+
+
+def cut_by_msconvert(a, b) -> bool:
+    """Every library m/z equal to msconvert's or up to 0.001 above it."""
+    d = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
+    return len(d) > 0 and bool(((d >= -1e-9) & (d <= 0.0011)).all())
+
+
 def has_etd(s) -> bool:
     return any("electron transfer dissociation" in p.get("activation", []) for p in s.get("precursors", []))
 
@@ -812,6 +876,12 @@ def run_file(path: Path, args, cv: Cv, rows, files_log):
 # reason), the condition as in KNOWN plus the reader's type name.
 KNOWN_NATIVE = [
     (
+        "spectrum",
+        "missing_in_library",
+        lambda a, b, sa, sn, r: r == "AgilentDataset" and not sn.get("mz"),
+        "Agilent: an empty drift scan is left out by the library, as msconvert does (MSV000103159; lead, 2026-12-29)",
+    ),
+    (
         "precursors.collision_energy",
         "differs",
         lambda a, b, sa, sn, r: r == "BafDataset" and close(a, -b),
@@ -922,7 +992,8 @@ def run_native(path: Path, args, rows, files_log):
                 if "error" in skipped:
                     rows_add(rows, entry, "spectrum", "native error", None, skipped["error"], skipped, skipped, None)
                 else:
-                    rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped.get("native_id"), skipped, skipped, None)
+                    reason = native_reason("spectrum", "missing_in_library", None, skipped.get("native_id"), skipped, skipped, entry["reader"])
+                    rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped.get("native_id"), skipped, skipped, reason)
                 cursor += 1
             sn = scale_native(json.loads(native.stdout.readline()), scaling)
             cursor += 1
