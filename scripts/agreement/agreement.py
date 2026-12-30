@@ -889,6 +889,8 @@ def run_native(path: Path, args, rows, files_log):
     if entry["reader"] in UNORDERED:
         return run_native_unordered(path, args, rows, entry, t0)
     position = {nid: i for i, nid in reversed(list(enumerate(ids))) if nid is not None}
+    scaling = tdf_scaling(path) if entry["reader"] == "TdfReader" else None
+    entry["tdf_scaled"] = scaling is not None
     native = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     native.stdout.readline()
     lib = subprocess.Popen([args.dump, str(path), json.dumps(SETTINGS), str(args.limit)],
@@ -922,7 +924,7 @@ def run_native(path: Path, args, rows, files_log):
                 else:
                     rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped.get("native_id"), skipped, skipped, None)
                 cursor += 1
-            sn = json.loads(native.stdout.readline())
+            sn = scale_native(json.loads(native.stdout.readline()), scaling)
             cursor += 1
             if "error" in sn:
                 rows_add(rows, entry, "spectrum", "native error", sa["native_id"], sn["error"], sa, sn, None)
@@ -947,6 +949,37 @@ def run_native(path: Path, args, rows, files_log):
             p.wait()
         entry.update(library_read=lib_n, native_read=len(ids), paired=paired)
         entry["seconds"] = round(time.time() - t0, 1)
+
+
+def tdf_scaling(path: Path):
+    """{frame id: 100 / AccumulationTime} where the library normalizes timsTOF counts to 100 ms
+    (Zstandard TDF, compression type 2 with schema 3: reader-bruker.md, tims.rs intensity_rule);
+    None where it keeps raw counts. Read from analysis.tdf itself."""
+    import sqlite3
+    db = path / "analysis.tdf"
+    if not db.exists():
+        return None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        meta = dict(con.execute("SELECT Key, Value FROM GlobalMetadata"))
+        compression = int(meta.get("TimsCompressionType", 0) or 0)
+        major = int(meta.get("SchemaVersionMajor", 0) or 0)
+        if (compression, major) != (2, 3):
+            return None
+        return {int(i): 100.0 / t for i, t in con.execute("SELECT Id, AccumulationTime FROM Frames") if t}
+    finally:
+        con.close()
+
+
+def scale_native(sn: dict, scaling) -> dict:
+    """The native timsTOF counts as the library gives them: round(count * 100 / accumulation)."""
+    if not scaling or "intensity" not in sn:
+        return sn
+    m = re.match(r"frame=(\d+) ", sn.get("native_id", ""))
+    factor = scaling.get(int(m.group(1))) if m else None
+    if factor is None:
+        return sn
+    return {**sn, "intensity": [round(v * factor) for v in sn["intensity"]]}
 
 
 # Native readers whose spectra come in another order than the library's (SCIEX: by experiment, the
