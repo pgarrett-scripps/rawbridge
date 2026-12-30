@@ -43,7 +43,8 @@ opening the file.
   (`(s.mz > 400) & (s.mz < 500)`), or call `s.sorted_by_mz()` before `numpy.searchsorted`; it returns a copy with all
   arrays in step. Spectra without ion mobility are in m/z order.
 - **`tic` and the base peak** are from before `denoise`, so the peaks can add up to less. They are `None` for a part of a
-  timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of whole frames only.
+  timsTOF frame (a PASEF isolation window, a single mobility scan) and for a single drift or SONAR bin of a
+  Waters scan: the file has the values of the whole only.
 - **Ultraviolet spectra** of a diode array detector (Waters, Agilent, mzML) have `ms_level` 0 and wavelengths
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
 - **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,

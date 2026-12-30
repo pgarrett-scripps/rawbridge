@@ -109,6 +109,12 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   them, by `rawbridge convert` too. They were CID. Not for TSF.
 - **Library: no `tic` and base peak for a part of a timsTOF frame,** a PASEF isolation window or a single mobility scan. They
   were those of the whole frame. `rawbridge convert` still writes them, as msconvert does.
+- **Library: no `tic` for a single drift or SONAR bin of a Waters scan.** It was that of the whole scan.
+  `rawbridge convert` still writes it, as msconvert does.
+- **Library: Waters precursor m/z and collision energies are the stored values.** They had six digits, as in msconvert's
+  mzML: up to 5 ppm off at m/z 1000. `rawbridge convert` still writes those.
+- **Library: the `tic` of a Waters scan is the stored value.** It was rounded to an integer, as msconvert writes it and
+  `rawbridge convert` still does.
 - **Library: timsTOF frames with data that are no spectra are counted** in `ReadReport::excluded`: TSF frames with a profile but
   no line peak, and diaPASEF frames without a window. msconvert leaves them out too.
 - **timsTOF: the mobility of merged ddaPASEF peaks is weighted by the intensities returned,** no longer by the counts before

@@ -220,8 +220,8 @@ class Spectrum:
     @property
     def tic(self) -> float | None:
         """Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part
-        of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the
-        values of whole frames only.
+        of a timsTOF frame (a PASEF isolation window, a single mobility scan) or a drift
+        or SONAR bin of a Waters scan: the file has the values of the whole only.
         """
     @property
     def base_peak_mz(self) -> float | None:
