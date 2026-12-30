@@ -1089,7 +1089,7 @@ impl SciexDataset {
                             // m/z. The header's m/z is another one (MTBLS851: 69.015 for 65 to 90).
                             sp.isolation_window_mz = windows.get(pos).copied();
                             sp.precursor_mz =
-                                sp.isolation_window_mz.map(|[lo, hi]| (lo + hi) / 2.0);
+                                sp.isolation_window_mz.map(|[lo, hi]| f64::midpoint(lo, hi));
                             extra.insert("data_independent".into(), json!(true));
                         } else {
                             let slot = (cycle as usize - 1) * products.len() + pos;
