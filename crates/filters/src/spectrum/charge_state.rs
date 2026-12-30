@@ -12,7 +12,8 @@ use crate::spectrum_list_filter::{
     Predicate, SpectrumListFilter, Tribool, is_mass_spectrum, ms_level,
 };
 use rawbridge_msdata::model::{
-    MS_charge_state, MS_possible_charge_state, Spectrum, SpectrumIdentity, SpectrumListPtr,
+    DetailLevel, MS_charge_state, MS_possible_charge_state, Spectrum, SpectrumIdentity,
+    SpectrumListPtr,
 };
 
 /// pwiz `SpectrumList_FilterPredicate_ChargeStateSet`.
@@ -28,6 +29,12 @@ impl ChargeStateSetPredicate {
 }
 
 impl Predicate for ChargeStateSetPredicate {
+    /// Vendor lists give the precursors, and Thermo their charge, only here. pwiz starts with
+    /// `InstantMetadata`, takes a precursor that is not there yet for one without a charge, and
+    /// loses the spectrum.
+    fn suggested_detail_level(&self) -> DetailLevel {
+        DetailLevel::FullMetadata
+    }
     fn accept_identity(&mut self, _: &SpectrumIdentity) -> Result<Tribool> {
         Ok(None)
     }

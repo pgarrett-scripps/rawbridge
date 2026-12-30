@@ -250,3 +250,143 @@ fn usage_text() {
         "\nChromatogram List Filters\n=========================\nindex <index_value_set>\nlockmassRefiner mz=<real> mzNegIons=<real (mz)> tol=<real (1.0 Daltons)>\n\n"
     );
 }
+
+/// A list that fills in its spectra step by step, as the vendor lists do: no precursors at
+/// `InstantMetadata`, and no selected ion before `FullMetadata` (Thermo).
+pub(crate) struct StepwiseList(pub SpectrumListPtr);
+
+impl SpectrumList for StepwiseList {
+    fn size(&self) -> usize {
+        self.0.size()
+    }
+    fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
+        self.0.spectrum_identity(index)
+    }
+    fn spectrum(&self, index: usize, get_binary_data: bool) -> Result<SpectrumPtr> {
+        self.0.spectrum(index, get_binary_data)
+    }
+    fn spectrum_with_detail(&self, index: usize, level: DetailLevel) -> Result<SpectrumPtr> {
+        let mut s = self.0.spectrum(index, level == DetailLevel::FullData)?;
+        if level == DetailLevel::InstantMetadata {
+            Arc::make_mut(&mut s).precursors.clear();
+        } else if level == DetailLevel::FastMetadata {
+            for p in &mut Arc::make_mut(&mut s).precursors {
+                p.selected_ions = vec![SelectedIon::default()];
+            }
+        }
+        Ok(s)
+    }
+}
+
+fn size_with(filter: &str, stepwise: bool) -> usize {
+    let mut msd = tiny();
+    if stepwise {
+        let sl = msd.run.spectrum_list_ptr.take().unwrap();
+        msd.run.spectrum_list_ptr = Some(Arc::new(StepwiseList(sl)));
+    }
+    wrap(&mut msd, filter).unwrap_or_else(|e| panic!("{filter}: {}", e.what()));
+    msd.run.spectrum_list_ptr.as_ref().unwrap().size()
+}
+
+/// What a list leaves for a higher detail level is not missing from the spectrum.
+#[test]
+fn filters_wait_for_the_metadata_they_need() {
+    for filter in [
+        "chargeState 2",
+        "chargeState 0",
+        "chargeState 1-",
+        "msLevel 2",
+        "mzPrecursors [445.34]",
+        "mzPrecursors [445.34] mode=exclude",
+        "mzPrecursors [445.3] target=isolated",
+        "isolationWindows [444.8,445.8]",
+        "isolationWidth [1.0]",
+        "activation CID",
+        "activation ETD",
+        "collisionEnergy low=30 high=40 mode=include acceptNonCID=false acceptMissingCE=false",
+        "analyzer IT",
+        "polarity positive",
+        "scanEvent 1-",
+        "scanTime [0,100000]",
+        "defaultArrayLength 1-",
+        "thermoScanFilter contains include ms",
+        "mzPresent [5] mzTol=0.5 Da type=count threshold=100 orientation=most-intense",
+    ] {
+        assert_eq!(
+            size_with(filter, true),
+            size_with(filter, false),
+            "{filter}"
+        );
+    }
+    assert_eq!(size_with("chargeState 2", true), 2);
+}
+
+/// tiny with its MS2 spectrum `scan=20` as a combined ion mobility frame: peaks in the order of the
+/// mobility scans. The mobility of a peak is a thousandth of its m/z, so that a test can tell whose
+/// it is.
+fn combined_frame() -> MSData {
+    let mut msd = tiny();
+    edit_tiny_spectrum(&mut msd, 1, |s| {
+        let mz = [300.0, 500.0, 600.0, 200.0, 201.0, 202.0, 260.0];
+        let intensity = [5.0, 0.0, 0.0, 0.0, 7.0, 3.0, 4.0];
+        s.set_mz_intensity_arrays(&mz, &intensity, MS_number_of_detector_counts)
+            .unwrap();
+        s.precursors[0].activation.set_cv(MS_ETD);
+        let mut mobility = BinaryDataArray {
+            data: mz.map(|v| v / 1000.0).to_vec(),
+            ..Default::default()
+        };
+        mobility.set_cv(MS_mean_inverse_reduced_ion_mobility_array);
+        s.binary_data_array_ptrs.push(Arc::new(mobility));
+    });
+    msd
+}
+
+/// Spectrum 1 of `msd`, after the check that each peak has its own mobility.
+fn checked_frame(msd: &MSData, filters: &str) -> Result<SpectrumPtr> {
+    let sl = msd.run.spectrum_list_ptr.as_ref().unwrap();
+    let s = sl.spectrum(1, true)?;
+    let mz = s.get_mz_array().unwrap();
+    let mobility = s
+        .get_array_by_cvid(MS_mean_inverse_reduced_ion_mobility_array, false)
+        .unwrap();
+    let expected: Vec<f64> = mz.data.iter().map(|v| v / 1000.0).collect();
+    assert_eq!(mobility.data, expected, "{filters}");
+    assert_eq!(s.default_array_length, mz.data.len(), "{filters}");
+    Ok(s)
+}
+
+#[test]
+fn every_peak_of_a_combined_frame_keeps_its_mobility() {
+    let sort = "mzWindow [0,1000]";
+    for (filter, needs_order, peaks) in [
+        ("threshold count 2 most-intense", false, 2),
+        ("threshold absolute 100 most-intense", false, 0),
+        ("zeroSamples removeExtra", false, 6),
+        ("MS2Deisotope", false, 6),
+        ("MS2Deisotope hi_res", true, 6),
+        ("MS2Deisotope Poisson", true, 7),
+        ("MS2Denoise 1 1000", true, 4),
+        ("ETDFilter", true, 7),
+        ("zeroSamples addMissing=2", true, 0),
+    ] {
+        let mut msd = combined_frame();
+        wrap(&mut msd, filter).unwrap();
+        match checked_frame(&msd, filter) {
+            Ok(s) => {
+                assert!(!needs_order, "{filter} picked peaks from an unsorted frame");
+                assert_eq!(s.default_array_length, peaks, "{filter}");
+            }
+            Err(e) => assert!(needs_order && e.to_string().contains("m/z order"), "{e}"),
+        }
+        if needs_order {
+            let mut msd = combined_frame();
+            wrap(&mut msd, sort).unwrap();
+            wrap(&mut msd, filter).unwrap();
+            match checked_frame(&msd, filter) {
+                Ok(s) => assert_eq!(s.default_array_length, peaks, "sorted, {filter}"),
+                Err(e) => assert!(filter.contains("addMissing"), "{filter}: {e}"),
+            }
+        }
+    }
+}

@@ -41,6 +41,42 @@ pub fn append_processing_method(
     dp.processing_methods.push(method);
 }
 
+/// The m/z values of `spectrum` must ascend for a filter that searches them. The peaks of a combined
+/// ion mobility frame are in the order of the mobility scans.
+pub(crate) fn require_mz_order(
+    filter: &str,
+    spectrum: &Spectrum,
+) -> rawbridge_msdata::model::Result<()> {
+    match spectrum.get_mz_array() {
+        Some(mz) if mz.data.windows(2).any(|w| w[0] > w[1]) => {
+            Err(rawbridge_msdata::model::Error::runtime(format!(
+                "[{filter}] spectrum \"{}\": the peaks are not in m/z order, as in a combined ion mobility frame, and this filter needs that order. Use it without --combineIonMobilitySpectra, or put \"mzWindow [0,100000]\" before it, which sorts the peaks",
+                spectrum.id()
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Positions of the arrays of `spectrum` that hold a further value for each peak (ion mobility,
+/// quadrupole range, charge), next to m/z at `mz` and intensity at `intensity`.
+pub(crate) fn other_peak_arrays(spectrum: &Spectrum, mz: usize, intensity: usize) -> Vec<usize> {
+    let arrays = &spectrum.binary_data_array_ptrs;
+    let n = arrays[mz].data.len();
+    (0..arrays.len())
+        .filter(|&i| i != mz && i != intensity && n > 0 && arrays[i].data.len() == n)
+        .collect()
+}
+
+/// Leaves in `arrays` (from [`other_peak_arrays`]) only the values of the peaks `kept`, so that
+/// each peak has its own. pwiz's filters leave these arrays as they were.
+pub(crate) fn keep_peaks(spectrum: &mut Spectrum, arrays: &[usize], kept: &[usize]) {
+    for &a in arrays {
+        let array = Arc::make_mut(&mut spectrum.binary_data_array_ptrs[a]);
+        array.data = kept.iter().map(|&i| array.data[i]).collect();
+    }
+}
+
 /// Spectrum list applying a [`SpectrumDataFilter`] to every spectrum.
 /// pwiz: `SpectrumList_PeakFilter`.
 pub struct SpectrumListPeakFilter {

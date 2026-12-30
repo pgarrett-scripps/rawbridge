@@ -11,7 +11,9 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
-use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
+use crate::peak_filter::{
+    SpectrumDataFilter, SpectrumListPeakFilter, keep_peaks, other_peak_arrays, require_mz_order,
+};
 use rawbridge_msdata::model::{
     LexicalCast, MS_MSn_spectrum, MS_intensity_array, MS_m_z_array, MS_ms_level,
     MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr,
@@ -75,7 +77,12 @@ struct IsoChain {
 }
 
 /// Markey deisotoping. pwiz: `FilterSpectrum::DeIsotopeLowRes`.
-fn deisotope_low_res(params: &Config, mass_list: &mut Vec<f64>, intensities: &mut Vec<f64>) {
+fn deisotope_low_res(
+    params: &Config,
+    mass_list: &mut Vec<f64>,
+    intensities: &mut Vec<f64>,
+    kept: &mut Vec<usize>,
+) {
     #[derive(Clone, Copy)]
     struct IndexValuePair {
         val: f64,
@@ -118,6 +125,8 @@ fn deisotope_low_res(params: &Config, mass_list: &mut Vec<f64>, intensities: &mu
             *m = i;
         }
     }
+    let mut marks = intensities.iter();
+    kept.retain(|_| marks.next().is_none_or(|&v| v >= 0.0 || v.is_nan()));
     // remove_if(less<double>(_, 0)): NaN is kept
     intensities.retain(|&v| v >= 0.0 || v.is_nan());
     mass_list.retain(|&v| v >= 0.0 || v.is_nan());
@@ -129,6 +138,7 @@ fn deisotope_poisson(
     params: &Config,
     mass_list: &mut Vec<f64>,
     intensities: &mut Vec<f64>,
+    kept: &mut Vec<usize>,
 ) -> Result<()> {
     let n_peaks = mass_list.len();
     let mass_neutron = 1.00335; // massC13 - massC12
@@ -221,6 +231,7 @@ fn deisotope_poisson(
         if remove_peak[i] {
             mass_list.remove(i);
             intensities.remove(i);
+            kept.remove(i);
         }
     }
     Ok(())
@@ -302,6 +313,11 @@ fn filter_spectrum(
             "[MS2Deisotoper] MS2 spectrum has no m/z or intensity array",
         ));
     };
+    let others = other_peak_arrays(spectrum, mz_index, intensity_index);
+    let mut kept: Vec<usize> = (0..spectrum.binary_data_array_ptrs[mz_index].data.len()).collect();
+    if params.hires || params.poisson {
+        require_mz_order("MS2Deisotope", spectrum)?;
+    }
     let mut mass_list =
         std::mem::take(&mut Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mz_index]).data);
     let mut intensities = std::mem::take(
@@ -314,7 +330,7 @@ fn filter_spectrum(
     if !mass_list.is_empty() {
         if params.poisson {
             if mass_list.len() >= 2 {
-                result = deisotope_poisson(params, &mut mass_list, &mut intensities)
+                result = deisotope_poisson(params, &mut mass_list, &mut intensities, &mut kept)
                     .map_err(|e| rawbridge_msdata::model::Error::runtime(e.what()));
                 if result.is_ok() {
                     spectrum.default_array_length = mass_list.len();
@@ -326,12 +342,13 @@ fn filter_spectrum(
                 "[MS2Deisotoper] m/z and intensity arrays differ in size",
             ));
         } else {
-            deisotope_low_res(params, &mut mass_list, &mut intensities);
+            deisotope_low_res(params, &mut mass_list, &mut intensities, &mut kept);
             spectrum.default_array_length = mass_list.len();
         }
     }
     Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mz_index]).data = mass_list;
     Arc::make_mut(&mut spectrum.binary_data_array_ptrs[intensity_index]).data = intensities;
+    keep_peaks(spectrum, &others, &kept);
     result
 }
 

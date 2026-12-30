@@ -45,6 +45,7 @@ use rawbridge_msdata::model::{
     MS_peak_intensity, MS_profile_spectrum, MS_selected_ion_m_z, Spectrum, SpectrumIdentity,
     SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
+use rawbridge_msdata::warning::warn;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -189,7 +190,15 @@ fn create(_ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spe
         ));
     }
     p.optimization = DemuxOptimization::parse(&optimization).map_err(FilterError::runtime)?;
-    Ok(Arc::new(SpectrumListDemux::new(inner, p)?))
+    let demux = SpectrumListDemux::new(inner.clone(), p)?;
+    if demux.pmc.num_demux_windows() <= 1 {
+        // pwiz writes no MS2 spectrum at all
+        warn(
+            "[demultiplex] all MS2 spectra have the same isolation window, so there is nothing to demultiplex: the spectra are left as they are",
+        );
+        return Ok(inner);
+    }
+    Ok(Arc::new(demux))
 }
 
 /// pwiz `SpectrumListCache` in `MemoryMRUCacheMode_MetaDataAndBinaryData` with 1000 entries: the
@@ -345,7 +354,12 @@ impl IndexMapper {
             loop {
                 let spectrum = original.spectrum_with_detail(i, level(detail_level))?;
                 let mut ms_level = 0;
-                if try_get_ms_level(&spectrum, &mut ms_level)? {
+                // a vendor list gives the precursors only after `InstantMetadata`; pwiz takes the
+                // spectrum for one without a precursor and writes its first window only
+                let known = try_get_ms_level(&spectrum, &mut ms_level)?;
+                let no_precursor_yet =
+                    ms_level == 2 && spectrum.precursors.is_empty() && detail_level < 2;
+                if known && !no_precursor_yet {
                     mapper.push_spectrum(
                         &spectrum,
                         ms_level,

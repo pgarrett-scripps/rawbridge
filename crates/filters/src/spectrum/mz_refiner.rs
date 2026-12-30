@@ -620,6 +620,7 @@ impl Impl {
                 s.identity.id
             ))
         })?;
+        crate::peak_filter::require_mz_order("mzRefiner", s)?;
         let mz_array = &mz_ptr.data;
         let Some(&max_mz) = mz_array.last() else {
             return Err(FilterError::runtime(format!(

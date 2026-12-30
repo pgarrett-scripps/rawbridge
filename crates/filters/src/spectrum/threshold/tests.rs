@@ -879,8 +879,7 @@ fn extra_array(cvid: CVID, data: Vec<f64>) -> BinaryDataArrayPtr {
 }
 
 #[test]
-fn extra_arrays_follow_pwiz_set_xy_plus_pairs() {
-    // pwiz writes element 0 = (last kept point's extra value) + 1 and zeros elsewhere
+fn extra_arrays_keep_the_values_of_the_kept_points() {
     let mut msd = tiny();
     edit_tiny_spectrum(&mut msd, 0, |s| {
         let n = s.default_array_length;
@@ -911,7 +910,7 @@ fn extra_arrays_follow_pwiz_set_xy_plus_pairs() {
     let im = s
         .get_array_by_cvid(MS_mean_ion_mobility_array, false)
         .unwrap();
-    assert_eq!(im.data, vec![103.0, 0.0, 0.0]);
+    assert_eq!(im.data, vec![100.0, 101.0, 102.0]);
     let time = s.get_array_by_cvid(MS_time_array, false).unwrap();
     assert_eq!(time.data, vec![7.0, 8.0]);
     // the inner list is not modified

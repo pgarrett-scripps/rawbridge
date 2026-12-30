@@ -402,6 +402,7 @@ impl ScanCollection {
             (first_scan.cv_param(MS_scan_start_time).time_in_seconds()? / 60.0) as f32;
         scan.centroided = spectrum.has_cv_param(MS_centroid_spectrum);
 
+        crate::peak_filter::require_mz_order("diaUmpire", spectrum)?;
         let mz = spectrum
             .get_mz_array()
             .map(|a| a.data.clone())

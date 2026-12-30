@@ -223,7 +223,10 @@ fn reduce_by_min(mzs: &mut Vec<f64>, intensities: &mut Vec<f64>) {
 /// unchecked, so a missing array fails closed.
 fn mz_intensity(s: &Spectrum, what: &str) -> rawbridge_msdata::model::Result<(Vec<f64>, Vec<f64>)> {
     match (s.get_mz_array(), s.get_intensity_array()) {
-        (Some(mz), Some(intensity)) => Ok((mz.data.clone(), intensity.data.clone())),
+        (Some(mz), Some(intensity)) => {
+            crate::peak_filter::require_mz_order("turbocharger", s)?;
+            Ok((mz.data.clone(), intensity.data.clone()))
+        }
         _ => Err(runtime(format!(
             "[SpectrumList_chargeFromIsotope] {what} spectrum {} has no m/z or intensity array (pwiz dereferences a null array here)",
             s.identity.id
