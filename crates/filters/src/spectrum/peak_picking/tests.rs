@@ -342,33 +342,34 @@ fn ion_mobility_is_kept_on_request_only() {
     assert_eq!(mobility.data.len(), mz.data.len());
 }
 
-/// Two mobility scans whose m/z ranges follow each other without a zero between them
-/// (review A-filters-1): each scan is picked on its own, and each peak keeps its scan's mobility.
+/// Two mobility scans whose m/z ranges follow each other (review A-filters-1, its input): each
+/// scan is picked on its own, and each peak keeps its own scan's intensity and mobility.
 #[test]
 fn adjacent_mobility_scans_are_picked_apart() {
     let mut s = Spectrum::default();
     s.params.set(MS_ms_level, 1, CVID_Unknown);
     s.params.set_cv(MS_profile_spectrum);
     s.set_mz_intensity_arrays(
-        &[100.00, 100.01, 100.02, 100.03, 100.04, 100.05],
-        &[5.0, 10.0, 5.0, 6.0, 20.0, 6.0],
+        &[100.0, 100.01],
+        &[10.0, 20.0],
         MS_number_of_detector_counts,
     )
     .unwrap();
     let mut a = BinaryDataArray::default();
     a.params.set_cv(MS_raw_ion_mobility_array);
-    a.data = vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+    a.data = vec![1.0, 2.0];
     s.binary_data_array_ptrs.push(Arc::new(a));
     let inner: SpectrumListPtr = Arc::new(SpectrumListSimple {
         spectra: vec![Arc::new(s)],
         ..Default::default()
     });
-    let detectors: [PeakDetectorPtr; 2] = [
+    let detectors: [PeakDetectorPtr; 3] = [
         Arc::new(GaussianFitPeakDetector::default()),
+        Arc::new(GaussianFitPeakDetector::new(0.0, 1.0, PeakIntensity::Area).unwrap()),
         Arc::new(LocalMaximumPeakDetector::new(3)),
     ];
     for detector in detectors {
-        let name = detector.name();
+        let name = format!("{} {:?}", detector.name(), detector.settings());
         let picked = SpectrumListPeakPicker::new(
             inner.clone(),
             Some(detector),
@@ -382,12 +383,18 @@ fn adjacent_mobility_scans_are_picked_apart() {
         };
         let peaks: Vec<_> = (0..mz.data.len())
             .filter(|&i| intensity.data[i] > 0.0)
-            .map(|i| (mz.data[i], mobility.data[i]))
+            .map(|i| (mz.data[i], intensity.data[i], mobility.data[i]))
             .collect();
         assert_eq!(peaks.len(), 2, "{name}: {peaks:?}");
-        for (mz, mobility) in peaks {
-            let scan = if mz < 100.025 { 1.0 } else { 2.0 };
-            assert_eq!(mobility, scan, "{name}: peak at {mz}");
+        for ((mz, intensity, mobility), want) in
+            peaks.iter().zip([(100.0, 10.0, 1.0), (100.01, 20.0, 2.0)])
+        {
+            assert!((mz - want.0).abs() < 1e-9, "{name}: {peaks:?}");
+            assert_eq!(
+                (*intensity, *mobility),
+                (want.1, want.2),
+                "{name}: {peaks:?}"
+            );
         }
     }
 }
