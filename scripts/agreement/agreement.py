@@ -86,6 +86,73 @@ KNOWN = [
         lambda a, b, sa, sb, f: sa.get("ion_mobility") is not None or sa["native_id"].startswith("merged="),
         "a spectrum with per-peak mobility, or a combined frame, has no scan mobility (msconvert writes the middle of the range)",
     ),
+    # Moved here by the lead on 2026-12-29 after the first table (audits/agreement-7e8d1c8e-2026-12-29.md).
+    (
+        "precursors.intensity",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo: the library gives no precursor intensity where msconvert writes one (lead, 2026-12-29)",
+    ),
+    (
+        "spectrum",
+        "missing_in_convert (SRM spectrum MS2)",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo SRM scans are spectra in the library; msconvert writes them as chromatograms (lead, 2026-12-29)",
+    ),
+    (
+        "base_peak_mz",
+        "differs",
+        lambda a, b, sa, sb, f: abs(b) < 1e-3,
+        "msconvert writes a base peak m/z of about 7e-08 (no m/z); the library takes it from the peaks (msc.rs base_peak_mz)",
+    ),
+    (
+        "base_peak_mz",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: b == 0.0,
+        "msconvert writes base peak m/z 0 (no m/z); the library has None (msc.rs base_peak_mz)",
+    ),
+    (
+        "intensity",
+        "values",
+        lambda a, b, sa, sb, f: f == "UIMF" and same_peaks(sa, sb),
+        "UIMF: points of equal m/z come in another order; the same (m/z, intensity) pairs (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_lower_offset",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_upper_offset",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_lower_offset",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_upper_offset",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "mz",
+        "length",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 0 and len(b) == 0,
+        "a UV spectrum without MS level: the library reads its points, msconvert's mzML has none (lead, 2026-12-29)",
+    ),
+    (
+        "intensity",
+        "length",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 0 and len(b) == 0,
+        "a UV spectrum without MS level: the library reads its points, msconvert's mzML has none (lead, 2026-12-29)",
+    ),
     (
         "mass_analyzer",
         "missing_in_library",
@@ -496,6 +563,14 @@ def compare(sa: dict, sb: dict) -> list:
     return out
 
 
+def same_peaks(sa, sb) -> bool:
+    """The same (m/z, intensity) pairs, in any order."""
+    pairs = lambda s: sorted(zip(np.asarray(s["mz"]).tolist(), np.asarray(s["intensity"]).tolist()))
+    return len(sa["mz"]) == len(sb["mz"]) and all(
+        close(x[0], y[0]) and close(x[1], y[1]) for x, y in zip(pairs(sa), pairs(sb))
+    )
+
+
 def known(field, kind, a, b, sa, sb, fmt):
     for f, k, cond, reason in KNOWN:
         if f == field and k == kind:
@@ -593,7 +668,8 @@ def run_file(path: Path, args, cv: Cv, rows, files_log):
                 if len(ids) == args.limit and cursor >= len(ids):
                     continue  # past the spectra convert was asked for
                 kind = f"missing_in_convert ({sa.get('spectrum_type') or 'no type'} MS{sa.get('ms_level')})"
-                rows_add(rows, entry, "spectrum", kind, sa["native_id"], None, sa, {}, None)
+                reason = known("spectrum", kind, sa["native_id"], None, sa, {}, entry["format"])
+                rows_add(rows, entry, "spectrum", kind, sa["native_id"], None, sa, {}, reason)
                 continue
             if j < cursor:
                 rows_add(rows, entry, "spectrum", "order differs", sa["native_id"], ids[j], sa, {}, None)
@@ -712,7 +788,7 @@ def main():
             log += json.loads((d / "files.json").read_text())
         (args.out / "table.md").write_text(table(rows, log, args))
         print(args.out / "table.md")
-        return
+        return finish(rows, log)
     cv = Cv(args.obo)
     files = [f.resolve() for f in args.files] or inputs(args.data)
     if args.vendor:
@@ -735,6 +811,16 @@ def main():
     save_rows(rows, args.out)
     (args.out / "table.md").write_text(table(rows, log, args))
     print(args.out / "table.md")
+    return finish(rows, log)
+
+
+def finish(rows, log) -> int:
+    """1 when a row is not in the documented list, or only one side can read a file."""
+    new = sum(1 for (_, _, reason) in rows if not reason)
+    one_side = sum(1 for f in log if bool(f.get("library_error")) != bool(f.get("convert_error")))
+    print(f"{new} kinds of difference not in the documented list; {one_side} files only one side reads",
+          file=sys.stderr)
+    return 1 if new or one_side else 0
 
 
 def save_rows(rows, out: Path):
@@ -747,4 +833,4 @@ def save_rows(rows, out: Path):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
