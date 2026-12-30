@@ -227,7 +227,7 @@ class Spectrum:
         """The scanned m/z range (lower, upper)."""
     @property
     def filter_string(self) -> str | None:
-        """The Thermo filter string as msconvert writes it, or another vendor's description of the scan."""
+        """The Thermo filter string, as in msconvert, or another vendor's scan description."""
     @property
     def mass_analyzer(self) -> MassAnalyzer | None:
         """The analyzer that recorded the spectrum; `None` when the file does not say."""

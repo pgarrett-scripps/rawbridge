@@ -517,7 +517,7 @@ impl Spectrum {
         self.meta.scan_window
     }
 
-    /// The Thermo filter string as msconvert writes it, or another vendor's description of the scan.
+    /// The Thermo filter string, as in msconvert, or another vendor's scan description.
     #[getter]
     fn filter_string(&self) -> Option<&str> {
         self.meta.filter_string.as_deref()
