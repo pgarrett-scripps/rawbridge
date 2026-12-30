@@ -273,9 +273,10 @@ impl SpectrumListPeakPicker {
         let (mut xp, mut yp, mut samples) = (Vec::new(), Vec::new(), Vec::new());
         for scan in scans {
             let first = samples.len();
+            let whole = *scan == (0..x.len());
             if let Err(e) = algorithm.detect_samples(
-                &x[scan.clone()],
-                &y[scan.clone()],
+                if whole { x } else { &x[scan.clone()] },
+                if whole { y } else { &y[scan.clone()] },
                 &mut xp,
                 &mut yp,
                 &mut samples,
@@ -588,11 +589,13 @@ impl SpectrumList for SpectrumListPeakPicker {
         let mz_arr = arrays[mz_index].clone();
         let int_arr = arrays[int_index].clone();
         // the mobility scans of a combined spectrum, for a detector that picks them apart
-        let scans = if algorithm.picks_mobility_scans_apart() {
-            mobility_scans(arrays, mz_len)
-        } else {
-            vec![0..mz_len]
-        };
+        // (arrays of different lengths go to the detector whole: it reports them)
+        let scans =
+            if algorithm.picks_mobility_scans_apart() && arrays[int_index].data.len() == mz_len {
+                mobility_scans(arrays, mz_len)
+            } else {
+                vec![0..mz_len]
+            };
         let mut per_point = Vec::new();
         let (mut mobility, mut quadrupole) = (false, false);
         let mut i = 2;
@@ -650,10 +653,19 @@ impl SpectrumList for SpectrumListPeakPicker {
                 }
                 let (mut x_peak_values, mut y_peak_values) = (Vec::new(), Vec::new());
                 for scan in scans {
+                    let whole = scan == (0..mz_len);
                     algorithm
                         .detect(
-                            &mz_arr.data[scan.clone()],
-                            &int_arr.data[scan],
+                            if whole {
+                                &mz_arr.data
+                            } else {
+                                &mz_arr.data[scan.clone()]
+                            },
+                            if whole {
+                                &int_arr.data
+                            } else {
+                                &int_arr.data[scan]
+                            },
                             &mut x_peak_values,
                             &mut y_peak_values,
                         )

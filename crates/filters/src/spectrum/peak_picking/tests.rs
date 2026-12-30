@@ -406,7 +406,10 @@ fn adjacent_mobility_scans_are_picked_apart() {
     // local maximum: the same peaks with and without the mobility kept
     let local = |keep| {
         let peaks = pick(Arc::new(LocalMaximumPeakDetector::new(3)), keep);
-        peaks.into_iter().map(|(mz, i, _)| (mz, i)).collect::<Vec<_>>()
+        peaks
+            .into_iter()
+            .map(|(mz, i, _)| (mz, i))
+            .collect::<Vec<_>>()
     };
     assert_eq!(local(true), local(false));
 }
