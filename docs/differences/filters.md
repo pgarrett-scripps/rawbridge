@@ -9,8 +9,9 @@ Each was seen in msconvert 3.0.26121 (exit 0, no message) or, where noted, in it
 
 - **`chargeState` on vendor files.** pwiz decides from `InstantMetadata`, where a vendor list has no precursors yet,
   and rejects every spectrum: 0 of 631 for PXD001353 Sample8_AspN.RAW with `chargeState 2-`, 0 for the timsTOF run
-  Hela_QC_PASEF first-6-frames with `chargeState 1-`. After `peakPicking vendor` the precursors are there but not
-  their charge, so `chargeState 0` keeps all 631. rawbridge reads the full metadata first.
+  Hela_QC_PASEF first-6-frames with `chargeState 1-`.
+  rawbridge reads the full metadata first. As in msconvert, a 0 in the list keeps every MS2 spectrum that has a
+  precursor, also one with a charge that is not in the list (`chargeState 0`: all 631, from mzML too).
 - **`demultiplex` on vendor files.** For the same reason pwiz writes one window of each MS2 spectrum: 22 spectra for
   22 scans of PXD000023 (windows at m/z 355.07 and 357.07, two demultiplexed windows each). rawbridge writes 44.
 - **`demultiplex` with isolation targets that differ in the fourth decimal.** pwiz compares each scan with the outer
