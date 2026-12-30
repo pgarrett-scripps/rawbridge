@@ -459,7 +459,9 @@ impl RawData {
             .transpose()?
             .map(|b| parse_header_txt(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
-        for w in ds.warnings() {
+        // `analog_channels` has its own rules, and its own warnings, for `_CHRO*` files
+        let analog = |w: &str| w.to_ascii_uppercase().starts_with("_CHRO");
+        for w in ds.warnings().iter().filter(|w| !analog(w)) {
             warn(&format!("[Reader_Waters] {w}"));
         }
         // an unreadable file is among the warnings above
@@ -514,26 +516,9 @@ impl RawData {
             };
             let code = u16::from_le_bytes([r[0], r[1]]);
             let mass_range = (le_f32(r, 0xA0), le_f32(r, 0x120));
-            // Without both files the function gives its drift-summed scans, as in msconvert.
+            // Without its `.cdt` and `.ind` files the function gives its drift-summed scans, as in
+            // msconvert; the decoder's warnings say so.
             let drift_bins = f.drift.as_ref().map_or(0, |(ix, _)| ix.bins);
-            if f.drift.is_none() {
-                let (cdt, ind) = (
-                    format!("_func{:03}.cdt", f.number),
-                    format!("_func{:03}.ind", f.number),
-                );
-                let missing = match (f.drift_resolved, find_file(dir, &ind).is_some()) {
-                    (true, _) => Some((ind, "missing or not readable")),
-                    (false, true) => Some((cdt, "missing")),
-                    (false, false) => None,
-                };
-                if let Some((file, state)) = missing {
-                    warn(&format!(
-                        "[Reader_Waters] {file} is {state}: function {} gives its {} drift-summed scans, without drift times",
-                        f.number,
-                        f.scans.len()
-                    ));
-                }
-            }
             if f.scans.is_empty() {
                 warn(&format!(
                     "[Reader_Waters] function {} has no scans",

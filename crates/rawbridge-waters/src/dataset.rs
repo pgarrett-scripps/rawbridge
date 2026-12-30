@@ -17,7 +17,9 @@ use rawbridge_core::{
 use serde_json::{Value, json};
 
 use crate::WATERS_ID;
-use crate::drift::{DriftIndex, decode_drift_scan, is_stored_sum, parse_drift_index, sum_bins};
+use crate::drift::{
+    DRIFT_INDEX_HEADER, DriftIndex, decode_drift_scan, is_stored_sum, parse_drift_index, sum_bins,
+};
 use crate::layout::{
     CHRO_HEADER, Calibration, ExternInfo, FLAG_WIDE_CALIBRATED, FUNCTION_DAUGHTER, FUNCTION_MRM,
     FUNCTION_MS2, FUNCTION_PDA, FUNCTION_SCAN, FUNCTION_SIR, FUNCTION_TOF_MS, FUNCTION_TOF_MSMS,
@@ -304,6 +306,14 @@ fn unverified(feature: String) -> Error {
     )
 }
 
+/// A file that ends before what the other files say it holds.
+fn cut_short(file: &str, lost: &str, what: &str) -> Error {
+    Error::corrupt(
+        WATERS_ID,
+        format!("{file} is cut short, so {lost}: {what}. Copy the run again"),
+    )
+}
+
 /// MS level of a scanning function type, `None` for types without mass spectra (MRM, neutral loss
 /// and gain, diode array) or that msconvert does not know. From msconvert 3.0.26121 on copies of
 /// 091204_NFDM_008.raw with the type code of one function changed.
@@ -403,13 +413,8 @@ fn check_scan_steps(f: &WatersFunction) -> Result<()> {
 /// error of the scans it lacks.
 fn check_index_is_whole(f: &WatersFunction) -> Result<()> {
     let cut = |what: String| {
-        Err(Error::corrupt(
-            WATERS_ID,
-            format!(
-                "_FUNC{:03}.IDX is cut short, so scans are missing: {what}. Copy the run again",
-                f.number
-            ),
-        ))
+        let file = format!("_FUNC{:03}.IDX", f.number);
+        Err(cut_short(&file, "scans are missing", &what))
     };
     let rest = f.idx_len % f.idx_record_len as u64;
     if rest != 0 {
@@ -439,6 +444,38 @@ fn check_index_is_whole(f: &WatersFunction) -> Result<()> {
     Ok(())
 }
 
+/// The drift index of a function from the bytes of its `.ind` file `name`, one entry per scan:
+/// scans without an entry are otherwise missing from the drift spectra without a word. `None` when
+/// its header is of an unknown shape.
+fn whole_drift_index(b: &[u8], name: &str, scans: usize) -> Result<Option<DriftIndex>> {
+    let cut = |what: String| Err(cut_short(name, "drift data are missing", &what));
+    if scans == 0 {
+        return Ok(parse_drift_index(b));
+    }
+    if b.len() < DRIFT_INDEX_HEADER {
+        return cut(format!("it has {} bytes", b.len()));
+    }
+    let Some(index) = parse_drift_index(b) else {
+        return Ok(None);
+    };
+    if index.scans.len() != scans || index.trailing != 0 {
+        return cut(format!(
+            "it describes {} scans and {} bytes more, and the function has {scans} scans",
+            index.scans.len(),
+            index.trailing
+        ));
+    }
+    Ok(Some(index))
+}
+
+/// Whether the statistics of `f` have fewer records than the function has scans.
+fn stats_are_short(f: &WatersFunction) -> bool {
+    f.stats_layout
+        .as_ref()
+        .map_or(0, |l| l.record_count(f.stats.len()))
+        < f.scans.len()
+}
+
 /// Every scan must have a readable Set Mass and Collision Energy when the statistics file `name`
 /// describes them.
 fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
@@ -446,7 +483,7 @@ fn check_stats(f: &WatersFunction, name: &str) -> Result<()> {
     let Some(l) = &f.stats_layout else {
         return fail("the header does not describe the records".into());
     };
-    if l.record_count(f.stats.len()) < f.scans.len() {
+    if stats_are_short(f) {
         return fail("fewer records than scans".into());
     }
     for field in [l.set_mass_field(), l.collision_energy_field()]
@@ -586,6 +623,13 @@ impl WatersRawDataset {
             let bytes_per_value = infer_bytes_per_value(&scans, dat_len);
             let ext = extern_info.functions.get(&n);
             let block = blocks.get(n as usize - 1).cloned();
+            if let (None, Some(name), false) = (&block, &functions_inf, scans.is_empty()) {
+                return Err(cut_short(
+                    name,
+                    "the type of a function is unknown",
+                    &format!("it has no record of function {n}"),
+                ));
+            }
             // Polarity: the function's section, the acquisition-wide line, then the function
             // code (0x20 set in negative-ion functions).
             let polarity = ext
@@ -617,11 +661,29 @@ impl WatersRawDataset {
             });
             let cdt = find(&files, &format!("_func{n:03}.cdt"));
             let drift_resolved = cdt.is_some();
-            let drift = cdt.and_then(|c| {
-                let ind = find(&files, &format!("_func{n:03}.ind"))?;
-                let b = read_capped(fs, &path.join(ind), "drift index").ok()?;
-                Some((parse_drift_index(&b)?, c))
-            });
+            let ind = find(&files, &format!("_func{n:03}.ind"));
+            let drift = match (&cdt, &ind) {
+                (Some(cdt), Some(ind)) => read_capped(fs, &path.join(ind), "drift index")
+                    .ok()
+                    .map(|b| whole_drift_index(&b, ind, scans.len()))
+                    .transpose()?
+                    .flatten()
+                    .map(|index| (index, cdt.clone())),
+                _ => None,
+            };
+            if drift.is_none() && dat_len.is_some() && !scans.is_empty() {
+                let missing = match (&cdt, &ind) {
+                    (Some(_), _) => Some(("ind", "missing or not readable")),
+                    (None, Some(_)) => Some(("cdt", "missing")),
+                    (None, None) => None,
+                };
+                if let Some((file, state)) = missing {
+                    warnings.push(format!(
+                        "_func{n:03}.{file} is {state}: function {n} gives its {} drift-summed scans, without drift times",
+                        scans.len()
+                    ));
+                }
+            }
             let cal_line = cal_lines.get(&n).copied();
             let function = WatersFunction {
                 number: n,
@@ -642,6 +704,14 @@ impl WatersRawDataset {
                 stats,
             };
             check_function(&function, stats_file.as_deref())?;
+            // check_function refuses the run where the MS level or the precursors need them
+            if let Some(name) = &stats_file
+                && stats_are_short(&function)
+            {
+                warnings.push(format!(
+                    "{name} is cut short: scans of function {n} have no scan statistics"
+                ));
+            }
             match check_calibration(&function, cal_line) {
                 // no spectrum of another function needs the lock-spray reference
                 Err(e) if function.is_reference() => {
@@ -658,7 +728,9 @@ impl WatersRawDataset {
             }
         }
         functions.sort_by_key(|f| f.number);
-        let chroms = find(&files, "_CHROMS.INF")
+        let chroms_inf = find(&files, "_CHROMS.INF");
+        let chroms = chroms_inf
+            .as_ref()
             .and_then(|n| read_sidecar(fs, &path.join(n)).ok())
             .map(|b| parse_chroms(&b))
             .unwrap_or_default();
@@ -673,6 +745,11 @@ impl WatersRawDataset {
             // an unreadable trace stays a channel without samples
             let b = fs.read(&path.join(name)).unwrap_or_default();
             let body = b.get(CHRO_HEADER..).unwrap_or(&[]);
+            if b.len() < CHRO_HEADER || !body.len().is_multiple_of(8) {
+                warnings.push(format!(
+                    "{name} is cut short or not readable: samples of analog channel {n} are missing"
+                ));
+            }
             let points = body
                 .as_chunks::<8>()
                 .0
@@ -692,6 +769,17 @@ impl WatersRawDataset {
             });
         }
         analog.sort_by_key(|a| a.number);
+        if let Some(name) = &chroms_inf {
+            let unnamed = analog
+                .iter()
+                .filter(|a| a.number as usize > chroms.len())
+                .count();
+            if unnamed > 0 {
+                warnings.push(format!(
+                    "{name} is cut short or not readable: {unnamed} analog channels have no name or unit"
+                ));
+            }
+        }
         if functions.is_empty() && header.is_empty() {
             return Err(Error::corrupt(
                 WATERS_ID,
