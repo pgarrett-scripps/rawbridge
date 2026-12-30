@@ -188,31 +188,39 @@ fn an_unknown_collision_energy_is_none() {
             std::fs::write(d.join("AcqData").join(from.file_name().unwrap()), bytes).unwrap();
         }
     }
-    // the run also has scans that store their energy
-    let check = |what: &str, energies: Vec<Option<f64>>, all_known: bool| {
-        assert!(energies.contains(&Some(50.0)), "{what}");
-        assert!(!energies.contains(&Some(0.0)), "{what}");
-        assert_eq!(!energies.contains(&None), all_known, "{what}");
-    };
-    for (path, in_method) in [(&path, true), (&d, false)] {
+    let transitions = |path: &PathBuf| -> Vec<(String, Option<f64>)> {
         let run = rawbridge::open(path).unwrap();
-        let transitions = run.chromatograms().unwrap().iter().map(Result::unwrap);
-        let transitions = transitions.filter(|c| c.kind == ChromatogramKind::Srm);
-        let energies = transitions.map(|c| c.collision_energy).collect();
-        check("transitions", energies, in_method);
-        let mut native = AgilentDataset::open(path).unwrap();
-        let energies = (0..50).map(|i| native.read_spectrum(0, i).unwrap().collision_energy);
-        check("native", energies.collect(), false);
-        let mut settings = Settings::default();
-        settings.agilent.srm_as_spectra = true;
-        let run = rawbridge::open_with(path, &settings).unwrap();
-        let precursors = read(&run, 50).flat_map(|s| s.precursors);
-        check(
-            "spectra",
-            precursors.map(|p| p.collision_energy).collect(),
-            false,
-        );
+        let all = run.chromatograms().unwrap().iter().map(Result::unwrap);
+        all.filter(|c| c.kind == ChromatogramKind::Srm)
+            .map(|c| (c.native_id, c.collision_energy))
+            .collect()
+    };
+    // two transitions are measured at 0 eV, which the method states
+    let stated = transitions(&path);
+    assert!(stated.iter().all(|(_, energy)| energy.is_some()));
+    assert_eq!(stated.iter().filter(|(_, e)| *e == Some(0.0)).count(), 2);
+    let without_method = transitions(&d);
+    assert_eq!(stated.len(), without_method.len());
+    for ((id, known), (same_id, energy)) in stated.iter().zip(&without_method) {
+        assert_eq!(id, same_id);
+        assert!(energy.is_none() || energy == known, "{id}: {energy:?}");
     }
+    assert!(without_method.iter().any(|(_, e)| e.is_none()));
+    assert!(without_method.iter().any(|(_, e)| *e == Some(50.0)));
+
+    // the spectra, by the library and the native reader: the energy is that of the record or unknown
+    let mut settings = Settings::default();
+    settings.agilent.srm_as_spectra = true;
+    let run = rawbridge::open_with(&path, &settings).unwrap();
+    let mut native = AgilentDataset::open(&path).unwrap();
+    let mut energies = Vec::new();
+    for s in read(&run, 50) {
+        let energy = s.precursors[0].collision_energy;
+        let same = native.read_spectrum(0, s.index as u64).unwrap();
+        assert_eq!(same.collision_energy, energy, "{}", s.native_id);
+        energies.push(energy);
+    }
+    assert!(energies.contains(&None) && energies.contains(&Some(50.0)));
 }
 
 /// Q-TOF All Ions scans at a collision energy are stored as MS1; the native reader gives them as MS2,
