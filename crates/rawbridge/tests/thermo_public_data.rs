@@ -1976,9 +1976,9 @@ fn library_separates_etd_ethcd_and_etcid() {
             lumos,
             416,
             vec![D::Etd, D::SupplementalHcd],
-            "@etd@hcd",
+            "sa @etd @hcd",
         ),
-        ("PXD070496", lumos, 417, etcid.clone(), "@etd@cid"),
+        ("PXD070496", lumos, 417, etcid.clone(), "sa @etd @cid"),
         ("PXD006767", lys, 2, etcid.clone(), " sa @etd"),
         ("PXD000474", phospho, 23, etcid.clone(), " sa @etd"),
         (
@@ -2306,29 +2306,384 @@ fn library_mass_analyzer_of_tsq_and_lcq_equals_msconvert() {
     }
 }
 
-/// msconvert writes a normalized collision energy as electronvolts; the library says which it is,
-/// wherever the precursors come from.
+/// The library's filter string, dissociation methods and collision energy are msconvert's for the same
+/// ion, and so is the isolation width where the event has one.
+///
+/// Three known differences: msconvert writes no term for proton transfer (PTR), the general
+/// "photodissociation" for UVPD, and the ETD reaction time as the collision energy of EThcD and
+/// ETciD.
 #[test]
-#[ignore = "needs public PRIDE RAW files under ~/Data/public/rawbridge/thermo"]
-fn normalized_collision_energy_is_marked_with_msconvert_precursors() {
-    let mut settings = rawbridge::Settings::default();
-    settings.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
-    let path = public("PXD016766", "dq_00096_11cell_90min_sps_A3.raw");
-    let reader = rawbridge::open(&path).unwrap();
-    let msconvert = rawbridge::open_with(&path, &settings).unwrap();
-    let mut marked = 0;
-    for i in 0..300 {
-        let ours = reader.get_metadata(i).unwrap();
-        let theirs = msconvert.get_metadata(i).unwrap();
-        let Some(p) = ours.precursors.first() else {
-            continue;
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn library_filter_activation_and_energy_equal_msconvert() {
+    use rawbridge::Dissociation as D;
+    // (accession, file, dissociation methods that must occur)
+    let files: &[(&str, &str, &[D])] = &[
+        (
+            "PXD016766",
+            "dq_00096_11cell_90min_sps_A3.raw",
+            &[D::Cid, D::Hcd],
+        ),
+        (
+            "PXD021708",
+            "PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw",
+            &[D::Cid, D::Hcd],
+        ),
+        ("PXD029089", "ACE_0298_JP01.raw", &[D::Cid]),
+        (
+            "PXD000023",
+            "Jason_EHEC_Intracellular_ITRAQ_01_25.RAW",
+            &[D::Cid, D::Hcd],
+        ),
+        ("PXD000212", "24797.RAW", &[D::Cid]),
+        ("PXD000874", "050802_VanEykJ_ShewngS_MF01.RAW", &[D::Cid]),
+        ("PXD000238", "Batch2_BS88112Cancerr1-11.RAW", &[D::Cid]),
+        ("PXD000187", "AV_120522_Bin4_10.raw", &[D::Cid]),
+        (
+            "PXD000312",
+            "Elution_rest_a9.RAW",
+            &[D::Etd, D::SupplementalCid],
+        ),
+        (
+            "PXD070496",
+            "02309a_GB9-TUM_mod_pY_21_01_01-ETD-1h-R1.raw",
+            &[D::Etd, D::SupplementalHcd],
+        ),
+        (
+            "PXD067389",
+            "01_TK_THP-1_pool_ADPr_EThcD_mz400-900_CV-85.raw",
+            &[D::Etd, D::SupplementalHcd],
+        ),
+        ("PXD066683", "240612_HA_64.raw", &[D::Hcd]),
+        ("PXD055586", "01_TK_THP-1_ADPr_inSource_26V.raw", &[D::Hcd]),
+        (
+            "PXD066701",
+            "CW0710_OldFAIMS_500pg__RA8_rep2_ch2_DIA200pg.raw",
+            &[D::Hcd],
+        ),
+        (
+            "MSV000096510",
+            "20220301_OK_75_OK2_50_29_1_neg.raw",
+            &[D::Hcd],
+        ),
+        (
+            "MSV000098979",
+            "A_1_neg_2100u15c_BEH130_18Jul2025.raw",
+            &[D::Hcd],
+        ),
+        (
+            "MSV000102883",
+            "Patisiran_modsense_Ms2_4-_UVPD1p3mJ.raw",
+            &[D::Uvpd],
+        ),
+        (
+            "MSV000081157",
+            "20151117-GAS_24m_Tm_G2_F25-1_ECD_1.8_35ms_iso_862_width_6_FT_res100k_wsim_700-1200mz_1020scans.raw",
+            &[D::Ecd],
+        ),
+        (
+            "MSV000081157",
+            "20160204_GAS_SOL_Tm_ECD_3.2e_20ms_iso_784.0_FT_res200K_318X10scans.raw",
+            &[D::Ecd],
+        ),
+        (
+            "MSV000095009",
+            "aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw",
+            &[],
+        ),
+        (
+            "PXD072595",
+            "110724_Plasma_treated_sample_CalCurve_CalH_R02.raw",
+            &[D::Cid],
+        ),
+        ("PXD020246", "joh_wt2_3-1.RAW", &[D::Cid]),
+        ("PXD008606", "170103_01FMspik_SRM_03.raw", &[D::Cid]),
+        ("PXD066444", "NB_Q_06_tSIM1.raw", &[D::Hcd]),
+    ];
+    let ptr = D::Other("proton transfer charge reduction".into());
+    let mut wrong = Vec::new();
+    for (accession, name, methods) in files {
+        let path = public(accession, name);
+        let config = ReaderConfig {
+            sim_as_spectra: true,
+            srm_as_spectra: true,
+            ..ReaderConfig::default()
         };
-        for q in &theirs.precursors {
-            // The CID energy of the MS2 stage (35) has no label in the trailer.
-            let labelled = p.collision_energy_is_normalized && q.collision_energy == Some(65.0);
-            assert_eq!(q.collision_energy_is_normalized, labelled, "{i}: {q:?}");
-            marked += usize::from(labelled);
+        let msd = ReaderThermo.read(&path, &[], 0, &config).unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let run = rawbridge::open(&path).unwrap();
+        let mut seen = Vec::new();
+        // some 500 scans over the run, neighbours together
+        let step = (run.len() / 5).max(1);
+        let picks = (0..run.len()).filter(|i| i % step < 100);
+        let mut bad = std::collections::BTreeMap::new();
+        for i in picks {
+            let ours = run.get_metadata(i).unwrap();
+            let theirs = list.spectrum(list.find(&ours.native_id), false).unwrap();
+            let theirs = rawbridge::spectrum_from_msconvert(&theirs);
+            let mut check = |field: &'static str, ok: bool, what: String| {
+                if !ok {
+                    let id = &ours.native_id;
+                    bad.entry(field).or_insert((0, format!("{id}: {what}"))).0 += 1;
+                }
+            };
+            check(
+                "filter string",
+                ours.filter_string == theirs.filter_string,
+                format!("{:?} {:?}", ours.filter_string, theirs.filter_string),
+            );
+            let Some(p) = ours.precursors.first() else {
+                continue;
+            };
+            let target = p.isolation_target_mz.unwrap();
+            let q = theirs
+                .precursors
+                .iter()
+                .find(|q| (q.isolation_target_mz.unwrap() - target).abs() < 0.01)
+                .unwrap();
+            let mut activation = q.activation.clone();
+            for method in &mut activation {
+                if *method == D::Other("photodissociation".into()) {
+                    *method = D::Uvpd;
+                }
+            }
+            let etd = activation.contains(&D::Etd);
+            if etd {
+                activation.retain(|m| !matches!(m, D::Cid | D::Hcd));
+            }
+            if activation.is_empty() {
+                activation.push(ptr.clone());
+            }
+            let methods = format!("{:?} {activation:?}", p.activation);
+            check("activation", p.activation == activation, methods);
+            seen.extend(p.activation.clone());
+            if !etd {
+                let energy = q.collision_energy.filter(|e| *e > 0.0);
+                let energies = format!("{:?} {energy:?}", p.collision_energy);
+                check("collision energy", p.collision_energy == energy, energies);
+            }
+        }
+        for method in *methods {
+            if !seen.contains(method) {
+                bad.insert("not seen", (1, format!("{method:?}")));
+            }
+        }
+        if !bad.is_empty() {
+            wrong.push(format!("{accession} {name}: {bad:#?}"));
         }
     }
-    assert!(marked > 0);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which collision energies are normalized, in either source of precursors: the energy the trailer
+/// states under "HCD Energy:" (a list, for a stepped one), unless it is also the energy in volts. The
+/// two are equal by chance on some scans of a run with a normalized energy (PXD003558 scan 1880).
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn normalized_collision_energies() {
+    // (accession, file, scan, energies in msconvert's order, the first being the library's own)
+    for (accession, name, scan, energies) in [
+        ("PXD003558", "SILAC_1.raw", 1880, vec![(27.0, true)]),
+        (
+            "MSV000096510",
+            "20220301_OK_75_OK2_50_29_1_neg.raw",
+            18,
+            vec![(30.0, true)],
+        ),
+        (
+            "MTBLS3415",
+            "arunJ_20210318_o24433_neg_AIF_SOP4_Kar2_1.raw",
+            2,
+            vec![(30.0, true)],
+        ),
+        (
+            "MSV000098979",
+            "A_1_neg_2100u15c_BEH130_18Jul2025.raw",
+            454,
+            vec![(20.0, true)],
+        ),
+        (
+            "MSV000100579",
+            "07312025_Ecoli-1.3OD_IST30_30S_iso14-19k_HCDce5_IT25_100k_TG0.7_IRMPD25%40ms_5.RAW",
+            1,
+            vec![(5.0, false)],
+        ),
+        (
+            "MSV000100578",
+            "08202025_NEB_IST30_30S_iso14-19k_HCDce2_IT50_R100k_TG0.7_IRMPD35%20ms_1.RAW",
+            1,
+            vec![(2.0, false)],
+        ),
+        ("PXD029089", "ACE_0298_JP01.raw", 2, vec![(35.0, false)]),
+        // MS2 by CID, 30 as well; only the HCD energy is stated as normalized
+        (
+            "PXD021708",
+            "PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw",
+            367,
+            vec![(30.0, true), (30.0, false)],
+        ),
+    ] {
+        let path = public(accession, name);
+        let mut settings = rawbridge::Settings::default();
+        let ours = |s: &rawbridge::Settings| {
+            let run = rawbridge::open_with(&path, s).unwrap();
+            let s = run.get_metadata(scan - 1).unwrap();
+            assert!(s.native_id.ends_with(&format!(" scan={scan}")));
+            s.precursors
+                .iter()
+                .map(|p| {
+                    (
+                        p.collision_energy.unwrap(),
+                        p.collision_energy_is_normalized,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ours(&settings), energies[..1], "{accession} reader");
+        settings.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+        assert_eq!(ours(&settings), energies, "{accession} msconvert");
+    }
+}
+
+/// The supplemental step's energy, not the ETD reaction time (123.04 ms), is the collision energy
+/// of EThcD.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn ethcd_collision_energy_is_the_supplemental_one() {
+    let path = public("PXD070496", "02309a_GB9-TUM_mod_pY_21_01_01-ETD-1h-R1.raw");
+    let mut settings = rawbridge::Settings::default();
+    for precursors in [
+        rawbridge::ThermoPrecursors::Reader,
+        rawbridge::ThermoPrecursors::Msconvert,
+    ] {
+        settings.thermo.precursors = precursors;
+        let run = rawbridge::open_with(&path, &settings).unwrap();
+        for (scan, energy) in [(415, None), (416, Some(28.0)), (417, Some(35.0))] {
+            let s = run.get_metadata(scan - 1).unwrap();
+            assert_eq!(
+                s.precursors[0].collision_energy, energy,
+                "{scan} {precursors:?}"
+            );
+        }
+    }
+}
+
+/// The trailer's one charge of a scan with several SPS masses is not the first mass's: msconvert
+/// writes none. With one SPS mass, and without SPS, it is the ion's. A monoisotopic m/z far from the
+/// ion isolated is reset, as msconvert does.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn ms3_charge_and_monoisotopic_mz_are_the_isolated_ions() {
+    let count = |accession: &str, name: &str| {
+        let run = rawbridge::open(public(accession, name)).unwrap();
+        let [mut ms3, mut charged, mut far] = [0usize; 3];
+        for s in run
+            .headers()
+            .map(|s| s.unwrap())
+            .filter(|s| s.ms_level == 3)
+        {
+            let p = &s.precursors[0];
+            let shift = p.selected_mz.unwrap() - p.isolation_target_mz.unwrap();
+            ms3 += 1;
+            charged += usize::from(p.charge.is_some());
+            far += usize::from(!(-3.0..=2.5).contains(&shift));
+        }
+        (ms3, charged, far)
+    };
+    let sps = count("PXD016766", "dq_00096_11cell_90min_sps_A3.raw");
+    assert_eq!(sps, (18089, 0, 0));
+    let one = count(
+        "MSV000095009",
+        "aLac-333-1_red_1-122p16_8-25fp_CID-PTCR25_120-30_31Jan23_181.raw",
+    );
+    assert_eq!((one.0, one.2), (42, 0));
+    assert!(one.1 > 0);
+    let chain = count(
+        "PXD021708",
+        "PXP0641_pax8xlink_preomics_plusDNA_BLU3_2018_0093.raw",
+    );
+    assert_eq!(chain, (38774, 38774, 0));
+}
+
+/// IRMPD, reaction word 29, on an Orbitrap Chromium, which msconvert reads with
+/// `--ignoreUnknownInstrumentError` only: `@modeC` in the filter string, and CID with the reaction's
+/// energy. The library names the method; 19 is a laser power in percent, no collision energy.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000099804_irmpd_matches_oracle() {
+    for (name, text, energy) in [
+        (
+            "ADH_MS2_IRMPD_19prct.raw",
+            "FTMS + p NSI sid=150.00 Full ms2 5900.5000@modeC19.00 [600.0000-8000.0000]",
+            19.0,
+        ),
+        (
+            "PK_nTD_IRMPD_3ms_20prct.raw",
+            "FTMS + p NSI sid=150.00 Full ms2 7029.0000@modeC20.00 [600.0000-8000.0000]",
+            20.0,
+        ),
+    ] {
+        let path = public("MSV000099804", name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, 1);
+        assert_eq!(filter(&s), text);
+        let theirs = rawbridge::spectrum_from_msconvert(&s);
+        assert_eq!(
+            theirs.precursors[0].activation,
+            [rawbridge::Dissociation::Cid]
+        );
+        assert_eq!(theirs.precursors[0].collision_energy, Some(energy));
+        let ours = rawbridge::open(&path).unwrap().get(0).unwrap();
+        assert_eq!(ours.filter_string.as_deref(), Some(text));
+        assert_eq!(
+            ours.precursors[0].activation,
+            [rawbridge::Dissociation::Irmpd]
+        );
+        assert_eq!(ours.precursors[0].collision_energy, None);
+    }
+}
+
+/// The precursor scan of ion-trap MS2 scans is the survey scan, as in msconvert, not the zoom scan
+/// recorded between them.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn precursor_scan_is_the_survey_scan_not_the_zoom_scan() {
+    for (accession, name, expected) in [
+        ("PXD000187", "AV_120522_Bin4_10.raw", 1059),
+        ("PXD000297", "2DE_2DE_10-2D.raw", 340),
+        ("PXD000594", "ingel_5.RAW", 1479),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let run = rawbridge::open(&path).unwrap();
+        let mut ms2 = 0;
+        let headers = run.headers().map(|s| s.unwrap());
+        for ours in headers.filter(|s| s.ms_level == 2) {
+            let theirs = list.spectrum(list.find(&ours.native_id), false).unwrap();
+            assert_eq!(
+                ours.precursors[0].spectrum_ref.as_deref(),
+                Some(theirs.precursors[0].spectrum_id.as_str()),
+                "{name} {}",
+                ours.native_id
+            );
+            ms2 += 1;
+        }
+        assert_eq!(ms2, expected, "{name}");
+    }
+}
+
+/// The spectra of a photodiode array detector are counted as left out.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn pda_spectra_are_reported_as_excluded() {
+    let path = public("MSV000096510", "20220301_OK_75_OK2_50_29_1_neg.raw");
+    let run = rawbridge::open(&path).unwrap();
+    assert_eq!(run.len(), 4780);
+    let report = run.read_report();
+    let pda = report.excluded.iter().find(|(why, _)| why.contains("PDA"));
+    assert_eq!(pda.map(|(_, n)| *n), Some(10801), "{:?}", report.excluded);
 }

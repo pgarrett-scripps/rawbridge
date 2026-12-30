@@ -1,5 +1,8 @@
-/// Scan filter string builder - reconstructs a subset of Thermo scan filter
-/// syntax for interoperability with downstream tools.
+/// Thermo scan filter strings.
+///
+/// The filter string of a file's scan, as msconvert writes it, is
+/// [`crate::RawFileReader::scan_filter`]. The [`build_filter`] functions below are
+/// older and know less: they reconstruct a subset of the syntax from one event.
 ///
 /// A Thermo scan filter is a single-line textual summary of a scan's
 /// acquisition parameters. It is consumed by virtually every proteomics
@@ -304,6 +307,328 @@ pub(crate) fn build_filter_with_activation_into(
             let _ = write!(out, "[{:.4}-{:.4}]", fc.low_mz, fc.high_mz);
         }
     }
+}
+
+/// Renders the filter string of a scan as msconvert writes it, which is as RawFileReader renders it.
+///
+/// Reimplemented from msconvert's output. The tokens, in the order it writes them:
+/// `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa]
+/// [E] <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+/// [<low>-<high>[, ...]]`.
+/// Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
+/// voltages with two. Tokens whose source fields are not known (for example
+/// ultra "u") are never written.
+///
+/// `lcq`: the scan is stored in an LCQ's packets. `faims_cv`: the compensation voltage, when FAIMS is
+/// on. `doubt` is called with a key and a message for each doubt about how msconvert spells the string.
+/// The error says which part of the event has no known spelling.
+pub(crate) fn render(
+    event: &ScanEvent,
+    lcq: bool,
+    precision: usize,
+    faims_cv: Option<f64>,
+    doubt: &mut dyn FnMut(&'static str, &str),
+    out: &mut String,
+) -> std::result::Result<(), String> {
+    use crate::Ionization as I;
+    out.clear();
+    let p = &event.preamble;
+    let byte = |i: usize| p.bytes.get(i).copied();
+    let unknown = |what: &str, i: usize| {
+        Err(format!(
+            "unknown {what} code {} in the scan event",
+            byte(i).unwrap_or(0)
+        ))
+    };
+    let Some(ms_order) = p.ms_power().filter(|&l| l != MsPower::Undefined) else {
+        return unknown("MS order", 6);
+    };
+    let ms_order = ms_order as u32;
+    let scan_type = match p.scan_type() {
+        Some(t) if t != ScanType::Undefined => t,
+        _ => return unknown("scan type", 7),
+    };
+    match p.analyzer() {
+        Some(analyzer) => out.push_str(match analyzer {
+            Analyzer::Sector => "SECTOR",
+            other => other.as_str(),
+        }),
+        // byte 40 = 6 on the SRM scans of TSQ Altis files (PXD072595, PXD064022), for which
+        // the oracle writes no analyzer token ("+ c ESI SRM ms2 ..."), nor on an LCQ ("+ c NSI Full
+        // ms", PXD000187)
+        None if byte(40) == Some(6) && (scan_type == ScanType::Srm || lcq) => {}
+        None => return unknown("mass analyzer", 40),
+    }
+    out.push_str(match p.polarity() {
+        Some(crate::Polarity::Positive) => " +",
+        Some(crate::Polarity::Negative) => " -",
+        None => "",
+    });
+    let profile = p.scan_mode() == Some(crate::ScanMode::Profile);
+    out.push_str(if profile { " p" } else { " c" });
+    if let Some(ion) = p.ionization() {
+        out.push(' ');
+        out.push_str(match ion {
+            I::FABI => "FAB",
+            I::TSI => "TSP",
+            I::FDI => "FD",
+            I::GDI => "GD",
+            other => other.as_str(),
+        });
+    }
+    // Source CID on (preamble byte 8: 0 for every "sid=" filter token observed, 1 or 2 otherwise)
+    let source_cid = byte(8) == Some(0);
+    // Turbo scan rate (preamble byte 9: 0 for every "t" filter token observed, 1 on every
+    // other scan; IT-HCD-SPS, source_cid_test_3scans scan 1, PXD016766 ITMS MS2)
+    let turbo = byte(9) == Some(0);
+    // Rapid ion-trap scan rate (preamble byte 129 of the 136-byte preamble: 1 on every "r" scan of
+    // PXD016766, Orbitrap Eclipse ITMS MS2; 0 on every other Tribrid scan and 2 on every Q Exactive
+    // scan observed)
+    let rapid = match byte(129) {
+        None | Some(0) | Some(2) => false,
+        Some(1) => true,
+        Some(b) => {
+            doubt(
+                "scan rate",
+                &format!("unknown scan-rate value {b}, no token written"),
+            );
+            false
+        }
+    };
+    let wideband = p.is_wideband();
+    let dependent = p.is_dependent();
+    // observed for EThcD: "FTMS + c NSI d sa Full ms2 ..."
+    let sa = event.supplemental_activation().is_some();
+    // Enhanced (preamble byte 45: 0 on the 869 MS1 scans of PXD000312 the oracle writes "E" for, 1 or
+    // 2 elsewhere)
+    let enhanced = byte(45) == Some(0);
+    // lock mass: preamble byte 42 = 0 ("Full lock ms" on 1073 MS1 scans of MSV000096510;
+    // 1 on its 122 other MS1 scans, 2 in files without lock mass)
+    let lock = byte(42) == Some(0);
+    let msx = event.is_multiplexed();
+    if source_cid {
+        if let Some(token) = unverified_with_sid(rapid, wideband, sa) {
+            doubt(
+                "sid order",
+                &format!("the order of \"sid=\" and \"{token}\" is not known"),
+            );
+        }
+        let Some(volts) = event.source_fragmentations.first() else {
+            return Err(
+                "source CID is on, but the scan event holds no source fragmentation value".into(),
+            );
+        };
+        let _ = write!(out, " sid={}", fixed(*volts, 2));
+    }
+    if turbo && rapid {
+        doubt("turbo and rapid", "both turbo and rapid scan rate are set");
+    }
+    // observed orders: "NSI t Full", "NSI r d Full", "NSI cv=-55.00 d Full" (PXD066683),
+    // "NSI d sa Full", "NSI cv=-85.00 d sa Full" (PXD067389), "NSI cv=-35.00 r d Full"
+    // (PXD081612: "cv=" before the scan rate), "NSI cv=-40.00 t d Full" (MSV000098360),
+    // "NSI d w Full" (PXD022452), "NSI r d w Full" (PXD029089), "NSI sid=10.00 t Full"
+    // (source_cid_test_3scans), "NSI sid=26.00 d Full" (PXD055586). Unobserved, written in this order with a warning:
+    // "cv=" with "sid=", "w" with "t", "cv=" or "sa", and "sid=" with "r", "w" or "sa"
+    // (checked above).
+    if wideband && (turbo || faims_cv.is_some() || sa) {
+        doubt(
+            "wideband order",
+            "the order of \"w\" and \"t\", \"cv=\" or \"sa\" is not known",
+        );
+    }
+    if faims_cv.is_some() && source_cid {
+        doubt(
+            "sid and cv order",
+            "the order of \"sid=\" and \"cv=\" is not known",
+        );
+    }
+    if let Some(cv) = faims_cv {
+        let _ = write!(out, " cv={}", fixed(cv, 2));
+    }
+    for (set, token) in [
+        (turbo, " t"),
+        (rapid, " r"),
+        (dependent, " d"),
+        (wideband, " w"),
+        (sa, " sa"),
+    ] {
+        if set {
+            out.push_str(token);
+        }
+    }
+    if enhanced {
+        // "ITMS + c NSI E Full ms" (PXD000312); no other token beside it is observed
+        let others = source_cid || faims_cv.is_some() || turbo || rapid || dependent || lock || msx;
+        if others || scan_type != ScanType::Full || ms_order != 1 {
+            doubt("enhanced", "\"E\" is known on plain full MS1 scans only");
+        }
+        out.push_str(" E");
+    }
+    out.push_str(match scan_type {
+        ScanType::Zoom => " Z",
+        ScanType::Sim => " SIM",
+        ScanType::Srm => " SRM",
+        ScanType::Crm => " CRM",
+        ScanType::Q1 => " Q1MS",
+        ScanType::Q3 => " Q3MS",
+        ScanType::Full | ScanType::Undefined => " Full",
+    });
+    if lock {
+        if !lock_verified(scan_type, msx, ms_order) {
+            doubt("lock", "\"lock\" is known on plain full MS1 scans only");
+        }
+        out.push_str(" lock");
+    }
+    if msx {
+        out.push_str(" msx");
+    }
+    out.push_str(" ms");
+    if ms_order > 1 {
+        let _ = write!(out, "{ms_order}");
+        for r in &event.reactions {
+            // a chained activation (EThcD/ETciD supplemental step) continues the previous token:
+            // "766.3613@etd123.04@hcd28.00"
+            if !r.is_chained() {
+                let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
+            }
+            let token = match r.activation() {
+                None if r.unknown_long1 != 12 => {
+                    return Err(format!(
+                        "reaction activation word {} has no known filter token",
+                        r.unknown_long1
+                    ))
+                }
+                // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
+                // precursor mass ("SRM ms2 546.593 [...]")
+                None => continue,
+                // RawFileReader has no name for it (MSV000099804)
+                Some(crate::Activation::IRMPD) => "modeC",
+                Some(activation) => activation.as_str(),
+            };
+            // 15-significant-digit rounding is verified on SRM scans only (PXD020246)
+            let energy = if scan_type == ScanType::Srm {
+                fixed_energy(r.energy)
+            } else {
+                fixed(r.energy, 2)
+            };
+            let _ = write!(out, "@{token}{energy}");
+        }
+    }
+    for (i, range) in event.fraction_collectors.iter().enumerate() {
+        let _ = write!(
+            out,
+            "{}{}-{}",
+            if i == 0 { " [" } else { ", " },
+            fixed(range.low_mz, precision),
+            fixed(range.high_mz, precision)
+        );
+    }
+    if !event.fraction_collectors.is_empty() {
+        out.push(']');
+    }
+    // no analyzer token (TSQ SRM): the filter starts with the polarity
+    if out.starts_with(' ') {
+        out.remove(0);
+    }
+    Ok(())
+}
+
+/// The token among "r", "w" and "sa" whose order against "sid=" no fixture shows. "sid=" is
+/// observed with "t" (source_cid_test_3scans) and "d" (PXD055586) only.
+fn unverified_with_sid(rapid: bool, wideband: bool, sa: bool) -> Option<&'static str> {
+    if rapid {
+        Some("r")
+    } else if wideband {
+        Some("w")
+    } else if sa {
+        Some("sa")
+    } else {
+        None
+    }
+}
+
+/// "lock" is observed on full MS1 scans only ("Full lock ms", MSV000096510).
+fn lock_verified(scan_type: ScanType, is_msx: bool, ms_order: u32) -> bool {
+    scan_type == ScanType::Full && !is_msx && ms_order <= 1
+}
+
+/// `value` with `decimals` fractional digits, rounding the exact binary value half away from
+/// zero as RawFileReader (.NET) does: 895.28125 gives "895.2813" at 4 decimals (observed in
+/// oracle output), where Rust's formatter gives "895.2812".
+pub fn fixed(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return format!("{value:.decimals$}");
+    }
+    // Rust prints the exact decimal expansion: 52 digits hold the fraction of any f64 from 1 on, 1100
+    // that of any f64.
+    let digits = if value.abs() >= 1.0 { 52 } else { 1100 };
+    round_decimal(&format!("{:.digits$}", value.abs()), value < 0.0, decimals)
+}
+
+/// An activation energy with two decimals, rounded from its value at 15 significant digits:
+/// the f64 nearest 19.915 is 19.91499..., which the oracle prints "@cid19.92" (PXD020246
+/// scan 30), as .NET formats from 15 significant digits.
+fn fixed_energy(value: f64) -> String {
+    if !value.is_finite() || value == 0.0 {
+        return fixed(value, 2);
+    }
+    let sci = format!("{:.14e}", value.abs());
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return fixed(value, 2);
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return fixed(value, 2);
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // place the decimal point: digits holds d.dddd... x 10^exp
+    let plain = if exp >= 0 {
+        let point = exp as usize + 1;
+        if point >= digits.len() {
+            format!("{digits}{}.0", "0".repeat(point - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    } else {
+        format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+    };
+    round_decimal(&plain, value < 0.0, 2)
+}
+
+/// Rounds a plain decimal string (digits, a point, digits) half up to `decimals` places.
+fn round_decimal(exact: &str, negative: bool, decimals: usize) -> String {
+    let (int_part, frac) = exact.split_once('.').unwrap_or((exact, ""));
+    let mut digits: Vec<u8> = int_part
+        .bytes()
+        .chain(frac.bytes().take(decimals))
+        .collect();
+    let round_up = frac.as_bytes().get(decimals).is_some_and(|&d| d >= b'5');
+    if round_up {
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if digits[i] == b'9' {
+                digits[i] = b'0';
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    let n_int = digits.len() - decimals;
+    let mut out = String::new();
+    if negative {
+        out.push('-');
+    }
+    out.extend(digits[..n_int].iter().map(|&d| char::from(d)));
+    if decimals > 0 {
+        out.push('.');
+        out.extend(digits[n_int..].iter().map(|&d| char::from(d)));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1065,5 +1390,46 @@ mod tests {
             assert_eq!(out, std::mem::take(&mut expected[i]));
             assert_eq!(out.capacity(), capacity);
         }
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    #[test]
+    fn energy_rounds_from_15_significant_digits() {
+        assert_eq!(fixed_energy(19.915), "19.92");
+        assert_eq!(fixed_energy(35.0), "35.00");
+        assert_eq!(fixed_energy(14.557), "14.56");
+        assert_eq!(fixed_energy(0.5), "0.50");
+        assert_eq!(fixed(19.915, 2), "19.91");
+    }
+
+    /// Token combinations no oracle file shows are reported instead of guessing an order.
+    #[test]
+    fn unverified_sid_and_lock_combinations_are_named() {
+        assert_eq!(unverified_with_sid(false, false, false), None);
+        assert_eq!(unverified_with_sid(true, false, false), Some("r"));
+        assert_eq!(unverified_with_sid(false, true, false), Some("w"));
+        assert_eq!(unverified_with_sid(false, false, true), Some("sa"));
+        assert!(lock_verified(ScanType::Full, false, 1));
+        assert!(!lock_verified(ScanType::Sim, false, 1));
+        assert!(!lock_verified(ScanType::Zoom, false, 1));
+        assert!(!lock_verified(ScanType::Full, true, 1));
+        assert!(!lock_verified(ScanType::Full, false, 2));
+    }
+
+    #[test]
+    fn number_formatting() {
+        assert_eq!(fixed(722.32421875, 2), "722.32");
+        assert_eq!(fixed(419.3155517578125, 4), "419.3156");
+        assert_eq!(fixed(111.3924789428711, 2), "111.39");
+        assert_eq!(fixed(895.28125, 4), "895.2813");
+        assert_eq!(fixed(-50.0, 2), "-50.00");
+        assert_eq!(fixed(9.995, 2), "9.99"); // 9.995 is below the tie in binary
+        assert_eq!(fixed("99.995000000000005".parse().unwrap(), 2), "100.00");
+        assert_eq!(fixed(0.125, 2), "0.13");
+        assert_eq!(fixed(-0.001, 2), "-0.00"); // .NET Core keeps the sign
     }
 }

@@ -9,6 +9,38 @@ pub struct Reaction {
     pub unknown_long2: u32,
 }
 
+/// Flag on a reaction word: a further activation of the previous reaction's precursor,
+/// rendered chained in the filter (`766.3613@etd123.04@hcd28.00`). Observed only on the
+/// supplemental step of EThcD (word 4107 = 11 | flag) and ETciD (4097 = 1 | flag) in
+/// PXD070496 (ProteomeTools, Orbitrap Fusion Lumos, RAW format 66).
+const CHAINED: u32 = 0x1000;
+
+impl Reaction {
+    /// The activation the reaction word (`unknown_long1`) names; `None` for any other word, and for
+    /// 12, which TSQ SRM reactions have. Each word was compared with msconvert's output.
+    pub fn activation(&self) -> Option<crate::Activation> {
+        use crate::Activation as A;
+        Some(match self.unknown_long1 & !CHAINED {
+            1 => A::CID,
+            // LTQ FT, version 62 (MSV000081157), at MS2 and as last step of MS4
+            5 => A::ECD,
+            9 => A::ETD,
+            11 => A::HCD,
+            // Orbitrap Eclipse (MSV000092002)
+            17 => A::PTR,
+            // Fusion Lumos (MSV000102883)
+            23 => A::UVPD,
+            29 => A::IRMPD,
+            _ => return None,
+        })
+    }
+
+    /// Whether the reaction is a further activation of the previous reaction's precursor.
+    pub fn is_chained(&self) -> bool {
+        self.unknown_long1 & CHAINED != 0
+    }
+}
+
 /// M/z acquisition range.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -172,6 +204,99 @@ impl ScanEvent {
             Some(other) => Some(other),
             None => self.flagged_activation(),
         }
+    }
+
+    /// The supplemental step of an EThcD or ETciD MS2 event: HCD or CID, and its energy.
+    ///
+    /// Observed (Peng2021 Herceptin lysC/chymo, format 66, filter
+    /// `... d sa Full ms2 449.3022@etd150.00 449.3022@hcd27.00 [...]`): the event has two
+    /// reactions with the same precursor m/z, ETD (word 9) first and the supplemental HCD
+    /// (word 11) second, and the supplemental activation flag set. msconvert writes one precursor with
+    /// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
+    /// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
+    /// the same pwiz path. An ion trap stores one ETD reaction and the flag alone: msconvert writes
+    /// "sa" and a supplemental CID step of energy 0 (PXD000312, format 63; the method says
+    /// "Supplemental Activation: Enabled"). The supplemental word may be chained (PXD070496:
+    /// `766.3613@etd123.04@hcd28.00`, the same activation in msconvert). Any other shape is not a
+    /// supplemental activation.
+    pub fn supplemental_activation(&self) -> Option<(crate::Activation, f64)> {
+        use crate::Activation as A;
+        if self.preamble.ms_power() != Some(crate::MsPower::Ms2)
+            || !self.preamble.has_supplemental_activation()
+        {
+            return None;
+        }
+        let (primary, supplemental) = match &self.reactions[..] {
+            [only] => (only, None),
+            [primary, supplemental] => (primary, Some(supplemental)),
+            _ => return None,
+        };
+        if (primary.unknown_long1, primary.unknown_long2) != (9, 0) {
+            return None;
+        }
+        let Some(second) = supplemental else {
+            return Some((A::CID, 0.0));
+        };
+        if second.unknown_long2 != 0
+            || primary.precursor_mz.to_bits() != second.precursor_mz.to_bits()
+        {
+            return None;
+        }
+        let kind = second.activation()?;
+        matches!(kind, A::HCD | A::CID).then_some((kind, second.energy))
+    }
+
+    /// The reactions that isolate an ion: all but the supplemental step of EThcD and ETciD.
+    pub fn isolations(&self) -> &[Reaction] {
+        let n = self.reactions.len();
+        let isolated = if self.supplemental_activation().is_some() {
+            1
+        } else {
+            n
+        };
+        &self.reactions[..isolated.min(n)]
+    }
+
+    /// Whether the event isolates several ions at once (multiplexed, MSX): an MS2 scan with several
+    /// reactions, or an MS1 or SIM scan with preamble byte 124 = 1 (the msx tSIM scans of PXD066444;
+    /// 0 or 2 on every other scan observed). SPS masses are in the trailer, not here.
+    pub fn is_multiplexed(&self) -> bool {
+        match self.preamble.bytes.get(6) {
+            Some(&level) if level > 1 => self.isolations().len() > usize::from(level) - 1,
+            _ => self.preamble.bytes.get(124) == Some(&1),
+        }
+    }
+
+    /// The activation of a level-`level` scan's own fragmentation stage and its collision energy, as
+    /// msconvert has them: the last stage of an MSn chain, the first ion of a multiplexed scan.
+    ///
+    /// SRM reactions (word 12) name no method, and msconvert writes CID. The energy of an ETD, ECD,
+    /// UVPD, PTR or IRMPD reaction (a reaction time, for ETD) is no collision energy, and neither
+    /// here nor in msconvert's output; of EThcD and ETciD this is the supplemental step's.
+    pub(crate) fn stage_activation(
+        &self,
+        level: u32,
+        version: u32,
+    ) -> (Option<crate::Activation>, Option<f64>) {
+        use crate::Activation as A;
+        let stage = level
+            .checked_sub(2)
+            .and_then(|i| self.reactions.get(i as usize));
+        let reaction = || {
+            let r = stage?;
+            match (r.unknown_long1, r.unknown_long2) {
+                (12, 0) if self.preamble.scan_type() == Some(crate::ScanType::Srm) => Some(A::CID),
+                (_, 0) => r.activation(),
+                _ => None,
+            }
+        };
+        let activation = self.qualified_activation(version).or_else(reaction);
+        let energy = match activation {
+            Some(A::CID | A::HCD) => stage.map(|r| r.energy),
+            Some(A::EThcD | A::ETciD) => self.supplemental_activation().map(|(_, energy)| energy),
+            _ => None,
+        };
+        (activation, energy.filter(|e| e.is_finite() && *e > 0.0))
     }
 
     /// ETD, or ETciD when its only reaction has the supplemental activation flag.

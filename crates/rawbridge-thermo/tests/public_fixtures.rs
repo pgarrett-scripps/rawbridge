@@ -88,7 +88,8 @@ fn unknown_activation_tags_stay_unknown() {
         .unwrap()
         .activation
         .is_none());
-    assert!(!raw.scan_filter(1).unwrap().contains('@'));
+    // an activation without a known token: no filter string
+    assert_eq!(raw.scan_filter(1), None);
     raw.scan_events[0].reactions[0].unknown_long1 = 11;
     std::sync::Arc::make_mut(&mut raw.scan_events[0].preamble.bytes)[6] = 3;
     let meta = rawbridge_thermo::scan_metadata(&raw, 0).unwrap();
@@ -882,7 +883,13 @@ fn ms3_precursor_is_of_the_last_stage() {
     assert!(near(p.target_mz, 677.31), "{p:?}");
     assert!(near(p.selected_mz, 677.31), "{p:?}");
     assert_eq!(p.isolation_width, Some(2.0));
-    assert_eq!(p.collision_energy, None);
+    // the CID energy of the event; the trailer's 27 is the HCD stage's
+    assert_eq!((p.collision_energy, p.ce_is_nce), (Some(33.0), false));
+    assert_eq!(p.activation, Some(rawbridge_thermo::Activation::CID));
+    assert_eq!(
+        meta.filter.as_deref(),
+        Some("ITMS + p NSI t Full ms3 599.77@hcd27.00 677.31@cid33.00 [107.00-605.00]")
+    );
 
     // LTQ Velos, 433.19@cid35.00 583.41@cid35.00, no isolation width in the trailer.
     let raw = RawFileReader::open_path(fixture("090701-LTQVelos-unittest-01.raw")).unwrap();

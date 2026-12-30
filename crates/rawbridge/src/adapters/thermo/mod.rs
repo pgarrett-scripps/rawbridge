@@ -14,7 +14,7 @@
 //! | `SpectrumList_Thermo` | [`SpectrumListThermo`] |
 //! | `ChromatogramList_Thermo` | [`ChromatogramListThermo`] |
 //! | `Reader_Thermo_Detail` | [`detail`] |
-//! | vendor_api `RawFile`, `ScanInfo` (not ported) | [`raw`], [`filter`] (reimplemented) |
+//! | vendor_api `RawFile`, `ScanInfo` (not ported) | [`raw`], [`rawbridge_thermo::scan_filter`] (reimplemented) |
 //!
 //! `peakPicking vendor`: pwiz's `SpectrumList_PeakPicker` downcasts its inner list to
 //! `SpectrumList_Thermo` and calls `spectrum(index, detail, msLevelsToCentroid)`. The same
@@ -23,7 +23,6 @@
 
 pub mod chromatogram_list;
 pub mod detail;
-pub mod filter;
 pub mod raw;
 pub mod spectrum_list;
 

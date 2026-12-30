@@ -253,8 +253,9 @@ pub struct Precursor {
     pub isolation_upper_offset: Option<f64>,
     /// Charge state, when known.
     pub charge: Option<i32>,
-    /// Precursor intensity, when the file records it. `None` for Agilent, where msconvert writes the
-    /// total ion current of the MS/MS scan.
+    /// Precursor intensity, when the file records it. `None` for Agilent and Thermo files, which do
+    /// not: msconvert writes the total ion current of the MS/MS scan for Agilent, and takes it from
+    /// the peaks of the survey scan for Thermo. `thermo.precursors = "msconvert"` gives the latter.
     pub intensity: Option<f64>,
     /// Precursor ion mobility, when the file has one. On timsTOF, 1/K0: for ddaPASEF that of the
     /// precursor's apex; for prmPASEF the value the method states for the target, not a measured one.
@@ -267,7 +268,9 @@ pub struct Precursor {
     /// Collision energy, in the file's unit (eV, or normalized collision energy on Thermo when
     /// `collision_energy_is_normalized`).
     pub collision_energy: Option<f64>,
-    /// Whether `collision_energy` is a normalized collision energy (Thermo NCE).
+    /// Whether `collision_energy` is a normalized collision energy (Thermo NCE). `false` also when a
+    /// Thermo file does not say: the CID energy of an ion trap (35) and the HCD energy of older
+    /// instruments have no label.
     pub collision_energy_is_normalized: bool,
     /// Native id of the precursor (survey) spectrum, when known.
     pub spectrum_ref: Option<String>,
@@ -396,7 +399,8 @@ pub struct Spectrum {
     /// highest limit. `None` when the file gives none or an impossible one, as msconvert writes for
     /// Shimadzu triple-quadrupole SIM scans.
     pub scan_window: Option<(f64, f64)>,
-    /// Thermo filter string (or another vendor's scan description), when the file has one.
+    /// Thermo filter string, as msconvert writes it (or another vendor's scan description), when the
+    /// file has one.
     pub filter_string: Option<String>,
     /// The mass analyzer that recorded the spectrum; `None` when the file does not say (no instrument
     /// configuration, or one without an analyzer). It differs from msconvert's for Shimadzu single and

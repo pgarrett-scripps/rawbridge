@@ -58,6 +58,15 @@ pub struct ChromatogramListThermo {
     srm_series: std::sync::OnceLock<std::result::Result<SrmSeries, String>>,
 }
 
+/// The summed intensity of the points inside `[low, high]`.
+fn sum_between(points: &[(f64, f64)], low: f64, high: f64) -> f64 {
+    points
+        .iter()
+        .filter(|(mz, _)| *mz >= low && *mz <= high)
+        .map(|(_, intensity)| intensity)
+        .sum()
+}
+
 fn runtime(msg: impl Into<String>) -> Error {
     Error::runtime(msg.into())
 }
@@ -164,7 +173,9 @@ impl ChromatogramListThermo {
                     // 14.557 in the event, 14.56 in the oracle) and has no energy when the
                     // activation is unknown (PXD052260, TSQ Quantiva: 25 in the event, 0 in the
                     // oracle); this is the filter's first scan
-                    let srm_energy = if precursor.activation_token.is_empty() {
+                    let srm_energy = if precursor.activation_type
+                        == crate::adapters::thermo::detail::activation::UNKNOWN
+                    {
                         0.0
                     } else {
                         (precursor.activation_energy * 100.0).round() / 100.0
@@ -398,7 +409,7 @@ impl ChromatogramListThermo {
             .as_ref()
             .map_err(|e| rawbridge_msdata::io::Error::Unsupported(e.clone()))?;
         let precision = self.raw.filter_mass_precision;
-        let fixed = |x: f64| crate::adapters::thermo::filter::fixed(x, precision);
+        let fixed = |x: f64| rawbridge_thermo::scan_filter::fixed(x, precision);
         let key = srm_key(
             ci.polarity_type,
             &fixed(ci.q1),
@@ -414,7 +425,7 @@ impl ChromatogramListThermo {
     fn read_srm_series(&self) -> rawbridge_msdata::io::Result<SrmSeries> {
         let raw = &*self.raw;
         let precision = raw.filter_mass_precision;
-        let fixed = |x: f64| crate::adapters::thermo::filter::fixed(x, precision);
+        let fixed = |x: f64| rawbridge_thermo::scan_filter::fixed(x, precision);
         let mut out = SrmSeries::new();
         for scan in raw.first_scan()..=raw.last_scan() {
             let info = raw.scan_info(scan)?;
@@ -439,21 +450,10 @@ impl ChromatogramListThermo {
             if keys.is_empty() {
                 continue;
             }
-            // read_scan_peaks: TSQ Quantum files keep flat peak records, not packets
-            let peaks = raw.with_source(|src| {
-                raw.raw.read_scan_peaks(src, scan).map_err(|e| {
-                    rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[Reader_Thermo] scan {scan}: {e}"
-                    ))
-                })
-            })?;
+            let points = raw.range_points(scan)?;
             let rt = raw.rt(scan)?;
             for (key, low, high) in keys {
-                let sum: f64 = peaks
-                    .iter()
-                    .filter(|p| p.mz >= low && p.mz <= high)
-                    .map(|p| f64::from(p.intensity))
-                    .sum();
+                let sum = sum_between(&points, low, high);
                 let (t, v) = out.entry(key).or_default();
                 t.push(rt);
                 v.push(sum);
@@ -472,8 +472,8 @@ impl ChromatogramListThermo {
         let precision = raw.filter_mass_precision;
         let range = |lo: f64, hi: f64| {
             (
-                crate::adapters::thermo::filter::fixed(lo, precision),
-                crate::adapters::thermo::filter::fixed(hi, precision),
+                rawbridge_thermo::scan_filter::fixed(lo, precision),
+                rawbridge_thermo::scan_filter::fixed(hi, precision),
             )
         };
         let wanted = range(low, high);
@@ -490,19 +490,7 @@ impl ChromatogramListThermo {
             {
                 continue;
             }
-            let packet = raw.with_source(|src| {
-                raw.raw.read_scan(src, scan).map_err(|e| {
-                    rawbridge_msdata::io::Error::Unsupported(format!(
-                        "[Reader_Thermo] scan {scan}: {e}"
-                    ))
-                })
-            })?;
-            let sum: f64 = packet
-                .peaks
-                .iter()
-                .filter(|p| p.mz >= low && p.mz <= high)
-                .map(|p| f64::from(p.intensity))
-                .sum();
+            let sum = sum_between(&raw.range_points(scan)?, low, high);
             t.push(raw.rt(scan)?);
             v.push(sum);
         }
@@ -742,7 +730,7 @@ fn analog_channel(
 
 /// `value` rounded as the filter string prints it.
 fn round_to(value: f64, precision: usize) -> rawbridge_msdata::io::Result<f64> {
-    crate::adapters::thermo::filter::fixed(value, precision)
+    rawbridge_thermo::scan_filter::fixed(value, precision)
         .parse()
         .map_err(|_| {
             rawbridge_msdata::io::Error::Unsupported(format!(

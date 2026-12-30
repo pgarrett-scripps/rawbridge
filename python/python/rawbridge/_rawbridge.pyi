@@ -233,7 +233,7 @@ class Spectrum:
         """
     @property
     def filter_string(self) -> str | None:
-        """The Thermo filter string, or another vendor's description of the scan."""
+        """The Thermo filter string, as in msconvert, or another vendor's scan description."""
     @property
     def mass_analyzer(self) -> MassAnalyzer | None:
         """The analyzer that recorded the spectrum; `None` when the file does not say."""
@@ -287,7 +287,7 @@ class Precursor:
         """The charge state, when known."""
     @property
     def intensity(self) -> float | None:
-        """The precursor's intensity, when the file has it."""
+        """The precursor's intensity, when the file has it. Always None for Thermo files."""
     @property
     def ion_mobility(self) -> IonMobility | None:
         """The precursor's ion mobility, when the file has it.
@@ -303,7 +303,10 @@ class Precursor:
         """Collision energy in eV, or normalized (see `collision_energy_is_normalized`)."""
     @property
     def collision_energy_is_normalized(self) -> bool:
-        """Whether `collision_energy` is a normalized collision energy (Thermo NCE)."""
+        """Whether `collision_energy` is a normalized collision energy (Thermo NCE).
+
+        False also when a Thermo file does not say: ion trap CID (35) and HCD of older instruments.
+        """
     @property
     def spectrum_ref(self) -> str | None:
         """The native id of the precursor's spectrum, for `Run.find`."""

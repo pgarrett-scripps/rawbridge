@@ -32,6 +32,8 @@ pub(crate) struct ThermoBackend {
     /// Scans in the file, by type, and the SIM scans left out.
     by_type: std::collections::BTreeMap<String, usize>,
     sim_left_out: usize,
+    /// Spectra of the photodiode array detectors.
+    pda_spectra: usize,
     /// The instrument model as pwiz parses it, and the last analyzer of each instrument
     /// configuration msconvert writes for it (for `Spectrum::mass_analyzer`).
     pwiz_model: rawbridge_thermo::pwiz::InstrumentModelType,
@@ -148,6 +150,7 @@ impl ThermoBackend {
             }
             scans.push(idx);
         }
+        let pda_spectra = pda_spectra(&raw, &mut source);
         let msconvert = match settings.precursors {
             crate::ThermoPrecursors::Reader => None,
             crate::ThermoPrecursors::Msconvert => Some(msconvert_list(path)?),
@@ -171,6 +174,7 @@ impl ThermoBackend {
             surveys,
             by_type,
             sim_left_out,
+            pda_spectra,
             pwiz_model,
             configured_analyzers,
             #[cfg(feature = "thermo-msconvert")]
@@ -296,6 +300,13 @@ impl Backend for ThermoBackend {
                 "SIM scans (thermo.include_sim = false; msconvert reports them as chromatograms)"
                     .into(),
                 self.sim_left_out,
+            );
+        }
+        if self.pda_spectra > 0 {
+            report.excluded.insert(
+                "spectra of a photodiode array (PDA) detector (rawbridge convert writes them)"
+                    .into(),
+                self.pda_spectra,
             );
         }
         let kinds: Vec<String> = self
@@ -447,17 +458,28 @@ impl ThermoBackend {
                     index,
                     message: e.to_string(),
                 })?;
-            // msconvert writes a normalized collision energy as electronvolts; the reader knows.
-            let normalized = s
-                .precursors
-                .first()
-                .filter(|p| p.collision_energy_is_normalized)
-                .and_then(|p| p.collision_energy);
+            let native = s.precursors.first().and_then(|p| p.collision_energy);
             s.precursors = crate::msc::convert(&m).precursors;
+            let scan = *self.scans.get(index).unwrap_or(&u32::MAX);
+            let first = self.raw.run_header.sample_info.first_scan_number;
+            let trailer = first
+                .checked_add(scan)
+                .and_then(|n| self.raw.scan_trailer(n));
             for p in &mut s.precursors {
-                p.collision_energy_is_normalized = normalized
-                    .zip(p.collision_energy)
-                    .is_some_and(|(a, b)| (a - b).abs() < 0.01);
+                use Dissociation::{Etd, Hcd, SupplementalHcd};
+                // msconvert writes the ETD reaction time as the collision energy of EThcD and ETciD.
+                if p.activation.contains(&Etd) {
+                    p.collision_energy = native;
+                }
+                // It writes a normalized collision energy as electronvolts; the trailer knows.
+                let hcd = p
+                    .activation
+                    .iter()
+                    .any(|a| matches!(a, Hcd | SupplementalHcd));
+                p.collision_energy_is_normalized = hcd
+                    && trailer
+                        .zip(p.collision_energy)
+                        .is_some_and(|(t, energy)| t.is_normalized(energy));
             }
         }
         Ok((s, remarks))
@@ -558,6 +580,30 @@ impl ThermoBackend {
     }
 }
 
+/// The number of spectra of the run's photodiode array detectors: device type 3 in the controller
+/// table (MSV000096510).
+fn pda_spectra(raw: &RawFileReader, source: &mut BufReader<File>) -> usize {
+    const PDA: u32 = 3;
+    let types = &raw.raw_file_info.preamble.controller_types;
+    if !types.contains(&PDA) {
+        return 0;
+    }
+    match raw.controllers(source) {
+        Ok(controllers) => controllers
+            .iter()
+            .filter(|c| types.get(c.index) == Some(&PDA) && c.last_scan >= c.first_scan)
+            .map(|c| (c.last_scan - c.first_scan) as usize + 1)
+            .sum(),
+        // no mass spectrum needs it
+        Err(e) => {
+            crate::print_warning(&format!(
+                "the spectra of a photodiode array (PDA) detector are left out and not counted: {e}"
+            ));
+            0
+        }
+    }
+}
+
 /// msconvert's native id of a scan.
 fn native_id(scan_number: u32) -> String {
     format!("controllerType=0 controllerNumber=1 scan={scan_number}")
@@ -590,17 +636,12 @@ fn from_metadata(m: &ScanMetadata, mode: Option<ScanMode>) -> Spectrum {
         scan_window: (m.high_mz > 0.0).then_some((m.low_mz, m.high_mz)),
         filter_string: m.filter.clone(),
         mass_analyzer: None,
-        precursors: m
-            .precursor
-            .as_ref()
-            .map(|p| precursor(p, m.filter.as_deref()))
-            .into_iter()
-            .collect(),
+        precursors: m.precursor.as_ref().map(precursor).into_iter().collect(),
         metadata_only: false,
     }
 }
 
-fn precursor(p: &PrecursorInfo, filter: Option<&str>) -> Precursor {
+fn precursor(p: &PrecursorInfo) -> Precursor {
     let half = p.isolation_width.map(|w| w / 2.0);
     Precursor {
         selected_mz: p.selected_mz.or(p.target_mz),
@@ -610,26 +651,29 @@ fn precursor(p: &PrecursorInfo, filter: Option<&str>) -> Precursor {
         charge: p.charge.filter(|&c| c != 0),
         intensity: None,
         ion_mobility: None,
-        activation: activation(p, filter),
+        activation: activation(p),
         collision_energy: p.collision_energy,
         collision_energy_is_normalized: p.ce_is_nce,
         spectrum_ref: p.master_scan_number.map(native_id),
     }
 }
 
-/// Dissociation from the reader's activation code, disambiguated by the filter string the way
-/// the filter itself is written (`@cid`, `@hcd`, `@etd`, `@etd..@hcd`).
-fn activation(p: &PrecursorInfo, filter: Option<&str>) -> Vec<Dissociation> {
+/// The dissociation methods of the reader's activation.
+fn activation(p: &PrecursorInfo) -> Vec<Dissociation> {
     use rawbridge_thermo::Activation as A;
-    let in_filter = |tag: &str| filter.is_some_and(|f| f.contains(tag));
     match p.activation {
         Some(A::HCD) => vec![Dissociation::Hcd],
-        Some(A::CID) if in_filter("@hcd") => vec![Dissociation::Hcd],
         Some(A::CID) => vec![Dissociation::Cid],
         Some(A::ETD) => vec![Dissociation::Etd],
         Some(A::ECD) => vec![Dissociation::Ecd],
         Some(A::ETciD) => vec![Dissociation::Etd, Dissociation::SupplementalCid],
         Some(A::EThcD) => vec![Dissociation::Etd, Dissociation::SupplementalHcd],
+        Some(A::UVPD) => vec![Dissociation::Uvpd],
+        Some(A::IRMPD) => vec![Dissociation::Irmpd],
+        // msconvert writes no term for it
+        Some(A::PTR) => vec![Dissociation::Other(
+            "proton transfer charge reduction".into(),
+        )],
         Some(A::Unknown(code)) => vec![Dissociation::Other(format!(
             "thermo activation code {code}"
         ))],

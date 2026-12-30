@@ -120,6 +120,14 @@ pub enum Activation {
     ETciD,
     /// Electron capture dissociation, from the reaction tag 5 (LTQ FT, version 62).
     ECD,
+    /// Proton transfer charge reduction, from the reaction tag 17 (MassIVE MSV000092002).
+    PTR,
+    /// Ultraviolet photodissociation, from the reaction tag 23 (MassIVE MSV000102883).
+    UVPD,
+    /// Infrared multiphoton dissociation, from the reaction tag 29 (MassIVE MSV000099804, two
+    /// Orbitrap Chromium runs named for it). msconvert calls it `modeC` in the filter string and CID
+    /// in the activation.
+    IRMPD,
     /// A non-zero byte-24 code with no established meaning. Holds the raw byte.
     Unknown(u8),
 }
@@ -304,6 +312,9 @@ impl Activation {
             Self::EThcD => "ethcd",
             Self::ETciD => "etcid",
             Self::ECD => "ecd",
+            Self::PTR => "ptr",
+            Self::UVPD => "uvpd",
+            Self::IRMPD => "irmpd",
             Self::Unknown(_) => "unknown",
         }
     }

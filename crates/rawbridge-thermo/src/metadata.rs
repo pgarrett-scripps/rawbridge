@@ -149,42 +149,69 @@ impl<'a> ScanParams<'a> {
         self.0.get_f64("MS2 Isolation Offset:")
     }
 
-    /// Activation energy (eV or %) for the primary activation step.
+    /// Activation energy (eV or %) of an HCD step, from the trailer.
     ///
-    /// NCE (normalized collision energy) labels are checked first, so a scan
-    /// that carries both reports its NCE value. The eV label is used only when
-    /// no NCE label is present. [`Self::activation_energy_is_nce`] says which
-    /// kind was found. Zero is skipped as "not set".
-    ///
-    /// Label priority:
-    /// 1. `"HCD Energy:"` / `"HCD Energy V:"` - NCE, string form
-    /// 2. `"HCD Energy eV:"` - eV
+    /// `"HCD Energy:"` holds the energy as the method states it, normalized or absolute
+    /// ([`Self::activation_energy_is_nce`]); for a stepped energy it lists the steps, and this is their
+    /// mean, as in msconvert's filter strings. Without it, the volts applied: `"HCD Energy eV:"`
+    /// (Q Exactive) or `"HCD Energy V:"` (Tribrid, Exploris, Astral). Zero and negative values are
+    /// skipped as "not set".
     pub fn activation_energy(&self) -> Option<f64> {
-        if let Some(v) = self.nce() {
-            return Some(v);
-        }
-        self.0.get_f64("HCD Energy eV:").filter(|&v| v > 0.0)
+        self.stated_energy()
+            .or_else(|| self.applied_energy())
+            .map(|(_, mean)| mean)
     }
 
     /// Whether the value returned by [`Self::activation_energy`] is a normalized
     /// collision energy (NCE, dimensionless %) rather than an absolute eV value.
     ///
-    /// Returns `true` when `activation_energy` found a value from an NCE label
-    /// (`HCD Energy:` or `HCD Energy V:`). Returns `false` when only the eV
-    /// label was present or no energy was found.
+    /// The instrument writes the volts it applied beside the energy the method states: another number
+    /// for an NCE (27.00 and 15.78, PRIDE PXD055586), the same for an absolute energy (5.00 and 5.0
+    /// at m/z 16500, MassIVE MSV000100579). `false` when they are equal, which an NCE can be by
+    /// chance: [`ScanTrailer::activation_energy_is_nce`] looks at the whole file.
     pub fn activation_energy_is_nce(&self) -> bool {
-        self.nce().is_some()
+        self.stated_energy().is_some() && !self.energy_labels_equal()
     }
 
-    /// First positive NCE value from the string-typed NCE labels. Zero is the
-    /// "not set" sentinel and is skipped.
-    fn nce(&self) -> Option<f64> {
-        ["HCD Energy:", "HCD Energy V:"].iter().find_map(|label| {
-            self.0
-                .get_string(label)
-                .and_then(|s| s.trim().trim_end_matches('%').parse::<f64>().ok())
-                .filter(|&v| v > 0.0)
-        })
+    /// `"HCD Energy:"` as (first step, mean of the steps).
+    fn stated_energy(&self) -> Option<(f64, f64)> {
+        self.energy("HCD Energy:")
+    }
+
+    /// The volts applied, as (first step, mean of the steps).
+    fn applied_energy(&self) -> Option<(f64, f64)> {
+        self.energy("HCD Energy eV:")
+            .or_else(|| self.energy("HCD Energy V:"))
+    }
+
+    /// Whether the trailer states the same energy as it applied.
+    fn energy_labels_equal(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 0.005;
+        self.stated_energy()
+            .zip(self.applied_energy())
+            .is_some_and(|(a, b)| near(a.0, b.0) && near(a.1, b.1))
+    }
+
+    /// First step and mean of an energy label: a number, or text with one number or a comma-separated
+    /// list. `None` unless every number is positive.
+    fn energy(&self, label: &str) -> Option<(f64, f64)> {
+        let Some(text) = self.0.get_string(label) else {
+            let value = self.0.get_f64(label)?;
+            return (value > 0.0).then_some((value, value));
+        };
+        let (mut first, mut sum, mut n) = (0.0, 0.0, 0.0);
+        for step in text.split(',') {
+            let step = step.trim().trim_end_matches('%').parse::<f64>().ok()?;
+            if !(step.is_finite() && step > 0.0) {
+                return None;
+            }
+            if n == 0.0 {
+                first = step;
+            }
+            sum += step;
+            n += 1.0;
+        }
+        (n > 0.0).then_some((first, sum / n))
     }
 
     /// Supplemental activation energy for EThcD scans (the HCD component),
@@ -342,10 +369,24 @@ impl<'a> ScanParams<'a> {
 
     /// SPS (Synchronous Precursor Selection) mass for MS3 channel N (0-based index).
     ///
-    /// SPS masses are stored as `"SPS Mass 1:"`, `"SPS Mass 2:"`, ... (1-based).
+    /// SPS masses are stored as `"SPS Mass 1:"`, `"SPS Mass 2:"`, ... (1-based; PRIDE PXD070496), or in
+    /// newer Tribrid files as one list in `"SPS Masses:"` and `"SPS Masses Continued:"` (PXD016766).
     pub fn sps_mass(&self, channel: usize) -> Option<f32> {
         let label = format!("SPS Mass {}:", channel + 1);
-        self.0.get_f32(&label)
+        self.0.get_f32(&label).or_else(|| {
+            let mass = self.listed_sps_masses().nth(channel)?;
+            mass.parse().ok()
+        })
+    }
+
+    /// The entries of `"SPS Masses:"` and `"SPS Masses Continued:"`.
+    fn listed_sps_masses(&self) -> impl Iterator<Item = &str> {
+        ["SPS Masses:", "SPS Masses Continued:"]
+            .into_iter()
+            .filter_map(|label| self.0.get_string(label))
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|mass| !mass.is_empty())
     }
 
     /// Conversion parameter A (Orbitrap m/z conversion polynomial).
@@ -385,9 +426,7 @@ impl<'a> ScanParams<'a> {
 
     /// HCD energy string - raw value as stored (may be `"28.00"`, `"28%"`, or `"N/A"`).
     pub fn hcd_energy(&self) -> Option<&str> {
-        self.0
-            .get_string("HCD Energy:")
-            .or_else(|| self.0.get_string("HCD Energy V:"))
+        self.0.get_string("HCD Energy:")
     }
 }
 
@@ -422,8 +461,15 @@ pub struct ScanTrailer {
     pub charge_state: Option<i32>,
     /// [`ScanParams::activation_energy`].
     pub activation_energy: Option<f64>,
-    /// [`ScanParams::activation_energy_is_nce`].
+    /// Whether `activation_energy` is a normalized collision energy: the trailer states another number
+    /// than the volts applied ([`ScanParams::activation_energy_is_nce`]), or the same number in a
+    /// file where other scans have two. An NCE equals its volts by chance near m/z 500 (PRIDE
+    /// PXD003558: 27.00 and 27.00 in 169 scans of 21,000).
     pub activation_energy_is_nce: bool,
+    /// The trailer states the same energy as it applied.
+    energy_labels_equal: bool,
+    /// The scan isolated several SPS masses.
+    pub several_sps_masses: bool,
     /// [`ScanParams::supplemental_activation_energy`].
     pub supplemental_activation_energy: Option<f64>,
     /// [`ScanParams::master_scan_number`].
@@ -461,6 +507,9 @@ impl ScanTrailer {
             charge_state: params.charge_state(),
             activation_energy: params.activation_energy(),
             activation_energy_is_nce: params.activation_energy_is_nce(),
+            energy_labels_equal: params.energy_labels_equal(),
+            several_sps_masses: params.listed_sps_masses().nth(1).is_some()
+                || record.get_f32("SPS Mass 2:").is_some_and(|mz| mz > 0.0),
             supplemental_activation_energy: params.supplemental_activation_energy(),
             master_scan_number: params.master_scan_number(),
             ion_injection_time_ms: params.ion_injection_time_ms(),
@@ -472,6 +521,25 @@ impl ScanTrailer {
             method_scan_segment: crate::instrument_method::trailer_id(record, "Scan Segment:"),
             method_scan_event: crate::instrument_method::trailer_id(record, "Scan Event:"),
         }
+    }
+
+    /// Settle `activation_energy_is_nce` for the scans whose two energies are equal, from the other
+    /// scans of the file.
+    pub(crate) fn settle_energy_units(trailers: &mut [ScanTrailer]) {
+        if trailers.iter().any(|t| t.activation_energy_is_nce) {
+            for t in trailers.iter_mut().filter(|t| t.energy_labels_equal) {
+                t.activation_energy_is_nce = true;
+            }
+        }
+    }
+
+    /// Whether `energy`, an HCD energy of this scan, is a normalized collision energy: the one the
+    /// trailer states as such.
+    pub fn is_normalized(&self, energy: f64) -> bool {
+        self.activation_energy_is_nce
+            && self
+                .activation_energy
+                .is_some_and(|stated| (stated - energy).abs() < 0.01)
     }
 
     /// Center of the isolation window, from the precursor m/z the scan event
@@ -897,13 +965,17 @@ mod tests {
         let params = ScanParams(&ev);
         assert_eq!(params.activation_energy(), Some(45.0));
         assert!(!params.activation_energy_is_nce());
-        // A percent sign is stripped from either NCE spelling.
-        for label in ["HCD Energy:", "HCD Energy V:"] {
-            let percent = record_of(&[(label, GenericValue::String("30%".into()))]);
-            let params = ScanParams(&percent);
-            assert_eq!(params.activation_energy(), Some(30.0), "{label}");
-            assert!(params.activation_energy_is_nce(), "{label}");
-        }
+        // A percent sign is stripped.
+        let percent = record_of(&[("HCD Energy:", GenericValue::String("30%".into()))]);
+        let params = ScanParams(&percent);
+        assert_eq!(params.activation_energy(), Some(30.0));
+        assert!(params.activation_energy_is_nce());
+        // "HCD Energy V:" is the voltage, not an NCE.
+        let volts = record_of(&[("HCD Energy V:", GenericValue::String("15.78".into()))]);
+        let params = ScanParams(&volts);
+        assert_eq!(params.activation_energy(), Some(15.78));
+        assert!(!params.activation_energy_is_nce());
+        assert_eq!(params.hcd_energy(), None);
         // 0.0 is the "not set" sentinel, so the eV label answers instead.
         let zero = record_of(&[
             ("HCD Energy:", GenericValue::String("0.00".into())),
@@ -912,6 +984,71 @@ mod tests {
         let params = ScanParams(&zero);
         assert_eq!(params.activation_energy(), Some(35.0));
         assert!(!params.activation_energy_is_nce());
+    }
+
+    /// The label pairs of the public files: what the method states, and the volts applied.
+    #[test]
+    fn energy_is_normalized_when_the_stated_one_is_not_the_applied_one() {
+        let text = |s: &str| GenericValue::String(s.into());
+        let trailer = |stated: &str, label: &str, applied: GenericValue| {
+            let record = record_of(&[("HCD Energy:", text(stated)), (label, applied)]);
+            ScanTrailer::from_params(&ScanParams(&record))
+        };
+        let (ev, v) = ("HCD Energy eV:", "HCD Energy V:");
+        for (stated, label, applied, energy, normalized) in [
+            ("27.00", v, text("15.78"), 27.0, true),
+            (
+                "15.00,30.00,45.00",
+                ev,
+                GenericValue::Float64(19.67),
+                30.0,
+                true,
+            ),
+            // one step equals its volts, and so do the means
+            ("10.0,20.0,30.0", v, text("12.9,20.0,27.1"), 20.0, true),
+            ("5.00", ev, GenericValue::Float64(5.0), 5.0, false),
+            ("10.0,20.0,30.0", v, text("10.0,20.0,30.0"), 20.0, false),
+        ] {
+            let mut one = [trailer(stated, label, applied)];
+            ScanTrailer::settle_energy_units(&mut one);
+            assert_eq!(one[0].activation_energy, Some(energy), "{stated}");
+            assert_eq!(one[0].is_normalized(energy), normalized, "{stated}");
+            assert!(!one[0].is_normalized(energy + 1.0));
+        }
+        // Equal by chance (PXD003558): the other scans of the file tell.
+        let mut run = [
+            trailer("27.00", ev, GenericValue::Float64(27.0003)),
+            trailer("27.00", ev, GenericValue::Float64(25.2)),
+        ];
+        assert!(!run[0].activation_energy_is_nce);
+        ScanTrailer::settle_energy_units(&mut run);
+        assert!(run.iter().all(|t| t.activation_energy_is_nce));
+        // no HCD energy: "N/A", "", "-1"
+        for stated in ["N/A", "", "-1", "0.00", "10.0,,20.0"] {
+            let t = trailer(stated, v, text(""));
+            assert_eq!(
+                (t.activation_energy, t.activation_energy_is_nce),
+                (None, false)
+            );
+        }
+    }
+
+    #[test]
+    fn sps_masses_are_read_from_either_layout() {
+        let list = record_of(&[
+            ("SPS Masses:", GenericValue::String("469.16,486.20,".into())),
+            (
+                "SPS Masses Continued:",
+                GenericValue::String("936.45,".into()),
+            ),
+        ]);
+        let params = ScanParams(&list);
+        assert_eq!(params.sps_mass(0), Some(469.16));
+        assert_eq!(params.sps_mass(2), Some(936.45));
+        assert_eq!(params.sps_mass(3), None);
+        assert!(ScanTrailer::from_params(&params).several_sps_masses);
+        let one = record_of(&[("SPS Masses:", GenericValue::String("1075.00,".into()))]);
+        assert!(!ScanTrailer::from_params(&ScanParams(&one)).several_sps_masses);
     }
 
     #[test]

@@ -138,8 +138,10 @@ fn last_stage(event: &ScanEvent, level: u32) -> Option<&Reaction> {
     event.reactions.get(level.checked_sub(2)? as usize)
 }
 
-/// Isolation width of the last stage of an MS3 or higher scan. The trailer
-/// has the MS2 stage's only ("MS2 Isolation Width:"). In format 66 the reaction
+/// Isolation width of the last stage of an MS3 or higher scan, or of a window of
+/// a multiplexed MS2 scan. The trailer has the MS2 stage's only ("MS2 Isolation
+/// Width:"), and for a multiplexed scan the span of all windows (270.12 for four of
+/// 5 m/z in ProteoWizard's FT-HCD-MSX.raw). In format 66 the reaction
 /// has it as a double: the first reaction's equals the trailer's (PRIDE
 /// PXD021708 and PXD016766, MassIVE MSV000095009, ProteoWizard's
 /// IT-HCD-SPS.raw), the second's the method's window for the second isolation
@@ -152,6 +154,13 @@ fn last_stage_width(reaction: &Reaction, version: u32) -> Option<f64> {
     (version == 66 && width.is_finite() && width > 0.0).then_some(width)
 }
 
+/// Whether the trailer's monoisotopic m/z of an MS3 or higher scan is of the ion `reaction` isolated:
+/// ProteoWizard's limits for a narrow window (SpectrumList_Thermo.cpp, "due to Thermo firmware bug").
+/// Outside them in 91 of 38,774 MS3 scans of PXD021708.
+fn near_isolation(mz: f64, reaction: &Reaction) -> bool {
+    (-3.0..=2.5).contains(&(mz - reaction.precursor_mz))
+}
+
 /// How far back [`derived_master`] looks for the triggering scan.
 const MASTER_SEARCH_SCANS: u32 = 5000;
 
@@ -162,19 +171,28 @@ fn event_level(event: &ScanEvent) -> u32 {
 /// The scan that triggered the level-`level` scan at index `idx` when the
 /// trailer names none: the nearest earlier scan one level lower. An MSn
 /// scan (n > 2) prefers the nearest MS(n-1) scan of the same cycle whose
-/// first reaction isolated the same precursor.
+/// first reaction isolated the same precursor. An MS2 scan prefers a survey scan
+/// over its ion's m/z among those recorded together, with no MSn scan between; a
+/// zoom scan is none (PRIDE PXD000187, an LCQ: survey, zoom, MS2).
 fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -> Option<u32> {
     let parent_level = level.checked_sub(1).filter(|&l| l > 0)?;
-    let target = (parent_level > 1)
-        .then(|| events.get(idx as usize)?.reactions.first())
-        .flatten()
+    let target = events
+        .get(idx as usize)
+        .and_then(|e| e.reactions.first())
         .map(|r| r.precursor_mz);
     let mut nearest = None;
     for j in (idx.saturating_sub(MASTER_SEARCH_SCANS)..idx).rev() {
         let event = events.get(j as usize)?;
         let found = event_level(event);
         if found == parent_level {
+            if event.preamble.scan_type() == Some(crate::ScanType::Zoom) {
+                continue;
+            }
             let matches = target.is_none_or(|mz| {
+                if parent_level == 1 {
+                    let mut ranges = event.fraction_collectors.iter();
+                    return ranges.any(|r| (r.low_mz..=r.high_mz).contains(&mz));
+                }
                 event
                     .reactions
                     .first()
@@ -184,7 +202,7 @@ fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -
                 return first_scan.checked_add(j);
             }
             nearest = nearest.or(first_scan.checked_add(j));
-        } else if found < parent_level {
+        } else if found < parent_level || (parent_level == 1 && nearest.is_some()) {
             break;
         }
     }
@@ -199,8 +217,12 @@ fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -
 /// Returns `None` if `idx` is out of
 /// range. Every scan above MS1 has a precursor: the ion isolated for the scan's
 /// last stage, so for an MS3 scan the MS2 fragment. For multiplexed (MSX) and
-/// SPS scans it is the first of the ions isolated together. Every reaction
-/// remains available in `raw.scan_events`.
+/// SPS scans it is the first of the ions isolated together, without a charge:
+/// the trailer has one charge for all. Every reaction remains available in
+/// `raw.scan_events`.
+///
+/// Activation and collision energy are those of that stage, as msconvert has them;
+/// `ce_is_nce` says that the trailer states the energy as a normalized one.
 pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
     if idx >= raw.num_scans {
         return None;
@@ -236,47 +258,56 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
 
     let precursor = if level > 1 {
         let info = if let Some(reaction) = srm_reaction {
+            let (activation, energy) =
+                event.map_or((None, None), |e| e.stage_activation(2, raw.version));
             PrecursorInfo {
                 target_mz: Some(reaction.precursor_mz),
                 selected_mz: Some(reaction.precursor_mz),
                 isolation_width: None,
                 charge: None,
-                collision_energy: (reaction.energy > 0.0).then_some(reaction.energy),
+                collision_energy: energy,
                 ce_is_nce: false,
                 master_scan_number: None,
-                activation: event.and_then(|e| e.qualified_activation(raw.version)),
+                activation,
                 analyzer: raw.scan_analyzer(idx as usize),
             }
         } else {
             let reaction = event.and_then(|e| last_stage(e, level));
+            // Several ions isolated together: the trailer's isolation width, m/z and charge are not
+            // the first one's. The charge of an SPS scan fits its first mass no better than another
+            // scan's would (PXD016766: 106 of 1928 above the precursor's mass, 81 to 95 shuffled).
+            let multiplexed = level == 2 && !event.is_some_and(one_precursor);
+            let several =
+                multiplexed || (level > 2 && trailer.is_some_and(|t| t.several_sps_masses));
             let (tm, sm) = precursor_masses(
                 trailer
                     .filter(|_| level == 2)
                     .and_then(|t| t.isolation_target_mz),
-                trailer.and_then(|t| t.monoisotopic_mz),
+                trailer
+                    .filter(|_| !several)
+                    .and_then(|t| t.monoisotopic_mz)
+                    .filter(|&mz| level == 2 || reaction.is_some_and(|r| near_isolation(mz, r))),
                 reaction.map(|r| match trailer {
-                    Some(t) if level == 2 && event.is_some_and(one_precursor) => {
-                        t.isolation_center_mz(r.precursor_mz)
-                    }
+                    Some(t) if level == 2 && !multiplexed => t.isolation_center_mz(r.precursor_mz),
                     _ => r.precursor_mz,
                 }),
             );
-            let iw = if level == 2 {
+            let iw = if level == 2 && !multiplexed {
                 trailer.and_then(|t| t.isolation_width_mz)
             } else {
                 reaction.and_then(|r| last_stage_width(r, raw.version))
             };
-            let ch = trailer.and_then(|t| t.charge_state).filter(|&z| z > 0);
-            let ae_from_params = trailer
-                .and_then(|t| t.activation_energy)
-                .filter(|&e| e > 0.0)
-                // "HCD Energy:" is an earlier stage's where the last one is not HCD
-                // (IT-HCD-SPS.raw: 27 for `599.77@hcd27.00 677.31@cid33.00`).
-                .filter(|&e| level == 2 || reaction.is_some_and(|r| (r.energy - e).abs() < 0.01));
-            let ae_is_nce =
-                ae_from_params.is_some() && trailer.is_some_and(|t| t.activation_energy_is_nce);
-            // Reaction energy has no qualified unit, so only labeled values are exported.
-            let ae = ae_from_params;
+            let ch = trailer
+                .filter(|_| !several)
+                .and_then(|t| t.charge_state)
+                .filter(|&z| z > 0);
+            let (activation, energy) = match event {
+                Some(e) if reaction.is_some() => e.stage_activation(level, raw.version),
+                // no reaction: the trailer's energy
+                _ => (None, trailer.and_then(|t| t.activation_energy)),
+            };
+            let hcd = matches!(activation, None | Some(Activation::HCD | Activation::EThcD));
+            let is_nce = |energy| hcd && trailer.is_some_and(|t| t.is_normalized(energy));
             let master = trailer
                 .and_then(|t| t.master_scan_number)
                 .filter(|&n| n > 0)
@@ -288,10 +319,10 @@ pub fn scan_metadata(raw: &RawFileReader, idx: u32) -> Option<ScanMetadata> {
                 selected_mz: sm,
                 isolation_width: iw,
                 charge: ch,
-                collision_energy: ae,
-                ce_is_nce: ae_is_nce,
+                collision_energy: energy,
+                ce_is_nce: energy.is_some_and(is_nce),
                 master_scan_number: master,
-                activation: event.and_then(|e| e.qualified_activation(raw.version)),
+                activation,
                 analyzer: raw.scan_analyzer(idx as usize),
             }
         };
@@ -1053,6 +1084,36 @@ mod tests {
         assert_eq!(master(6), Some(15));
         // No same-precursor MS2 in the cycle: the nearest one.
         assert_eq!(master(7), Some(16));
+    }
+
+    #[test]
+    fn derived_master_is_a_survey_scan_over_the_ion() {
+        let survey = |low_mz: f64, high_mz: f64, scan_type: u8| {
+            let mut e = event(1, None);
+            std::sync::Arc::make_mut(&mut e.preamble.bytes)[7] = scan_type;
+            e.fraction_collectors = vec![crate::scan_event::FractionCollector { low_mz, high_mz }];
+            e
+        };
+        // as PXD000187: survey, zoom of 699.74, its MS2, zoom of 458.96, its MS2; then two surveys
+        let events = [
+            survey(300.0, 1600.0, 0),
+            survey(695.0, 705.0, 1),
+            event(2, Some(699.74)),
+            survey(454.0, 464.0, 1),
+            event(2, Some(458.96)),
+            survey(300.0, 700.0, 0),
+            survey(700.0, 1600.0, 0),
+            event(2, Some(500.0)),
+            event(2, Some(900.0)),
+            // outside both
+            event(2, Some(200.0)),
+        ];
+        let master = |idx| derived_master(&events, 1, idx, 2);
+        assert_eq!([master(2), master(4)], [Some(1), Some(1)]);
+        assert_eq!(
+            [master(7), master(8), master(9)],
+            [Some(6), Some(7), Some(7)]
+        );
     }
 
     #[test]
