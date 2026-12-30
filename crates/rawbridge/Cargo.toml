@@ -98,6 +98,10 @@ required-features = ["rayon"]
 # The adapters' tests, each behind its vendor feature.
 
 [[test]]
+name = "agilent_library"
+required-features = ["agilent"]
+
+[[test]]
 name = "agilent_public_data"
 required-features = ["agilent"]
 

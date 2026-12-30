@@ -590,14 +590,49 @@ impl Backend for MscBackend {
 }
 
 impl MscBackend {
+    #[cfg(feature = "agilent")]
+    fn agilent(&self) -> Option<&crate::adapters::agilent::SpectrumListAgilent> {
+        self.unfiltered.as_any().downcast_ref()
+    }
+
+    /// Whether msconvert's reader leaves out, in a read without peaks, metadata that it computes
+    /// from the peaks it decodes anyway: the base peak of Agilent ion mobility spectra.
+    fn computes_metadata_from_peaks(&self) -> bool {
+        #[cfg(feature = "agilent")]
+        if let Some(list) = self.agilent() {
+            return list.has_ion_mobility();
+        }
+        false
+    }
+
+    /// Take out what msconvert writes of a spectrum in place of a value the file does not have.
+    #[allow(unused_variables)]
+    fn correct(&self, index: usize, s: &mut Spectrum) {
+        #[cfg(feature = "agilent")]
+        if let Some(list) = self.agilent() {
+            let energy_unknown = list.energy_unknown(index);
+            for precursor in &mut s.precursors {
+                // the total ion current of the MS/MS scan itself
+                precursor.intensity = None;
+                if energy_unknown {
+                    precursor.collision_energy = None;
+                }
+            }
+        }
+    }
+
     /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
         // The peak picking filter decodes and picks even at this detail level, as pwiz's does.
         let list = if peaks { &self.list } else { &self.unfiltered };
         let s = list
-            .spectrum(index, peaks)
+            .spectrum(index, peaks || self.computes_metadata_from_peaks())
             .map_err(|e| self.spectrum_error(index, e.to_string()))?;
         let mut out = convert(&s);
+        self.correct(index, &mut out);
+        if !peaks {
+            out.clear_peaks();
+        }
         out.metadata_only = !peaks;
         let remarks = crate::Remarks {
             picked: peaks && self.is_picked(&s),
@@ -633,6 +668,7 @@ impl Source for MscChromatograms {
         let c = list
             .chromatogram(index, true)
             .map_err(|e| error(e.to_string()))?;
+        #[allow(unused_mut)] // changed below for some vendors only
         let mut c = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
         #[cfg(feature = "sciex")]
         if let Some(stated) = list
@@ -642,12 +678,25 @@ impl Source for MscChromatograms {
         {
             c.unit = unit_named(stated);
         }
+        #[cfg(feature = "agilent")]
+        if let Some(agilent) = list
+            .as_any()
+            .downcast_ref::<crate::adapters::agilent::ChromatogramListAgilent>()
+        {
+            if let Some((values, unit)) = agilent.recorded(index) {
+                c.values = values;
+                c.unit = unit_named(&unit);
+            }
+            if agilent.energy_unknown(index) {
+                c.collision_energy = None;
+            }
+        }
         Ok(c)
     }
 }
 
 /// The unit a vendor's file states as text; `None` when it states none.
-#[cfg(feature = "sciex")]
+#[cfg(any(feature = "agilent", feature = "sciex"))]
 fn unit_named(stated: &str) -> Option<ChromatogramUnit> {
     use ChromatogramUnit as U;
     let stated = stated.trim();
@@ -659,6 +708,8 @@ fn unit_named(stated: &str) -> Option<ChromatogramUnit> {
         "bar" => U::Bar,
         "pa" => U::Pascal,
         "ul/min" => U::MicrolitersPerMinute,
+        "abs" => U::AbsorbanceUnit,
+        "mau" => U::Other("milliabsorbance units".into()),
         "nl/min" => U::Other("nanoliters per minute".into()),
         "ml/min" => U::Other("milliliters per minute".into()),
         _ => U::Other(stated.to_string()),

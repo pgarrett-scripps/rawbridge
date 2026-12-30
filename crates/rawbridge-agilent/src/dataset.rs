@@ -298,6 +298,15 @@ fn frame_calibration(frames: &[FrameRecord], mass_cal: &[u8]) -> Option<Vec<f64>
     Some(mean)
 }
 
+/// The MS level of a scan: 2 for a Q-TOF All Ions scan, which is stored as MS1. Ion-mobility records
+/// have that of their frame.
+fn ms_level_of(r: &ScanRecord) -> u32 {
+    if r.frame_id.is_none() && r.is_all_ions() {
+        return 2;
+    }
+    u32::try_from(r.ms_level).unwrap_or(0)
+}
+
 impl AgilentDataset {
     /// Open a `.d` directory (or its `AcqData` directory, or a file inside `AcqData`).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -751,7 +760,7 @@ impl AgilentDataset {
     /// bins next to them, calibrated to m/z.
     fn ims_spectrum(&self, r: &ScanRecord, index: u64) -> Result<Spectrum> {
         let blk = r.blocks.first();
-        let mut sp = Self::meta_of(r, index, blk, true, false);
+        let mut sp = self.meta_of(r, index, blk, true, false);
         if blk.is_none() {
             return Ok(sp);
         }
@@ -1223,7 +1232,7 @@ impl AgilentDataset {
         // Older quadrupole files store their profile as spectrum format 2 in MSProfile.bin.
         if let Some(b) = peak.filter(|b| self.is_quad_profile(r, b)) {
             let (mz, intensity) = self.quad_profile(r, b)?;
-            let mut sp = Self::meta_of(r, index, Some(b), true, false);
+            let mut sp = self.meta_of(r, index, Some(b), true, false);
             sp.mz = mz;
             sp.intensity = intensity;
             return Ok(sp);
@@ -1258,7 +1267,7 @@ impl AgilentDataset {
             (None, (Vec::new(), Vec::new()))
         };
         let mrm_points = blk.is_some_and(|b| self.is_quad_points(b));
-        let mut sp = Self::meta_of(r, index, blk, use_profile, mrm_points);
+        let mut sp = self.meta_of(r, index, blk, use_profile, mrm_points);
         if blk.is_some_and(|b| self.is_gcms_points(b)) {
             // these blocks' MinX/MaxX are not m/z (they hold a twentieth of it)
             sp.scan_window_mz = None;
@@ -1270,13 +1279,23 @@ impl AgilentDataset {
 
     /// Spectrum metadata of scan record `r` read from block `blk` (arrays left empty).
     fn meta_of(
+        &self,
         r: &crate::layout::ScanRecord,
         index: u64,
         blk: Option<&crate::layout::SpectrumBlock>,
         use_profile: bool,
         mrm_points: bool,
     ) -> Spectrum {
-        let ms2 = r.ms_level >= 2;
+        let ms_level = ms_level_of(r);
+        let ms2 = ms_level >= 2;
+        // MRM scans with an energy per product: it is in the acquisition method, not in the record
+        let per_product = self
+            .layout
+            .fields
+            .iter()
+            .position(|f| f.name == "IsCollisionEnergyDynamic")
+            .and_then(|k| r.values.get(k))
+            .is_some_and(|&v| v != 0.0);
         let mut extra = BTreeMap::new();
         extra.insert("scan_type".into(), json!(r.scan_type));
         for (k, v) in [
@@ -1309,7 +1328,7 @@ impl AgilentDataset {
         Spectrum {
             index,
             scan_number: u64::try_from(r.scan_id).unwrap_or(0),
-            ms_level: u32::try_from(r.ms_level).unwrap_or(0),
+            ms_level,
             rt_s: Some(r.scan_time_min * 60.0),
             polarity: match r.ion_polarity {
                 Some(0) => "positive",
@@ -1320,7 +1339,7 @@ impl AgilentDataset {
             centroided: !use_profile,
             precursor_mz: r
                 .mz_of_interest
-                .filter(|&m| ms2 && m > 0.0 && !neutral_loss),
+                .filter(|&m| ms2 && m > 0.0 && !neutral_loss && !r.is_all_ions()),
             precursor_charge: r.charge_state.filter(|&z| ms2 && z > 0),
             scan_filter: None,
             total_ion_current: Some(r.tic),
@@ -1335,7 +1354,10 @@ impl AgilentDataset {
             activation: ms2.then(|| if quad { "CID" } else { "HCD" }.to_string()),
             // Negative-ion scans store the collision energy with the polarity's sign (-20 where
             // the method sets 20): the energy is its magnitude.
-            collision_energy: r.collision_energy.filter(|_| ms2).map(f64::abs),
+            collision_energy: r
+                .collision_energy
+                .filter(|_| ms2 && !per_product)
+                .map(f64::abs),
             inverse_reduced_mobility: None,
             scan_window_mz: blk
                 .and_then(|b| Some([b.min_x?, b.max_x?]))
@@ -1347,11 +1369,7 @@ impl AgilentDataset {
     }
 
     fn ms_levels(&self) -> Vec<u32> {
-        let s: BTreeSet<u32> = self
-            .records
-            .iter()
-            .map(|r| u32::try_from(r.ms_level).unwrap_or(0))
-            .collect();
+        let s: BTreeSet<u32> = self.records.iter().map(ms_level_of).collect();
         s.into_iter().collect()
     }
 

@@ -85,6 +85,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **`precursorRefine` writes the stored centroids of Agilent Q-TOF spectra,** as msconvert does. It wrote their
+  profiles.
+- **Library: Agilent values that were not what their name says.** `rawbridge convert` is unchanged.
+  - `Precursor::intensity` is `None`. It was the total ion current of the MS/MS scan, which msconvert writes there.
+  - Pump and detector traces have the values and unit of the file: a flow of 0.4 mL/min was 4e-7 microliters per
+    minute, a pressure in bar was given in pascal, and mAU was called absorbance units.
+  - The collision energy of an MRM scan or transition is `None` when the file does not say it. It was 0.
+  - A read without peaks has the base peak of an ion mobility spectrum.
 - **Library: SCIEX scans of an incomplete last cycle are counted in `ReadReport::excluded`.** An acquisition stopped within
   a cycle leaves scans that msconvert leaves out; so does the library, and it now says how many. Spectra are unchanged.
 - **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.

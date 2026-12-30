@@ -121,10 +121,17 @@ fn msconvert_mzml(
 fn run_differences(direct: &rawbridge::Run, converted: &rawbridge::Run) -> Vec<String> {
     let path = direct.path().display();
     assert_eq!(direct.len(), converted.len(), "{path}: spectrum count");
+    let agilent = rawbridge::detect(direct.path()).unwrap() == rawbridge::Format::Agilent;
     let mut differences = Vec::new();
     for i in 0..direct.len() {
         let a = direct.get(i).unwrap();
-        let b = converted.get(i).unwrap();
+        let mut b = converted.get(i).unwrap();
+        if agilent {
+            // msconvert writes the total ion current of the MS/MS scan there (agilent_library.rs)
+            for precursor in &mut b.precursors {
+                precursor.intensity = None;
+            }
+        }
         if let Some(d) = difference(&a, &b) {
             differences.push(format!("spectrum {i} ({}): {d}", a.native_id));
         } else if a.centroided != b.centroided {

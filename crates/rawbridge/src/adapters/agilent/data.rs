@@ -240,7 +240,10 @@ pub(crate) struct Transition {
     pub sim: bool,
     pub q3: f64,
     pub polarity: IonPolarity,
+    /// 0, as msconvert writes, when `energy_unknown`.
     pub collision_energy: f64,
+    /// The scans have an energy per product, and the acquisition method does not say which.
+    pub energy_unknown: bool,
     pub start: f64,
     pub end: f64,
     /// Chromatogram (time, intensity) of the transition.
@@ -257,7 +260,19 @@ pub(crate) struct Signal {
     pub kind: CVID,
     pub unit: CVID,
     pub times: Vec<f64>,
-    pub values: Vec<f32>,
+    /// The values as stored, in `stored_unit`; pwiz writes them times `factor`, in `unit`.
+    pub values: Vec<f64>,
+    pub factor: f64,
+    pub stored_unit: String,
+}
+
+impl Signal {
+    /// The values pwiz writes.
+    pub fn written(&self) -> impl Iterator<Item = f64> {
+        self.values
+            .iter()
+            .map(|&v| f64::from((v * self.factor) as f32))
+    }
 }
 
 /// The DAD spectra of `DADn.sd`/`DADn.sp`.
@@ -402,7 +417,7 @@ impl MassHunterData {
         // The only MS2 frames read are the high-energy ones of all-ions runs.
         let mut frames = self.ims.iter().flat_map(|ims| &ims.frames);
         let all_ions = frames.any(|frame| frame.ms_level == 2)
-            || self.rows.iter().any(|row| is_all_ions(&row.rec));
+            || self.rows.iter().any(|row| row.rec.is_all_ions());
         if info.acquisition == Unknown && all_ions {
             info.acquisition = Dia;
         }
@@ -556,7 +571,7 @@ impl MassHunterData {
                 warn_uncompared(mode, list, ms_model.trim(), writer.trim(), row.polarity);
             }
         };
-        warn_mode("All Ions", ALL_IONS_COMPARED, &|row| is_all_ions(&row.rec));
+        warn_mode("All Ions", ALL_IONS_COMPARED, &|row| row.rec.is_all_ions());
         warn_mode("Targeted MS/MS", TARGETED_MSMS_COMPARED, &|row| {
             row.scan_type == MSScanType::ProductIon
                 && row.rec.parent_scan_id == Some(row.rec.scan_id)
@@ -1028,6 +1043,7 @@ impl MassHunterData {
                 variants.dedup();
                 for mz in variants {
                     let mut collision_energy = first.rec.collision_energy.unwrap_or(0.0).abs();
+                    let mut energy_unknown = first.rec.collision_energy.is_none();
                     if first.dynamic_energy {
                         let segment = (
                             first.rec.time_segment_id.unwrap_or(0),
@@ -1039,6 +1055,7 @@ impl MassHunterData {
                         if nearest.is_none() {
                             without_energy = without_energy.or(Some(first.rec.scan_id));
                         }
+                        energy_unknown = nearest.is_none();
                         collision_energy = nearest.map_or(0.0, |&(_, energy)| energy.abs());
                     }
                     out.push(Transition {
@@ -1047,6 +1064,7 @@ impl MassHunterData {
                         q3: mz - MRM_Q3_OFFSET,
                         polarity: first.polarity,
                         collision_energy,
+                        energy_unknown,
                         start,
                         end,
                         times: points.iter().map(|p| p.0).collect(),
@@ -1132,6 +1150,7 @@ impl MassHunterData {
                 q3: 0.0,
                 polarity,
                 collision_energy: 0.0,
+                energy_unknown: false,
                 start: first.rec.scan_time_min,
                 end: last.rec.scan_time_min,
                 times: times.clone(),
@@ -1454,12 +1473,6 @@ fn check_fields(layout: &ScanLayout, layout_version: i32) -> Result<()> {
     }
 }
 
-/// Q-TOF All Ions: an MS1 scan at a collision energy, stored positive in both polarities (MTBLS8088);
-/// pwiz reads it as MS/MS also when the energy is negative.
-pub(crate) fn is_all_ions(r: &ScanRecord) -> bool {
-    r.ms_level == 1 && r.collision_energy.is_some_and(|e| e != 0.0)
-}
-
 /// Resolve one MSScan.bin record, failing closed on anything outside the verified conditions.
 fn classify(
     r: &ScanRecord,
@@ -1502,7 +1515,7 @@ fn classify(
     let ce = r.collision_energy.unwrap_or(0.0);
     if expected_level == 1
         && ce != 0.0
-        && !(device_type == DeviceType::QuadrupoleTimeOfFlight && is_all_ions(r))
+        && !(device_type == DeviceType::QuadrupoleTimeOfFlight && r.is_all_ions())
     {
         return Err(unsupported(format!(
             "scan {id}: MS1 scan with collision energy {ce} outside Q-TOF All Ions is not verified"
@@ -1996,7 +2009,9 @@ fn dad_signal(stem: &str, def: &SignalDef, cg: &[u8]) -> std::result::Result<Sig
         kind: MS_absorption_chromatogram,
         unit: UO_absorbance_unit,
         times: (0..v.len()).map(|i| t0 + dt * i as f64).collect(),
-        values: v.iter().map(|&x| x as f32).collect(),
+        values: v,
+        factor: 1.0,
+        stored_unit: def.unit.clone(),
     })
 }
 
@@ -2038,7 +2053,9 @@ fn pump_signal(
         kind,
         unit,
         times: (0..v.len()).map(|i| t0 + dt * i as f64).collect(),
-        values: v.iter().map(|&x| (x * factor) as f32).collect(),
+        values: v,
+        factor,
+        stored_unit: def.unit.clone(),
     }))
 }
 

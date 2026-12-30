@@ -4,9 +4,7 @@
 
 //! `SpectrumList_Agilent`.
 
-use crate::adapters::agilent::data::{
-    BlockKind, CcsCalibration, MassHunterData, XAxis, is_all_ions,
-};
+use crate::adapters::agilent::data::{BlockKind, CcsCalibration, MassHunterData, XAxis};
 use crate::adapters::agilent::detail::*;
 use crate::adapters::identities::LazyIdentities;
 use rawbridge_agilent::layout::FORMAT_PEAK;
@@ -122,6 +120,24 @@ impl SpectrumListAgilent {
     /// Instrument, software, start time and acquisition type.
     pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
         self.data.run_info()
+    }
+
+    /// Whether the spectra are ion-mobility frames or drift scans.
+    pub(crate) fn has_ion_mobility(&self) -> bool {
+        self.data.ims.is_some()
+    }
+
+    /// Whether the record of a scan does not hold its collision energy, for which msconvert writes
+    /// 0: MRM scans with an energy per product have it in the acquisition method only.
+    pub(crate) fn energy_unknown(&self, index: usize) -> bool {
+        let Some(entry) = self.entry(index) else {
+            return false;
+        };
+        let scan = entry.ims.is_none() && entry.scan_id >= 0;
+        scan && {
+            let row = &self.data.rows[entry.row_number];
+            row.dynamic_energy || row.rec.collision_energy.is_none()
+        }
     }
 
     pub(crate) fn new(data: Arc<MassHunterData>, config: ReaderConfig) -> Result<Self> {
@@ -326,7 +342,7 @@ impl SpectrumListAgilent {
         // watching out for MS1 with nonzero collision energy - return as an MS2 with a huge window
         // (Q-TOF All Ions; MassHunterData::open refuses it elsewhere)
         let collision_energy = rec.collision_energy.unwrap_or(0.0);
-        let all_ions = is_all_ions(rec);
+        let all_ions = rec.is_all_ions();
         if all_ions {
             ms_level = 2;
             spectrum_type = MS_MSn_spectrum;
@@ -808,7 +824,7 @@ impl SpectrumListAgilent {
         }
         let row = self.data.rows.get(ie.row_number)?;
         let rec = &row.rec;
-        let ms_level = if is_all_ions(rec) { 2 } else { rec.ms_level };
+        let ms_level = if rec.is_all_ions() { 2 } else { rec.ms_level };
         let stored = match row.block {
             // ion mobility: pwiz has no vendor centroids for it either
             _ if ie.ims.is_some() => Some(false),

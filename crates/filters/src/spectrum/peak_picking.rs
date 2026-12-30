@@ -19,7 +19,7 @@
 mod cwt;
 mod gaussian_fit;
 mod local_maximum;
-mod stored;
+pub(crate) mod stored;
 mod zero_sample_filler;
 
 #[cfg(test)]
