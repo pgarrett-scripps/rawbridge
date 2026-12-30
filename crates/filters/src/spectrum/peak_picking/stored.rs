@@ -68,7 +68,7 @@ pub trait StoredCentroids: Send + Sync {
 }
 
 /// Returns the [`StoredCentroids`] interface of a list of one registered type.
-pub(super) type Downcast =
+pub(crate) type Downcast =
     for<'a> fn(&'a (dyn SpectrumList + 'static)) -> Option<&'a dyn StoredCentroids>;
 
 static REGISTRY: RwLock<Vec<(TypeId, Downcast)>> = RwLock::new(Vec::new());
@@ -92,7 +92,7 @@ pub fn register_stored_centroids<T: SpectrumList + StoredCentroids + 'static>() 
 }
 
 /// The downcast that applies to `list`, if its type is registered.
-pub(super) fn detect(list: &(dyn SpectrumList + 'static)) -> Option<Downcast> {
+pub(crate) fn detect(list: &(dyn SpectrumList + 'static)) -> Option<Downcast> {
     let registry = REGISTRY.read().unwrap_or_else(|e| e.into_inner());
     registry.iter().map(|(_, d)| *d).find(|d| d(list).is_some())
 }

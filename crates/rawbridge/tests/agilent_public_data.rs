@@ -604,3 +604,42 @@ fn pxd031927_without_mspeak_fails_closed() {
         .expect_err("pwiz cannot convert this file");
     assert!(err.to_string().contains("[Reader_Agilent]"), "{err}");
 }
+
+/// `precursorRefine` writes the stored centroids of MS1 and MS2 spectra in place of their profiles, as
+/// msconvert does.
+#[test]
+fn mtbls1334_precursor_refine() {
+    use rawbridge_filters::spectrum::precursor_refine::SpectrumListPrecursorRefine;
+    let Some(root) = root() else {
+        require_fixtures::skip("no HOME");
+        return;
+    };
+    let d = root.join("MTBLS1334/STD_neg_MSMS_1min0069.d");
+    let oracle = root.join("oracle/MTBLS1334/precursorRefine/STD_neg_MSMS_1min0069.mzML");
+    if !d.is_dir() || !oracle.is_file() {
+        require_fixtures::skip(format!(
+            "{} or {} is missing",
+            d.display(),
+            oracle.display()
+        ));
+        return;
+    }
+    rawbridge::adapters::register_stored_centroids();
+    let ours = ReaderAgilent
+        .read(d.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let inner = ours.run.spectrum_list_ptr.clone().unwrap();
+    let refined = SpectrumListPrecursorRefine::new(&ours, inner).unwrap();
+    let theirs = rawbridge_formats::mzml::read::read_mzml(&oracle).expect("read oracle");
+    let theirs = theirs.run.spectrum_list_ptr.unwrap();
+    assert_eq!((refined.size(), theirs.size()), (575, 575));
+    let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
+    diff_spectrum_list(&refined, theirs.as_ref(), &mut ab, &mut ba, &diff_config()).unwrap();
+    assert!(
+        ab.spectra.is_empty() && ba.spectra.is_empty(),
+        "{} spectra differ, first ours={:?} oracle={:?}",
+        ab.spectra.len(),
+        ab.spectra.first().map(|s| format!("{s:?}")),
+        ba.spectra.first().map(|s| format!("{s:?}")),
+    );
+}

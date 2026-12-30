@@ -8,31 +8,43 @@
 //! time-of-flight analyzer fail with pwiz's runtime error "Mass analyzer not
 //! supported".
 //!
-//! pwiz re-reads Agilent vendor spectra with profile and centroid data
-//! (`SpectrumList_Agilent`); there is no Agilent reader here, so that branch
-//! does not exist.
+//! Of an Agilent file pwiz writes the vendor's centroids of MS1 and MS2 spectra
+//! instead of their profiles, whatever the other options; the refinement itself
+//! uses the profiles. Here they are the centroids stored in the file.
 
 use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
+use crate::integer_set::IntegerSet;
 use crate::peak_filter::append_processing_method;
+use crate::spectrum::peak_picking::stored::{self, StoredCentroidCoverage, StoredCentroids};
 use crate::spectrum::precursor_recalculation::cache::{
     CachedInfo, MsDataCache, target_mass_analyzer_type,
 };
 use crate::spectrum::precursor_recalculation::math::lower_bound;
 use rawbridge_msdata::model::{
-    CVID, CVID_Unknown, MS_FT_ICR, MS_MSn_spectrum, MS_ms_level, MS_orbitrap, MS_selected_ion_m_z,
-    MS_spectrum_type, MS_time_of_flight, SpectrumIdentity, SpectrumList, SpectrumListPtr,
-    SpectrumListWrapper, SpectrumPtr, UserParam, cv_term_info,
+    CVID, CVID_Unknown, DetailLevel, MS_FT_ICR, MS_MSn_spectrum, MS_centroid_spectrum, MS_ms_level,
+    MS_orbitrap, MS_profile_spectrum, MS_selected_ion_m_z, MS_spectrum_type, MS_time_of_flight,
+    SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
+    cv_term_info,
 };
+use rawbridge_msdata::warning::warn;
 use std::sync::Arc;
 
 const TARGETS: [CVID; 3] = [MS_FT_ICR, MS_orbitrap, MS_time_of_flight];
+
+/// `list` as an Agilent vendor list (pwiz: a cast to `SpectrumList_Agilent`).
+fn agilent<'a>(list: &'a (dyn SpectrumList + 'static)) -> Option<&'a dyn StoredCentroids> {
+    let list = stored::detect(list)?(list)?;
+    (list.processing_method_name() == "Agilent/MassHunter peak picking").then_some(list)
+}
 
 /// pwiz `SpectrumList_PrecursorRefine`.
 pub struct SpectrumListPrecursorRefine {
     base: SpectrumListWrapper,
     cache: MsDataCache,
     target_mass_analyzer_type: CVID,
+    /// The MS levels whose stored centroids are written of an Agilent file.
+    centroided: IntegerSet,
 }
 
 impl SpectrumListPrecursorRefine {
@@ -47,6 +59,15 @@ impl SpectrumListPrecursorRefine {
                 cv_term_info(target).name
             )));
         }
+        let centroided = IntegerSet::range(1, 2)?;
+        if let Some(agilent) = agilent(&*inner)
+            && agilent.coverage(&centroided) != StoredCentroidCoverage::All
+        {
+            warn(
+                "[SpectrumList_PrecursorRefine] profile spectra without centroids in the file are written as \
+                 profiles; msconvert writes centroids of the vendor's library",
+            );
+        }
         let mut base = SpectrumListWrapper::new(inner);
         append_processing_method(base.dp_mut(), |m| {
             m.user_params.push(UserParam::new(
@@ -57,6 +78,7 @@ impl SpectrumListPrecursorRefine {
             ));
         });
         Ok(SpectrumListPrecursorRefine {
+            centroided,
             base,
             cache,
             target_mass_analyzer_type: target,
@@ -222,7 +244,23 @@ impl SpectrumList for SpectrumListPrecursorRefine {
         if !TARGETS.contains(&self.target_mass_analyzer_type) {
             return self.base.inner.spectrum(index, get_binary_data);
         }
-        let mut original_spectrum = self.base.inner.spectrum(index, get_binary_data)?;
+        let mut original_spectrum = match agilent(&*self.base.inner) {
+            Some(list) => {
+                let mut s = list.spectrum_with_stored_centroids(
+                    index,
+                    DetailLevel::FullData,
+                    &self.centroided,
+                )?;
+                if s.params.has_cv_param(MS_centroid_spectrum)
+                    && s.params.has_cv_param(MS_profile_spectrum)
+                {
+                    let params = &mut Arc::make_mut(&mut s).params.cv_params;
+                    params.retain(|p| p.cvid != MS_profile_spectrum);
+                }
+                s
+            }
+            None => self.base.inner.spectrum(index, get_binary_data)?,
+        };
 
         let spectrum_type = original_spectrum.params.cv_param_child(MS_spectrum_type);
         if spectrum_type.cvid != MS_MSn_spectrum {
