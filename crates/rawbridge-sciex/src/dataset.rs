@@ -21,12 +21,12 @@ use crate::layout::{
     DeviceChannel, ExperimentHeader, IndexRecord, MassRange, Period, SAMPLE_BLOCK_HEADER,
     SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER, SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION,
     SCAN_TYPE_ENHANCED_RESOLUTION, SCAN_TYPE_MRM, SCAN_TYPE_NEUTRAL_LOSS, SCAN_TYPE_PRECURSOR_ION,
-    SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan,
-    decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields, method_dir,
-    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_mass_ranges, parse_parameter, parse_period, parse_smrm_window_s, parse_windows, place,
-    precursor_slot, sample_strings, scans_without_charge_record, swath_windows, tdc_step,
-    tof_calibration, tof_mz, utf16_runs,
+    SCAN_TYPE_PRODUCT_ION, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
+    decode_grid_scan, decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields,
+    method_count, method_dir, parse_device_channels, parse_device_data, parse_experiment_header,
+    parse_index, parse_mass_ranges, parse_parameter, parse_period, parse_smrm_window_s,
+    parse_windows, place, precursor_slot, sample_methods, sample_strings,
+    scans_without_charge_record, swath_windows, tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
 
 /// Largest stream read whole from the compound file (the scan index is the largest).
@@ -70,6 +70,7 @@ impl Experiment {
             Some(SCAN_TYPE_TOF_PRODUCT) => "TOF product ion",
             Some(SCAN_TYPE_Q1) => "Q1 scan",
             Some(SCAN_TYPE_PRECURSOR_ION) => "precursor ion",
+            Some(SCAN_TYPE_PRODUCT_ION) => "product ion",
             Some(SCAN_TYPE_NEUTRAL_LOSS) => "neutral loss",
             Some(SCAN_TYPE_ENHANCED_PRODUCT_ION) => "enhanced product ion",
             Some(SCAN_TYPE_ENHANCED_MS) => "enhanced MS",
@@ -151,6 +152,8 @@ struct MrmCache {
 pub struct Sample {
     /// Sample number (1-based, `SampleN`).
     pub number: u32,
+    /// Position of its acquisition method in the dataset's; `None` when the file does not name it.
+    method: Option<usize>,
     /// The scan index.
     pub index: Vec<IndexRecord>,
     /// Bytes after the last whole index record.
@@ -191,14 +194,28 @@ pub struct Sample {
 pub type Device = (Vec<DeviceChannel>, Vec<Vec<f64>>);
 
 /// Where a method's TOF product ion scans have their precursors.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum ProductPrecursors {
     /// In each sample's `DDERealTimeData`; the header's m/z is a placeholder.
     DataDependent,
     /// In each experiment's header.
+    #[default]
     Fixed,
     /// The isolation window of each such experiment (`SWATHMethod`); none when they are unusable.
     Swath(Vec<[f64; 2]>),
+}
+
+/// An acquisition method.
+#[derive(Debug, Default)]
+struct Method {
+    /// `MethodSubtree/Method<number>`.
+    number: u32,
+    experiments: Vec<Experiment>,
+    product_precursors: ProductPrecursors,
+    /// Its periods; none when their scans cannot be told apart.
+    periods: Vec<Period>,
+    /// Where the instrument computer kept it.
+    path: Option<String>,
 }
 
 /// An open `.wiff`.
@@ -210,15 +227,180 @@ pub struct SciexDataset {
     scan_path: Option<PathBuf>,
     scan_len: Option<u64>,
     cfb: Cfb,
-    experiments: Vec<Experiment>,
-    product_precursors: ProductPrecursors,
-    /// The periods of the method; none when their scans cannot be told apart.
-    periods: Vec<Period>,
+    methods: Vec<Method>,
+    /// Position in `methods` of the one [`vendor_metadata`](Self::vendor_metadata) describes.
+    described: usize,
     samples: Vec<Sample>,
     software: Option<String>,
-    method_path: Option<String>,
     notes: Vec<String>,
     mrm_cache: Mutex<Option<MrmCache>>,
+}
+
+/// Acquisition method `method` (1-based), and what was wrong or left out.
+fn read_method<R: Read + Seek>(
+    cfb: &Cfb,
+    f: &mut R,
+    path: &Path,
+    method: u32,
+) -> (Method, Vec<String>) {
+    let mut notes = Vec::new();
+    let base = method_dir(cfb, method);
+    let base = base.as_str();
+    let period_count = cfb
+        .entries
+        .iter()
+        .filter(|e| !e.is_stream)
+        .filter_map(|e| e.path.strip_prefix(&format!("{base}/Period")))
+        .filter(|rest| !rest.contains('/'))
+        .count();
+    // Several periods follow each other in the scan index, each with its own experiments, which
+    // are numbered through all of them, as ProteoWizard does.
+    let mut experiment_dirs: Vec<String> = Vec::new();
+    let mut periods = Vec::with_capacity(period_count);
+    let mut first_record = Some(0usize);
+    for p in 0..period_count {
+        let dir = format!("{base}/Period{p}");
+        let first_experiment = experiment_dirs.len();
+        let dirs = (0..4096u32)
+            .map(|n| format!("{dir}/Experiment{n}"))
+            .take_while(|dir| {
+                let mut entries = cfb.entries.iter();
+                entries.any(|e| e.path.eq_ignore_ascii_case(dir))
+            });
+        experiment_dirs.extend(dirs);
+        let count = experiment_dirs.len() - first_experiment;
+        let Some(first) = first_record else {
+            continue;
+        };
+        periods.push(Period {
+            first_experiment,
+            experiments: count,
+            first_record: first,
+        });
+        if p + 1 < period_count {
+            first_record = read_stream(cfb, f, path, &format!("{dir}/PeriodStream"))
+                .and_then(|b| parse_period(&b))
+                .filter(|&(cycles, n)| n == count && cycles > 0)
+                .and_then(|(cycles, n)| first.checked_add(cycles.checked_mul(n)?));
+        }
+    }
+    if periods.len() < period_count {
+        periods.clear();
+        notes.push(format!(
+            "no spectra are listed: the method has {period_count} periods, and PeriodStream does not say which scans belong to each"
+        ));
+    }
+    let mut experiments = Vec::new();
+    for (n, dir) in (0u32..).zip(&experiment_dirs) {
+        let header = read_stream(cfb, f, path, &format!("{dir}/ExperimentHeader"))
+            .and_then(|b| parse_experiment_header(&b));
+        let expected = header.map_or(1 << 16, |h| h.range_count as usize);
+        // Newer files: `MassRangeEx` (4th value: expected retention time of a scheduled
+        // transition, dwell time in ms of an unscheduled one; see below). Older Analyst
+        // files: `MassRange`, the same records with the dwell time (ms) in that place.
+        let ex = read_stream(cfb, f, path, &format!("{dir}/MassRangeEx/MassRangeEx"));
+        let from_ex = ex.is_some();
+        let mut ranges = match ex {
+            Some(b) => parse_mass_ranges(&b, expected),
+            None => read_stream(cfb, f, path, &format!("{dir}/MassRange/MassRange"))
+                .map(|b| {
+                    let mut ranges = parse_mass_ranges(&b, expected);
+                    ranges.iter_mut().for_each(value_is_dwell);
+                    ranges
+                })
+                .unwrap_or_default(),
+        };
+        // Analyst QS (PXD001561, QSTAR Elite): a storage per range. Its masses are not used:
+        // the scan window is in `ExperimentHeaderEx`.
+        if ranges.is_empty() {
+            ranges = range_storages(cfb, f, path, dir, expected);
+        }
+        if let Some(h) = header
+            && ranges.len() != h.range_count as usize
+        {
+            notes.push(format!(
+                "experiment {n}: {} of {} mass ranges parsed",
+                ranges.len(),
+                h.range_count
+            ));
+        }
+        let tdc_step = read_stream(cfb, f, path, &format!("{dir}/ExperimentHeaderEx"))
+            .map_or(0, |b| tdc_step(&b));
+        let scheduled_window_s =
+            read_stream(cfb, f, path, &format!("{dir}/sMRM")).and_then(|b| parse_smrm_window_s(&b));
+        // an MRM experiment that is not scheduled stores each transition's dwell
+        // time (ms) where a scheduled one stores its expected retention time. Checked on
+        // PressureTrace1.wiff (Analyst 1.7.0, `sMRM` flag 0): 33 transitions of 20 ms plus a
+        // 5 ms pause each make the measured 0.825 s cycle.
+        if from_ex
+            && scheduled_window_s.is_none()
+            && header.map(|h| h.scan_type) == Some(SCAN_TYPE_MRM)
+        {
+            ranges.iter_mut().for_each(value_is_dwell);
+        }
+        experiments.push(Experiment {
+            number: n,
+            header,
+            ranges,
+            tdc_step,
+            scheduled_window_s,
+        });
+    }
+    let products = experiments
+        .iter()
+        .filter(|e| e.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT))
+        .count();
+    let table = read_stream(cfb, f, path, &format!("{base}/SWATHMethod"));
+    let product_precursors = match swath_windows(&table.unwrap_or_default()) {
+        Ok(windows) if windows.is_empty() => {
+            let dde = format!("{base}/DDE");
+            let mut entries = cfb.entries.iter();
+            if entries.any(|e| e.path.eq_ignore_ascii_case(&dde)) {
+                ProductPrecursors::DataDependent
+            } else {
+                ProductPrecursors::Fixed
+            }
+        }
+        Ok(windows) if windows.len() == products => ProductPrecursors::Swath(windows),
+        unusable => {
+            let why = unusable.map_or_else(
+                |e| e,
+                |w| {
+                    format!(
+                        "SWATHMethod lists {} windows for {products} product ion experiments",
+                        w.len()
+                    )
+                },
+            );
+            notes.push(format!(
+                "the precursor m/z of the SWATH scans is missing: {why}"
+            ));
+            ProductPrecursors::Swath(Vec::new())
+        }
+    };
+    let method_path = read_stream(
+        cfb,
+        f,
+        path,
+        &format!("MethodSubtree/Method{method}/AcqMethodFileInfoStm"),
+    )
+    .and_then(|b| {
+        utf16_runs(&b, 4).into_iter().next().map(|s| {
+            let lower = s.to_ascii_lowercase();
+            match lower.find(".dam") {
+                Some(i) => s[..i + 4].to_string(),
+                None => s,
+            }
+        })
+    });
+    let method = Method {
+        number: method,
+        experiments,
+        product_precursors,
+        periods,
+        path: method_path,
+    };
+    (method, notes)
 }
 
 /// The mass ranges of the experiment in `dir` kept as `MassRangeN` storages, with their
@@ -376,9 +558,10 @@ impl SciexDataset {
         Self::open_input_method(input, 1)
     }
 
-    /// [`SciexDataset::open`] describing acquisition method `method` (1-based,
-    /// `MethodSubtree/Method<method>`) instead of the first. A `.wiff` may hold several methods,
-    /// each sample naming its own in `SampleSubtree/SampleTable`.
+    /// [`SciexDataset::open`] with acquisition method `method` (1-based,
+    /// `MethodSubtree/Method<method>`) in [`vendor_metadata`](Self::vendor_metadata) instead of the
+    /// first. A `.wiff` may hold several methods, each sample naming its own in
+    /// `SampleSubtree/SampleTable`: its spectra are described by that one either way.
     pub fn open_method(path: &Path, method: u32) -> Result<Self> {
         Self::open_input_method(&Input::local(path), method)
     }
@@ -404,166 +587,34 @@ impl SciexDataset {
             .iter()
             .map(|p| format!("compound file: {p}"))
             .collect();
-        // Method: experiments of period 0.
-        let base = method_dir(&cfb, method);
-        let base = base.as_str();
-        let period_count = cfb
-            .entries
-            .iter()
-            .filter(|e| !e.is_stream)
-            .filter_map(|e| e.path.strip_prefix(&format!("{base}/Period")))
-            .filter(|rest| !rest.contains('/'))
-            .count();
-        // Several periods follow each other in the scan index, each with its own experiments, which
-        // are numbered through all of them, as ProteoWizard does.
-        let mut experiment_dirs: Vec<String> = Vec::new();
-        let mut periods = Vec::with_capacity(period_count);
-        let mut first_record = Some(0usize);
-        for p in 0..period_count {
-            let dir = format!("{base}/Period{p}");
-            let first_experiment = experiment_dirs.len();
-            let dirs = (0..4096u32)
-                .map(|n| format!("{dir}/Experiment{n}"))
-                .take_while(|dir| {
-                    let mut entries = cfb.entries.iter();
-                    entries.any(|e| e.path.eq_ignore_ascii_case(dir))
-                });
-            experiment_dirs.extend(dirs);
-            let count = experiment_dirs.len() - first_experiment;
-            let Some(first) = first_record else {
-                continue;
-            };
-            periods.push(Period {
-                first_experiment,
-                experiments: count,
-                first_record: first,
-            });
-            if p + 1 < period_count {
-                first_record = read_stream(&cfb, &mut f, &path, &format!("{dir}/PeriodStream"))
-                    .and_then(|b| parse_period(&b))
-                    .filter(|&(cycles, n)| n == count && cycles > 0)
-                    .and_then(|(cycles, n)| first.checked_add(cycles.checked_mul(n)?));
-            }
-        }
-        if periods.len() < period_count {
-            periods.clear();
-            notes.push(format!(
-                "no spectra are listed: the method has {period_count} periods, and PeriodStream does not say which scans belong to each"
-            ));
-        }
-        let mut experiments = Vec::new();
-        for (n, dir) in (0u32..).zip(&experiment_dirs) {
-            let header = read_stream(&cfb, &mut f, &path, &format!("{dir}/ExperimentHeader"))
-                .and_then(|b| parse_experiment_header(&b));
-            let expected = header.map_or(1 << 16, |h| h.range_count as usize);
-            // Newer files: `MassRangeEx` (4th value: expected retention time of a scheduled
-            // transition, dwell time in ms of an unscheduled one; see below). Older Analyst
-            // files: `MassRange`, the same records with the dwell time (ms) in that place.
-            let ex = read_stream(
-                &cfb,
-                &mut f,
-                &path,
-                &format!("{dir}/MassRangeEx/MassRangeEx"),
-            );
-            let from_ex = ex.is_some();
-            let mut ranges = match ex {
-                Some(b) => parse_mass_ranges(&b, expected),
-                None => read_stream(&cfb, &mut f, &path, &format!("{dir}/MassRange/MassRange"))
-                    .map(|b| {
-                        let mut ranges = parse_mass_ranges(&b, expected);
-                        ranges.iter_mut().for_each(value_is_dwell);
-                        ranges
-                    })
-                    .unwrap_or_default(),
-            };
-            // Analyst QS (PXD001561, QSTAR Elite): a storage per range. Its masses are not used:
-            // the scan window is in `ExperimentHeaderEx`.
-            if ranges.is_empty() {
-                ranges = range_storages(&cfb, &mut f, &path, dir, expected);
-            }
-            if let Some(h) = header
-                && ranges.len() != h.range_count as usize
-            {
-                notes.push(format!(
-                    "experiment {n}: {} of {} mass ranges parsed",
-                    ranges.len(),
-                    h.range_count
-                ));
-            }
-            let tdc_step = read_stream(&cfb, &mut f, &path, &format!("{dir}/ExperimentHeaderEx"))
-                .map_or(0, |b| tdc_step(&b));
-            let scheduled_window_s = read_stream(&cfb, &mut f, &path, &format!("{dir}/sMRM"))
-                .and_then(|b| parse_smrm_window_s(&b));
-            // an MRM experiment that is not scheduled stores each transition's dwell
-            // time (ms) where a scheduled one stores its expected retention time. Checked on
-            // PressureTrace1.wiff (Analyst 1.7.0, `sMRM` flag 0): 33 transitions of 20 ms plus a
-            // 5 ms pause each make the measured 0.825 s cycle.
-            if from_ex
-                && scheduled_window_s.is_none()
-                && header.map(|h| h.scan_type) == Some(SCAN_TYPE_MRM)
-            {
-                ranges.iter_mut().for_each(value_is_dwell);
-            }
-            experiments.push(Experiment {
-                number: n,
-                header,
-                ranges,
-                tdc_step,
-                scheduled_window_s,
-            });
-        }
-        let products = experiments
-            .iter()
-            .filter(|e| e.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT))
-            .count();
-        let table = read_stream(&cfb, &mut f, &path, &format!("{base}/SWATHMethod"));
-        let product_precursors = match swath_windows(&table.unwrap_or_default()) {
-            Ok(windows) if windows.is_empty() => {
-                let dde = format!("{base}/DDE");
-                let mut entries = cfb.entries.iter();
-                if entries.any(|e| e.path.eq_ignore_ascii_case(&dde)) {
-                    ProductPrecursors::DataDependent
+        // Each sample names its method; with one method in the file there is nothing to tell.
+        let method_count = method_count(&cfb);
+        let sample_table = read_stream(&cfb, &mut f, &path, "SampleSubtree/SampleTable");
+        let named = sample_table
+            .as_deref()
+            .filter(|_| method_count > 1)
+            .and_then(|b| sample_methods(b, method_count));
+        let mut numbers: BTreeSet<u32> = named.iter().flatten().flatten().copied().collect();
+        numbers.insert(method);
+        let mut methods = Vec::with_capacity(numbers.len());
+        for &number in &numbers {
+            let (method, said) = read_method(&cfb, &mut f, &path, number);
+            methods.push(method);
+            notes.extend(said.into_iter().map(|note| {
+                if method_count > 1 {
+                    format!("method {number}: {note}")
                 } else {
-                    ProductPrecursors::Fixed
+                    note
                 }
-            }
-            Ok(windows) if windows.len() == products => ProductPrecursors::Swath(windows),
-            unusable => {
-                let why = unusable.map_or_else(
-                    |e| e,
-                    |w| {
-                        format!(
-                            "SWATHMethod lists {} windows for {products} product ion experiments",
-                            w.len()
-                        )
-                    },
-                );
-                notes.push(format!(
-                    "the precursor m/z of the SWATH scans is missing: {why}"
-                ));
-                ProductPrecursors::Swath(Vec::new())
-            }
-        };
+            }));
+        }
+        let position = |number: u32| methods.iter().position(|m| m.number == number);
+        let described = position(method).unwrap_or(0);
         let software = read_stream(&cfb, &mut f, &path, "FileRec_Str").and_then(|b| {
             utf16_runs(&b, 4).into_iter().find_map(|s| {
                 let i = s.find("Analyst").or_else(|| s.find("SCIEX OS"))?;
                 let t = &s[i..];
                 Some(t.split('&').next().unwrap_or(t).trim().to_string())
-            })
-        });
-        let method_path = read_stream(
-            &cfb,
-            &mut f,
-            &path,
-            &format!("MethodSubtree/Method{method}/AcqMethodFileInfoStm"),
-        )
-        .and_then(|b| {
-            utf16_runs(&b, 4).into_iter().next().map(|s| {
-                let lower = s.to_ascii_lowercase();
-                match lower.find(".dam") {
-                    Some(i) => s[..i + 4].to_string(),
-                    None => s,
-                }
             })
         });
         let scan_path = scan_file(&fs, &path);
@@ -586,11 +637,11 @@ impl SciexDataset {
                     .unwrap_or_default()
             ));
         }
-        let sample_table = read_stream(&cfb, &mut f, &path, "SampleSubtree/SampleTable");
         let offset = sample_table
             .as_deref()
             .and_then(|t| sample_start(t, 1))
             .and_then(|s| utc_offset(s, &cfb));
+        let no_method = Method::default();
         let mut samples = Vec::new();
         for n in 1..=4096u32 {
             let dir = format!("SampleSubtree/Sample{n}");
@@ -601,6 +652,22 @@ impl SciexDataset {
             {
                 break;
             }
+            let own_method = if method_count > 1 {
+                let named = named.as_ref().and_then(|m| *m.get(n as usize - 1)?);
+                named.and_then(position)
+            } else {
+                Some(described)
+            };
+            if own_method.is_none() {
+                notes.push(format!(
+                    "sample {n}: SampleTable does not name its acquisition method, one of {method_count}; its spectra are left out"
+                ));
+            }
+            let Method {
+                experiments,
+                periods,
+                ..
+            } = own_method.map_or(&no_method, |m| &methods[m]);
             let idx = read_stream(&cfb, &mut f, &path, &format!("{dir}/Idx")).unwrap_or_default();
             let mut index = parse_index(&idx);
             let index_trailing = index_trailing(idx.len());
@@ -682,8 +749,8 @@ impl SciexDataset {
             notes.extend(missing_precursors(
                 n,
                 &index,
-                &periods,
-                &experiments,
+                periods,
+                experiments,
                 &precursors,
                 charge_table.as_deref(),
             ));
@@ -711,6 +778,7 @@ impl SciexDataset {
             }
             let mut s = Sample {
                 number: n,
+                method: own_method,
                 index,
                 index_trailing,
                 windows,
@@ -729,7 +797,7 @@ impl SciexDataset {
                 spectra: SpectrumTable::default(),
                 devices,
             };
-            s.spectra = spectrum_table(&s, &periods, &experiments);
+            s.spectra = spectrum_table(&s, periods, experiments);
             samples.push(s);
         }
         // `.wiff.scan` holds one block per sample: a 24-byte header, then the scans its index
@@ -762,8 +830,9 @@ impl SciexDataset {
                 "no SampleSubtree/Sample1 storage: not a WIFF data file",
             ));
         }
-        let unsupported: BTreeSet<&str> = experiments
+        let unsupported: BTreeSet<&str> = methods
             .iter()
+            .flat_map(|m| &m.experiments)
             .filter(|e| {
                 !matches!(
                     e.scan_type(),
@@ -774,6 +843,7 @@ impl SciexDataset {
                             | SCAN_TYPE_Q1
                             | SCAN_TYPE_PRECURSOR_ION
                             | SCAN_TYPE_NEUTRAL_LOSS
+                            | SCAN_TYPE_PRODUCT_ION
                             | SCAN_TYPE_ENHANCED_PRODUCT_ION
                             | SCAN_TYPE_ENHANCED_MS
                     )
@@ -793,20 +863,23 @@ impl SciexDataset {
             scan_path,
             scan_len,
             cfb,
-            experiments,
-            product_precursors,
-            periods,
+            methods,
+            described,
             samples,
             software,
-            method_path,
             notes,
             mrm_cache: Mutex::new(None),
         })
     }
 
-    fn experiment_of(&self, record: u32) -> Option<(u32, &Experiment)> {
-        let (cycle, position) = place(&self.periods, record as usize)?;
-        Some((cycle as u32 + 1, self.experiments.get(position)?))
+    fn method_of(&self, s: &Sample) -> Option<&Method> {
+        self.methods.get(s.method?)
+    }
+
+    fn experiment_of(&self, s: &Sample, record: u32) -> Option<(u32, &Experiment)> {
+        let method = self.method_of(s)?;
+        let (cycle, position) = place(&method.periods, record as usize)?;
+        Some((cycle as u32 + 1, method.experiments.get(position)?))
     }
 
     fn sample(&self, run: u32) -> Result<&Sample> {
@@ -888,6 +961,13 @@ impl SciexDataset {
     /// come from the index record).
     fn spectrum_or_header(&self, run: u32, index: u64, decode: bool) -> Result<Spectrum> {
         let s = self.sample(run)?;
+        let method = self.method_of(s).ok_or_else(|| {
+            Error::unsupported(
+                FORMAT_ID,
+                format!("sample {} without a known acquisition method", s.number),
+                "The file holds several methods and its SampleTable does not name this sample's, so its scans cannot be described.",
+            )
+        })?;
         let (entry, pos) = s.spectra.get(index).ok_or_else(|| {
             Error::Usage(format!(
                 "spectrum {index} does not exist ({} spectra in run {run})",
@@ -900,7 +980,7 @@ impl SciexDataset {
             .get(record as usize)
             .ok_or_else(|| Error::corrupt(FORMAT_ID, format!("index record {record} missing")))?;
         let (cycle, exp) = self
-            .experiment_of(record)
+            .experiment_of(s, record)
             .ok_or_else(|| Error::corrupt(FORMAT_ID, "no experiment described in the method"))?;
         // MRM cycles are read below, once for all the spectra they hold.
         let bytes = if decode && entry.kind != ScanKind::Srm {
@@ -1105,14 +1185,14 @@ impl SciexDataset {
                     extra.insert("tdc_bin_0_mz".into(), json!(tof_mz(0.0, width, a, t0)));
                 }
                 if exp.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT) {
-                    let products: Vec<u32> = self
+                    let products: Vec<u32> = method
                         .experiments
                         .iter()
                         .filter(|e| e.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT))
                         .map(|e| e.number)
                         .collect();
                     if let Some(pos) = products.iter().position(|&n| n == exp.number) {
-                        if let ProductPrecursors::Swath(windows) = &self.product_precursors {
+                        if let ProductPrecursors::Swath(windows) = &method.product_precursors {
                             // No ion is selected: the window, and its centre as the precursor
                             // m/z. The header's m/z is another one (MTBLS851: 69.015 for 65 to 90).
                             sp.isolation_window_mz = windows.get(pos).copied();
@@ -1128,7 +1208,7 @@ impl SciexDataset {
                         }
                     }
                     if s.precursors.is_empty()
-                        && matches!(self.product_precursors, ProductPrecursors::Fixed)
+                        && matches!(method.product_precursors, ProductPrecursors::Fixed)
                     {
                         sp.precursor_mz = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0);
                     }
@@ -1164,7 +1244,9 @@ impl SciexDataset {
                 sp.intensity = it;
             }
             ScanKind::Grid => {
-                self.fill_grid(s, rec, exp, cycle, &bytes, decode, &mut sp, &mut extra)?;
+                self.fill_grid(
+                    s, rec, method, exp, cycle, &bytes, decode, &mut sp, &mut extra,
+                )?;
                 sp.native_id = Some(native);
             }
         }
@@ -1181,6 +1263,7 @@ impl SciexDataset {
         &self,
         s: &Sample,
         rec: &IndexRecord,
+        method: &Method,
         exp: &Experiment,
         cycle: u32,
         bytes: &[u8],
@@ -1202,8 +1285,10 @@ impl SciexDataset {
                     extra.insert("neutral_loss_mz".into(), json!(m));
                 }
             }
+            // The method fixes the precursor of every scan.
+            Some(SCAN_TYPE_PRODUCT_ION) => sp.precursor_mz = fixed,
             Some(SCAN_TYPE_ENHANCED_PRODUCT_ION) => {
-                let dependent: Vec<u32> = self
+                let dependent: Vec<u32> = method
                     .experiments
                     .iter()
                     .filter(|e| {
@@ -1331,10 +1416,12 @@ impl SciexDataset {
             .spectra
             .records
             .iter()
-            .filter_map(|r| self.experiment_of(r.record))
+            .filter_map(|r| self.experiment_of(s, r.record))
             .map(|(_, e)| e.ms_level())
             .collect();
         let mut extra = BTreeMap::new();
+        let no_method = Method::default();
+        let method = self.method_of(s).unwrap_or(&no_method);
         let mut put = |k: &str, v: Option<String>| {
             if let Some(v) = v {
                 extra.insert(k.to_string(), Value::from(v));
@@ -1344,13 +1431,18 @@ impl SciexDataset {
         put("sample_id", Self::sample_string(s, 1));
         put("acquired_at", s.started_at.clone());
         put("instrument_serial", self.log_value(s, "Serial Number"));
-        put("method", self.method_path.clone());
-        let pols: BTreeSet<&str> = self.experiments.iter().map(Experiment::polarity).collect();
+        put("method", method.path.clone());
+        let pols: BTreeSet<&str> = method
+            .experiments
+            .iter()
+            .map(Experiment::polarity)
+            .collect();
         extra.insert("polarities".into(), json!(pols));
         extra.insert(
             "experiments".into(),
             json!(
-                self.experiments
+                method
+                    .experiments
                     .iter()
                     .map(|e| json!({
                         "experiment": e.number + 1,
@@ -1361,13 +1453,16 @@ impl SciexDataset {
                     .collect::<Vec<_>>()
             ),
         );
-        extra.insert("cycles".into(), json!(cycles(&self.periods, s.index.len())));
+        extra.insert(
+            "cycles".into(),
+            json!(cycles(&method.periods, s.index.len())),
+        );
         if s.windows_from_method {
             extra.insert("scheduled_windows".into(), json!("from the method"));
         }
         extra.insert(
             "stored_spectra".into(),
-            json!(if self
+            json!(if method
                 .experiments
                 .iter()
                 .all(|e| e.scan_type() == Some(SCAN_TYPE_MRM))
@@ -1380,8 +1475,8 @@ impl SciexDataset {
         extra.insert(
             "method_summary".into(),
             json!({
-                "instrument_method": self.method_path,
-                "experiments": self.experiments.iter().map(Experiment::kind).collect::<Vec<_>>(),
+                "instrument_method": method.path,
+                "experiments": method.experiments.iter().map(Experiment::kind).collect::<Vec<_>>(),
             }),
         );
         SpectraInfo {
@@ -1520,7 +1615,7 @@ impl SciexDataset {
         if r.base_peak_intensity != 0.0 || r.tic == 0.0 {
             return Ok(r.base_peak_intensity);
         }
-        match self.experiment_of(record) {
+        match self.experiment_of(s, record) {
             Some((_, e))
                 if matches!(
                     e.scan_type(),
@@ -1528,6 +1623,7 @@ impl SciexDataset {
                         SCAN_TYPE_Q1
                             | SCAN_TYPE_PRECURSOR_ION
                             | SCAN_TYPE_NEUTRAL_LOSS
+                            | SCAN_TYPE_PRODUCT_ION
                             | SCAN_TYPE_ENHANCED_PRODUCT_ION
                             | SCAN_TYPE_ENHANCED_MS
                     )
@@ -1704,6 +1800,7 @@ fn spectrum_table(
                 SCAN_TYPE_Q1
                 | SCAN_TYPE_PRECURSOR_ION
                 | SCAN_TYPE_NEUTRAL_LOSS
+                | SCAN_TYPE_PRODUCT_ION
                 | SCAN_TYPE_ENHANCED_PRODUCT_ION
                 | SCAN_TYPE_ENHANCED_MS,
             ) => (ScanKind::Grid, 1),
@@ -1784,9 +1881,10 @@ impl SciexDataset {
         info.serial_number = sample.and_then(|s| self.log_value(s, "Serial Number"));
         info.start_time = sample.and_then(|s| s.started_at.clone());
         info.software = self.software.iter().map(|s| software(s)).collect();
-        if !self.experiments.is_empty()
-            && self
-                .experiments
+        let method = sample.and_then(|s| self.method_of(s));
+        let experiments = method.map_or(&[][..], |m| &m.experiments);
+        if !experiments.is_empty()
+            && experiments
                 .iter()
                 .all(|e| e.scan_type() == Some(SCAN_TYPE_MRM))
         {
@@ -1826,8 +1924,11 @@ impl SciexDataset {
         self.trace_infos()
     }
 
-    /// The method, sample and stream records of the file as JSON.
+    /// The method, sample and stream records of the file as JSON. Of several methods it is the first,
+    /// or the one given to [`open_method`](Self::open_method).
     pub fn vendor_metadata(&self) -> Result<Value> {
+        let no_method = Method::default();
+        let method = self.methods.get(self.described).unwrap_or(&no_method);
         let samples: Vec<Value> = self
             .samples
             .iter()
@@ -1845,9 +1946,9 @@ impl SciexDataset {
             .collect();
         Ok(json!({
             "software": self.software,
-            "acquisition_method": self.method_path,
-            "periods": self.periods.len(),
-            "experiments": self.experiments.iter().map(|e| json!({
+            "acquisition_method": method.path,
+            "periods": method.periods.len(),
+            "experiments": method.experiments.iter().map(|e| json!({
                 "experiment": e.number + 1,
                 "scan_type_code": e.header.map(|h| h.scan_type),
                 "scan_type": e.kind(),

@@ -12,8 +12,16 @@ use rawbridge_sciex::SciexDataset;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// Every spectrum of `wiff`'s first sample as (library, native), at most `limit`.
 fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge_core::Spectrum)>> {
+    sample_pairs(wiff, 0, limit)
+}
+
+/// Every spectrum of sample `sample` (0-based) of `wiff` as (library, native), at most `limit`.
+fn sample_pairs(
+    wiff: &str,
+    sample: u32,
+    limit: usize,
+) -> Option<Vec<(rawbridge::Spectrum, rawbridge_core::Spectrum)>> {
     let path = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
         .join("Data/public/rawbridge/sciex")
         .join(wiff);
@@ -21,7 +29,11 @@ fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge
         require_fixtures::skip(format!("missing {}", path.display()));
         return None;
     }
-    let run = rawbridge::open(&path).unwrap();
+    let run = {
+        let mut settings = rawbridge::Settings::default();
+        settings.sciex.sample = sample as usize;
+        rawbridge::open_with(&path, &settings).unwrap()
+    };
     let library: Vec<_> = run.spectra().take(limit).map(Result::unwrap).collect();
     let mut wanted: HashSet<_> = library.iter().map(|s| s.native_id.clone()).collect();
     let mut native = SciexDataset::open(&path).unwrap();
@@ -29,11 +41,13 @@ fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge
     // it says so when it leaves out scans of a type it does not decode (enhanced resolution)
     let undecoded = native.warnings().iter().any(|w| w.contains("not decoded"));
     // the native reader also lists the MRM scans, which are chromatograms in the library
-    for i in 0..native.runs()[0].scan_count {
+    let runs = native.runs();
+    let run = runs.iter().find(|r| r.index == sample);
+    for i in 0..run.map_or(0, |r| r.scan_count) {
         if wanted.is_empty() {
             break;
         }
-        let s = native.read_spectrum(0, i).unwrap();
+        let s = native.read_spectrum(sample, i).unwrap();
         let id = s.native_id.clone().unwrap();
         if wanted.remove(&id) {
             by_id.insert(id, s);
@@ -138,5 +152,58 @@ fn scans_have_the_experiment_of_their_period() {
             seen.insert(n.extra["experiment"].as_u64().unwrap());
         }
         assert_eq!(seen, (1..=experiments).collect(), "{wiff}");
+    }
+}
+
+/// The samples of MTBLS15115 have a method each: Q1 scans (1 to 3), product ion scans (4 and 5) and
+/// MRM (6 and 7). The other file has one method for its three samples.
+#[test]
+fn samples_are_described_by_their_own_method() {
+    let methods = "MTBLS15115/C13-AKG-NEG.wiff";
+    for (wiff, sample, ms_level) in [
+        (methods, 0, 1),
+        (methods, 1, 1),
+        (methods, 2, 1),
+        (methods, 3, 2),
+        (methods, 4, 2),
+        ("PXD009850/B5801_rep2.wiff", 0, 2),
+        ("PXD009850/B5801_rep2.wiff", 2, 2),
+    ] {
+        for (s, n) in sample_pairs(wiff, sample, 2000).unwrap_or_default() {
+            let id = &s.native_id;
+            assert_eq!(
+                (s.ms_level, n.ms_level),
+                (ms_level, ms_level.into()),
+                "{wiff} {id}"
+            );
+            assert!(s.mz == n.mz && s.intensity == n.intensity, "{wiff} {id}");
+            let selected = s.precursors.first().and_then(|p| p.selected_mz);
+            assert_eq!(selected.is_some(), ms_level == 2, "{wiff} {id}");
+            let difference = selected.unwrap_or(0.0) - n.precursor_mz.unwrap_or(0.0);
+            assert!(difference.abs() < 1e-9, "{wiff} {id}: {difference}");
+            let energy = s.precursors.first().and_then(|p| p.collision_energy);
+            assert_eq!(energy, n.collision_energy.map(f64::abs), "{wiff} {id}");
+        }
+    }
+}
+
+/// The third sample names method 99 of 7; msconvert fails its run, too.
+#[test]
+fn a_sample_of_an_unknown_method_is_refused() {
+    let path = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+        .join("Data/public/rawbridge/sciex/edited/tableMethod99.wiff");
+    if !path.is_file() {
+        require_fixtures::skip(format!("missing {}", path.display()));
+        return;
+    }
+    let mut native = SciexDataset::open(&path).unwrap();
+    let e = native.read_spectrum(2, 0).unwrap_err().to_string();
+    assert!(e.contains("method"), "{e}");
+    assert_eq!(native.read_spectrum(3, 0).unwrap().ms_level, 2);
+    // the last two samples are MRM
+    for run in [5, 6] {
+        let s = native.read_spectrum(run, 0).unwrap();
+        assert_eq!(s.extra["scan_type"], "MRM");
+        assert!(s.precursor_mz.is_some() && !s.mz.is_empty());
     }
 }

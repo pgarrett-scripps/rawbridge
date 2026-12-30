@@ -19,11 +19,11 @@ use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
     IndexRecord, MassRange, Period, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
     SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_ENHANCED_RESOLUTION,
-    SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
-    decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
-    parse_device_channels, parse_device_data, parse_experiment_header, parse_index, parse_period,
-    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
-    scans_without_charge_record, swath_windows, utf16_runs,
+    SCAN_TYPE_MRM, SCAN_TYPE_PRODUCT_ION, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT,
+    STREAM_PREAMBLE, decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing,
+    method_count, method_dir, parse_device_channels, parse_device_data, parse_experiment_header,
+    parse_index, parse_period, parse_smrm_window_s, parse_windows, precursor_slot, sample_methods,
+    sample_strings, scans_without_charge_record, swath_windows, utf16_runs,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -132,10 +132,6 @@ pub(crate) enum GridScan {
 /// experiments, then one neutral loss).
 const SCAN_TYPE_PRECURSOR_ION: u16 = 5;
 const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
-
-/// Scan type code of a product ion scan (MTBLS15115 methods 4 and 5; pwiz: MSn spectrum with
-/// the fixed precursor).
-const SCAN_TYPE_PRODUCT_ION: u16 = 6;
 
 /// pwiz's isolation window offsets (m/z either side of the precursor) at the method's Q1
 /// resolution setting: 1.0 at 0, 0.5 at 1, 0.25 at 2, 2.0 at 3. For any other pwiz writes -0.5; here the
@@ -634,28 +630,6 @@ fn open_swath(
     ))
 }
 
-/// `SampleSubtree/SampleTable`: u16 method count and u16 sample count at 0x28, then one 30-byte
-/// record per sample from 0x30 holding its sample number (u16 at 0) and method number (u16 at
-/// 0x16). Each sample's method, `None` for one whose record does not name a method; no table at all
-/// if its method count is not `methods` (MTBLS15115, MTBLS143). pwiz fails only such a sample's run
-/// (MTBLS15115 edited).
-fn parse_sample_table(b: &[u8], methods: usize) -> Option<Vec<Option<u32>>> {
-    let (nm, ns) = (usize::from(le_u16(b, 0x28)?), usize::from(le_u16(b, 0x2A)?));
-    if nm != methods {
-        return None;
-    }
-    Some(
-        (0..ns)
-            .map(|i| {
-                let at = 0x30 + 30 * i;
-                let (number, method) = (le_u16(b, at)?, le_u16(b, at + 0x16)?);
-                (usize::from(number) == i + 1 && (1..=nm).contains(&usize::from(method)))
-                    .then_some(u32::from(method))
-            })
-            .collect(),
-    )
-}
-
 /// Each sample's start as the decoder reports it.
 fn sample_starts(meta: &Value) -> Vec<Option<String>> {
     meta["samples"]
@@ -1019,23 +993,17 @@ impl WiffFile {
 
         // Acquisition methods: one per group of samples, each sample naming its own in
         // `SampleTable`.
-        let methods = cfb
-            .entries
-            .iter()
-            .filter(|e| !e.is_stream)
-            .filter_map(|e| e.path.strip_prefix("MethodSubtree/Method"))
-            .filter(|rest| !rest.contains('/'))
-            .count();
-        let sample_methods = if methods == 1 {
+        let methods = method_count(&cfb);
+        let named = if methods == 1 {
             None
         } else {
             let table = read_stream(&cfb, &mut f, path, "SampleSubtree/SampleTable")
                 .ok_or_else(|| malformed(format!("{methods} methods and no SampleTable")))?;
-            Some(parse_sample_table(&table, methods).ok_or_else(|| {
+            Some(sample_methods(&table, methods).ok_or_else(|| {
                 unsupported("SampleTable is not the verified layout (u16 method and sample counts at 0x28, 30-byte records from 0x30)")
             })?)
         };
-        let method = sample_methods
+        let method = named
             .as_ref()
             .map_or(Some(1), |m| m.get(run).copied().flatten())
             .ok_or_else(|| {
