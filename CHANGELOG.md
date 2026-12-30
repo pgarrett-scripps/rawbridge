@@ -85,6 +85,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   a `--merge` named like one of its inputs, and two inputs with one run id lost data without a word,
   as in msconvert. They are errors now, and `--outfile` with several inputs needs `--merge`.
 
+- **`rawbridge convert` takes a file whose name has `[ ]`.** The name was a pattern, and no file was
+  found.
+
 - **`--merge --mzXML` is refused.** It wrote a file without spectra, as msconvert does.
 
 - **`--report` counts the spectra and chromatograms in the output file.** It counted those the

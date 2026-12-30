@@ -303,6 +303,21 @@ fn single_byte_encodings_are_read_as_declared() {
     }
 }
 
+/// The name of a real file, which is also a pattern for another one.
+#[test]
+fn a_name_with_brackets_is_a_file() {
+    let s = Scratch::new("brackets");
+    s.input(HCD, "1[Pool1]n.mzML", "wanted");
+    s.input(MSX, "1Pn.mzML", "other");
+    let o = s.convert("1[Pool1]n.mzML -o out");
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(s.path("out/wanted.mzML").is_file() && !s.path("out/other.mzML").exists());
+    // without such a file it is a pattern, except on Windows
+    std::fs::remove_file(s.path("1[Pool1]n.mzML")).unwrap();
+    let o = s.convert("1[Pool1]n.mzML -o out");
+    assert_eq!(o.status.success(), cfg!(not(windows)), "{}", said(&o));
+}
+
 /// One changed byte in a member of an mzPeak archive.
 #[test]
 fn a_damaged_mzpeak_member_is_an_error() {
