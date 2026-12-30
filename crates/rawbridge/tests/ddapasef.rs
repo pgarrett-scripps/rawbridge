@@ -44,8 +44,12 @@ fn total(s: &Spectrum) -> f64 {
 }
 
 /// The summed counts, mean m/z and mean 1/K0 of every TOF index of a precursor, straight from the
-/// frames.
-fn by_hand(tdf: &TdfReader, id: u64) -> BTreeMap<u32, (u64, f64, f64)> {
+/// frames, each count as `scale` gives it with the accumulation time of its frame.
+fn by_hand(
+    tdf: &TdfReader,
+    id: u64,
+    scale: impl Fn(u32, f64) -> u64,
+) -> BTreeMap<u32, (u64, f64, f64)> {
     let rows = tdf.pasef_frame_msms_info().unwrap();
     let mut sums: BTreeMap<u32, (u64, f64, f64)> = BTreeMap::new();
     let mut models = Vec::new();
@@ -56,14 +60,15 @@ fn by_hand(tdf: &TdfReader, id: u64) -> BTreeMap<u32, (u64, f64, f64)> {
         }
         models.push(tdf.mz_model(row.frame).unwrap());
         let mobility = tdf.mobility_model(row.frame).unwrap();
+        let time = tdf.frame(row.frame).unwrap().accumulation_time_ms.unwrap();
         for scan in row.scan_num_begin..row.scan_num_end {
             let k0 = mobility.one_over_k0(f64::from(scan)).unwrap();
             let scan = scan as usize;
             for point in frame.scan_offsets[scan]..frame.scan_offsets[scan + 1] {
-                let count = frame.intensities[point];
+                let count = scale(frame.intensities[point], time);
                 let sum = sums.entry(frame.tof_indices[point]).or_default();
-                sum.0 += u64::from(count);
-                sum.2 += k0 * f64::from(count);
+                sum.0 += count;
+                sum.2 += k0 * count as f64;
             }
         }
     }
@@ -96,7 +101,7 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
         for at in 0..spectra.len() {
             let id = spectra.precursor_id(at).unwrap();
             let native = spectra.get(at).unwrap();
-            let expected = by_hand(tdf, id);
+            let expected = by_hand(tdf, id, |count, _| u64::from(count));
             assert_eq!(native.precursor.id, id);
             assert!(native.tof_indices.iter().eq(expected.keys()), "{name} {id}");
             let mz = spectra.mz(&native).unwrap();
@@ -113,7 +118,16 @@ fn unsmoothed_peaks_are_the_sums_of_the_frames() {
             };
             let spectrum = run.get(index).unwrap();
             assert_eq!(spectrum.mz, mz, "{name} {id}");
-            assert_eq!(&spectrum.ion_mobility.unwrap().values, k0s, "{name} {id}");
+            // Its mobility is weighted by the scaled intensities.
+            let scaled = by_hand(tdf, id, |count, time| {
+                (f64::from(count) * 100.0 / time).round() as u64
+            });
+            let mobility = spectrum.ion_mobility.unwrap().values;
+            assert_eq!(mobility.len(), scaled.len(), "{name} {id}");
+            for (peak, (intensity, _, k0)) in scaled.values().enumerate() {
+                assert_eq!(spectrum.intensity[peak], *intensity as f32, "{name} {id}");
+                assert!(close(mobility[peak], *k0), "{name} {id}");
+            }
         }
     }
 }

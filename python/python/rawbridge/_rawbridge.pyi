@@ -215,9 +215,9 @@ class Spectrum:
         """Ion injection time in milliseconds."""
     @property
     def tic(self) -> float | None:
-        """Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part of
-        a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of
-        whole frames only.
+        """Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part
+        of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the
+        values of whole frames only.
         """
     @property
     def base_peak_mz(self) -> float | None:
@@ -646,7 +646,8 @@ class PrecursorSpectrum:
         """The calibrated m/z of every peak."""
     @property
     def one_over_k0(self) -> NDArray[np.float64] | None:
-        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their intensities.
+        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by
+        their intensities.
 
         `None` when read with `ion_mobility=False`.
         """
