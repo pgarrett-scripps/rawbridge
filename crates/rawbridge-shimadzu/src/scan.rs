@@ -35,6 +35,22 @@ const PRODUCT: u16 = 0x0E;
 const PRECURSOR: u16 = 0x10;
 const NEUTRAL_LOSS: u16 = 0x12;
 
+/// The kind of a triple-quadrupole scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ScanMode {
+    /// Full scan (MS1).
+    Full,
+    /// Selected ion monitoring (MS1).
+    Sim,
+    /// Product ion scan: Q1 fixed on the precursor.
+    ProductIon,
+    /// Precursor ion scan: Q3 fixed on a product ion.
+    PrecursorIon,
+    /// Neutral loss scan: Q1 and Q3 at a fixed distance.
+    NeutralLoss,
+}
+
 /// Offsets in a block of the scan mode (u16), the polarity (u32, 1 negative), the point count
 /// (u32), and the ranges of Q1 and Q3 (two u32 each, 1e-2 m/z). SIM blocks have no Q3 range: their
 /// channels, laid out as those of SRM blocks, start at [`BLOCK_HEADER`].
@@ -304,6 +320,18 @@ impl ScanFile {
         }
     }
 
+    /// The kind of a scan (1-based); `None` out of range.
+    pub fn scan_mode(&self, scan: usize) -> Option<ScanMode> {
+        match self.entry(scan)?.mode {
+            FULL => Some(ScanMode::Full),
+            SIM => Some(ScanMode::Sim),
+            PRODUCT => Some(ScanMode::ProductIon),
+            PRECURSOR => Some(ScanMode::PrecursorIon),
+            NEUTRAL_LOSS => Some(ScanMode::NeutralLoss),
+            _ => None, // `open` refuses others
+        }
+    }
+
     /// Polarity of a scan (1-based; out of range gives the first scan's).
     pub fn polarity(&self, scan: usize) -> Polarity {
         self.entry(scan).unwrap_or(&self.scans[0]).polarity
@@ -335,7 +363,7 @@ impl ScanFile {
                 .collect();
             // msconvert reports the first channel as the precursor and the window's start
             let first = mz(channels.first().map_or(0, |c| c.0));
-            spectrum.precursor_mz = Some(first);
+            spectrum.msconvert_precursor_mz = Some(first);
             spectrum.min_x = first;
             channels.sort_by_key(|c| c.0); // stable
             channels
@@ -346,7 +374,11 @@ impl ScanFile {
             let event = &self.method[&s.event];
             let ((start, _), precursor) = check_scan(&d, event, &what)?;
             let (low, high) = event.scan_window();
-            spectrum.precursor_mz = Some(mz(precursor));
+            if s.mode == PRODUCT {
+                spectrum.precursor_mz = Some(mz(precursor));
+            } else {
+                spectrum.msconvert_precursor_mz = Some(mz(precursor));
+            }
             spectrum.min_x = f64::from(low) * MASS_MULTIPLIER;
             spectrum.max_x = f64::from(high) * MASS_MULTIPLIER;
             let counts: Vec<u32> = d[SCAN_HEADER..]

@@ -241,8 +241,9 @@ pub struct Precursor {
     /// `None` when no ion was selected: all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent
     /// All Ions, Mobilion, Bruker bbCID, Thermo AIF), where the isolation window covers the whole scan
     /// window or, on Thermo, the whole range of the survey scan;
-    /// UIMF, which records no isolation; and constant neutral loss scans. msconvert's mzML, and
-    /// `rawbridge convert`'s, has a placeholder there: the middle of that range, or the loss.
+    /// UIMF, which records no isolation; and precursor ion and constant neutral loss scans, which have
+    /// no isolation target either. msconvert's mzML, and `rawbridge convert`'s, has a placeholder
+    /// there: the middle of that range, the product ion or the loss.
     pub selected_mz: Option<f64>,
     /// Isolation window target m/z.
     pub isolation_target_mz: Option<f64>,
@@ -382,16 +383,18 @@ pub struct Spectrum {
     pub tic: Option<f64>,
     /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
     /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
-    /// read. From before denoising, like `tic`.
+    /// read or all have intensity 0. From before denoising, like `tic`.
     pub base_peak_mz: Option<f64>,
     /// Base peak intensity. From before denoising, like `tic`.
     pub base_peak_intensity: Option<f64>,
-    /// Scan window (lower, upper) m/z.
+    /// Scan window (lower, upper) m/z; `None` when the file gives none or an impossible one, as msconvert
+    /// writes for Shimadzu triple-quadrupole SIM scans.
     pub scan_window: Option<(f64, f64)>,
     /// Thermo filter string (or another vendor's scan description), when the file has one.
     pub filter_string: Option<String>,
-    /// The mass analyzer that recorded the spectrum, as msconvert reports it; `None` when the
-    /// file does not say (no instrument configuration, or one without an analyzer).
+    /// The mass analyzer that recorded the spectrum; `None` when the file does not say (no instrument
+    /// configuration, or one without an analyzer). It differs from msconvert's for Shimadzu single and
+    /// triple quadrupoles, where msconvert writes time-of-flight.
     pub mass_analyzer: Option<MassAnalyzer>,
     /// Precursors, empty for MS1.
     pub precursors: Vec<Precursor>,

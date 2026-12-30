@@ -224,7 +224,10 @@ class Spectrum:
         """Intensity of the most intense peak, from before `denoise`."""
     @property
     def scan_window(self) -> tuple[float, float] | None:
-        """The scanned m/z range (lower, upper)."""
+        """The scanned m/z range (lower, upper).
+
+        `None` when the file gives none or an impossible one.
+        """
     @property
     def filter_string(self) -> str | None:
         """The Thermo filter string, or another vendor's description of the scan."""
@@ -263,7 +266,10 @@ class Precursor:
         """The isolation window as an m/z range (lower, upper); `None` when it is not known."""
     @property
     def selected_mz(self) -> float | None:
-        """The selected ion's m/z; `None` for all-ion fragmentation."""
+        """The selected ion's m/z.
+
+        `None` for all-ion fragmentation and for precursor ion and neutral loss scans.
+        """
     @property
     def isolation_target_mz(self) -> float | None:
         """The target m/z of the isolation window."""

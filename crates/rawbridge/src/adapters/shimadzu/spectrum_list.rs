@@ -53,6 +53,30 @@ impl SpectrumListShimadzu {
         list
     }
 
+    /// What the file says of a spectrum where msconvert writes something else: "MSn spectrum" or
+    /// "MS1 spectrum" for every kind of scan, and a time-of-flight analyzer for every instrument.
+    pub(crate) fn known(&self, index: usize) -> crate::msc::Known {
+        use crate::{MassAnalyzer, SpectrumType};
+        use rawbridge_shimadzu::ScanMode;
+        let scan = self.index.get(index).map_or(0, |e| e.scan_number);
+        let spectrum_type = match &*self.rawfile {
+            RawFile::Quad(_) => Some(SpectrumType::Ms1),
+            RawFile::Scans(f) => f.scan_mode(scan).and_then(|mode| match mode {
+                ScanMode::Full => Some(SpectrumType::Ms1),
+                ScanMode::Sim => Some(SpectrumType::Sim),
+                ScanMode::ProductIon => Some(SpectrumType::Msn),
+                ScanMode::PrecursorIon => Some(SpectrumType::PrecursorIon),
+                ScanMode::NeutralLoss => Some(SpectrumType::ConstantNeutralLoss),
+                _ => None,
+            }),
+            _ => return crate::msc::Known::default(),
+        };
+        crate::msc::Known {
+            spectrum_type,
+            mass_analyzer: Some(MassAnalyzer::Quadrupole),
+        }
+    }
+
     pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
         self.base.set_data_processing_ptr(Some(dp));
     }
@@ -155,10 +179,11 @@ impl SpectrumListShimadzu {
         result.scan_list.scans.push(scan);
 
         // msconvert writes a precursor for triple-quadrupole MS1 scans too: the start of the range
-        if ms_level > 1 || spectrum.precursor_mz.is_some() {
+        let precursor_mz = spectrum.precursor_mz.or(spectrum.msconvert_precursor_mz);
+        if ms_level > 1 || precursor_mz.is_some() {
             // pwiz writes the SDK's precursor m/z as both the isolation window target and the
             // selected ion, with beam-type CID; the decoder takes it from `QTFL RawData/DDA`.
-            let precursor_mz = spectrum.precursor_mz.ok_or_else(|| {
+            let precursor_mz = precursor_mz.ok_or_else(|| {
                 runtime(format!(
                     "[SpectrumList_Shimadzu::spectrum()] MS{ms_level} scan {} has no precursor",
                     ie.scan_number

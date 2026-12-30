@@ -258,6 +258,9 @@ spectra, 281,632,449 profile points) has msconvert's m/z, intensities, time, pol
 - **Precursor**, as msconvert reports it: Q1 of a product ion scan, the product of a precursor ion scan, the loss
   of a neutral loss scan (Q1 minus Q3). MS1 scans have one too: the start of the block's range, or the first SIM channel.
 - A SIM spectrum's scan window is the first channel to 0, as msconvert writes it.
+- **The library differs** where these values mislead (`rawbridge convert` does not): no selected ion or isolation target for precursor
+  ion and neutral loss scans, no precursor for MS1 and SIM scans, no scan window for SIM scans, the scan's own spectrum
+  type, and the quadrupole as mass analyzer. The analyzer and the type (MS1) of single-quadrupole scans are corrected too.
 
 ## Chromatogram smoothing (2026-12-26)
 

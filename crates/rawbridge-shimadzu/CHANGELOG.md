@@ -10,6 +10,10 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
   `cfb` crate.
 - A Q-TOF file whose intensity divisor makes every intensity 0 is refused at opening. A divisor of 2^63 panicked,
   and larger ones could give wrong intensities.
+- `ScanFile::scan_mode`: full, SIM, product ion, precursor ion or neutral loss scan.
+- `QtofSpectrum::precursor_mz` of triple-quadrupole scans is that of product ion scans only. For the others it was the
+  start of the range, the first SIM ion, the fixed product ion or the loss, which msconvert writes: now in
+  `msconvert_precursor_mz`.
 
 ## [0.1.0] - 2026-12-28
 

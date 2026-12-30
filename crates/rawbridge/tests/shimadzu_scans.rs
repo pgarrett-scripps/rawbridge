@@ -18,6 +18,7 @@
 mod require_fixtures;
 
 use msc_diff::{DiffConfig, diff_spectrum_list};
+use rawbridge::SpectrumType;
 use rawbridge::adapters::shimadzu::ReaderShimadzu;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
 use rawbridge_msdata::model::*;
@@ -211,6 +212,135 @@ fn library_ms1_scans_have_no_precursor() {
         }
     }
     assert!(ms1 > 0 && ms2 > 0, "{ms1} {ms2}");
+}
+
+/// The spectra of a file as the library gives them: how many of each MS level and type, after `check`.
+fn library(
+    accession: &str,
+    name: &str,
+    check: impl Fn(&rawbridge::Spectrum),
+) -> Option<Vec<((u8, SpectrumType), usize)>> {
+    let run = rawbridge::open(path(accession, &format!("{name}.lcd"))?).unwrap();
+    let mut counts: Vec<((u8, SpectrumType), usize)> = Vec::new();
+    let mut quadrupole = true;
+    for s in run.headers().map(|s| s.unwrap()) {
+        check(&s);
+        quadrupole &= s.mass_analyzer == Some(rawbridge::MassAnalyzer::Quadrupole);
+        let kind = (s.ms_level, s.spectrum_type.unwrap());
+        match counts.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((kind, 1)),
+        }
+    }
+    assert!(quadrupole, "msconvert's time-of-flight analyzer");
+    // with peaks as without
+    for i in 0..run.len().min(20) {
+        let (full, header) = (run.get(i).unwrap(), run.get_metadata(i).unwrap());
+        assert_eq!(full.spectrum_type, header.spectrum_type);
+        assert_eq!(full.precursors, header.precursors);
+        assert_eq!(full.mass_analyzer, header.mass_analyzer);
+        assert_eq!(full.scan_window, header.scan_window);
+        assert_eq!(full.base_peak_mz, header.base_peak_mz);
+    }
+    counts.sort_by_key(|(_, n)| *n);
+    Some(counts)
+}
+
+/// msconvert writes the fixed product ion or the loss as selected ion and isolation target, and
+/// "MSn spectrum" for all three kinds.
+#[test]
+fn library_precursor_ion_and_neutral_loss_scans_have_no_selected_ion() {
+    use SpectrumType::{ConstantNeutralLoss, Ms1, PrecursorIon};
+    let counts = library(
+        "MSV000088672",
+        "Bacterial lipids_Sample7_Intact Lipids_01",
+        |s| {
+            assert_eq!(s.precursors.len(), usize::from(s.ms_level == 2));
+            for p in &s.precursors {
+                assert_eq!((p.mz(), p.selected_mz), (None, None), "{}", s.native_id);
+                assert_eq!(p.isolation_target_mz, None, "{}", s.native_id);
+            }
+        },
+    );
+    if let Some(counts) = counts {
+        let want = [
+            ((1, Ms1), 2705),
+            ((2, ConstantNeutralLoss), 2702),
+            ((2, PrecursorIon), 4054),
+        ];
+        for w in want {
+            assert!(counts.contains(&w), "{w:?} {counts:?}");
+        }
+    }
+}
+
+/// msconvert writes "MS1 spectrum" for SIM scans, with a scan window from the first ion to 0.
+#[test]
+fn library_sim_scans_say_so_and_have_no_window() {
+    let counts = library(
+        "MSV000095616",
+        "SM_Endo_Batch_TrialEtOAcExtracts_15_injection10_MeOHBlank_1_001",
+        |s| {
+            let sim = s.spectrum_type == Some(SpectrumType::Sim);
+            assert_eq!(s.scan_window.is_none(), sim, "{}", s.native_id);
+            assert!(
+                s.base_peak_mz.is_some() || s.tic == Some(0.0),
+                "{}",
+                s.native_id
+            );
+            if !sim {
+                assert!(s.precursors[0].mz().is_some());
+                assert_eq!(s.precursors[0].mz(), s.precursors[0].isolation_target_mz);
+            }
+        },
+    );
+    if let Some(counts) = counts {
+        let want = [
+            ((1, SpectrumType::Sim), 1461),
+            ((2, SpectrumType::Msn), 7304),
+        ];
+        assert_eq!(counts, want);
+    }
+}
+
+/// The vendor crate's own reader: a precursor m/z for product ion scans only.
+#[test]
+fn native_precursor_is_that_of_product_ion_scans() {
+    use rawbridge::adapters::shimadzu::RawFile;
+    let files = [
+        (
+            "MSV000088672",
+            "Bacterial lipids_Sample7_Intact Lipids_01.lcd",
+        ),
+        (
+            "MSV000095616",
+            "SM_Endo_Batch_TrialEtOAcExtracts_15_injection10_MeOHBlank_1_001.lcd",
+        ),
+    ];
+    let mut modes = Vec::new();
+    for (accession, file) in files {
+        let Some(path) = path(accession, file) else {
+            return;
+        };
+        let RawFile::Scans(f) = RawFile::open(&path).unwrap() else {
+            panic!("{file}: not triple-quadrupole scans");
+        };
+        assert_eq!((f.scan_mode(0), f.scan_mode(f.len() + 1)), (None, None));
+        for scan in 1..=f.len().min(40) {
+            let (mode, s) = (
+                format!("{:?}", f.scan_mode(scan).unwrap()),
+                f.spectrum(scan),
+            );
+            let s = s.unwrap();
+            assert_eq!(s.precursor_mz.is_some(), mode == "ProductIon", "{scan}");
+            assert_ne!(s.precursor_mz.is_some(), s.msconvert_precursor_mz.is_some());
+            modes.push(mode);
+        }
+    }
+    modes.sort();
+    modes.dedup();
+    let all = ["Full", "NeutralLoss", "PrecursorIon", "ProductIon", "Sim"];
+    assert_eq!(modes, all);
 }
 
 /// No centroids are stored for the profiles, so vendor peak picking uses the open picker.

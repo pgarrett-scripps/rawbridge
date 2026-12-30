@@ -756,7 +756,7 @@ pub struct QtofSpectrum {
     pub scan_time_ms: f64,
     /// pwiz `getMinX` / `getMaxX`.
     pub min_x: f64,
-    /// pwiz `getMaxX`.
+    /// pwiz `getMaxX`; 0 for triple-quadrupole SIM scans, whose `min_x` is the first ion.
     pub max_x: f64,
     /// pwiz `getBasePeakX`.
     pub base_peak_x: f64,
@@ -768,9 +768,13 @@ pub struct QtofSpectrum {
     pub profile: (Vec<f64>, Vec<f64>),
     /// Centroid points (m/z, intensity).
     pub centroid: (Vec<f64>, Vec<f64>),
-    /// Selected ion m/z of an MS2 scan (pwiz `getPrecursorInfo`); `None` for MS1, except where the
-    /// SDK gives one: triple-quadrupole scans, at MS1 the start of the range.
+    /// Selected ion m/z of an MS2 scan; `None` for MS1 and for precursor ion and neutral loss scans,
+    /// which select no ion.
     pub precursor_mz: Option<f64>,
+    /// What the SDK and msconvert give as the precursor m/z of the triple-quadrupole scans that have
+    /// none: the product of a precursor ion scan, the loss of a neutral loss scan, the start of the
+    /// range of a full scan, the first ion of a SIM scan.
+    pub msconvert_precursor_mz: Option<f64>,
     /// Precursor charge of an MS2 scan, where the vendor reports one.
     pub precursor_charge: Option<u32>,
 }
@@ -1506,6 +1510,7 @@ impl LcdFile {
             profile,
             centroid: (c_mz, c_int),
             precursor_mz: e.dda.map(|d| self.precursor_mz(scan, &d)),
+            msconvert_precursor_mz: None,
             precursor_charge: e.dda.map(|d| d.charge).filter(|&c| c != 0),
         })
     }
