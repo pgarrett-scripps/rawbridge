@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - date open
+
 - New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.
 - **Breaking (Rust):** `scan_filter::build_filter`, `build_filter_into` and `activation_str` are gone. They built a string of this crate's own from parts of a scan event; `RawFileReader::scan_filter` and `scan_filter_into` give msconvert's.
 - **Fixed:** `RawFileReader::scan_filter` is the filter string msconvert writes, rendered by the function `rawbridge convert` uses: `ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]`, was `... ms2 371.1010 [90.0000-385.0000]`. It has the file's m/z precision, every activation with its energy, and the tokens `cv=`, `t`, `r`, `w`, `sa`, `E`, `lock` and `msx`; the source CID voltage is the scan event's. It is `None` for an event with a part of no known spelling. New `render_scan_filter`, which also reports doubts, `scan_filter::fixed` and `RunHeader::filter_mass_precision`.
@@ -23,9 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `read_run_info`: instrument, software and start time from the file head and run headers alone, without the scan index, events or trailers.
 - New `RawFileReader::read_scan_parameters`: the trailer record of one scan, read from the file when asked for, as a `StoredRecord` that decodes a field when asked for it. Nothing is kept, whatever `OpenOptions` says.
 - **Breaking (Rust):** the labels in `GenericRecord::values` and `GenericDataDescriptor::label` are `Arc<str>`, shared by all records of a file. Each record had its own copy of every label, which was most of the memory of `OpenOptions::with_records`.
-
-## [0.1.0] - 2026-12-28
-
 - `SpectrumReader` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
   number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. `open` was `open_path`, `len` was
   `num_scans`. The crate now depends on `rawbridge-core`.
