@@ -646,6 +646,19 @@ impl MscBackend {
         }
     }
 
+    #[allow(unused_variables)]
+    fn known(&self, index: usize) -> Known {
+        #[cfg(feature = "shimadzu")]
+        if let Some(l) = self
+            .unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::shimadzu::SpectrumListShimadzu>()
+        {
+            return l.known(index);
+        }
+        Known::default()
+    }
+
     /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
         // The peak picking filter decodes and picks even at this detail level, as pwiz's does.
@@ -653,7 +666,7 @@ impl MscBackend {
         let s = list
             .spectrum(index, peaks || self.computes_metadata_from_peaks())
             .map_err(|e| self.spectrum_error(index, e.to_string()))?;
-        let mut out = convert(&s);
+        let mut out = convert_known(&s, self.known(index));
         self.correct(index, &mut out);
         if !peaks {
             out.clear_peaks();
@@ -1043,21 +1056,32 @@ fn mobility_range(c: &ParamContainer) -> Option<(f64, f64)> {
     ))
 }
 
+/// Whether a scan of this type scans its precursors: msconvert's selected ion m/z and isolation
+/// target are then the loss, the gain or the fixed product ion.
+fn selects_no_ion(kind: Option<&SpectrumType>) -> bool {
+    matches!(
+        kind,
+        Some(
+            SpectrumType::PrecursorIon
+                | SpectrumType::ConstantNeutralLoss
+                | SpectrumType::ConstantNeutralGain
+        )
+    )
+}
+
 /// Whether msconvert's selected ion m/z (of an ion without a charge) stands for no selected ion:
 ///
 /// - all-ion fragmentation (Waters MSe, HDMSe and SONAR, Agilent All Ions, Mobilion, Bruker bbCID):
 ///   the target of an isolation window that covers the whole scan window;
-/// - UIMF, which records no isolation: the middle of the scan window, without an isolation window;
-/// - a constant neutral loss scan: the loss.
+/// - UIMF, which records no isolation: the middle of the scan window, without an isolation window.
+///
+/// Scans without a selected ion by their type are [`selects_no_ion`]'s.
 fn is_placeholder(
     s: &rawbridge_msdata::model::Spectrum,
     p: &Precursor,
     scan_window: Option<(f64, f64)>,
     mz: f64,
 ) -> bool {
-    if s.params.has_cv_param(MS_constant_neutral_loss_spectrum) {
-        return true;
-    }
     let Some(target) = p.isolation_target_mz else {
         // only UIMF's native ids have a frame type
         return s.id().starts_with("frame=") && s.id().contains(" frameType=");
@@ -1067,7 +1091,7 @@ fn is_placeholder(
 
 /// The base peak m/z msconvert writes, unless it cannot be one: further than 1 m/z outside every scan
 /// window and from every returned peak. Then the m/z of the most intense returned peak, or `None`
-/// without peaks. msconvert writes the m/z of time bin 0 (7e-8) for a SCIEX TOF spectrum whose
+/// without peaks, or when all have intensity 0. msconvert writes the m/z of time bin 0 (7e-8) for a SCIEX TOF spectrum whose
 /// largest count is that of its first record.
 fn base_peak_mz(stated: f64, windows: &[ScanWindow], mz: &[f64], intensity: &[f32]) -> Option<f64> {
     const MARGIN: f64 = 1.0;
@@ -1077,7 +1101,11 @@ fn base_peak_mz(stated: f64, windows: &[ScanWindow], mz: &[f64], intensity: &[f3
             limit(MS_scan_window_lower_limit),
             limit(MS_scan_window_upper_limit),
         ) {
-            (Some(low), Some(high)) => stated < low - MARGIN || stated > high + MARGIN,
+            (Some(low), Some(high)) if low <= high => {
+                stated < low - MARGIN || stated > high + MARGIN
+            }
+            // an impossible window says nothing, but no ion has m/z 0
+            (Some(_), Some(_)) => stated <= 0.0,
             _ => false,
         }
     };
@@ -1086,7 +1114,7 @@ fn base_peak_mz(stated: f64, windows: &[ScanWindow], mz: &[f64], intensity: &[f3
         return Some(stated);
     }
     let mut highest: Option<(f64, f32)> = None;
-    for (&m, &i) in mz.iter().zip(intensity) {
+    for (&m, &i) in mz.iter().zip(intensity).filter(|(_, i)| **i > 0.0) {
         if highest.is_none_or(|(_, h)| i > h) {
             highest = Some((m, i));
         }
@@ -1094,8 +1122,20 @@ fn base_peak_mz(stated: f64, windows: &[ScanWindow], mz: &[f64], intensity: &[f3
     highest.map(|(m, _)| m)
 }
 
+/// What a reader knows of a spectrum that msconvert's terms state wrongly.
+#[derive(Default)]
+pub(crate) struct Known {
+    pub(crate) spectrum_type: Option<SpectrumType>,
+    pub(crate) mass_analyzer: Option<MassAnalyzer>,
+}
+
 /// A msconvert spectrum as a rawbridge [`Spectrum`].
 pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
+    convert_known(s, Known::default())
+}
+
+/// [`convert`], with `known` in place of what the terms state.
+fn convert_known(s: &rawbridge_msdata::model::Spectrum, known: Known) -> Spectrum {
     let p = &s.params;
     let scan = s.scan_list.scans.first();
     let scan_params = scan.map(|sc| &sc.params);
@@ -1133,27 +1173,33 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             f64_of(&w.params, MS_scan_window_upper_limit)?,
         ))
     });
-    let scan_window = limits.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    // msconvert writes the first ion to 0 for Shimadzu triple-quadrupole SIM scans
+    let possible = limits.filter(|(low, high)| low <= high);
+    let scan_window = possible.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
     let filter_string = scan_params
         .and_then(|sp| sp.cv_param_ref(MS_filter_string))
         .or_else(|| p.cv_param_ref(MS_filter_string))
         .map(|c| c.value.clone());
     let ms_level = stated_ms_level(s);
-    let spectrum_type = spectrum_type(s);
+    let stated_type = spectrum_type(s);
     let mut precursors = Vec::new();
-    // msconvert writes a precursor for Shimadzu triple-quadrupole MS1 scans: the start of the range
-    let ms1 = ms_level == Some(1) && spectrum_type == Some(SpectrumType::Ms1);
+    // msconvert writes a precursor for Shimadzu triple-quadrupole MS1 scans, "MS1 spectrum" for SIM
+    // too: the start of the range or the first ion
+    let ms1 = ms_level == Some(1) && stated_type == Some(SpectrumType::Ms1);
+    let spectrum_type = known.spectrum_type.or(stated_type);
+    let no_ion = selects_no_ion(spectrum_type.as_ref());
     for pre in s.precursors.iter().filter(|_| !ms1) {
         let w = &pre.isolation_window.params;
         let activation = dissociation(&pre.activation.params);
         let volts = f64_of(&pre.activation.params, MS_collision_energy);
         let normalized = f64_of(&pre.activation.params, MS_normalized_collision_energy);
         let spectrum_ref = (!pre.spectrum_id.is_empty()).then(|| pre.spectrum_id.clone());
+        let isolation = |term| f64_of(w, term).filter(|_| !no_ion);
         let base = Precursor {
             selected_mz: None,
-            isolation_target_mz: f64_of(w, MS_isolation_window_target_m_z),
-            isolation_lower_offset: f64_of(w, MS_isolation_window_lower_offset),
-            isolation_upper_offset: f64_of(w, MS_isolation_window_upper_offset),
+            isolation_target_mz: isolation(MS_isolation_window_target_m_z),
+            isolation_lower_offset: isolation(MS_isolation_window_lower_offset),
+            isolation_upper_offset: isolation(MS_isolation_window_upper_offset),
             charge: None,
             intensity: None,
             ion_mobility: None,
@@ -1169,7 +1215,9 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         for ion in &pre.selected_ions {
             let ip = &ion.params;
             let selected_mz = f64_of(ip, MS_selected_ion_m_z).filter(|&mz| {
-                ip.has_cv_param(MS_charge_state) || !is_placeholder(s, &base, scan_window, mz)
+                !no_ion
+                    && (ip.has_cv_param(MS_charge_state)
+                        || !is_placeholder(s, &base, scan_window, mz))
             });
             precursors.push(Precursor {
                 selected_mz,
@@ -1214,7 +1262,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
         mass_analyzer: if has_wavelengths(s) {
             None
         } else {
-            scan.and_then(mass_analyzer)
+            known.mass_analyzer.or_else(|| scan.and_then(mass_analyzer))
         },
         precursors,
         metadata_only: false,
@@ -1300,6 +1348,10 @@ mod tests {
         let at = |stated, w: &[ScanWindow]| base_peak_mz(stated, w, &mz, &intensity);
         assert_eq!(at(7e-8, &windows), Some(550.0));
         assert_eq!(base_peak_mz(7e-8, &windows, &[], &[]), None);
+        // a scan that recorded nothing has no base peak, whether its peaks are read or not
+        assert_eq!(base_peak_mz(0.0, &windows, &mz, &[0.0; 3]), None);
+        let impossible = [ScanWindow::new(1044.2, 0.0, model::MS_m_z)];
+        assert_eq!(base_peak_mz(0.0, &impossible, &[], &[]), None);
         // in any window, near one, beside a peak, or without a window to compare with
         for (stated, w) in [
             (510.0, &windows[..]),
@@ -1351,6 +1403,73 @@ mod tests {
         assert_eq!(precursors(Some(MS_MSn_spectrum), Some(2)), 1);
         assert_eq!(precursors(Some(MS_SIM_spectrum), Some(1)), 1);
         assert_eq!(precursors(None, None), 1);
+    }
+
+    /// As msconvert writes Shimadzu's precursor ion scans: "MSn spectrum" and the product as selected
+    /// ion and isolation target.
+    #[test]
+    fn scans_of_precursors_have_no_selected_ion() {
+        let mut s = model::Spectrum::default();
+        s.params.set_value(MS_ms_level, 2);
+        s.params.set_cv(MS_MSn_spectrum);
+        let mut p = model::Precursor::default();
+        let w = &mut p.isolation_window;
+        w.set(MS_isolation_window_target_m_z, 184.0, model::MS_m_z);
+        p.selected_ions.push(model::SelectedIon::new(184.0));
+        s.precursors.push(p);
+        let mz = |s: &model::Spectrum, spectrum_type| {
+            let known = Known {
+                spectrum_type,
+                ..Known::default()
+            };
+            let p = convert_known(s, known).precursors.remove(0);
+            assert_eq!(p.selected_mz, p.isolation_target_mz);
+            p.mz()
+        };
+        assert_eq!(mz(&s, None), Some(184.0));
+        assert_eq!(mz(&s, Some(SpectrumType::Msn)), Some(184.0));
+        for (kind, term) in [
+            (SpectrumType::PrecursorIon, MS_precursor_ion_spectrum),
+            (
+                SpectrumType::ConstantNeutralLoss,
+                MS_constant_neutral_loss_spectrum,
+            ),
+            (
+                SpectrumType::ConstantNeutralGain,
+                MS_constant_neutral_gain_spectrum,
+            ),
+        ] {
+            assert_eq!(mz(&s, Some(kind)), None);
+            // or by the file's own term
+            let mut named = s.clone();
+            named.params.set_cv(term);
+            assert_eq!(mz(&named, None), None);
+        }
+    }
+
+    /// As msconvert writes Shimadzu's SIM scans: "MS1 spectrum", the first ion as precursor and the
+    /// window from it to 0.
+    #[test]
+    fn an_impossible_scan_window_is_none() {
+        let mut s = model::Spectrum::default();
+        s.params.set_value(MS_ms_level, 1);
+        s.params.set_cv(MS_MS1_spectrum);
+        s.params.set(MS_base_peak_m_z, 1058.2, model::MS_m_z);
+        s.precursors.push(model::Precursor::default());
+        let mut scan = model::Scan::default();
+        scan.scan_windows
+            .push(ScanWindow::new(1044.2, 0.0, model::MS_m_z));
+        s.scan_list.scans.push(scan);
+        let known = Known {
+            spectrum_type: Some(SpectrumType::Sim),
+            mass_analyzer: Some(MassAnalyzer::Quadrupole),
+        };
+        let sim = convert_known(&s, known);
+        assert_eq!(sim.spectrum_type, Some(SpectrumType::Sim));
+        assert_eq!(sim.mass_analyzer, Some(MassAnalyzer::Quadrupole));
+        assert_eq!(sim.scan_window, None);
+        assert_eq!(sim.base_peak_mz, Some(1058.2));
+        assert_eq!(sim.precursors, []);
     }
 
     #[test]

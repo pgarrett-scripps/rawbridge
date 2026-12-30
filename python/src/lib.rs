@@ -215,7 +215,9 @@ impl Precursor {
         self.0.isolation_window()
     }
 
-    /// The selected ion's m/z; `None` for all-ion fragmentation.
+    /// The selected ion's m/z.
+    ///
+    /// `None` for all-ion fragmentation and for precursor ion and neutral loss scans.
     #[getter]
     fn selected_mz(&self) -> Option<f64> {
         self.0.selected_mz
@@ -512,6 +514,8 @@ impl Spectrum {
     }
 
     /// The scanned m/z range (lower, upper).
+    ///
+    /// `None` when the file gives none or an impossible one.
     #[getter]
     fn scan_window(&self) -> Option<(f64, f64)> {
         self.meta.scan_window

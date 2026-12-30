@@ -191,6 +191,9 @@ fn shimadzu_single_quadrupole_scans_are_ms1() {
     for s in run.ms_level(1).map(Result::unwrap) {
         assert!(s.precursors.is_empty());
         assert_eq!(s.scan_window, Some((200.0, 1000.0)));
+        // msconvert writes "MSn spectrum" and a time-of-flight analyzer
+        assert_eq!(s.spectrum_type, Some(rawbridge::SpectrumType::Ms1));
+        assert_eq!(s.mass_analyzer, Some(rawbridge::MassAnalyzer::Quadrupole));
         read += 1;
     }
     assert_eq!(read, 2400);

@@ -47,7 +47,7 @@ pub use error::{Error, Result};
 pub use lcd::{Calibration, LcdFile, Polarity, QtofSpectrum};
 pub use quad::QuadFile;
 pub use reader::Reader;
-pub use scan::ScanFile;
+pub use scan::{ScanFile, ScanMode};
 pub use srm::{SrmFile, SrmTransition};
 
 /// The kind of mass spectrometer data in an `.lcd` file, by its storage.
