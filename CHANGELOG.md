@@ -115,6 +115,9 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   no `selected_mz` and no isolation target; they looked like product ion scans of the fixed product ion or the loss. SIM scans are
   `Sim`, with no `scan_window` (it ended at 0). Single-quadrupole scans are `Ms1`, not `Msn`. `mass_analyzer` is the
   quadrupole, not time-of-flight. `rawbridge convert` still writes msconvert's terms, so mzML made by either has them.
+- **Shimadzu: `convert` no longer refuses a run whose instrument model is unknown.** It writes `Shimadzu instrument model`, with
+  a warning. The name in such a file can be a computer's. msconvert refuses these files without
+  `--ignoreUnknownInstrumentError`; the output is the one it writes with that flag.
 - **Library: no `base_peak_mz` for a scan that recorded nothing,** where msconvert writes 0, outside the scan window. With its
   peaks read, all of intensity 0, it was the first m/z.
 - **Thermo: long runs no longer need gigabytes of memory.** The trailer record of every scan was kept for the whole

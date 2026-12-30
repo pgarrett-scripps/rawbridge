@@ -122,14 +122,7 @@ pub fn read_lcd(filename: &str, config: &ReaderConfig) -> IoResult<MSData> {
     let mut sl = SpectrumListShimadzu::new(data_reader.clone(), config);
     let mut cl = ChromatogramListShimadzu::new(data_reader.clone(), config)?;
     let mut result = MSData::new();
-    fill_in_metadata(
-        filename,
-        &data_reader,
-        &mut result,
-        &mut sl,
-        &mut cl,
-        config,
-    )?;
+    fill_in_metadata(filename, &data_reader, &mut result, &mut sl, &mut cl)?;
     sl.set_default_instrument_configuration(
         result.run.default_instrument_configuration_ptr.clone(),
     );
@@ -161,23 +154,11 @@ fn encode_xml_datetime(secs: i64) -> String {
     )
 }
 
-/// pwiz `Reader::Config::instrumentMetadataError`.
-fn instrument_metadata_error(config: &ReaderConfig, msg: &str) -> IoResult<()> {
-    if config.unknown_instrument_is_error {
-        return Err(IoError::Malformed(format!(
-            "{msg}; if you want to convert the file anyway, use the ignoreUnknownInstrumentError flag"
-        )));
-    }
-    warn(msg);
-    Ok(())
-}
-
 /// pwiz `initializeInstrumentConfigurationPtrs`.
 fn initialize_instrument_configuration_ptrs(
     msd: &mut MSData,
     rawfile: &RawFile,
     instrument_software: &SoftwarePtr,
-    config: &ReaderConfig,
 ) -> IoResult<()> {
     // create instrument configuration templates based on the instrument model
     let mut ic = InstrumentConfiguration::new("IC1");
@@ -185,13 +166,11 @@ fn initialize_instrument_configuration_ptrs(
     let instrument_model = detail::translate_as_instrument_model(rawfile.system_name());
     ic.set_cv(instrument_model);
     if instrument_model == MS_Shimadzu_instrument_model {
-        instrument_metadata_error(
-            config,
-            &format!(
-                "unable to parse instrument model; make sure you are using the latest version of ProteoWizard; if you are, please report this error to the ProteoWizard developers with this information: systemName({})",
-                rawfile.system_name()
-            ),
-        )?;
+        // Not pwiz's error (`unknownInstrumentIsError`): a readable run is not refused for this name
+        warn(&format!(
+            "[Reader_Shimadzu] unable to parse instrument model \"{}\": \"Shimadzu instrument model\" is written; msconvert refuses the file without --ignoreUnknownInstrumentError",
+            rawfile.system_name()
+        ));
         ic.user_params.push(UserParam::new(
             "system name",
             rawfile.system_name(),
@@ -231,7 +210,6 @@ fn fill_in_metadata(
     msd: &mut MSData,
     sl: &mut SpectrumListShimadzu,
     cl: &mut ChromatogramListShimadzu,
-    config: &ReaderConfig,
 ) -> IoResult<()> {
     msd.cvs = default_cv_list();
 
@@ -301,7 +279,7 @@ fn fill_in_metadata(
     sl.set_data_processing_ptr(dp_pwiz.clone());
     cl.set_data_processing_ptr(dp_pwiz);
 
-    initialize_instrument_configuration_ptrs(msd, rawfile, &software_shimadzu, config)?;
+    initialize_instrument_configuration_ptrs(msd, rawfile, &software_shimadzu)?;
     if let Some(ic) = msd.instrument_configuration_ptrs.first() {
         msd.run.default_instrument_configuration_ptr = Some(ic.clone());
     }

@@ -299,8 +299,11 @@ What no spectrum needs does not refuse a run. It is left out, with one warning p
   every other model). Polarity, time and peaks are in the scans, whose size and intensity sum are checked.
 - SRM events that were never acquired (a run stopped early). SRM files without the LCMS-8040/8050/8060 method storage
   are read; every block is checked against the method's transitions.
-- A file without a system name is a file of an unknown instrument, which `rawbridge convert` refuses without
-  `--ignoreUnknownInstrumentError`, as msconvert does, and the library reads.
+- **An unknown instrument model.** msconvert 3.0.26121 refuses a run whose system name names no model (exit code 1), unless
+  `--ignoreUnknownInstrumentError` is given. `rawbridge convert` and the library read it and write what msconvert writes with
+  that flag: the term `Shimadzu instrument model`, and the name as the userParam `system name`. The name
+  need not be a model: `LCMS-PDA` (MSV000085811), `DESKTOP-5FQBARN-Instrument1` (MTBLS14820), `Full LC-MS`
+  (MSV000095616). A file without a name is read the same way. The flag has no effect on `.lcd` files.
 
 ## Fail-closed list (Error::Unsupported, with the reason)
 

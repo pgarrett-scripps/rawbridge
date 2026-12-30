@@ -214,6 +214,48 @@ fn library_ms1_scans_have_no_precursor() {
     assert!(ms1 > 0 && ms2 > 0, "{ms1} {ms2}");
 }
 
+/// A name of the instrument that no model is known for does not refuse the run, also not as
+/// `rawbridge convert` reads it. msconvert refuses these files without `--ignoreUnknownInstrumentError`.
+#[test]
+fn an_unknown_instrument_model_is_a_warning() {
+    let files = [
+        (
+            "MSV000085811",
+            "14.07.2017_1035_NPGE_rabbit_pyr_64_013.lcd",
+            "LCMS-PDA",
+        ),
+        (
+            "MSV000095616",
+            "SM_Endo_Batch_TrialEtOAcExtracts_15_injection10_MeOHBlank_1_001.lcd",
+            "Full LC-MS",
+        ),
+    ];
+    for (accession, file, name) in files {
+        let Some(path) = path(accession, file) else {
+            continue;
+        };
+        let read = |unknown_instrument_is_error| {
+            let config = ReaderConfig {
+                unknown_instrument_is_error,
+                ..Default::default()
+            };
+            rawbridge_msdata::warning::collect(|| {
+                ReaderShimadzu.read(path.to_str().unwrap(), &[], 0, &config)
+            })
+        };
+        let (msd, warnings) = read(true);
+        let msd = msd.unwrap_or_else(|e| panic!("{file}: {e}"));
+        let ic = &msd.instrument_configuration_ptrs[0];
+        assert!(ic.has_cv_param(MS_Shimadzu_instrument_model), "{file}");
+        assert!(ic.user_param("system name").value.contains(name), "{file}");
+        let about = warnings
+            .iter()
+            .filter(|w| w.contains("instrument model") && w.contains(name));
+        assert_eq!(about.count(), 1, "{warnings:?}");
+        assert_eq!(warnings, read(false).1);
+    }
+}
+
 /// The spectra of a file as the library gives them: how many of each MS level and type, after `check`.
 fn library(
     accession: &str,
