@@ -566,3 +566,124 @@ fn threads_share_one_dataset() {
         }
     });
 }
+
+/// Offset of the statistics (first and last sample, minimum, maximum, sum) of spectrum `id` in the
+/// summary table.
+fn summary_statistics(baf: &[u8], id: u32) -> usize {
+    let table = u32::from_le_bytes(baf[20..24].try_into().unwrap()) as usize;
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([baf[at], baf[at + 1]]));
+    let mut p = table + u16_at(table + 8);
+    while baf[p + 20..p + 24] != id.to_le_bytes() {
+        p += u16_at(p);
+    }
+    p + 28
+}
+
+/// A minimum of -1 marks a spectrum whose stored statistics are of no line: all five are -1
+/// without data (PXD013039), maximum and sum are 0 beside a profile without lines (MSV000084322).
+/// Neither is the TIC or the base peak intensity.
+#[test]
+fn statistics_of_no_line_are_no_tic() {
+    let fixture = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    for (tag, statistics) in [("none", [-1f32; 5]), ("lines", [0.0, 39.0, -1.0, 0.0, 0.0])] {
+        let mut baf = fixture.clone();
+        let at = summary_statistics(&baf, 1);
+        for (k, v) in statistics.iter().enumerate() {
+            baf[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let ds = BafDataset::open(copy(tag, &baf, true)).unwrap();
+        let mut headers = Vec::new();
+        ds.visit_scan_headers(0, 0, &mut |s| {
+            headers.push((s.total_ion_current, s.base_peak_intensity));
+            true
+        })
+        .unwrap();
+        assert_eq!(headers[0], (None, None), "{tag}");
+        assert_eq!(headers[1], (Some(49.5), Some(42.0)), "{tag}");
+        let s = ds.read_spectrum(0, 0).unwrap();
+        assert_eq!(
+            (s.total_ion_current, s.base_peak_intensity),
+            (None, None),
+            "{tag}"
+        );
+    }
+    // A sum that is not a number is damage: the table is left out, with a warning.
+    let mut baf = fixture;
+    let at = summary_statistics(&baf, 1);
+    baf[at + 16..at + 20].copy_from_slice(&f32::NAN.to_le_bytes());
+    let ds = BafDataset::open(copy("nan-sum", &baf, true)).unwrap();
+    assert!(ds.warnings()[0].contains("not finite"));
+    let s = ds.read_spectrum(0, 0).unwrap();
+    assert_eq!((s.total_ion_current, s.base_peak_intensity), (None, None));
+}
+
+/// An intensity that is not a finite number is damage: an error, not a value among the
+/// intensities. In the lines and in both float32 profile codings.
+#[test]
+fn intensity_that_is_not_a_number_is_refused() {
+    let fixture = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let block = |tag: u32| all(&fixture, &tag.to_le_bytes())[0] - 4;
+    let u32_at = |at: usize| u32::from_le_bytes(fixture[at..at + 4].try_into().unwrap()) as usize;
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut baf = fixture.clone();
+        let at = all(&baf, &70000f32.to_le_bytes());
+        let lines = block(0xBFA0_1002);
+        let at = at.into_iter().find(|&i| i > lines + 52).unwrap();
+        baf[at..at + 4].copy_from_slice(&bad.to_le_bytes());
+        let ds = BafDataset::open(copy("line-nan", &baf, true)).unwrap();
+        assert!(ds.read_spectrum_view(0, 0, SpectrumView::Primary).is_ok());
+        let e = ds.read_spectrum_view(0, 0, SpectrumView::Centroid);
+        let e = e.map(|s| s.intensity).expect_err("read");
+        assert!(e.to_string().contains("intensity"), "{e}");
+
+        // The packed profile's bytes hold a float32 profile instead.
+        let profile = block(0xBFA0_1001);
+        let len = u32_at(profile);
+        let n = (len - 44) / 4;
+        let hdr = len - 4 * n;
+        for value in [1.0, bad] {
+            let mut baf = fixture.clone();
+            baf[profile + 8..profile + 12].copy_from_slice(&(hdr as u32).to_le_bytes());
+            baf[profile + 20..profile + 24].copy_from_slice(&[9, 4, 0xFF, 0]);
+            baf[profile + 24..profile + 28].copy_from_slice(&(n as u32).to_le_bytes());
+            for k in 0..n {
+                let v = if k == 5 { value } else { 1.0 };
+                let at = profile + hdr + 4 * k;
+                baf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            let ds = BafDataset::open(copy("profile-nan", &baf, true)).unwrap();
+            let s = ds.read_spectrum(0, 0);
+            if value == 1.0 {
+                assert_eq!(s.unwrap().intensity, vec![1.0; n]);
+            } else {
+                let e = s.map(|s| s.intensity).expect_err("read");
+                assert!(e.to_string().contains("intensity"), "{e}");
+            }
+        }
+    }
+}
+
+/// A collision energy that is not a number is unknown; a precursor m/z that is none is damage.
+#[test]
+fn precursor_values_that_are_not_numbers_are_not_returned() {
+    let fixture = std::fs::read(fixture().join("analysis.baf")).unwrap();
+    let at = spectrum_record(&fixture, 2);
+    let end = at + 300;
+    let find = |pat: &[u8]| at + all(&fixture[at..end], pat)[0];
+    let nan = f64::NAN.to_le_bytes();
+    let read = |tag: &str, baf: &[u8]| {
+        let ds = BafDataset::open(copy(tag, baf, true)).unwrap();
+        ds.read_spectrum(0, 1).unwrap()
+    };
+
+    let mut baf = fixture.clone();
+    let energy = find(&20f64.to_le_bytes());
+    baf[energy..energy + 8].copy_from_slice(&nan);
+    let s = read("energy-nan", &baf);
+    assert_eq!((s.collision_energy, s.precursor_mz), (None, Some(300.25)));
+
+    let mut baf = fixture.clone();
+    let mz = find(&300.25f32.to_le_bytes());
+    baf[mz..mz + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert_eq!(read_code(&copy("precursor-nan", &baf, true), 1), 4);
+}

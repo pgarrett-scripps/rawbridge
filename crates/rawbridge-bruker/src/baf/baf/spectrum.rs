@@ -104,6 +104,9 @@ pub fn parse_spectrum(rec: &[u8]) -> Result<SpectrumRecord> {
                             .ok_or_else(|| bad("precursor list runs past its record"))?,
                     );
                 }
+                if let Some(mz) = s.precursors.iter().find(|v| !v.is_finite()) {
+                    return Err(bad(format!("spectrum {}: precursor m/z {mz}", s.id)));
+                }
             }
             TAG_CALIBRATION if sub.len() > 12 => s.calibration = Some(sub[12..].to_vec()),
             _ => {}

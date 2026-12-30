@@ -18,7 +18,7 @@ The file is a chain of records, each a u32 length (the whole record), a u32 tag 
 | `BFA02002` | `TAG_SPECTRUM` | a spectrum (below) |
 | `BFA01001` | `TAG_PROFILE` | a profile block (below) |
 | `BFA01002` | `TAG_LINES` | a centroid block (below) |
-| `BFA00008` | `TAG_SUMMARY` | one entry per spectrum: retention time, segment, id, block flags, five line statistics (all -1 for a spectrum without data), scan-type bytes and (MS1) the calibration (`parse_summary`, `SummaryEntry` { `id`, `segment`, `rt_ms`, `flags`, `stats`, `scan_type` }) |
+| `BFA00008` | `TAG_SUMMARY` | one entry per spectrum: retention time, segment, id, block flags, five line statistics (all -1 for a spectrum without data; minimum -1, maximum and sum 0 for a profile without lines), scan-type bytes and (MS1) the calibration (`parse_summary`, `SummaryEntry` { `id`, `segment`, `rt_ms`, `flags`, `stats`, `scan_type` }) |
 | `BFA0000A` | `TAG_TRAILER` | (u32 id, u64 offset) pairs after a 64-byte header for every segment, spectrum, profile, centroid and end-of-spectrum record (`parse_trailer`) |
 
 The reader takes record offsets from the trailer index (each checked to be a record) and walks the chain one record at a time when the pointer record or the trailer index is missing (an acquisition that did not finish); `info` → `extra.index_source` says which.

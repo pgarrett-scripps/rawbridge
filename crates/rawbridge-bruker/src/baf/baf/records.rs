@@ -442,12 +442,19 @@ pub fn parse_summary(rec: &[u8]) -> Result<Vec<SummaryEntry>> {
         }
         let u = |k: usize| le_u32(rec, p + k).unwrap_or(0);
         let f = |k: usize| le_f32(rec, p + k).unwrap_or(0.0);
+        let stats = [f(28), f(32), f(36), f(40), f(44)];
+        if stats.iter().any(|v| !v.is_finite()) {
+            return Err(bad(format!(
+                "the summary statistics of spectrum {} are not finite: {stats:?}",
+                u(20)
+            )));
+        }
         out.push(SummaryEntry {
             rt_ms: u(8),
             segment: u(16),
             id: u(20),
             flags: u(24),
-            stats: [f(28), f(32), f(36), f(40), f(44)],
+            stats,
             scan_type: rawbridge_core::bytes::array::<4>(rec, p + 48).unwrap_or_default(),
         });
         p += size;

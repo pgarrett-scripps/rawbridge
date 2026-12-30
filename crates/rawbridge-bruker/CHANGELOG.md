@@ -20,6 +20,11 @@ histories follow, unchanged, below the merge.
   solariX); it was the precursor m/z ± 1. A calibration that gives a sample no finite m/z is an error, not NaN.
 - BAF: `BafDataset::find_spectrum` returns `Ok(None)` for a scan number that is not there (it was an error), and all readers of
   `BafDataset` take `&self`, so threads can share one.
+- BAF: `BafDataset` gives no TIC and no base peak intensity where the stored statistics are of no line. They were -1 for a
+  spectrum without data, and 0 for a profile in which the instrument software found no line.
+- BAF: an intensity or a precursor m/z that is not a finite number is an error, in `rawbridge convert` too: NaN was passed
+  on. So is a summary statistic for `rawbridge convert`; `BafDataset` then ignores the summary table, with a warning. A
+  collision energy, isolation width or scan range that is not finite is left out.
 
 ## [0.1.0] - 2026-12-28
 
