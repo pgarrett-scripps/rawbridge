@@ -11,8 +11,11 @@ Each was seen in msconvert 3.0.26121 (exit 0, no message) or, where noted, in it
   and rejects every spectrum: 0 of 631 for PXD001353 Sample8_AspN.RAW with `chargeState 2-`, 0 for the timsTOF run
   Hela_QC_PASEF first-6-frames with `chargeState 1-`. After `peakPicking vendor` the precursors are there but not
   their charge, so `chargeState 0` keeps all 631. rawbridge reads the full metadata first.
-- **`demultiplex` on vendor files.** For the same reason pwiz writes one window of each MS2 spectrum. rawbridge
-  writes all of them.
+- **`demultiplex` on vendor files.** For the same reason pwiz writes one window of each MS2 spectrum: 22 spectra for
+  22 scans of PXD000023 (windows at m/z 355.07 and 357.07, two demultiplexed windows each). rawbridge writes 44.
+- **`demultiplex` with isolation targets that differ in the fourth decimal.** pwiz compares each scan with the outer
+  edges of the first cycle and leaves out the edge window of a scan that lies beyond them, also without
+  `removeNonOverlappingEdges`: 41 of 44 spectra for the same scans after `peakPicking vendor`. rawbridge writes 44.
 - **`demultiplex` on a run with one isolation window.** pwiz writes no MS2 spectrum. rawbridge leaves the
   spectra as they are and gives a warning.
 

@@ -338,8 +338,17 @@ impl IndexMapper {
             }
             highest -= 1;
         }
-        let lowest_mz = pmc.isolation_window(lowest)?.low_mz;
-        let highest_mz = pmc.isolation_window(highest)?.high_mz;
+        // Without removed edges every window counts. pwiz compares with the edges of the first
+        // cycle here too, and so loses the edge window of a scan whose isolation target differs in
+        // the fourth decimal.
+        let (lowest_mz, highest_mz) = if removed.is_empty() {
+            (f64::NEG_INFINITY, f64::INFINITY)
+        } else {
+            (
+                pmc.isolation_window(lowest)?.low_mz,
+                pmc.isolation_window(highest)?.high_mz,
+            )
+        };
 
         // pwiz keeps the detail level across spectra and runs its do-while body once more at
         // DetailLevel_FullData (and beyond, as plain metadata) after a spectrum without MS level
