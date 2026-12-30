@@ -654,9 +654,10 @@ pub fn freq_to_mz(freq: f64, coefficients: &[f64]) -> f64 {
     match coefficients.len() {
         0 => freq, // No conversion (already m/z domain, e.g. ITMS)
         4 => {
-            // LTQ-FT / ICR: Mz = A + B/f + C/f²
+            // LTQ-FT / ICR: Mz = A + B/f + C/f², divided in the order that gives msconvert's last bit
+            // (PXD001353 Sample8_AspN.RAW, --64)
             let (a, b, c) = (coefficients[1], coefficients[2], coefficients[3]);
-            a + b / freq + c / (freq * freq)
+            a + (b + c / freq) / freq
         }
         5 => {
             // Orbitrap v66: Mz = A + B/f² + C/f⁴

@@ -28,6 +28,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 mod binary_reader;
+mod calibration;
 mod compound_file;
 mod error;
 mod event_stream;
@@ -59,6 +60,7 @@ pub mod scan_format;
 pub mod scan_index;
 pub mod seq_row;
 
+pub use calibration::msconvert_calibration_events;
 pub use device::{DetectedInstrument, DeviceFamily};
 pub use error::{Error, ErrorContext, ErrorKind, Operation, Result};
 pub use metadata::{ScanParams, ScanTrailer, StatusLogEntry, StatusLogRecord};

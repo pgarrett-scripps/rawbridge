@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `msconvert_calibration_events`: which scan's calibration msconvert uses for each profile, often an earlier scan's.
+- **Fixed:** the last bit of the profile m/z of LTQ FT files (4 calibration coefficients): `freq_to_mz` divides in msconvert's order.
 - New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.
 - **Breaking (Rust):** `scan_filter::build_filter`, `build_filter_into` and `activation_str` are gone. They built a string of this crate's own from parts of a scan event; `RawFileReader::scan_filter` and `scan_filter_into` give msconvert's.
 - **Fixed:** `RawFileReader::scan_filter` is the filter string msconvert writes, rendered by the function `rawbridge convert` uses: `ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]`, was `... ms2 371.1010 [90.0000-385.0000]`. It has the file's m/z precision, every activation with its energy, and the tokens `cv=`, `t`, `r`, `w`, `sa`, `E`, `lock` and `msx`; the source CID voltage is the scan event's. It is `None` for an event with a part of no known spelling. New `render_scan_filter`, which also reports doubts, `scan_filter::fixed` and `RunHeader::filter_mass_precision`.

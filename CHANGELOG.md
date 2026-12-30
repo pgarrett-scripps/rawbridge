@@ -51,6 +51,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Thermo profile m/z is msconvert's in every bit:** msconvert gives many scans the calibration of an earlier scan that is
+  nearly equal, and `rawbridge convert` now does too (679 of 4,838 scans of a Q Exactive PRM run, up to 1.5e-4 ppm). The
+  library keeps the scan's own calibration; the new `ThermoSettings::profile_calibration = "msconvert"` gives msconvert's.
+  LTQ FT profiles, whose m/z were off in the last bit, are equal too, in the library as well.
 - **Thermo SRM in both polarities is written as msconvert writes it:** the negative chromatograms come first, and a positive
   chromatogram also has the negative scans of its transition. The library keeps the polarities apart; `Run::chromatograms`
   says how to get msconvert's. The warning that negative SRM was not compared is gone.
