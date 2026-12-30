@@ -329,6 +329,10 @@ impl PeakDetector for GaussianFitPeakDetector {
         }))
     }
 
+    fn picks_mobility_scans_apart(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "Gaussian fit peak picker"
     }

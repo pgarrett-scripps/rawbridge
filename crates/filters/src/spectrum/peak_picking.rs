@@ -73,6 +73,12 @@ pub trait PeakDetector: Send + Sync {
         None
     }
 
+    /// Whether the detector picks each mobility scan of a combined spectrum on its own, so that no
+    /// peak joins two scans. pwiz's pickers do not: they see the frame as one profile.
+    fn picks_mobility_scans_apart(&self) -> bool {
+        false
+    }
+
     /// Name recorded in the processing method. pwiz: `name()`.
     fn name(&self) -> &'static str;
 
@@ -253,40 +259,23 @@ impl SpectrumListPeakPicker {
         self
     }
 
-    /// [`PeakDetector::detect_samples`] for the per-point arrays `per_point`: the
-    /// picked peaks in m/z order, with those arrays cut down to them. `None` when the picker
-    /// cannot tell.
+    /// [`PeakDetector::detect_samples`] for the per-point arrays `per_point`, one range of
+    /// `scans` at a time: the picked peaks in m/z order, with those arrays cut down to them.
+    /// `None` when the picker cannot tell.
     #[allow(clippy::type_complexity)]
     fn detect_with_arrays(
         algorithm: &dyn PeakDetector,
         x: &[f64],
         y: &[f64],
+        scans: &[std::ops::Range<usize>],
         per_point: &mut [BinaryDataArrayPtr],
     ) -> Option<std::result::Result<(Vec<f64>, Vec<f64>), String>> {
         let (mut xp, mut yp, mut samples) = (Vec::new(), Vec::new(), Vec::new());
-        // One mobility scan of a combined spectrum is a run of points with the same mobility; the
-        // detector sees one scan at a time, so no peak joins two scans.
-        let mobility: Vec<&[f64]> = per_point
-            .iter()
-            .filter(|a| {
-                a.has_cv_param(MS_ion_mobility_array) || a.has_cv_param_child(MS_ion_mobility_array)
-            })
-            .map(|a| a.data.as_slice())
-            .collect();
-        let same_scan = |a: usize, b: usize| {
-            mobility
-                .iter()
-                .all(|values| values[a].to_bits() == values[b].to_bits())
-        };
-        let mut start = 0;
-        for end in 1..=x.len() {
-            if end < x.len() && same_scan(end - 1, end) {
-                continue;
-            }
+        for scan in scans {
             let first = samples.len();
             if let Err(e) = algorithm.detect_samples(
-                &x[start..end],
-                &y[start..end],
+                &x[scan.clone()],
+                &y[scan.clone()],
                 &mut xp,
                 &mut yp,
                 &mut samples,
@@ -294,9 +283,8 @@ impl SpectrumListPeakPicker {
                 return Some(Err(e));
             }
             for sample in &mut samples[first..] {
-                *sample += start;
+                *sample += scan.start;
             }
-            start = end;
         }
         let mut order: Vec<usize> = (0..xp.len()).collect();
         order.sort_by(|&a, &b| xp[a].total_cmp(&xp[b])); // stable
@@ -337,6 +325,27 @@ impl SpectrumListPeakPicker {
     pub fn ms_levels(&self) -> &IntegerSet {
         &self.ms_levels_to_peak_pick
     }
+}
+
+/// The mobility scans of a combined spectrum: the runs of points with the same value in its first
+/// ion mobility array of `len` values. One range of all points without one.
+fn mobility_scans(arrays: &[BinaryDataArrayPtr], len: usize) -> Vec<std::ops::Range<usize>> {
+    let Some(mobility) = arrays.iter().find(|a| {
+        a.data.len() == len
+            && (a.has_cv_param(MS_ion_mobility_array)
+                || a.has_cv_param_child(MS_ion_mobility_array))
+    }) else {
+        return vec![0..len];
+    };
+    let mut scans = Vec::new();
+    let mut start = 0;
+    for end in 1..=len {
+        if end == len || mobility.data[end].to_bits() != mobility.data[end - 1].to_bits() {
+            scans.push(start..end);
+            start = end;
+        }
+    }
+    scans
 }
 
 fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
@@ -578,6 +587,12 @@ impl SpectrumList for SpectrumListPeakPicker {
         }
         let mz_arr = arrays[mz_index].clone();
         let int_arr = arrays[int_index].clone();
+        // the mobility scans of a combined spectrum, for a detector that picks them apart
+        let scans = if algorithm.picks_mobility_scans_apart() {
+            mobility_scans(arrays, mz_len)
+        } else {
+            vec![0..mz_len]
+        };
         let mut per_point = Vec::new();
         let (mut mobility, mut quadrupole) = (false, false);
         let mut i = 2;
@@ -611,6 +626,7 @@ impl SpectrumList for SpectrumListPeakPicker {
                 algorithm.as_ref(),
                 &mz_arr.data,
                 &int_arr.data,
+                &scans,
                 &mut per_point,
             )
         };
@@ -633,14 +649,16 @@ impl SpectrumList for SpectrumListPeakPicker {
                     ));
                 }
                 let (mut x_peak_values, mut y_peak_values) = (Vec::new(), Vec::new());
-                algorithm
-                    .detect(
-                        &mz_arr.data,
-                        &int_arr.data,
-                        &mut x_peak_values,
-                        &mut y_peak_values,
-                    )
-                    .map_err(|e| wrap(&e))?;
+                for scan in scans {
+                    algorithm
+                        .detect(
+                            &mz_arr.data[scan.clone()],
+                            &int_arr.data[scan],
+                            &mut x_peak_values,
+                            &mut y_peak_values,
+                        )
+                        .map_err(|e| wrap(&e))?;
+                }
                 (x_peak_values, y_peak_values)
             }
         };

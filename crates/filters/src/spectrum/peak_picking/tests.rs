@@ -342,8 +342,9 @@ fn ion_mobility_is_kept_on_request_only() {
     assert_eq!(mobility.data.len(), mz.data.len());
 }
 
-/// Two mobility scans whose m/z ranges follow each other (review A-filters-1, its input): each
-/// scan is picked on its own, and each peak keeps its own scan's intensity and mobility.
+/// Two mobility scans whose m/z ranges follow each other (review A-filters-1, its input): the
+/// Gaussian picker picks each scan on its own, in the library (which keeps the mobility) and in a
+/// conversion (which does not). pwiz's local maximum sees the frame as one profile, as in pwiz.
 #[test]
 fn adjacent_mobility_scans_are_picked_apart() {
     let mut s = Spectrum::default();
@@ -363,40 +364,51 @@ fn adjacent_mobility_scans_are_picked_apart() {
         spectra: vec![Arc::new(s)],
         ..Default::default()
     });
-    let detectors: [PeakDetectorPtr; 3] = [
-        Arc::new(GaussianFitPeakDetector::default()),
-        Arc::new(GaussianFitPeakDetector::new(0.0, 1.0, PeakIntensity::Area).unwrap()),
-        Arc::new(LocalMaximumPeakDetector::new(3)),
-    ];
-    for detector in detectors {
-        let name = format!("{} {:?}", detector.name(), detector.settings());
+    let pick = |detector: PeakDetectorPtr, keep| {
         let picked = SpectrumListPeakPicker::new(
             inner.clone(),
             Some(detector),
             IntegerSet::parsed("1-").unwrap(),
         )
-        .keeping_ion_mobility(true)
+        .keeping_ion_mobility(keep)
         .spectrum(0, true)
         .unwrap();
-        let [mz, intensity, mobility] = &picked.binary_data_array_ptrs[..] else {
-            panic!("{name}: three arrays");
-        };
-        let peaks: Vec<_> = (0..mz.data.len())
-            .filter(|&i| intensity.data[i] > 0.0)
-            .map(|i| (mz.data[i], intensity.data[i], mobility.data[i]))
-            .collect();
-        assert_eq!(peaks.len(), 2, "{name}: {peaks:?}");
-        for ((mz, intensity, mobility), want) in
-            peaks.iter().zip([(100.0, 10.0, 1.0), (100.01, 20.0, 2.0)])
-        {
-            assert!((mz - want.0).abs() < 1e-9, "{name}: {peaks:?}");
-            assert_eq!(
-                (*intensity, *mobility),
-                (want.1, want.2),
-                "{name}: {peaks:?}"
-            );
-        }
+        let arrays = &picked.binary_data_array_ptrs;
+        (0..arrays[0].data.len())
+            .filter(|&i| arrays[1].data[i] > 0.0)
+            .map(|i| {
+                let mobility = arrays.get(2).map(|a| a.data[i]);
+                (
+                    (arrays[0].data[i] * 1e6).round() / 1e6,
+                    arrays[1].data[i],
+                    mobility,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let gaussians: [PeakDetectorPtr; 2] = [
+        Arc::new(GaussianFitPeakDetector::default()),
+        Arc::new(GaussianFitPeakDetector::new(0.0, 1.0, PeakIntensity::Area).unwrap()),
+    ];
+    for detector in gaussians {
+        let name = format!("{:?}", detector.settings());
+        assert_eq!(
+            pick(detector.clone(), true),
+            [(100.0, 10.0, Some(1.0)), (100.01, 20.0, Some(2.0))],
+            "{name}"
+        );
+        assert_eq!(
+            pick(detector, false),
+            [(100.0, 10.0, None), (100.01, 20.0, None)],
+            "{name}"
+        );
     }
+    // local maximum: the same peaks with and without the mobility kept
+    let local = |keep| {
+        let peaks = pick(Arc::new(LocalMaximumPeakDetector::new(3)), keep);
+        peaks.into_iter().map(|(mz, i, _)| (mz, i)).collect::<Vec<_>>()
+    };
+    assert_eq!(local(true), local(false));
 }
 
 #[test]
