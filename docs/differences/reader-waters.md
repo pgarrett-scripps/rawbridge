@@ -20,6 +20,8 @@ refused when:
 - the scans of a function do not step through its `.DAT` file, or their index flags differ;
 - a `_FUNCnnn.IDX` file is cut short: it ends inside a record, or its scans do not account for the whole
   `.DAT` file (they do in all 7,711 functions with scans on hand). The scans it lacks would be missing without a message;
+- a `_funcNNN.ind` file does not hold one whole entry per scan of its function (it does in all 116 local drift functions);
+- `_FUNCTNS.INF` has no record of a function with scans;
 - the `.STS` file of an MS/MS function or of function 2 does not describe its records, has fewer records than
   scans, or holds a Set Mass or Collision Energy that is not a number; a TOF MS/MS function has no Set Mass; or function 2 is an
   MS function without a `.STS` file (its collision energy decides between MS1 and MSe MS2);
@@ -48,6 +50,7 @@ marked "own rule" (tests: `waters_reference.rs` `readable_runs`, `waters_silent_
 | `_FUNCnnn.DAT` missing, with scans in the index | the function is left out; msconvert gives no message |
 | `_FUNCnnn.IDX` missing, with data in `_FUNCnnn.DAT` | the function is left out (own rule: msconvert fails on the whole run) |
 | MRM or SIR function whose values cannot be read (more than 32 channels, values that are not 2 bytes, or 4 for MRM, a changing number of channels) | its chromatograms are left out; the run is refused when it has no spectra and no such function can be read (own rule) |
+| `.STS` file of an MS1 function other than function 2 cut short | the same spectra, with the statistics that are left |
 | `_funcNNN.cdt` or `.ind` missing | the function's drift-summed scans, without drift times |
 | `_sonar.inf` missing or of another shape | the same spectra without quadrupole bounds (msconvert writes bounds from memory it never set, 0 or 1.17549e-38) |
 | `UseSONARMode` neither TRUE nor FALSE, no `_sonar.inf` | ion mobility |

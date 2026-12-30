@@ -232,6 +232,93 @@ fn a_cut_index_is_an_error() {
     }
 }
 
+/// The synthetic run after `change`.
+fn changed(change: impl FnOnce(&Path)) -> rawbridge_waters::Result<WatersRawDataset> {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("changed.raw");
+    write_raw(&dir);
+    change(&dir);
+    WatersRawDataset::open(&dir)
+}
+
+fn cut(path: std::path::PathBuf, keep: usize) {
+    let b = std::fs::read(&path).unwrap();
+    assert!(keep < b.len());
+    std::fs::write(path, &b[..keep]).unwrap();
+}
+
+/// Function 1 (two scans) with `scans` scans of 200 empty drift bins.
+fn write_drift(dir: &Path, scans: usize) {
+    let mut ind = vec![0u8; 36];
+    ind[4..8].copy_from_slice(&200u32.to_le_bytes());
+    ind.resize(36 + scans * (12 + 20 * 200), 0);
+    std::fs::write(dir.join("_func001.ind"), ind).unwrap();
+    std::fs::write(dir.join("_func001.cdt"), []).unwrap();
+}
+
+/// The drift spectra of the scans that a cut `.ind` lacks were in no count.
+#[test]
+fn a_cut_drift_index_is_an_error() {
+    let ds = changed(|d| write_drift(d, 2)).unwrap();
+    assert_eq!(ds.runs()[1].scan_count, 400);
+    assert_eq!(ds.warnings(), [String::new(); 0]);
+    let block = 12 + 20 * 200;
+    // after one scan, inside the second, and inside, before and right after the header
+    for keep in [36 + block, 36 + block + 7, 20, 0, 36] {
+        let open = changed(|d| {
+            write_drift(d, 2);
+            cut(d.join("_func001.ind"), keep);
+        });
+        let e = open
+            .map(|ds| ds.len())
+            .expect_err(&format!("cut to {keep} bytes"));
+        assert!(e.to_string().contains("_func001.ind"), "{e}");
+    }
+    // more scans than the function has
+    assert!(changed(|d| write_drift(d, 3)).is_err());
+}
+
+#[test]
+fn a_missing_drift_file_gives_a_warning() {
+    for file in ["_func001.ind", "_func001.cdt"] {
+        let ds = changed(|d| {
+            write_drift(d, 2);
+            std::fs::remove_file(d.join(file)).unwrap();
+        })
+        .unwrap();
+        assert_eq!((ds.runs().len(), ds.len()), (1, 4));
+        assert_eq!(ds.warnings().len(), 1, "{:?}", ds.warnings());
+        assert!(ds.warnings()[0].contains(file), "{:?}", ds.warnings());
+    }
+}
+
+/// The record of a function gives its MS level, scan window and values.
+#[test]
+fn a_cut_function_table_is_an_error() {
+    for keep in [416 * 3 - 1, 416 * 2, 416, 0] {
+        let open = changed(|d| cut(d.join("_FUNCTNS.INF"), keep));
+        let e = open
+            .map(|ds| ds.len())
+            .expect_err(&format!("cut to {keep} bytes"));
+        assert!(e.to_string().contains("_FUNCTNS.INF"), "{e}");
+    }
+}
+
+/// The spectra of an MS1 function do not need the statistics, so the run is read.
+#[test]
+fn cut_statistics_of_an_ms1_function_give_a_warning() {
+    let whole = stats(&[(0.0, 6.0), (0.0, 6.0)]);
+    let read = |keep: usize| {
+        changed(|d| std::fs::write(d.join("_FUNC001.STS"), &whole[..keep]).unwrap()).unwrap()
+    };
+    assert_eq!(read(whole.len()).warnings(), [String::new(); 0]);
+    for keep in [whole.len() - 3, whole.len() - 8, 40, 0] {
+        let ds = read(keep);
+        assert_eq!((ds.len(), ds.warnings().len()), (4, 1), "{keep}");
+        assert!(ds.warnings()[0].contains("_FUNC001.STS"), "{keep}");
+    }
+}
+
 /// The files directly under `dir`, held in memory under the same paths.
 fn mirror(dir: &Path) -> Fs {
     let mut fs = MemFs::new();
