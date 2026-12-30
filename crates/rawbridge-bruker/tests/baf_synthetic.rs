@@ -4,6 +4,7 @@
 #![cfg(feature = "baf")]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rawbridge_bruker::baf::BafDataset;
 use rawbridge_bruker::baf::SpectrumView;
@@ -109,9 +110,12 @@ fn spectra_and_recalibrated_mz() {
     assert!(close(s.mz[0], mz(11.25, k_ami * f2, q_ref / f2)));
 }
 
-/// A copy of the fixture without `Calibrator.ami` and with `analysis.baf` replaced by `baf`.
+/// A copy of the fixture, with `Calibrator.ami` if `ami`, and with `analysis.baf` replaced by `baf`.
+/// Every copy has a folder of its own: tests that run at the same time may use the same `tag`.
 fn copy(tag: &str, baf: &[u8], ami: bool) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("baf-{tag}-{}.d", std::process::id()));
+    static COPIES: AtomicU32 = AtomicU32::new(0);
+    let n = COPIES.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("baf-{tag}-{}-{n}.d", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("analysis.baf"), baf).unwrap();
