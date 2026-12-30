@@ -1,323 +1,31 @@
-/// Thermo scan filter strings.
-///
-/// The filter string of a file's scan, as msconvert writes it, is
-/// [`crate::RawFileReader::scan_filter`]. The [`build_filter`] functions below are
-/// older and know less: they reconstruct a subset of the syntax from one event.
-///
-/// A Thermo scan filter is a single-line textual summary of a scan's
-/// acquisition parameters. It is consumed by virtually every proteomics
-/// tool (Proteome Discoverer, MSFragger, MaxQuant, DIA-NN, Skyline,
-/// pyteomics, ...) and is the natural key for correlating peptide
-/// identifications back to source scans.
-///
-/// ## Grammar
-///
-/// Token order follows the "filter line" that the Finnigan Perl module
-/// (Gene Selkov, <https://metacpan.org/dist/Finnigan>) renders from
-/// `Finnigan::ScanEventPreamble`, `Finnigan::Reaction` and
-/// `Finnigan::FractionCollector`.
-///
-/// ```text
-/// <analyzer> <polarity> <scan_mode> <ionization> [<dependent>] <scan_type>
-///   ms<n>  [<precursor>@<method><energy> ...]  [<range>]
-/// ```
-///
-/// The standalone builder omits activation. RawFileReader supplies qualified
-/// activation when available.
-/// These reconstructed filters are not original vendor filter strings.
-///
-/// An [`Activation::EThcD`] scan renders a single
-/// `<precursor>@etd@hcd<supplemental energy>` clause; every other method
-/// renders `<precursor>@<method><energy>`.
-///
-/// ## Examples
-///
-/// - `FTMS + p NSI Full ms [350.0000-1500.0000]`
-/// - `FTMS + c NSI d Full ms2 645.8311 [150.0000-2000.0000]`
-/// - `ITMS + c NSI d Full ms2 520.2400 [135.0000-1060.0000]`
-/// - `ITMS + c NSI d Full ms2 467.1021@etd130.00 [50.0000-1415.0000]` (ETD)
-/// - `FTMS + c NSI d Full ms2 507.8661@etd@hcd25.00 [110.0000-1026.0000]` (EThcD)
-/// - `ITMS + c NSI d Full ms3 810.50 265.27 [100.0000-1000.0000]` (MS3)
+//! Thermo scan filter strings, as msconvert writes them: the one-line summary of a scan's acquisition
+//! that search engines and viewers read and match on. [`crate::RawFileReader::scan_filter`] gives that
+//! of a file's scan.
+//!
+//! The tokens, in the order msconvert writes them:
+//!
+//! ```text
+//! <analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa] [E]
+//!   <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
+//!   [<low>-<high>[, ...]]
+//! ```
+//!
+//! Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
+//! voltages with two. Tokens whose source fields are not known (for example
+//! ultra "u") are never written.
+//!
+//! - `FTMS + p NSI Full ms [350.0000-1500.0000]`
+//! - `ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]`
+//! - `FTMS + c NSI d sa Full ms2 766.3613@etd123.04@hcd28.00 [100.0000-1543.0000]` (EThcD)
+//! - `ITMS + p NSI t Full ms3 599.77@hcd27.00 677.31@cid33.00 [107.00-605.00]` (MS3)
 use std::fmt::Write as _;
 
 use crate::scan_event::ScanEvent;
-use crate::scan_index::ScanIndexEntry;
-use crate::types::{Activation, Analyzer, MsPower, ScanType};
-
-/// Resolve the activation filter-string token for a given activation code and
-/// analyzer. On FTMS instruments, both `CID` (code 4) and `HCD` (code 1) render
-/// as "hcd" because they are all beam-type collisions; on ITMS, code 4 renders
-/// as "cid".
-pub fn activation_str(analyzer: Option<Analyzer>, act: Activation) -> &'static str {
-    match act {
-        Activation::CID => match analyzer {
-            Some(Analyzer::FTMS) => "hcd",
-            _ => "cid",
-        },
-        other => other.as_str(),
-    }
-}
-
-/// Build the canonical Thermo scan filter string for a single scan event.
-///
-/// - `event` - the scan event record (provides analyzer, polarity, activation, etc.)
-/// - `index_entry` - provides the authoritative m/z scan window
-/// - `precursor_mz` - final-stage precursor m/z from scan_params `Monoisotopic M/Z:`
-/// - `activation_energy` - primary activation energy (eV or NCE %) from scan_params
-/// - `supplemental_energy` - supplemental HCD energy for EThcD scans; `None` for all other types
-///
-/// For MS2+ scans the function first attempts to build the full precursor chain
-/// from `event.reactions` (populated for both pre-v66 and v66 files). If reactions
-/// are empty, it falls back to the single `precursor_mz` / `activation_energy` pair.
-pub fn build_filter(
-    event: &ScanEvent,
-    index_entry: &ScanIndexEntry,
-    precursor_mz: Option<f64>,
-    activation_energy: Option<f64>,
-    supplemental_energy: Option<f64>,
-) -> String {
-    build_filter_with_activation(
-        event,
-        index_entry,
-        precursor_mz,
-        activation_energy,
-        supplemental_energy,
-        None,
-        None,
-    )
-}
-
-/// Build the same filter string as [`build_filter`] into `out`, reusing its
-/// allocation instead of returning a new `String`. `out` is cleared first.
-///
-/// For a loop over many scans this renders every filter into one buffer. The
-/// bytes written are exactly those [`build_filter`] returns.
-pub fn build_filter_into(
-    event: &ScanEvent,
-    index_entry: &ScanIndexEntry,
-    precursor_mz: Option<f64>,
-    activation_energy: Option<f64>,
-    supplemental_energy: Option<f64>,
-    out: &mut String,
-) {
-    build_filter_with_activation_into(
-        event,
-        index_entry,
-        precursor_mz,
-        activation_energy,
-        supplemental_energy,
-        None,
-        None,
-        out,
-    )
-}
-
-/// Build a filter with a qualified activation and an explicitly sourced
-/// source-CID energy. Zero does not establish that source CID is off, so it
-/// is omitted rather than rendered as `!sid`.
-pub(crate) fn build_filter_with_activation(
-    event: &ScanEvent,
-    index_entry: &ScanIndexEntry,
-    precursor_mz: Option<f64>,
-    activation_energy: Option<f64>,
-    supplemental_energy: Option<f64>,
-    activation: Option<Activation>,
-    source_cid_energy_ev: Option<f64>,
-) -> String {
-    let mut out = String::with_capacity(96);
-    build_filter_with_activation_into(
-        event,
-        index_entry,
-        precursor_mz,
-        activation_energy,
-        supplemental_energy,
-        activation,
-        source_cid_energy_ev,
-        &mut out,
-    );
-    out
-}
-
-/// Render [`build_filter_with_activation`] into `out`, which is cleared
-/// first, so a caller rendering many scans keeps one buffer.
-///
-/// Every field is written straight into `out`: a `write!` into a `String`
-/// cannot fail, so the `Result` is discarded rather than unwrapped.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_filter_with_activation_into(
-    event: &ScanEvent,
-    index_entry: &ScanIndexEntry,
-    precursor_mz: Option<f64>,
-    activation_energy: Option<f64>,
-    supplemental_energy: Option<f64>,
-    activation: Option<Activation>,
-    source_cid_energy_ev: Option<f64>,
-    out: &mut String,
-) {
-    out.clear();
-    // An unrecognised activation code gets no `@<method>` clause: the raw
-    // byte is not a method name (upstream OpenTFRaw eb79dff).
-    let activation = activation.filter(|a| !matches!(a, Activation::Unknown(_)));
-    let p = &event.preamble;
-    let analyzer = p.analyzer();
-
-    // Analyzer (FTMS, ITMS, TQMS, ...)
-    if let Some(a) = analyzer {
-        out.push_str(a.as_str());
-    } else {
-        out.push_str("MS");
-    }
-    out.push(' ');
-
-    // Polarity
-    if let Some(pol) = p.polarity() {
-        out.push(pol.symbol());
-    } else {
-        out.push('+');
-    }
-    out.push(' ');
-
-    // Scan mode (c/p)
-    if let Some(m) = p.scan_mode() {
-        out.push(m.symbol());
-        out.push(' ');
-    }
-
-    // Ionization
-    if let Some(ion) = p.ionization() {
-        out.push_str(ion.as_str());
-        out.push(' ');
-    }
-
-    // Source CID follows the ionization tokens in the public filter grammar.
-    if let Some(energy) = source_cid_energy_ev.filter(|e| e.is_finite() && *e > 0.0) {
-        let _ = write!(out, "sid={energy:.2} ");
-    }
-
-    // Dependent-scan flag
-    if p.is_dependent() {
-        out.push_str("d ");
-    }
-
-    // Supplemental activation with one stored reaction: nothing else in the filter shows it
-    let single_step = event.reactions.len() == 1;
-    if activation == Some(Activation::ETciD) && single_step {
-        out.push_str("sa ");
-    }
-
-    // Scan type
-    match p.scan_type() {
-        Some(ScanType::Full) => out.push_str("Full"),
-        Some(ScanType::Zoom) => out.push('Z'),
-        Some(ScanType::Sim) => out.push_str("SIM"),
-        Some(ScanType::Srm) => out.push_str("SRM"),
-        Some(ScanType::Crm) => out.push_str("CRM"),
-        Some(ScanType::Q1) => out.push_str("Q1MS"),
-        Some(ScanType::Q3) => out.push_str("Q3MS"),
-        _ => out.push_str("Full"),
-    }
-    out.push(' ');
-
-    // ms<n> level
-    let n = match p.ms_power() {
-        Some(MsPower::Ms1) | Some(MsPower::Undefined) | None => 1,
-        Some(MsPower::Ms2) => 2,
-        Some(MsPower::Ms3) => 3,
-        Some(MsPower::Ms4) => 4,
-        Some(MsPower::Ms5) => 5,
-        Some(MsPower::Ms6) => 6,
-        Some(MsPower::Ms7) => 7,
-        Some(MsPower::Ms8) => 8,
-    };
-    if n == 1 {
-        out.push_str("ms");
-    } else {
-        let _ = write!(out, "ms{n}");
-    }
-
-    // Preserve reaction targets without inferring energy units or method chains.
-    if n >= 2 {
-        // Reactions when the event has them, otherwise the single fallback
-        // precursor; iterated rather than collected, to keep the render
-        // allocation-free.
-        let no_reactions = event.reactions.is_empty();
-        let masses = event
-            .reactions
-            .iter()
-            .map(|reaction| reaction.precursor_mz)
-            .chain(precursor_mz.filter(|_| no_reactions));
-        for mz in masses {
-            if !mz.is_finite() || mz <= 0.0 {
-                continue;
-            }
-            out.push(' ');
-            let _ = write!(out, "{mz:.4}");
-            let usable = |value: &f64| value.is_finite() && *value > 0.0;
-            match activation {
-                // EThcD is written as two activation clauses. The
-                // electron-transfer step carries no value of its own and the
-                // supplemental HCD energy follows `@hcd`. Filter readers
-                // (sage among them) look for `@etd` and `@hcd` separately,
-                // so a single `@ethcd` token would match neither.
-                Some(Activation::EThcD) => {
-                    out.push_str("@etd@hcd");
-                    if let Some(energy) = supplemental_energy
-                        .filter(usable)
-                        .or_else(|| activation_energy.filter(usable))
-                    {
-                        let _ = write!(out, "{energy:.2}");
-                    }
-                }
-                Some(Activation::ETciD) if !single_step => {
-                    out.push_str("@etd@cid");
-                    if let Some(energy) = supplemental_energy.filter(usable) {
-                        let _ = write!(out, "{energy:.2}");
-                    }
-                }
-                Some(method) => {
-                    out.push('@');
-                    out.push_str(match method {
-                        Activation::ETciD => "etd",
-                        other => other.as_str(),
-                    });
-                    if let Some(energy) = activation_energy.filter(usable) {
-                        let _ = write!(out, "{energy:.2}");
-                    }
-                }
-                None => {}
-            }
-        }
-    }
-
-    // Scan range [low-high]
-    if index_entry.low_mz.is_finite()
-        && index_entry.high_mz.is_finite()
-        && index_entry.low_mz > 0.0
-        && index_entry.high_mz > index_entry.low_mz
-    {
-        out.push(' ');
-        let _ = write!(
-            out,
-            "[{:.4}-{:.4}]",
-            index_entry.low_mz, index_entry.high_mz
-        );
-    } else if let Some(fc) = event.fraction_collectors.first() {
-        if fc.low_mz > 0.0 && fc.high_mz > fc.low_mz {
-            out.push(' ');
-            let _ = write!(out, "[{:.4}-{:.4}]", fc.low_mz, fc.high_mz);
-        }
-    }
-}
+use crate::types::{Analyzer, MsPower, ScanType};
 
 /// Renders the filter string of a scan as msconvert writes it, which is as RawFileReader renders it.
 ///
-/// Reimplemented from msconvert's output. The tokens, in the order it writes them:
-/// `<analyzer> <polarity> <c|p> <ionization> [sid=<energy>] [cv=<voltage>] [t|r] [d] [w] [sa]
-/// [E] <scan type> [lock] [msx] ms[<n>] [<precursor>@<activation><energy>[@<activation><energy>] ...]
-/// [<low>-<high>[, ...]]`.
-/// Masses are written with the file's filter mass precision (2 or 4 decimals), energies and
-/// voltages with two. Tokens whose source fields are not known (for example
-/// ultra "u") are never written.
+/// Reimplemented from msconvert's output; the module documentation has the grammar.
 ///
 /// `lcq`: the scan is stored in an LCQ's packets. `faims_cv`: the compensation voltage, when FAIMS is
 /// on. `doubt` is called with a key and a message for each doubt about how msconvert spells the string.
@@ -635,7 +343,7 @@ fn round_decimal(exact: &str, negative: bool, decimals: usize) -> String {
 mod tests {
     use super::*;
     use crate::scan_event::{FractionCollector, Reaction, ScanEvent, ScanEventPreamble};
-    use crate::scan_index::ScanIndexEntry;
+    use crate::types::Activation;
     use std::sync::Arc;
 
     fn make_preamble(
@@ -649,6 +357,10 @@ mod tests {
         bytes[5] = scan_mode;
         bytes[6] = ms_power;
         bytes[7] = scan_type;
+        // off: source CID, turbo scan rate, lock mass, enhanced
+        for i in [8, 9, 42, 45] {
+            bytes[i] = 1;
+        }
         bytes[11] = 5; // NSI
         bytes[40] = 4; // FTMS
         ScanEventPreamble {
@@ -656,194 +368,12 @@ mod tests {
         }
     }
 
-    fn make_index(low: f64, high: f64) -> ScanIndexEntry {
-        ScanIndexEntry {
-            index: 0,
-            scan_event: 0,
-            scan_segment: 0,
-            packet_type: 0,
-            data_size: 0,
-            start_time: 0.0,
-            total_current: 0.0,
-            base_intensity: 0.0,
-            base_mz: 0.0,
-            low_mz: low,
-            high_mz: high,
-            offset: 0,
-        }
-    }
-
     #[test]
-    fn source_cid_token_placement_and_unknown_values() {
-        let ev = ScanEvent {
-            preamble: make_preamble(0, 1, 1, 2),
-            reactions: vec![],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(100.0, 200.0);
-        assert_eq!(
-            build_filter_with_activation(&ev, &idx, None, None, None, None, Some(20.0)),
-            "FTMS - p NSI sid=20.00 SIM ms [100.0000-200.0000]"
-        );
-        for energy in [
-            None,
-            Some(0.0),
-            Some(-1.0),
-            Some(f64::NAN),
-            Some(f64::INFINITY),
-        ] {
-            assert_eq!(
-                build_filter_with_activation(&ev, &idx, None, None, None, None, energy),
-                build_filter(&ev, &idx, None, None, None)
-            );
-        }
-    }
-
-    #[test]
-    fn ms1_full_profile() {
-        let ev = ScanEvent {
-            preamble: make_preamble(1, 1, 1, 0),
-            reactions: vec![],
-            fraction_collectors: vec![FractionCollector {
-                low_mz: 350.0,
-                high_mz: 1500.0,
-            }],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(350.0, 1500.0);
-        let s = build_filter(&ev, &idx, None, None, None);
-        assert_eq!(s, "FTMS + p NSI Full ms [350.0000-1500.0000]");
-    }
-
-    #[test]
-    fn ms2_centroid_hcd_scan_params() {
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[24] = 1; // HCD (code 1)
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![],
-            fraction_collectors: vec![FractionCollector {
-                low_mz: 150.0,
-                high_mz: 2000.0,
-            }],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(150.0, 2000.0);
-        let s = build_filter(&ev, &idx, Some(645.8311), Some(28.0), None);
-        assert_eq!(s, "FTMS + c NSI d Full ms2 645.8311 [150.0000-2000.0000]");
-    }
-
-    #[test]
-    fn astral_analyzer_code_renders_astms() {
+    fn astral_analyzer_code_is_named() {
         // Byte 40 = 7 on the Orbitrap Astral's MS2 events; msconvert writes
-        // `ASTMS` there. Before the variant existed the filter began `MS`.
+        // `ASTMS` there.
         assert_eq!(Analyzer::from_byte(7), Some(Analyzer::ASTMS));
         assert_eq!(Analyzer::from_byte(6), None);
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[40] = 7;
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let s = build_filter(&ev, &make_index(150.0, 2000.0), Some(402.0), None, None);
-        assert!(s.starts_with("ASTMS + c NSI Full ms2 "), "{s}");
-    }
-
-    #[test]
-    fn ms2_reactions_chain() {
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
-        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
-        let rxn = Reaction {
-            precursor_mz: 440.254,
-            unknown_double: 1.0,
-            energy: 35.0,
-            unknown_long1: 0,
-            unknown_long2: 0,
-        };
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![rxn],
-            fraction_collectors: vec![FractionCollector {
-                low_mz: 116.0,
-                high_mz: 892.0,
-            }],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(116.0, 892.0);
-        let s = build_filter(&ev, &idx, Some(440.254), Some(35.0), None);
-        // ITMS + CID code 4 → "cid"
-        assert_eq!(s, "ITMS + c NSI d Full ms2 440.2540 [116.0000-892.0000]");
-    }
-
-    #[test]
-    fn ms3_chain() {
-        let mut pre = make_preamble(1, 0, 3, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
-        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![
-                Reaction {
-                    precursor_mz: 810.50,
-                    unknown_double: 1.0,
-                    energy: 35.0,
-                    unknown_long1: 0,
-                    unknown_long2: 0,
-                },
-                Reaction {
-                    precursor_mz: 265.27,
-                    unknown_double: 1.0,
-                    energy: 35.0,
-                    unknown_long1: 0,
-                    unknown_long2: 0,
-                },
-            ],
-            fraction_collectors: vec![FractionCollector {
-                low_mz: 100.0,
-                high_mz: 1000.0,
-            }],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(100.0, 1000.0);
-        let s = build_filter(&ev, &idx, Some(265.27), Some(35.0), None);
-        assert_eq!(
-            s,
-            "ITMS + c NSI d Full ms3 810.5000 265.2700 [100.0000-1000.0000]"
-        );
-    }
-
-    #[test]
-    fn ethcd_filter() {
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[40] = 4; // FTMS
-        Arc::make_mut(&mut pre.bytes)[24] = 12; // EThcD
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![],
-            fraction_collectors: vec![FractionCollector {
-                low_mz: 150.0,
-                high_mz: 2000.0,
-            }],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        let idx = make_index(150.0, 2000.0);
-        let s = build_filter(&ev, &idx, Some(649.12), Some(35.0), Some(28.0));
-        assert_eq!(s, "FTMS + c NSI d Full ms2 649.1200 [150.0000-2000.0000]");
     }
 
     /// v66 MS2 preamble of an electron-transfer event: dependent, a named
@@ -878,22 +408,9 @@ mod tests {
     }
 
     #[test]
-    fn single_reaction_supplemental_activation_renders_sa() {
+    fn single_reaction_supplemental_activation_is_etcid() {
         let ev = event(etd_preamble(0), vec![reaction(467.1021, 0)]);
         assert_eq!(ev.qualified_activation(66), Some(Activation::ETciD));
-        let idx = make_index(50.0, 1415.0);
-        assert_eq!(
-            build_filter_with_activation(
-                &ev,
-                &idx,
-                Some(467.1021),
-                Some(130.0),
-                None,
-                ev.qualified_activation(66),
-                None,
-            ),
-            "ITMS + c NSI d sa Full ms2 467.1021@etd130.00 [50.0000-1415.0000]"
-        );
     }
 
     #[test]
@@ -942,41 +459,13 @@ mod tests {
     }
 
     #[test]
-    fn ethcd_event_renders_two_activation_clauses() {
+    fn precursorless_second_reaction_is_ethcd() {
         let ev = event(
             etd_preamble(4),
             vec![reaction(507.8661, 0), reaction(0.0, 0)],
         );
         assert!(ev.has_supplemental_reaction());
         assert_eq!(ev.qualified_activation(66), Some(Activation::EThcD));
-        let idx = make_index(110.0, 1026.0);
-        let expected = "FTMS + c NSI d Full ms2 507.8661@etd@hcd25.00 [110.0000-1026.0000]";
-        assert_eq!(
-            build_filter_with_activation(
-                &ev,
-                &idx,
-                Some(507.8661),
-                None,
-                Some(25.0),
-                ev.qualified_activation(66),
-                None,
-            ),
-            expected
-        );
-        // Without a supplemental label the primary energy fills the clause:
-        // on these events it is the supplemental HCD value.
-        assert_eq!(
-            build_filter_with_activation(
-                &ev,
-                &idx,
-                Some(507.8661),
-                Some(25.0),
-                None,
-                ev.qualified_activation(66),
-                None,
-            ),
-            expected
-        );
     }
 
     #[test]
@@ -1026,16 +515,6 @@ mod tests {
             let ev = event(etd_preamble(4), vec![rx(9, 123.04), rx(tag, 35.0)]);
             assert!(!ev.has_supplemental_reaction());
             assert_eq!(ev.qualified_activation(66), Some(Activation::ETciD));
-            let filter = build_filter_with_activation(
-                &ev,
-                &make_index(110.0, 1026.0),
-                None,
-                Some(123.04),
-                Some(35.0),
-                ev.qualified_activation(66),
-                None,
-            );
-            assert!(filter.contains("449.3022@etd@cid35.00"), "{filter}");
         }
         // A non-zero second tag word is not the qualified shape either.
         let mut flagged = rx(11, 27.0);
@@ -1078,7 +557,7 @@ mod tests {
     #[test]
     fn only_the_two_corpus_attested_codes_are_named_methods() {
         // Byte 24 names HCD (1) and CID (4). Every other non-zero code is
-        // the raw byte, carries no method name, and renders no clause; the
+        // the raw byte, carries no method name, and the
         // electron-transfer flag is not read for one either.
         assert_eq!(Activation::from_byte(0), None);
         assert_eq!(Activation::from_byte(1), Some(Activation::HCD));
@@ -1097,42 +576,8 @@ mod tests {
         assert!(Activation::CID.is_named_code());
         assert!(!Activation::ETD.is_named_code());
         assert!(!Activation::EThcD.is_named_code());
-
-        // The renderer omits the clause rather than writing the raw byte.
-        let idx = make_index(150.0, 2000.0);
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[40] = 4; // FTMS
-        Arc::make_mut(&mut pre.bytes)[24] = 12;
-        let ev = ScanEvent {
-            preamble: pre,
-            reactions: vec![],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-        // This fork reports no activation from the preamble at all, and an
-        // `Unknown` reaching the renderer from anywhere else is still no
-        // method name.
-        assert_eq!(ev.preamble.activation(), None);
-        assert_eq!(
-            Activation::from_byte(ev.preamble.activation_byte()),
-            Some(Activation::Unknown(12))
-        );
-        for activation in [None, Some(Activation::Unknown(12))] {
-            assert_eq!(
-                build_filter_with_activation(
-                    &ev,
-                    &idx,
-                    Some(649.12),
-                    Some(35.0),
-                    Some(28.0),
-                    activation,
-                    None,
-                ),
-                "FTMS + c NSI d Full ms2 649.1200 [150.0000-2000.0000]"
-            );
-        }
+        // This fork reports no activation from the preamble at all.
+        assert_eq!(etd_preamble(4).activation(), None);
     }
 
     #[test]
@@ -1149,253 +594,142 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cid_and_hcd_filters_are_byte_identical_whatever_byte_120_holds() {
-        let idx = make_index(110.0, 1026.0);
-        let render = |flag: u8, tag: u32, analyzer: u8| {
-            let mut pre = etd_preamble(analyzer);
-            Arc::make_mut(&mut pre.bytes)[120] = flag;
-            let ev = event(pre, vec![reaction(507.8661, tag)]);
-            build_filter_with_activation(
-                &ev,
-                &idx,
-                Some(507.8661),
-                Some(30.0),
-                None,
-                ev.qualified_activation(66),
-                None,
-            )
-        };
-        // Tag 11 on an Orbitrap: an unchanged `@hcd` clause.
-        assert_eq!(
-            render(0, 11, 4),
-            "FTMS + c NSI d Full ms2 507.8661@hcd30.00 [110.0000-1026.0000]"
-        );
-        // An ion-trap CID scan the reaction tag leaves unresolved: no clause,
-        // and byte 120 = 0 or 2 does not add one.
-        for flag in [0u8, 2] {
-            assert_eq!(
-                render(flag, 7, 0),
-                "ITMS + c NSI d Full ms2 507.8661 [110.0000-1026.0000]"
-            );
-            assert_eq!(render(flag, 11, 4), render(0, 11, 4));
+    /// `reactions`: (precursor m/z, reaction word, energy).
+    fn scan(
+        preamble: ScanEventPreamble,
+        set: &[(usize, u8)],
+        reactions: &[(f64, u32, f64)],
+        ranges: &[(f64, f64)],
+    ) -> ScanEvent {
+        let mut bytes = preamble.bytes.to_vec();
+        for &(at, value) in set {
+            bytes[at] = value;
         }
-    }
-
-    /// `(event, index entry, precursor, energy, supplemental, activation, sid)`
-    /// for one scan of every shape the renderer branches on: an MS1 with only
-    /// a collector range, a dependent FTMS MS2 with a qualified HCD clause, an
-    /// ITMS MS3 chain, EThcD's two clauses, and a source-CID scan whose
-    /// precursor comes from the fallback rather than a reaction.
-    #[allow(clippy::type_complexity)]
-    fn renderer_cases() -> Vec<(
-        ScanEvent,
-        ScanIndexEntry,
-        Option<f64>,
-        Option<f64>,
-        Option<f64>,
-        Option<Activation>,
-        Option<f64>,
-    )> {
-        let reaction = |precursor_mz: f64| Reaction {
-            precursor_mz,
-            unknown_double: 1.0,
-            energy: 35.0,
-            unknown_long1: 0,
-            unknown_long2: 0,
-        };
-        let collector = |low_mz: f64, high_mz: f64| FractionCollector { low_mz, high_mz };
-
-        let ms1 = ScanEvent {
-            preamble: make_preamble(1, 1, 1, 0),
-            reactions: vec![],
-            fraction_collectors: vec![collector(350.0, 1500.0)],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1; // dependent
-        Arc::make_mut(&mut pre.bytes)[24] = 1; // HCD
-        let ms2 = ScanEvent {
-            preamble: pre,
-            reactions: vec![reaction(645.8311)],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-
-        let mut pre = make_preamble(1, 0, 3, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1;
-        Arc::make_mut(&mut pre.bytes)[24] = 4; // CID
-        Arc::make_mut(&mut pre.bytes)[40] = 0; // ITMS
-        let ms3 = ScanEvent {
-            preamble: pre,
-            reactions: vec![reaction(810.50), reaction(265.27)],
-            fraction_collectors: vec![collector(100.0, 1000.0)],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-
-        let mut pre = make_preamble(1, 0, 2, 0);
-        Arc::make_mut(&mut pre.bytes)[10] = 1;
-        Arc::make_mut(&mut pre.bytes)[24] = 4;
-        Arc::make_mut(&mut pre.bytes)[120] = 1; // supplemental activation
-        let ethcd = ScanEvent {
-            preamble: pre,
-            reactions: vec![reaction(507.8661), reaction(0.0)],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-
-        let mut pre = make_preamble(0, 0, 2, 2); // negative, SIM
-        Arc::make_mut(&mut pre.bytes)[11] = 4; // APCI
-        let fallback = ScanEvent {
-            preamble: pre,
-            reactions: vec![],
-            fraction_collectors: vec![],
-            coefficients: vec![],
-            source_fragmentations: Vec::new(),
-        };
-
-        vec![
-            (ms1, make_index(350.0, 1500.0), None, None, None, None, None),
-            (
-                ms2,
-                make_index(150.0, 2000.0),
-                Some(645.8311),
-                Some(28.0),
-                None,
-                Some(Activation::HCD),
-                None,
-            ),
-            (
-                ms3,
-                make_index(100.0, 1000.0),
-                Some(265.27),
-                Some(35.0),
-                None,
-                Some(Activation::CID),
-                None,
-            ),
-            (
-                ethcd,
-                make_index(110.0, 1026.0),
-                Some(507.8661),
-                Some(30.0),
-                Some(25.0),
-                Some(Activation::EThcD),
-                None,
-            ),
-            (
-                fallback,
-                make_index(f64::NAN, f64::NAN),
-                Some(500.0),
-                Some(12.0),
-                None,
-                None,
-                Some(20.0),
-            ),
-        ]
-    }
-
-    #[test]
-    fn rendering_into_a_buffer_matches_the_owned_string() {
-        for (event, index_entry, precursor, energy, supplemental, activation, sid) in
-            renderer_cases()
-        {
-            let mut out = String::new();
-            build_filter_with_activation_into(
-                &event,
-                &index_entry,
-                precursor,
-                energy,
-                supplemental,
-                activation,
-                sid,
-                &mut out,
-            );
-            assert_eq!(
-                out,
-                build_filter_with_activation(
-                    &event,
-                    &index_entry,
-                    precursor,
-                    energy,
-                    supplemental,
-                    activation,
-                    sid,
-                )
-            );
-
-            let mut public = String::new();
-            build_filter_into(
-                &event,
-                &index_entry,
-                precursor,
-                energy,
-                supplemental,
-                &mut public,
-            );
-            assert_eq!(
-                public,
-                build_filter(&event, &index_entry, precursor, energy, supplemental)
-            );
-        }
-    }
-
-    #[test]
-    fn one_buffer_renders_every_scan_without_reallocating() {
-        let cases = renderer_cases();
-        // Longest first, so every later render fits the capacity it leaves.
-        let mut expected: Vec<String> = cases
+        let bytes = bytes.into();
+        let reactions = reactions.iter().map(|&(mz, word, energy)| Reaction {
+            energy,
+            ..reaction(mz, word)
+        });
+        let mut event = event(ScanEventPreamble { bytes }, reactions.collect());
+        event.fraction_collectors = ranges
             .iter()
-            .map(
-                |(event, index_entry, precursor, energy, supplemental, activation, sid)| {
-                    build_filter_with_activation(
-                        event,
-                        index_entry,
-                        *precursor,
-                        *energy,
-                        *supplemental,
-                        *activation,
-                        *sid,
-                    )
-                },
-            )
+            .map(|&(low_mz, high_mz)| FractionCollector { low_mz, high_mz })
             .collect();
-        let longest = expected
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, filter)| filter.len())
-            .map(|(i, _)| i)
-            .unwrap();
-        let mut out = String::with_capacity(expected[longest].len());
-        let capacity = out.capacity();
-        for (i, (event, index_entry, precursor, energy, supplemental, activation, sid)) in
-            cases.iter().enumerate()
-        {
-            build_filter_with_activation_into(
-                event,
-                index_entry,
-                *precursor,
-                *energy,
-                *supplemental,
-                *activation,
-                *sid,
-                &mut out,
-            );
-            // No leftover bytes from the previous, longer scan.
-            assert_eq!(out, std::mem::take(&mut expected[i]));
-            assert_eq!(out.capacity(), capacity);
+        event
+    }
+
+    /// One scan of every shape the renderer branches on, all into one buffer. The strings are
+    /// msconvert's for the files named, with other numbers in places.
+    #[test]
+    fn every_token_is_written_in_its_place() {
+        let full = |level| make_preamble(1, 0, level, 0);
+        let (itms, dependent) = ((40, 0), (10, 1));
+        let ms1 = [(350.0, 1500.0)];
+        let ms2 = [(110.0, 1026.0)];
+        let mut sid = scan(make_preamble(0, 1, 1, 2), &[(8, 0)], &[], &[(100.0, 200.0)]);
+        sid.source_fragmentations = vec![20.0];
+        let cases = [
+            (scan(make_preamble(1, 1, 1, 0), &[], &[], &ms1), 4, None,
+                "FTMS + p NSI Full ms [350.0000-1500.0000]"),
+            (sid, 4, None, "FTMS - p NSI sid=20.00 SIM ms [100.0000-200.0000]"),
+            // Orbitrap Astral (PXD066701)
+            (scan(full(2), &[(40, 7)], &[(402.0, 11, 25.0)], &ms2), 4, None,
+                "ASTMS + c NSI Full ms2 402.0000@hcd25.00 [110.0000-1026.0000]"),
+            (scan(full(2), &[itms, dependent], &[(440.254, 1, 35.0)], &ms2), 2, None,
+                "ITMS + c NSI d Full ms2 440.25@cid35.00 [110.00-1026.00]"),
+            // the turbo, rapid and wideband flags; FAIMS (MSV000098360, PXD081612, PXD022452)
+            (scan(full(2), &[itms, dependent, (9, 0)], &[(440.254, 1, 35.0)], &ms2), 2, Some(-40.0),
+                "ITMS + c NSI cv=-40.00 t d Full ms2 440.25@cid35.00 [110.00-1026.00]"),
+            (scan(full(2), &[itms, dependent, (129, 1)], &[(440.254, 1, 35.0)], &ms2), 2, Some(-35.0),
+                "ITMS + c NSI cv=-35.00 r d Full ms2 440.25@cid35.00 [110.00-1026.00]"),
+            (scan(full(2), &[itms, dependent, (32, 1)], &[(440.254, 1, 35.0)], &ms2), 2, None,
+                "ITMS + c NSI d w Full ms2 440.25@cid35.00 [110.00-1026.00]"),
+            (scan(full(3), &[itms, dependent], &[(810.5, 1, 35.0), (265.27, 11, 65.0)], &ms2), 4, None,
+                "ITMS + c NSI d Full ms3 810.5000@cid35.00 265.2700@hcd65.00 [110.0000-1026.0000]"),
+            // ETD, with the supplemental activation flag (PXD000312), and a second reaction, chained
+            // (PXD070496) or not (Peng2021 Herceptin)
+            (scan(full(2), &[itms, dependent], &[(467.1021, 9, 130.0)], &ms2), 4, None,
+                "ITMS + c NSI d Full ms2 467.1021@etd130.00 [110.0000-1026.0000]"),
+            (scan(full(2), &[itms, dependent, (120, 1)], &[(467.1021, 9, 130.0)], &ms2), 4, None,
+                "ITMS + c NSI d sa Full ms2 467.1021@etd130.00 [110.0000-1026.0000]"),
+            (scan(full(2), &[dependent, (120, 1)], &[(766.3613, 9, 123.04), (766.3613, 0x100B, 28.0)], &ms2), 4, None,
+                "FTMS + c NSI d sa Full ms2 766.3613@etd123.04@hcd28.00 [110.0000-1026.0000]"),
+            (scan(full(2), &[dependent, (120, 1)], &[(766.3613, 9, 123.04), (766.3613, 0x1001, 35.0)], &ms2), 4, None,
+                "FTMS + c NSI d sa Full ms2 766.3613@etd123.04@cid35.00 [110.0000-1026.0000]"),
+            (scan(full(2), &[dependent, (120, 1)], &[(449.3022, 9, 150.0), (449.3022, 11, 27.0)], &ms2), 4, None,
+                "FTMS + c NSI d sa Full ms2 449.3022@etd150.00 449.3022@hcd27.00 [110.0000-1026.0000]"),
+            // ECD, PTR, UVPD and IRMPD (MSV000081157, MSV000092002, MSV000102883, MSV000099804)
+            (scan(full(2), &[], &[(865.0, 5, 1.8)], &ms2), 2, None,
+                "FTMS + c NSI Full ms2 865.00@ecd1.80 [110.00-1026.00]"),
+            (scan(full(2), &[], &[(5500.0, 17, 10.0)], &ms2), 2, None,
+                "FTMS + c NSI Full ms2 5500.00@ptr10.00 [110.00-1026.00]"),
+            (scan(full(2), &[], &[(1689.0, 23, 2.0)], &ms2), 2, None,
+                "FTMS + c NSI Full ms2 1689.00@uvpd2.00 [110.00-1026.00]"),
+            (scan(full(2), &[], &[(5900.5, 29, 19.0)], &ms2), 2, None,
+                "FTMS + c NSI Full ms2 5900.50@modeC19.00 [110.00-1026.00]"),
+            // multiplexed (FT-HCD-MSX, PXD015669), lock mass (MSV000096510), enhanced (PXD000312)
+            (scan(full(2), &[], &[(522.99, 11, 27.0), (698.07, 11, 27.0)], &ms2), 2, None,
+                "FTMS + c NSI Full msx ms2 522.99@hcd27.00 698.07@hcd27.00 [110.00-1026.00]"),
+            (scan(full(1), &[(124, 1)], &[], &ms1), 2, None,
+                "FTMS + c NSI Full msx ms [350.00-1500.00]"),
+            (scan(full(1), &[(42, 0)], &[], &ms1), 2, None,
+                "FTMS + c NSI Full lock ms [350.00-1500.00]"),
+            (scan(full(1), &[itms, (45, 0)], &[], &ms1), 2, None,
+                "ITMS + c NSI E Full ms [350.00-1500.00]"),
+            // SRM of a TSQ (PXD072595): no analyzer and no activation, several ranges
+            (scan(full(2), &[(40, 6), (7, 3), (11, 3)], &[(546.593, 12, 20.0)], &[(100.0, 100.5), (200.0, 200.5)]), 3, None,
+                "+ c ESI SRM ms2 546.593 [100.000-100.500, 200.000-200.500]"),
+            (scan(full(1), &[], &[], &[]), 2, None, "FTMS + c NSI Full ms"),
+        ];
+        let mut out = String::new();
+        for (event, precision, faims_cv, expected) in &cases {
+            let mut doubts = Vec::new();
+            let mut doubt = |key, _: &str| doubts.push(key);
+            render(event, false, *precision, *faims_cv, &mut doubt, &mut out).unwrap();
+            assert_eq!(&out, expected);
+            assert!(doubts.is_empty(), "{expected}: {doubts:?}");
+        }
+        // an LCQ names no analyzer (PXD000187)
+        let lcq = scan(full(1), &[(40, 6)], &[], &ms1);
+        render(&lcq, true, 2, None, &mut |_, _| (), &mut out).unwrap();
+        assert_eq!(out, "+ c NSI Full ms [350.00-1500.00]");
+    }
+
+    #[test]
+    fn a_part_without_a_known_spelling_is_an_error() {
+        let ms2 = |set: &[(usize, u8)], word: u32| {
+            scan(make_preamble(1, 0, 2, 0), set, &[(500.0, word, 30.0)], &[])
+        };
+        for (event, part) in [
+            (ms2(&[], 999), "word 999"),
+            // the SRM word is known on its own, its analyzer code on SRM scans and an LCQ only
+            (ms2(&[(40, 6)], 11), "mass analyzer code 6"),
+            (ms2(&[(6, 0)], 11), "MS order code 0"),
+            (ms2(&[(6, 200)], 11), "MS order code 200"),
+            (ms2(&[(7, 5)], 11), "scan type code 5"),
+            // source CID on, without its voltage
+            (ms2(&[(8, 0)], 11), "source fragmentation"),
+        ] {
+            let mut out = String::new();
+            let error = render(&event, false, 2, None, &mut |_, _| (), &mut out).unwrap_err();
+            assert!(error.contains(part), "{part}: {error}");
         }
     }
-}
 
-#[cfg(test)]
-mod render_tests {
-    use super::*;
+    #[test]
+    fn a_doubt_is_reported_and_the_string_still_written() {
+        let event = scan(
+            make_preamble(1, 0, 2, 0),
+            &[(40, 0), (9, 0), (32, 1)],
+            &[(500.0, 1, 35.0)],
+            &[],
+        );
+        let (mut out, mut doubts) = (String::new(), Vec::new());
+        let mut doubt = |key, _: &str| doubts.push(key);
+        render(&event, false, 2, None, &mut doubt, &mut out).unwrap();
+        assert_eq!(out, "ITMS + c NSI t w Full ms2 500.00@cid35.00");
+        assert_eq!(doubts, ["wideband order"]);
+    }
 
     #[test]
     fn energy_rounds_from_15_significant_digits() {
