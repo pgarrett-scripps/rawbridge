@@ -440,7 +440,8 @@ pub struct ExperimentHeader {
     /// Number of mass ranges (u32 at 0xB0).
     pub range_count: u32,
     /// The experiment's fixed m/z (f64 at 0x2A): the product of a precursor-ion scan, the loss
-    /// of a neutral-loss scan.
+    /// of a neutral-loss scan, the precursor of a product-ion scan that is neither data-dependent
+    /// (a placeholder there) nor SWATH (another m/z inside the window, not its centre).
     pub fixed_mz: Option<f64>,
 }
 
@@ -452,6 +453,35 @@ pub fn parse_experiment_header(b: &[u8]) -> Option<ExperimentHeader> {
         range_count: le_u32(b, 0xB0)?,
         fixed_mz: le_f64(b, 0x2A).filter(|v| v.is_finite()),
     })
+}
+
+/// The isolation windows (start, end) of `SWATHMethod`, one per product-ion experiment: a u16 count
+/// at 0x26, then from 0x28 one 20-byte record per window: f64 start m/z, f64 end m/z, f32 collision
+/// energy spread. Observed on T24_WT_1_cj.wiff (65 windows, the same values as the sample log's
+/// "SWATH Exp" table). A method that is not SWATH has a table without windows: 38 bytes, ending
+/// before the count (Analyst TF), or 40 with count 0 (SCIEX OS 3.4).
+pub fn swath_windows(b: &[u8]) -> Result<Vec<[f64; 2]>, String> {
+    const FIRST: usize = 0x28;
+    const RECORD: usize = 20;
+    let n = le_u16(b, 0x26).map_or(0, usize::from);
+    if n == 0 && b.len() <= FIRST {
+        return Ok(Vec::new());
+    }
+    if n == 0 || b.len() != FIRST + n * RECORD {
+        return Err(format!(
+            "SWATHMethod table of {} bytes for {n} windows is not the verified layout",
+            b.len()
+        ));
+    }
+    (0..n)
+        .map(|k| {
+            let at = FIRST + k * RECORD;
+            match (le_f64(b, at), le_f64(b, at + 8)) {
+                (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && lo < hi => Ok([lo, hi]),
+                _ => Err(format!("SWATH window {}: bad isolation range", k + 1)),
+            }
+        })
+        .collect()
 }
 
 /// One segment of a grid scan: m/z from `first` in steps of `step`; a point's intensity is its

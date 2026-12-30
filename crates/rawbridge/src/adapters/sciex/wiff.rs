@@ -23,7 +23,7 @@ use rawbridge_sciex::layout::{
     decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
     parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
-    scans_without_charge_record, utf16_runs,
+    scans_without_charge_record, swath_windows, utf16_runs,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -171,16 +171,25 @@ pub(crate) struct GridSpectrum {
 /// The pwiz points of a grid scan. A point's m/z is the grid value rounded to 0.01 (but see
 /// `shift`), its intensity count x segment scale. A zero point goes on either side of every run of
 /// points, but not before the first or after the last (the decoder's rule).
-pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, String> {
+///
+/// `as_stored` gives the grid values themselves, without msconvert's rounding and shift.
+pub(crate) fn grid_spectrum(
+    bytes: &[u8],
+    as_stored: bool,
+) -> std::result::Result<GridSpectrum, String> {
     let g = decode_grid_scan(bytes)?;
     // pwiz cuts the first segment's start to three decimals and counts every point from there: a
     // start stored just below its value (607.4399999999999) puts the whole scan 0.001 low
     // (PXD001824: 112881 of 1062432 points, all of them in such scans; every EPI scan of PXD022088).
     let start = g.segments.first().map_or(0.0, |s| s.first * 1000.0);
     let shift = (start.trunc() - start.round()) / 1000.0;
+    let msconvert = |m: f64| {
+        let m = (m * 100.0).round() / 100.0 + shift;
+        (m * 1000.0).round() / 1000.0
+    };
     let at = |k: u64| -> Option<f64> {
-        let m = (g.at(k)?.0 * 100.0).round() / 100.0 + shift;
-        Some((m * 1000.0).round() / 1000.0)
+        let m = g.at(k)?.0;
+        Some(if as_stored { m } else { msconvert(m) })
     };
     // pwiz takes the intensity scale of the next segment once a point lies above that segment's
     // start, but moves on by one segment per point only: the first point after a segment without
@@ -199,7 +208,11 @@ pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, S
             intensity.push(0.0);
         }
         let m = at(k).ok_or_else(|| format!("point at step {k} lies past the grid"))?;
-        if g.segments.get(segment + 1).is_some_and(|s| m > s.first) {
+        let compared = if as_stored { msconvert(m) } else { m };
+        if g.segments
+            .get(segment + 1)
+            .is_some_and(|s| compared > s.first)
+        {
             segment += 1;
         }
         let v = f64::from(count) * g.segments[segment].scale;
@@ -457,16 +470,12 @@ fn open_swath(
     // Data-dependent (IDA): a `DDE` method storage and a SWATHMethod table with no windows:
     // 38 bytes ending before the count (TripleTOF 5600+ and 6600, Analyst TF) or 40 with count
     // 0 at 0x26 (ZenoTOF 7600, SCIEX OS 3.4).
-    let no_windows = table.len() <= 0x28 && table.get(0x26..0x28).is_none_or(|c| c == [0, 0]);
+    let windows = swath_windows(&table).map_err(unsupported)?;
+    let no_windows = windows.is_empty();
     let data_dependent = has_entry(cfb, &format!("{mdir}/DDE")) && no_windows;
     // Neither: each product-ion experiment has its own precursor in its header (PXD002537,
     // TripleTOF 6600, Analyst TF 1.7: 50 precursors).
     let fixed_precursors = !data_dependent && no_windows;
-    let windows = if data_dependent || fixed_precursors {
-        Vec::new()
-    } else {
-        parse_swath_windows(&table)?
-    };
     if !data_dependent && !fixed_precursors && windows.len() + 1 != experiments {
         return Err(unsupported(format!(
             "the SWATH table lists {} windows for {} product-ion experiments",
@@ -571,7 +580,7 @@ fn open_swath(
             // The window's collision energy as an absolute value: fixed, or the per-window value
             // that rolling collision energy stores (PXD066161: 22.079 on window 1, as pwiz); the
             // SWATH table's spread is not reported.
-            let (lo, hi, _ces) = windows[i - 1];
+            let [lo, hi] = windows[i - 1];
             // As the f32 widened, not its shortest decimal (W6 window 1: 22.07931137085).
             (
                 Some((lo, hi)),
@@ -623,35 +632,6 @@ fn open_swath(
         },
         starts,
     ))
-}
-
-/// `SWATHMethod`: a u16 window count at 0x26, then from 0x28 one 20-byte record per window:
-/// f64 start m/z, f64 end m/z, f32 collision energy spread. Observed on T24_WT_1_cj.wiff (65
-/// windows, the same values as the sample log's "SWATH Exp" table).
-fn parse_swath_windows(b: &[u8]) -> Result<Vec<(f64, f64, f32)>> {
-    const FIRST: usize = 0x28;
-    const RECORD: usize = 20;
-    let n = le_u16(b, 0x26).map_or(0, usize::from);
-    if n == 0 || b.len() != FIRST + n * RECORD {
-        return Err(unsupported(format!(
-            "SWATHMethod table of {} bytes for {n} windows is not the verified layout",
-            b.len()
-        )));
-    }
-    (0..n)
-        .map(|k| {
-            let at = FIRST + k * RECORD;
-            match (le_f64(b, at), le_f64(b, at + 8), le_f32(b, at + 16)) {
-                (Some(lo), Some(hi), Some(ces)) if lo.is_finite() && hi.is_finite() && lo < hi => {
-                    Ok((lo, hi, ces))
-                }
-                _ => Err(malformed(format!(
-                    "SWATH window {}: bad isolation range",
-                    k + 1
-                ))),
-            }
-        })
-        .collect()
 }
 
 /// `SampleSubtree/SampleTable`: u16 method count and u16 sample count at 0x28, then one 30-byte
@@ -1376,7 +1356,12 @@ impl WiffFile {
     }
 
     /// The EPI grid scan of index record `record` of `sample`.
-    pub(crate) fn grid(&self, sample: &Sample, record: usize) -> Result<GridSpectrum> {
+    pub(crate) fn grid(
+        &self,
+        sample: &Sample,
+        record: usize,
+        as_stored: bool,
+    ) -> Result<GridSpectrum> {
         let r = sample
             .index
             .get(record)
@@ -1385,7 +1370,7 @@ impl WiffFile {
             .scan_data
             .open()?
             .read(sample.scan_base + u64::from(r.offset), r.byte_len)?;
-        grid_spectrum(&buf).map_err(|e| {
+        grid_spectrum(&buf, as_stored).map_err(|e| {
             malformed(format!(
                 "sample {} record {}: {e}",
                 sample.number,
@@ -2298,11 +2283,11 @@ mod tests {
             b.extend_from_slice(&0f32.to_le_bytes());
         }
         assert_eq!(
-            parse_swath_windows(&b).unwrap(),
-            vec![(399.5, 406.5, 0.0), (405.5, 412.5, 0.0)]
+            swath_windows(&b).unwrap(),
+            vec![[399.5, 406.5], [405.5, 412.5]]
         );
         b.push(0);
-        assert!(parse_swath_windows(&b).is_err());
+        assert!(swath_windows(&b).is_err());
     }
 
     #[test]

@@ -193,7 +193,8 @@ pub struct ReaderConfig {
     pub skip_source_file_sha1: bool,
     /// Not in pwiz: read what an mzML or mzMLb file holds and pwiz does not read, which are
     /// chromatogram arrays described in a `referenceableParamGroup` and spectra the file's index
-    /// leaves out. For the library; `rawbridge convert` never sets this.
+    /// leaves out; and give the points of SCIEX ion trap and quadrupole scans the m/z the file states,
+    /// which pwiz can put 0.001 too low. For the library; `rawbridge convert` never sets this.
     pub beyond_pwiz: bool,
 }
 

@@ -25,7 +25,8 @@ use crate::layout::{
     decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
     parse_mass_ranges, parse_parameter, parse_smrm_window_s, parse_windows, precursor_slot,
-    sample_strings, scans_without_charge_record, tdc_step, tof_calibration, tof_mz, utf16_runs,
+    sample_strings, scans_without_charge_record, swath_windows, tdc_step, tof_calibration, tof_mz,
+    utf16_runs,
 };
 
 /// Largest stream read whole from the compound file (the scan index is the largest).
@@ -189,6 +190,17 @@ pub struct Sample {
 /// An LC device's channels and, per channel, its values.
 pub type Device = (Vec<DeviceChannel>, Vec<Vec<f64>>);
 
+/// Where a method's TOF product ion scans have their precursors.
+#[derive(Debug)]
+enum ProductPrecursors {
+    /// In each sample's `DDERealTimeData`; the header's m/z is a placeholder.
+    DataDependent,
+    /// In each experiment's header.
+    Fixed,
+    /// The isolation window of each such experiment (`SWATHMethod`); none when they are unusable.
+    Swath(Vec<[f64; 2]>),
+}
+
 /// An open `.wiff`.
 #[derive(Debug)]
 pub struct SciexDataset {
@@ -199,6 +211,7 @@ pub struct SciexDataset {
     scan_len: Option<u64>,
     cfb: Cfb,
     experiments: Vec<Experiment>,
+    product_precursors: ProductPrecursors,
     periods: usize,
     samples: Vec<Sample>,
     software: Option<String>,
@@ -474,6 +487,38 @@ impl SciexDataset {
                 "{periods} periods in the method: only period 0's experiments are described; scans are assigned to experiments by position"
             ));
         }
+        let products = experiments
+            .iter()
+            .filter(|e| e.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT))
+            .count();
+        let table = read_stream(&cfb, &mut f, &path, &format!("{base}/SWATHMethod"));
+        let product_precursors = match swath_windows(&table.unwrap_or_default()) {
+            Ok(windows) if windows.is_empty() => {
+                let dde = format!("{base}/DDE");
+                let mut entries = cfb.entries.iter();
+                if entries.any(|e| e.path.eq_ignore_ascii_case(&dde)) {
+                    ProductPrecursors::DataDependent
+                } else {
+                    ProductPrecursors::Fixed
+                }
+            }
+            Ok(windows) if windows.len() == products => ProductPrecursors::Swath(windows),
+            unusable => {
+                let why = unusable.map_or_else(
+                    |e| e,
+                    |w| {
+                        format!(
+                            "SWATHMethod lists {} windows for {products} product ion experiments",
+                            w.len()
+                        )
+                    },
+                );
+                notes.push(format!(
+                    "the precursor m/z of the SWATH scans is missing: {why}"
+                ));
+                ProductPrecursors::Swath(Vec::new())
+            }
+        };
         let software = read_stream(&cfb, &mut f, &path, "FileRec_Str").and_then(|b| {
             utf16_runs(&b, 4).into_iter().find_map(|s| {
                 let i = s.find("Analyst").or_else(|| s.find("SCIEX OS"))?;
@@ -720,6 +765,7 @@ impl SciexDataset {
             scan_len,
             cfb,
             experiments,
+            product_precursors,
             periods,
             samples,
             software,
@@ -1038,19 +1084,25 @@ impl SciexDataset {
                         .map(|e| e.number)
                         .collect();
                     if let Some(pos) = products.iter().position(|&n| n == exp.number) {
-                        let slot = (cycle as usize - 1) * products.len() + pos;
-                        if let Some((p, v)) = precursor_slot(&s.precursors, slot) {
-                            sp.precursor_mz = Some(p);
-                            extra.insert("precursor_slot_value".into(), json!(v));
+                        if let ProductPrecursors::Swath(windows) = &self.product_precursors {
+                            // No ion is selected: the window, and its centre as the precursor
+                            // m/z. The header's m/z is another one (MTBLS851: 69.015 for 65 to 90).
+                            sp.isolation_window_mz = windows.get(pos).copied();
+                            sp.precursor_mz =
+                                sp.isolation_window_mz.map(|[lo, hi]| (lo + hi) / 2.0);
+                            extra.insert("data_independent".into(), json!(true));
+                        } else {
+                            let slot = (cycle as usize - 1) * products.len() + pos;
+                            if let Some((p, v)) = precursor_slot(&s.precursors, slot) {
+                                sp.precursor_mz = Some(p);
+                                extra.insert("precursor_slot_value".into(), json!(v));
+                            }
                         }
                     }
-                    // Without data-dependent precursors (SWATH), the experiment's fixed m/z is
-                    // its isolation window's centre.
                     if s.precursors.is_empty()
-                        && let Some(m) = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0)
+                        && matches!(self.product_precursors, ProductPrecursors::Fixed)
                     {
-                        sp.precursor_mz = Some(m);
-                        extra.insert("data_independent".into(), json!(true));
+                        sp.precursor_mz = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0);
                     }
                     // No field states it: the exports label QSTAR (Analyst QS) product ions
                     // collision-induced dissociation and TripleTOF ones beam-type CID.
@@ -1834,6 +1886,9 @@ impl SciexDataset {
     }
 
     /// Spectrum `spectrum` (0-based) of run `index` of [`runs`](Self::runs).
+    ///
+    /// A SWATH scan selects no ion: its `precursor_mz` is the centre of its `isolation_window_mz`,
+    /// and `extra["data_independent"]` is true.
     pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         self.spectrum_of(index, spectrum)
     }

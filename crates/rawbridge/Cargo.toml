@@ -178,6 +178,10 @@ name = "sciex_left_out"
 required-features = ["sciex"]
 
 [[test]]
+name = "sciex_native"
+required-features = ["sciex"]
+
+[[test]]
 name = "sciex_traces"
 required-features = ["sciex"]
 
