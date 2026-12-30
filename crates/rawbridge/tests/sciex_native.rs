@@ -26,6 +26,8 @@ fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge
     let mut wanted: HashSet<_> = library.iter().map(|s| s.native_id.clone()).collect();
     let mut native = SciexDataset::open(&path).unwrap();
     let mut by_id = HashMap::new();
+    // it says so when it leaves out scans of a type it does not decode (enhanced resolution)
+    let undecoded = native.warnings().iter().any(|w| w.contains("not decoded"));
     // the native reader also lists the MRM scans, which are chromatograms in the library
     for i in 0..native.runs()[0].scan_count {
         if wanted.is_empty() {
@@ -39,10 +41,14 @@ fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge
     }
     let pairs: Vec<_> = library
         .into_iter()
-        .map(|s| {
+        .filter_map(|s| {
             let n = by_id.remove(&s.native_id);
-            let n = n.unwrap_or_else(|| panic!("{wiff}: no native {}", s.native_id));
-            (s, n)
+            assert!(
+                n.is_some() || undecoded,
+                "{wiff}: no native {}",
+                s.native_id
+            );
+            Some((s, n?))
         })
         .collect();
     assert!(!pairs.is_empty());

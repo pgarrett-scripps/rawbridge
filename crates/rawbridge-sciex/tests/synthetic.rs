@@ -806,7 +806,7 @@ fn a_scan_belongs_to_the_experiment_of_its_period() {
     );
 
     // Without the plan no scan can be given to its experiment.
-    let wiff = write_grid(tmp.path(), &[(5, 184.1)], 7, &more[..3]);
+    let wiff = write_grid(tmp.path(), &[(5, 184.1)], 7, &more[..2]);
     let ds = SciexDataset::open(&wiff).unwrap();
     assert_eq!(ds.len(), 0);
     assert!(
