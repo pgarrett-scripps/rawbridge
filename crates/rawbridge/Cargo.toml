@@ -96,6 +96,10 @@ name = "agreement_dump"
 required-features = ["all-formats"]
 
 [[example]]
+name = "native_dump"
+required-features = ["all-formats"]
+
+[[example]]
 name = "par"
 required-features = ["rayon"]
 
