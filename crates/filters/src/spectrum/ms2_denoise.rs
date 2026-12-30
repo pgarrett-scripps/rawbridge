@@ -11,7 +11,9 @@ use crate::error::Result;
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
-use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
+use crate::peak_filter::{
+    SpectrumDataFilter, SpectrumListPeakFilter, keep_peaks, other_peak_arrays, require_mz_order,
+};
 use rawbridge_msdata::model::lexical::LexicalString;
 use rawbridge_msdata::model::{
     LexicalCast, MS_MSn_spectrum, MS_charge_state, MS_highest_observed_m_z, MS_intensity_array,
@@ -124,13 +126,17 @@ impl Ms2NoiseFilter {
     /// pwiz anonymous `FilterSpectrum`.
     fn filter_spectrum(&self, spectrum: &mut Spectrum) -> rawbridge_msdata::model::Result<()> {
         let (mi, ii) = mz_intensity_indices(spectrum)?;
+        require_mz_order("MS2Denoise", spectrum)?;
+        let others = other_peak_arrays(spectrum, mi, ii);
         let mut mass_list =
             std::mem::take(&mut Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mi]).data);
         let mut intensities =
             std::mem::take(&mut Arc::make_mut(&mut spectrum.binary_data_array_ptrs[ii]).data);
-        let r = self.filter_arrays(spectrum, &mut mass_list, &mut intensities);
+        let mut kept: Vec<usize> = (0..mass_list.len()).collect();
+        let r = self.filter_arrays(spectrum, &mut mass_list, &mut intensities, &mut kept);
         Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mi]).data = mass_list;
         Arc::make_mut(&mut spectrum.binary_data_array_ptrs[ii]).data = intensities;
+        keep_peaks(spectrum, &others, &kept);
         r
     }
 
@@ -139,6 +145,7 @@ impl Ms2NoiseFilter {
         spectrum: &mut Spectrum,
         mass_list: &mut Vec<f64>,
         intensities: &mut Vec<f64>,
+        kept: &mut Vec<usize>,
     ) -> rawbridge_msdata::model::Result<()> {
         let params = &self.params;
         if mass_list.is_empty() {
@@ -186,6 +193,7 @@ impl Ms2NoiseFilter {
             let lb = lower_bound(mass_list, |e| e < upper_mass_bound);
             intensities.truncate(lb);
             mass_list.truncate(lb);
+            kept.truncate(lb);
         }
 
         // remove unfragmented precursor (within 0.5 Da)
@@ -194,6 +202,7 @@ impl Ms2NoiseFilter {
         if lb < ub {
             intensities.drain(lb..ub);
             mass_list.drain(lb..ub);
+            kept.drain(lb..ub);
         }
 
         let n = mass_list.len();
@@ -242,6 +251,8 @@ impl Ms2NoiseFilter {
                 *m = i;
             }
         }
+        let mut marks = intensities.iter();
+        kept.retain(|_| marks.next().is_none_or(|&v| v >= 0.0 || v.is_nan()));
         // remove_if(less<double>(x, 0)): NaN is kept
         intensities.retain(|&v| v >= 0.0 || v.is_nan());
         mass_list.retain(|&v| v >= 0.0 || v.is_nan());

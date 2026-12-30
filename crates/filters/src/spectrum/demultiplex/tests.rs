@@ -827,3 +827,56 @@ fn cache_metadata_and_binary_data_mode() {
     assert!(!cache.spectrum(3, false).unwrap().has_binary_data());
     assert_eq!(mru(&cache), [2, 3]);
 }
+
+/// Vendor lists give no precursors at `InstantMetadata`; every window of a spectrum is still written.
+#[test]
+fn demux_waits_for_the_precursors() {
+    let whole = demux_list(simulated_overlap(5, 1, 8), DemuxParams::default());
+    let list = crate::tests::StepwiseList(simulated_overlap(5, 1, 8));
+    let stepwise = demux_list(Arc::new(list), DemuxParams::default());
+    assert!(whole.size() > 5 * 2 * 8 * 3 / 2);
+    assert_eq!(stepwise.size(), whole.size());
+}
+
+#[test]
+fn demux_with_one_window_leaves_the_spectra() {
+    let mut msd = tiny();
+    msd.run.spectrum_list_ptr = Some(simulated_overlap(1, 0, 8));
+    let ((), warnings) = rawbridge_msdata::warning::collect(|| {
+        wrap(&mut msd, "demultiplex").unwrap();
+    });
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let (before, after) = (simulated_overlap(1, 0, 8), tiny_list(&msd));
+    assert_eq!(after.size(), 16);
+    for i in 0..16 {
+        let (a, b) = (
+            before.spectrum(i, true).unwrap(),
+            after.spectrum(i, true).unwrap(),
+        );
+        assert_eq!(a.identity.id, b.identity.id);
+        assert_eq!(
+            a.get_mz_array().unwrap().data,
+            b.get_mz_array().unwrap().data
+        );
+        assert_eq!(a.precursors.len(), b.precursors.len());
+    }
+}
+
+/// Instruments record the target of one window with small differences between the cycles.
+#[test]
+fn demux_keeps_the_edge_windows_of_shifted_targets() {
+    let sl = simulated_overlap(5, 1, 8);
+    let mut shifted = SpectrumListSimple::default();
+    for i in 0..sl.size() {
+        let mut s = sl.spectrum(i, true).unwrap();
+        for p in &mut Arc::make_mut(&mut s).precursors {
+            let target = precursor_target(p).unwrap() + 2e-4 * (i / 12) as f64;
+            p.isolation_window
+                .set(MS_isolation_window_target_m_z, target, MS_m_z);
+        }
+        shifted.spectra.push(s);
+    }
+    let whole = demux_list(sl, DemuxParams::default());
+    let shifted = demux_list(Arc::new(shifted), DemuxParams::default());
+    assert_eq!(shifted.size(), whole.size());
+}

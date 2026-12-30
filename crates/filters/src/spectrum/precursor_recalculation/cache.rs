@@ -93,6 +93,7 @@ impl MsDataCache {
         let slot = &state.slots[index];
         if slot.info.is_none() || (get_binary_data && slot.data.is_empty()) {
             let spectrum = self.inner.spectrum(index, get_binary_data)?;
+            crate::peak_filter::require_mz_order("precursor m/z refinement", &spectrum)?;
             let mut info = SpectrumInfo::default();
             info.update(&spectrum, get_binary_data)?;
             let data = std::mem::take(&mut info.data);

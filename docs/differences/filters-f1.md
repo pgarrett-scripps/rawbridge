@@ -40,14 +40,15 @@ cells = [
 ]
 ```
 
+## Arrays with a further value per peak
+
+`threshold` keeps the ion mobility (or any other value per peak) of each peak that stays. msconvert 3.0.26121
+does not: pwiz's `setXYPlusPairs` increments the value instead of the pointer, so the array holds the last kept
+value plus 1 and then zeros (Hela_QC_PASEF first-6-frames, `--combineIonMobilitySpectra`, `threshold count 5
+most-intense`: 2.3951, 0, 0, 0, 0). The m/z and intensity arrays are msconvert's.
+
 ## pwiz behaviour reproduced on purpose
 
-- `threshold` (and `mzPresent`'s thresholding): extra arrays, meaning arrays other than the first m/z and
-  intensity arrays whose length equals the m/z array's, are rewritten by pwiz's `setXYPlusPairs`. Its
-  statement `(*bdExtra[i] = pair.extra[i])++` increments the stored value, not the pointer. So element 0
-  holds the last kept data point's value plus 1 and every other element is 0. The target array is found by
-  its array-type term, so two extra arrays of the same type both write the first one. No corpus fixture has spectra with
-  such arrays (their non-standard data arrays are on chromatograms), so this is covered by unit tests only.
 - Ties in intensity (and in m/z for the final re-sort and for `mzWindow`'s co-sort) are ordered by MSVC
   `std::sort` (`msvc_sort`), as in the Windows oracle.
 - `mzShift` shifts every cvParam with m/z units on the spectrum, its scans, and its precursors, including

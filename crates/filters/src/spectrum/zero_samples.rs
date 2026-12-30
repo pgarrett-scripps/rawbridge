@@ -9,7 +9,9 @@ use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::integer_set::IntegerSet;
 use crate::istream::IStream;
-use crate::peak_filter::append_processing_method;
+use crate::peak_filter::{
+    append_processing_method, keep_peaks, other_peak_arrays, require_mz_order,
+};
 use rawbridge_msdata::model::{
     MS_centroid_spectrum, MS_intensity_array, MS_m_z_array, MS_ms_level, MS_wavelength_array,
     Spectrum, SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
@@ -142,36 +144,24 @@ pub fn remove_extra_zeros(
             "[ExtraZeroSamplesFilter::remove_zeros()] x and y arrays must be the same size".into(),
         );
     }
-    let nz = |v: f64| v != 0.0;
-    let mut xp = Vec::with_capacity(x.len());
-    let mut yp = Vec::with_capacity(y.len());
-    if preserve_flanking_zeros {
-        if y.len() > 3 {
-            // leave flanking zeros around non-zero data points
-            let end = y.len() - 1;
-            for i in 0..end {
-                if nz(y[i]) || nz(y[i + 1]) || (i > 0 && nz(y[i - 1])) {
-                    xp.push(x[i]);
-                    yp.push(y[i]);
-                }
-            }
-            if nz(y[end]) || nz(y[end - 1]) {
-                xp.push(x[end]);
-                yp.push(y[end]);
-            }
-        } else {
-            xp = x.to_vec();
-            yp = y.to_vec();
-        }
-    } else {
-        for i in 0..y.len() {
-            if nz(y[i]) {
-                xp.push(x[i]);
-                yp.push(y[i]);
-            }
-        }
-    }
-    Ok((xp, yp))
+    let kept = kept_samples(y, preserve_flanking_zeros);
+    Ok((
+        kept.iter().map(|&i| x[i]).collect(),
+        kept.iter().map(|&i| y[i]).collect(),
+    ))
+}
+
+/// Positions of the samples that [`remove_extra_zeros`] keeps.
+fn kept_samples(y: &[f64], preserve_flanking_zeros: bool) -> Vec<usize> {
+    let nz = |i: usize| y.get(i).is_some_and(|v| *v != 0.0);
+    // pwiz leaves three samples or fewer as they are
+    let short = preserve_flanking_zeros && y.len() <= 3;
+    (0..y.len())
+        .filter(|&i| {
+            let flanks = nz(i + 1) || (i > 0 && nz(i - 1));
+            short || nz(i) || (preserve_flanking_zeros && flanks)
+        })
+        .collect()
 }
 
 /// pwiz `SpectrumList_ZeroSamplesFilter::Mode`.
@@ -231,17 +221,25 @@ impl SpectrumListZeroSamplesFilter {
         if mi == ii {
             return Err("m/z and intensity are the same array".into());
         }
-        let (xs, ys) = {
-            let mz = &s.binary_data_array_ptrs[mi].data;
-            let intensity = &s.binary_data_array_ptrs[ii].data;
-            match self.mode {
-                ZeroSamplesMode::AddMissingZeros => {
-                    zero_sample_fill(mz, intensity, self.flanking_zero_count)?
+        let mz = &s.binary_data_array_ptrs[mi].data;
+        let intensity = &s.binary_data_array_ptrs[ii].data;
+        let others = other_peak_arrays(s, mi, ii);
+        let (xs, ys) = match self.mode {
+            ZeroSamplesMode::AddMissingZeros => {
+                require_mz_order("zeroSamples", s).map_err(|e| e.to_string())?;
+                let filled = zero_sample_fill(mz, intensity, self.flanking_zero_count)?;
+                if !others.is_empty() && filled.0.len() != mz.len() {
+                    return Err("addMissing cannot give the added points a value in the other arrays that have one per peak, such as ion mobility".into());
                 }
-                // preserve flanking zeros if not centroided
-                ZeroSamplesMode::RemoveExtraZeros => {
-                    remove_extra_zeros(mz, intensity, !s.has_cv_param(MS_centroid_spectrum))?
-                }
+                filled
+            }
+            // preserve flanking zeros if not centroided
+            ZeroSamplesMode::RemoveExtraZeros => {
+                let preserve = !s.has_cv_param(MS_centroid_spectrum);
+                let samples = remove_extra_zeros(mz, intensity, preserve)?;
+                let kept = kept_samples(intensity, preserve);
+                keep_peaks(s, &others, &kept);
+                samples
             }
         };
         s.default_array_length = xs.len();

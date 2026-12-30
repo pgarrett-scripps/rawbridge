@@ -12,7 +12,9 @@ use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
 use crate::istream::IStream;
 use crate::msvc_sort::msvc_sort;
 use crate::mz_tolerance::{MzTolerance, MzUnits};
-use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
+use crate::peak_filter::{
+    SpectrumDataFilter, SpectrumListPeakFilter, keep_peaks, other_peak_arrays, require_mz_order,
+};
 use crate::spectrum::ms2_denoise::mz_intensity_indices;
 use rawbridge_msdata::model::lexical::LexicalString;
 use rawbridge_msdata::model::{
@@ -282,6 +284,9 @@ impl PrecursorMassFilter {
         if filter_mass_list.is_empty() || charge_states.len() >= 2 {
             return Ok(());
         }
+        require_mz_order("ETDFilter", spectrum)?;
+        let others = other_peak_arrays(spectrum, mi, ii);
+        let mut kept: Vec<usize> = (0..spectrum.binary_data_array_ptrs[mi].data.len()).collect();
 
         let mut mass_list =
             std::mem::take(&mut Arc::make_mut(&mut spectrum.binary_data_array_ptrs[mi]).data);
@@ -317,6 +322,7 @@ impl PrecursorMassFilter {
             if lower < upper {
                 mass_list.drain(lower..upper);
                 intensities.drain(lower..upper);
+                kept.drain(lower..upper);
             } else if lower > upper {
                 restore(spectrum, mass_list, intensities);
                 // std::vector::erase with first > last is undefined behaviour
@@ -336,8 +342,10 @@ impl PrecursorMassFilter {
             );
             mass_list.truncate(lower);
             intensities.truncate(lower);
+            kept.truncate(lower);
         }
         restore(spectrum, mass_list, intensities);
+        keep_peaks(spectrum, &others, &kept);
         Ok(())
     }
 }

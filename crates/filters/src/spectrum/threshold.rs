@@ -5,14 +5,10 @@
 //! points of each spectrum that meet a threshold criterion.
 //! pwiz: `ThresholdFilter` run through `SpectrumList_PeakFilter`.
 //!
-//! Faithful to pwiz, including two behaviours that look like defects:
-//! - extra arrays (arrays other than the first m/z and intensity arrays with the
-//!   same length) are rewritten by `setXYPlusPairs`, whose inner statement
-//!   `(*bdExtra[i] = pair.extra[i])++` increments the stored value instead of the
-//!   pointer: element 0 ends up holding the last kept point's value plus 1 and
-//!   every other element is 0;
-//! - the extra array to write is looked up by its array-type term, so two extra
-//!   arrays with the same type both write the first one.
+//! The m/z and intensity arrays are pwiz's. A further array with a value per point (the ion
+//! mobility of a combined frame) keeps the values of the points that stay, where pwiz's
+//! `setXYPlusPairs` writes the last kept value plus 1 and then zeros
+//! (`docs/differences/filters-f1.md`).
 
 use crate::error::{FilterError, Result};
 use crate::factory::{FilterContext, FilterInfo, SpectrumFilterEntry};
@@ -22,8 +18,8 @@ use crate::msvc_sort::msvc_sort;
 use crate::peak_filter::{SpectrumDataFilter, SpectrumListPeakFilter};
 use rawbridge_msdata::model::lexical::LexicalString;
 use rawbridge_msdata::model::{
-    BinaryDataArrayPtr, CVID, CVID_Unknown, MS_binary_data_array, MS_intensity_array, MS_m_z_array,
-    MS_ms_level, MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr, UserParam,
+    BinaryDataArrayPtr, CVID_Unknown, MS_intensity_array, MS_m_z_array, MS_ms_level,
+    MS_wavelength_array, ProcessingMethod, Spectrum, SpectrumListPtr, UserParam,
 };
 use std::sync::Arc;
 
@@ -338,87 +334,17 @@ impl ThresholdFilter {
 
         msvc_sort(&mut perm[..keep], &mut |a, b| x[*a] < x[*b]);
 
-        let extra_types: Vec<CVID> = extras
-            .iter()
-            .map(|&e| {
-                s.binary_data_array_ptrs[e]
-                    .cv_param_child(MS_binary_data_array)
-                    .cvid
-            })
-            .collect();
+        for (&e, values) in extras.iter().zip(&extra_values) {
+            Arc::make_mut(&mut s.binary_data_array_ptrs[e]).data =
+                perm[..keep].iter().map(|&i| values[i]).collect();
+        }
         let y_units = s.binary_data_array_ptrs[intensity]
             .cv_param_child(MS_intensity_array)
             .units;
-        set_xy_plus_pairs(
-            s,
-            &perm[..keep],
-            &x,
-            &y,
-            &extra_values,
-            y_units,
-            &extra_types,
-        )
+        let kept_x: Vec<f64> = perm[..keep].iter().map(|&i| x[i]).collect();
+        let kept_y: Vec<f64> = perm[..keep].iter().map(|&i| y[i]).collect();
+        s.set_mz_intensity_arrays(&kept_x, &kept_y, y_units)
     }
-}
-
-/// pwiz anonymous `setXYPlusPairs`, including its extra-array defect (see the
-/// module docs).
-fn set_xy_plus_pairs(
-    s: &mut Spectrum,
-    kept: &[usize],
-    x: &[f64],
-    y: &[f64],
-    extra_values: &[Vec<f64>],
-    y_units: CVID,
-    extra_types: &[CVID],
-) -> rawbridge_msdata::model::Result<()> {
-    s.set_mz_intensity_arrays(&[], &[], y_units)?;
-
-    let size = kept.len();
-    if size == 0 {
-        return Ok(());
-    }
-
-    // the arrays written: the first array having each extra array's type
-    let mut targets = Vec::with_capacity(extra_types.len());
-    for &t in extra_types {
-        let target = if t == CVID_Unknown {
-            None
-        } else {
-            s.binary_data_array_ptrs
-                .iter()
-                .position(|a| a.has_cv_param(t))
-        };
-        let target = target.ok_or_else(|| {
-            runtime("[setXYPlusPairs] array of given unit type not found in spectrum")
-        })?;
-        Arc::make_mut(&mut s.binary_data_array_ptrs[target])
-            .data
-            .clear();
-        targets.push(target);
-    }
-
-    let (mz, intensity) = (
-        mz_index(&s.binary_data_array_ptrs).expect("set above"),
-        intensity_index(&s.binary_data_array_ptrs).expect("set above"),
-    );
-    Arc::make_mut(&mut s.binary_data_array_ptrs[mz]).data = kept.iter().map(|&i| x[i]).collect();
-    Arc::make_mut(&mut s.binary_data_array_ptrs[intensity]).data =
-        kept.iter().map(|&i| y[i]).collect();
-    for &t in &targets {
-        Arc::make_mut(&mut s.binary_data_array_ptrs[t])
-            .data
-            .resize(size, 0.0);
-    }
-    // `(*bdExtra[i] = pair.extra[i])++` assigns element 0 and increments the value
-    for &p in kept {
-        for (i, &t) in targets.iter().enumerate() {
-            Arc::make_mut(&mut s.binary_data_array_ptrs[t]).data[0] = extra_values[i][p] + 1.0;
-        }
-    }
-
-    s.default_array_length = size;
-    Ok(())
 }
 
 impl SpectrumDataFilter for ThresholdFilter {

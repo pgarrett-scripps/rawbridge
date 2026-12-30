@@ -29,6 +29,7 @@ pub(super) fn mz_intensity(spectrum: &Spectrum) -> Result<(Vec<f64>, Vec<f64>)> 
             spectrum.identity.id
         ))
     })?;
+    crate::peak_filter::require_mz_order("demultiplex", spectrum)?;
     let intensity = spectrum.get_intensity_array().ok_or_else(|| {
         Error::runtime(format!(
             "[demultiplex] spectrum \"{}\" has no intensity array",
