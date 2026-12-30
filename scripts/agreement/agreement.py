@@ -153,6 +153,97 @@ KNOWN = [
         lambda a, b, sa, sb, f: sa.get("ms_level") == 0 and len(b) == 0,
         "a UV spectrum without MS level: the library reads its points, msconvert's mzML has none (lead, 2026-12-29)",
     ),
+    # The lead's verdicts on the rerun of b1cdf91f (audits/agreement-b1cdf91f.md, 2026-12-29).
+    (
+        "precursors.collision_energy",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and has_etd(sb),
+        "Thermo EThcD: the library gives the HCD energy; msconvert's value is the ETD reaction time (reader-thermo.md 3)",
+    ),
+    (
+        "precursors.collision_energy",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and has_etd(sb),
+        "Thermo ETD: msconvert's collision energy is the ETD reaction time, not an energy (reader-thermo.md 3)",
+    ),
+    (
+        "precursors.isolation_target_mz",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and (sa.get("ms_level") or 0) >= 3,
+        "Thermo SPS MS3: the library gives the MS3 stage's own isolation (reader-thermo.md 6)",
+    ),
+    (
+        "precursors.selected_mz",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and (sa.get("ms_level") or 0) >= 3,
+        "Thermo SPS MS3: the library gives the MS3 stage's own isolation (reader-thermo.md 6)",
+    ),
+    (
+        "precursors.spectrum_ref",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo DIA: the library names the survey scan the file links; msconvert none (reader-thermo.md 6)",
+    ),
+    (
+        "rt",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: a == 0.0,
+        "SCIEX spectrum without a time reads rt 0.0 in the library; known, after 0.1.0 (A5)",
+    ),
+    (
+        "tic",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f.startswith("Bruker") and sa["native_id"].startswith("frame="),
+        "timsTOF mobility scan: msconvert writes the whole frame's TIC on every scan; not the scan's, so None (lead, O-bruker-3)",
+    ),
+    (
+        "base_peak_intensity",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f.startswith("Bruker") and sa["native_id"].startswith("frame="),
+        "timsTOF mobility scan: msconvert writes the whole frame's base peak on every scan (lead, O-bruker-3)",
+    ),
+    (
+        "precursors.collision_energy_is_normalized",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and a is True and b is False,
+        "Thermo: the library marks a normalized collision energy by the trailer's rule (O-fixes); msconvert never states it",
+    ),
+    (
+        "precursors.activation",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and len(a) > len(b),
+        "Thermo: the library states dissociation methods (e.g. PTCR) that msconvert leaves out (O-library-3)",
+    ),
+    (
+        "injection_time_ms",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: b == 0.0,
+        "an injection time of 0 is no time: None in the library (rule 5)",
+    ),
+    (
+        "mass_analyzer",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Shimadzu LCD" and a == "MS:1000081",
+        "Shimadzu quadrupole scans: the analyzer that recorded them (O-vendors-3)",
+    ),
+    (
+        "spectrum_type",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Shimadzu LCD",
+        "Shimadzu neutral loss and precursor ion scans have their own spectrum type (O-vendors-1)",
+    ),
+    (
+        "precursors.isolation_target_mz",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Shimadzu LCD" and sa.get("spectrum_type") in ("precursor ion spectrum", "constant neutral loss spectrum"),
+        "Shimadzu precursor ion and neutral loss scans select no precursor (O-vendors-1)",
+    ),
+    (
+        "scan_window",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: b is not None and b[0] >= b[1],
+        "an impossible scan window (lower >= upper) is None in the library (O-vendors-3)",
+    ),
     (
         "mass_analyzer",
         "missing_in_library",
@@ -563,6 +654,18 @@ def compare(sa: dict, sb: dict) -> list:
     return out
 
 
+def has_etd(s) -> bool:
+    return any("electron transfer dissociation" in p.get("activation", []) for p in s.get("precursors", []))
+
+
+# Files only one side reads, known and documented: (part of the path, reason).
+KNOWN_FILES = [
+    ("MSV000099804/ADH_MS2_IRMPD_19prct.raw", "convert: instrument model not parsed (IRMPD); fixed in 0.1.1 (lead)"),
+    ("MSV000099804/PK_nTD_IRMPD_3ms_20prct.raw", "convert: instrument model not parsed (IRMPD); fixed in 0.1.1 (lead)"),
+    ("sciex/edited/tofUnknownModel.wiff", "convert refuses an unknown instrument model, as msconvert (an edited file)"),
+]
+
+
 def same_peaks(sa, sb) -> bool:
     """The same (m/z, intensity) pairs, in any order."""
     pairs = lambda s: sorted(zip(np.asarray(s["mz"]).tolist(), np.asarray(s["intensity"]).tolist()))
@@ -882,6 +985,9 @@ def table(rows, files_log, args) -> str:
     errors = [f for f in files_log if bool(f.get("library_error")) != bool(f.get("convert_error"))]
     out += ["## Files only one side could read", "", "| File | Library error | Convert error |", "|---|---|---|"]
     for f in errors:
+        why = next((r for part, r in KNOWN_FILES if part in f["file"]), "")
+        if why:
+            f = {**f, "convert_error": f"(known: {why}) " + f.get("convert_error", "")}
         lib = "; ".join(f.get("library_error", [])) if f.get("library_error") else ""
         out.append(f"| {f['file'].replace(str(args.data) + '/', '')} | {lib[:200]} | {f.get('convert_error', '')[:200]} |")
     out.append("")
@@ -964,7 +1070,8 @@ def main():
 def finish(rows, log) -> int:
     """1 when a row is not in the documented list, or only one side can read a file."""
     new = sum(1 for (_, _, reason) in rows if not reason)
-    one_side = sum(1 for f in log if bool(f.get("library_error")) != bool(f.get("convert_error")))
+    one_side = sum(1 for f in log if bool(f.get("library_error")) != bool(f.get("convert_error"))
+                   and not any(part in f["file"] for part, _ in KNOWN_FILES))
     print(f"{new} kinds of difference not in the documented list; {one_side} files only one side reads",
           file=sys.stderr)
     return 1 if new or one_side else 0
