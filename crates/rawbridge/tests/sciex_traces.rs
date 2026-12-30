@@ -43,15 +43,15 @@ fn pressure_and_flow_have_the_unit_of_the_file() {
         let device = [ChromatogramUnit::Psi, nanoliters(), nanoliters()];
         assert_eq!(units, [device.clone(), device].concat());
     }
-    // the same with the pressure of its first device in bar
+    // two such devices with their pressures in bar
     if let Some(traces) = traces("edited/14_unitBar.wiff") {
         assert_eq!(traces[0].unit, Some(ChromatogramUnit::Bar));
         assert_eq!(traces[1].unit, Some(nanoliters()));
-        assert_eq!(traces[3].unit, Some(ChromatogramUnit::Psi));
+        assert_eq!(traces[3].unit, Some(ChromatogramUnit::Bar));
     }
-    // four pressures in bar; the oven temperature is no trace msconvert writes
+    // two pressures in bar; msconvert leaves out the channels not named pressure or flow
     if let Some(traces) = traces("PXD002537/20150520_MRM_HIS_AS_13_S6_240min_prop_try.wiff") {
         let units: Vec<_> = traces.iter().map(|c| c.unit.clone()).collect();
-        assert_eq!(units, vec![Some(ChromatogramUnit::Bar); 4]);
+        assert_eq!(units, vec![Some(ChromatogramUnit::Bar); 2]);
     }
 }
