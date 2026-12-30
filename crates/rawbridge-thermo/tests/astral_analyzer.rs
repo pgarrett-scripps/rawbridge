@@ -19,12 +19,18 @@ fn astral_ms2_events_carry_analyzer_code_7_rendered_astms() {
         match event.preamble.analyzer() {
             Some(Analyzer::FTMS) => {
                 assert_eq!(level, 1, "{filter}");
-                assert!(filter.starts_with("FTMS + p NSI Full ms "), "{filter}");
+                assert!(
+                    filter.starts_with("FTMS + p NSI cv=-45.00 Full ms "),
+                    "{filter}"
+                );
                 ftms += 1;
             }
             Some(Analyzer::ASTMS) => {
                 assert_eq!(level, 2, "{filter}");
-                assert!(filter.starts_with("ASTMS + c NSI Full ms2 "), "{filter}");
+                assert!(
+                    filter.starts_with("ASTMS + c NSI cv=-45.00 Full ms2 "),
+                    "{filter}"
+                );
                 astms += 1;
             }
             other => panic!("scan {} analyzer {other:?}", first + i as u32),
