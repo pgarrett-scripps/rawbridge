@@ -566,6 +566,39 @@ impl RawFile {
         ScanInfo::new(self, scan)
     }
 
+    /// The SRM events of the acquisition method no scan was recorded for (a run stopped before
+    /// their segment): each filter string with its scan info, whose scan number, index entry and
+    /// trailer are those of the first scan and mean nothing. Only files without per-scan events
+    /// have them. An event that cannot be read is left out.
+    pub(crate) fn unrecorded_srm_events(&self) -> Vec<(String, ScanInfo<'_>)> {
+        let raw = &self.raw;
+        let recorded: std::collections::HashSet<(usize, usize)> = raw
+            .scan_index
+            .iter()
+            .map(|e| (e.scan_segment as usize, e.scan_event as usize))
+            .collect();
+        let mut out = Vec::new();
+        for (segment, events) in raw.scan_event_templates.iter().enumerate() {
+            for (n, event) in events.iter().enumerate() {
+                let first = self.first_scan();
+                if recorded.contains(&(segment, n))
+                    || !matches!(scan_type(event, first), Ok(ScanType::Srm))
+                {
+                    continue;
+                }
+                let mut filter = String::new();
+                let rendered = raw.render_template_filter(event, &mut |_, _| (), &mut filter);
+                match ScanInfo::with_event(self, first, event) {
+                    Ok(info) if rendered.is_ok() => out.push((filter, info)),
+                    _ => self.warn_first("unrecorded srm", || {
+                        "[Reader_Thermo] a transition no scan was recorded for cannot be read; msconvert writes an empty chromatogram for it".into()
+                    }),
+                }
+            }
+        }
+        out
+    }
+
     /// How many scan infos were built so far (see `scan_info_builds`).
     #[cfg(test)]
     pub(crate) fn scan_info_build_count(&self) -> usize {
@@ -945,8 +978,8 @@ fn check_analyzer_byte(event: &ScanEvent, scan_type: ScanType, lcq: bool, scan: 
 }
 
 /// Whether an oracle verifies SRM files of this instrument model, RAW format and Xcalibur version.
-/// The same on every TSQ model tried in formats 63, 64 and 66, all in positive polarity
-/// (docs/differences/reader-thermo.md).
+/// The same on every TSQ model tried in formats 63, 64 and 66; negative polarity was compared on a
+/// TSQ Altis (docs/differences/reader-thermo.md).
 fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     match version {
         66 => matches!(
@@ -959,9 +992,9 @@ fn srm_verified(model: &str, version: u32, software: &str) -> bool {
     }
 }
 
-/// Warns about SRM scans of an instrument, format or polarity no file with msconvert output has.
+/// Warns about SRM scans of an instrument or format no file with msconvert output has.
 /// They are stored and read the same way.
-fn check_srm_scan(raw: &RawFile, event: &ScanEvent) {
+fn check_srm_scan(raw: &RawFile) {
     let id = &raw.instrument_data;
     if !srm_verified(&id.model, raw.raw.version, &id.software_version) {
         raw.warn_first("srm model", || format!(
@@ -969,17 +1002,15 @@ fn check_srm_scan(raw: &RawFile, event: &ScanEvent) {
             id.model, raw.raw.version, id.software_version
         ));
     }
-    if event.preamble.polarity() != Some(rawbridge_thermo::Polarity::Positive) {
-        raw.warn_first("srm polarity", || {
-            "[Reader_Thermo] negative-polarity SRM was not compared with msconvert's output".into()
-        });
-    }
 }
 
 impl<'a> ScanInfo<'a> {
     fn new(raw: &'a RawFile, scan: u32) -> Result<ScanInfo<'a>> {
+        Self::with_event(raw, scan, raw.event(scan)?)
+    }
+
+    fn with_event(raw: &'a RawFile, scan: u32, event: &'a ScanEvent) -> Result<ScanInfo<'a>> {
         let idx = raw.idx(scan)?;
-        let event = raw.event(scan)?;
         let entry = &raw.raw.scan_index[idx];
         let trailer = raw.trailer(scan)?;
         check_named_codes(event, scan)?;
@@ -988,7 +1019,7 @@ impl<'a> ScanInfo<'a> {
         check_flat_peak_scan(raw.raw.scan_format.is_flat(), scan_type, scan)?;
         check_analyzer_byte(event, scan_type, is_lcq(entry), scan)?;
         if scan_type == ScanType::Srm {
-            check_srm_scan(raw, event);
+            check_srm_scan(raw);
         }
         let mut info = ScanInfo {
             raw,

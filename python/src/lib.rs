@@ -812,6 +812,10 @@ impl Run {
     ///
     /// SRM data are chromatograms unless a setting of the vendor says otherwise, so such a run
     /// can have no spectra at all.
+    ///
+    /// A Thermo SRM transition measured in both polarities has one chromatogram for each.
+    /// msconvert puts the negative scans in the positive one as well: add the points of the
+    /// negative chromatogram of the same `precursor_mz` and `product_mz`, and sort by time.
     fn chromatograms(run: Bound<'_, Self>) -> PyResult<Chromatograms> {
         let count = |run: &rawbridge::Run| Ok(run.chromatograms()?.len());
         let len = run.get().read(run.py(), count)?;

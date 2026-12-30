@@ -376,6 +376,11 @@ impl Run {
     /// SRM/MRM and SIM data are chromatograms and not spectra unless a setting of the vendor says
     /// otherwise, so such a run can have no spectra at all. MGF has no chromatograms.
     ///
+    /// A Thermo SRM transition measured in both polarities has one chromatogram for each, with the
+    /// scans of its own polarity. msconvert puts the negative scans in the positive chromatogram as
+    /// well: to get that one, add the points of the negative chromatogram of the same `precursor_mz`
+    /// and `product_mz` and sort by time.
+    ///
     /// Thermo needs the cargo feature `thermo-msconvert`, and the first call opens the file a second
     /// time; without the feature this is [`Error::FeatureDisabled`].
     pub fn chromatograms(&self) -> Result<Chromatograms<'_>> {

@@ -8,7 +8,7 @@
 //! Chromatogram list over a Thermo RAW file.
 
 use crate::adapters::thermo::detail::{ScanType, translate_polarity};
-use crate::adapters::thermo::raw::RawFile;
+use crate::adapters::thermo::raw::{RawFile, ScanInfo};
 use rawbridge_msdata::io::ReaderConfig;
 use rawbridge_msdata::model::lexical::format_g_msvc;
 use rawbridge_msdata::model::*;
@@ -43,9 +43,23 @@ struct IndexEntry {
 type SrmSeries = HashMap<String, (Vec<f64>, Vec<f64>)>;
 
 /// The key of an SRM series: polarity, q1 and the Q3 range as the filter prints them, which is
-/// how RawFileReader's partial filter `"<polarity>SRM ms2 <q1> [<q3 range>]"` matches scans.
+/// how RawFileReader's partial filter `"<polarity>SRM ms2 <q1> [<q3 range>]"` matches scans
+/// (for the polarity see [`srm_series_polarities`]).
 fn srm_key(polarity: CVID, q1: &str, low: &str, high: &str) -> String {
     format!("{polarity:?}|{q1}|{low}-{high}")
+}
+
+/// The polarities of the SRM series a scan belongs to. pwiz's partial filter starts with "- " for
+/// a negative chromatogram and names no polarity for a positive one, so a positive chromatogram
+/// also has the negative scans of its transition (Panorama 2233 230905TS-03.raw, TSQ Altis:
+/// "- SRM SIC 489.3,454.3" has the 26 negative scans, "SRM SIC 489.3,454.3" the 600 positive ones
+/// and the same 26). With `separate` each scan is in the series of its own polarity only.
+fn srm_series_polarities(scan: CVID, separate: bool) -> &'static [CVID] {
+    match (scan == MS_negative_scan, separate) {
+        (true, false) => &[MS_negative_scan, MS_positive_scan],
+        (true, true) => &[MS_negative_scan],
+        (false, _) => &[MS_positive_scan],
+    }
 }
 
 /// pwiz `ChromatogramList_Thermo`.
@@ -56,6 +70,8 @@ pub struct ChromatogramListThermo {
     id_map: HashMap<String, usize>,
     /// Every SRM series, read on first use (an error is kept as its message).
     srm_series: std::sync::OnceLock<std::result::Result<SrmSeries, String>>,
+    /// [`ReaderConfig::separate_srm_polarities`].
+    separate_srm_polarities: bool,
 }
 
 /// The summed intensity of the points inside `[low, high]`.
@@ -82,6 +98,7 @@ impl ChromatogramListThermo {
             index: Vec::new(),
             id_map: HashMap::new(),
             srm_series: std::sync::OnceLock::new(),
+            separate_srm_polarities: config.separate_srm_polarities,
         };
         list.create_index(config)?;
         list.create_analog_index()?;
@@ -140,6 +157,17 @@ impl ChromatogramListThermo {
             let filter = raw.scan_info(scan)?.filter()?;
             first_use.entry(filter).or_insert(scan);
         }
+        // RawFileReader also lists the filters of transitions no scan was recorded for, whose
+        // chromatograms are empty (Panorama 2233 230906-04.raw, stopped after 3.7 of 6 minutes:
+        // "- SRM SIC 489.3,454.3" with 0 points)
+        let mut unrecorded: HashMap<String, ScanInfo<'_>> = raw
+            .unrecorded_srm_events()
+            .into_iter()
+            .filter(|(filter, _)| !first_use.contains_key(filter))
+            .collect();
+        for filter in unrecorded.keys() {
+            first_use.insert(filter.clone(), raw.first_scan());
+        }
         // SIM chromatograms match scans by range only (see `sim`), which is verified on files
         // whose SIM scans all have one polarity
         let mut sim_polarities = std::collections::BTreeSet::new();
@@ -154,7 +182,10 @@ impl ChromatogramListThermo {
         let mut first_use: Vec<(String, u32)> = first_use.into_iter().collect();
         first_use.sort_by_cached_key(|(filter, _)| filter_order(filter));
         for (filter, scan) in first_use {
-            let info = raw.scan_info(scan)?;
+            let info = match unrecorded.remove(&filter) {
+                Some(info) => info,
+                None => raw.scan_info(scan)?,
+            };
             match info.scan_type {
                 ScanType::Srm => {
                     // produce spectra rather than a chromatogram
@@ -397,9 +428,9 @@ impl ChromatogramListThermo {
         Ok((t, v, l))
     }
 
-    /// SRM chromatogram data: every SRM scan of the same polarity whose precursor and one of
-    /// whose Q3 ranges print as the chromatogram's (RawFileReader's partial filter
-    /// "<polarity>SRM ms2 <q1> [<q3 range>]"), with the summed intensity of its peaks inside
+    /// SRM chromatogram data: every SRM scan whose precursor and one of whose Q3 ranges print as
+    /// the chromatogram's (RawFileReader's partial filter "<polarity>SRM ms2 <q1> [<q3 range>]")
+    /// and whose polarity belongs to it ([`srm_series_polarities`]), with the summed intensity of its peaks inside
     /// that range (pwiz `getChromatogramData(Type_MassRange, ...)`). All series come from one
     /// pass over the scans, made on the first request.
     fn srm(&self, ci: &IndexEntry) -> rawbridge_msdata::io::Result<(Vec<f64>, Vec<f64>)> {
@@ -410,8 +441,10 @@ impl ChromatogramListThermo {
             .map_err(|e| rawbridge_msdata::io::Error::Unsupported(e.clone()))?;
         let precision = self.raw.filter_mass_precision;
         let fixed = |x: f64| rawbridge_thermo::scan_filter::fixed(x, precision);
+        // the chromatogram's series: the negative one, or the one of every other id
+        let polarity = srm_series_polarities(ci.polarity_type, true)[0];
         let key = srm_key(
-            ci.polarity_type,
+            polarity,
             &fixed(ci.q1),
             &fixed(ci.q3 - ci.q3_offset),
             &fixed(ci.q3 + ci.q3_offset),
@@ -435,16 +468,21 @@ impl ChromatogramListThermo {
             let Some(precursor) = info.precursors.first() else {
                 continue;
             };
-            let polarity = translate_polarity(info.polarity_type());
+            let polarities = srm_series_polarities(
+                translate_polarity(info.polarity_type()),
+                self.separate_srm_polarities,
+            );
             let q1 = fixed(round_to(precursor.isolation_mz, precision)?);
             let mut keys: Vec<(String, f64, f64)> = Vec::new();
             for (lo, hi) in info.scan_ranges() {
                 let (lo, hi) = (round_to(lo, precision)?, round_to(hi, precision)?);
                 let (q3, offset) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
                 let (low, high) = (q3 - offset, q3 + offset);
-                let key = srm_key(polarity, &q1, &fixed(low), &fixed(high));
-                if !keys.iter().any(|(k, _, _)| *k == key) {
-                    keys.push((key, low, high));
+                for &polarity in polarities {
+                    let key = srm_key(polarity, &q1, &fixed(low), &fixed(high));
+                    if !keys.iter().any(|(k, _, _)| *k == key) {
+                        keys.push((key, low, high));
+                    }
                 }
             }
             if keys.is_empty() {
@@ -808,12 +846,15 @@ fn filter_sort_key(s: &str) -> Vec<FilterToken> {
     out
 }
 
-/// The order RawFileReader lists a file's filters in: the text before the scan ranges, then the
+/// The order RawFileReader lists a file's filters in: negative polarity first (Panorama 2233
+/// 231024-54.raw, TSQ Altis: "- c ESI SRM ms2 489.300 [..]" before "+ c ESI SRM ms2 468.300 [..]";
+/// not known for filters that start with an analyzer), then the text before the scan ranges, then the
 /// number of ranges, then the ranges (PXD052260, TSQ Quantiva: "485.308 [615.381-615.383]" before
 /// "485.308 [516.313-516.315, 743.440-743.442]").
-fn filter_order(filter: &str) -> (Vec<FilterToken>, usize, Vec<FilterToken>) {
+fn filter_order(filter: &str) -> (bool, Vec<FilterToken>, usize, Vec<FilterToken>) {
     let (head, ranges) = filter.split_at(filter.find('[').unwrap_or(filter.len()));
     (
+        !filter.starts_with("- "),
         filter_sort_key(head),
         ranges.matches(',').count(),
         filter_sort_key(ranges),
@@ -822,7 +863,31 @@ fn filter_order(filter: &str) -> (Vec<FilterToken>, usize, Vec<FilterToken>) {
 
 #[cfg(test)]
 mod natural_order_tests {
-    use super::{analog_channel, filter_order, filter_sort_key};
+    use super::{analog_channel, filter_order, filter_sort_key, srm_series_polarities};
+    use rawbridge_msdata::model::{MS_negative_scan, MS_positive_scan};
+
+    /// Panorama 2233 231024-54.raw: one Q3 range in both, the lower Q1 in the positive filter.
+    #[test]
+    fn negative_filters_come_first() {
+        let negative = "- c ESI SRM ms2 489.300 [454.299-454.301]";
+        let positive = "+ c ESI SRM ms2 468.300 [184.069-184.071]";
+        assert!(filter_order(negative) < filter_order(positive));
+    }
+
+    /// msconvert's positive chromatogram has the negative scans too, its negative one no positive
+    /// scan.
+    #[test]
+    fn negative_scans_are_in_the_positive_srm_chromatogram_too() {
+        let both = [MS_negative_scan, MS_positive_scan];
+        assert_eq!(srm_series_polarities(MS_negative_scan, false), both);
+        assert_eq!(srm_series_polarities(MS_negative_scan, true), &both[..1]);
+        for separate in [false, true] {
+            assert_eq!(
+                srm_series_polarities(MS_positive_scan, separate),
+                &both[1..]
+            );
+        }
+    }
 
     #[test]
     fn fewer_scan_ranges_come_first() {
