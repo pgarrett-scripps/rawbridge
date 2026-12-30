@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Each sample of a file with several methods is described by its own (`SampleTable`), as msconvert does. All
+  were described by the first, so a product ion sample could be read as MS1 (MTBLS15115: 7 samples, 7 methods). A
+  sample whose method the file does not name is refused, with a warning. `open_method` now only chooses the
+  method that `vendor_metadata` describes.
+- Product ion scans of a quadrupole (scan type 6) are read, with the precursor m/z the method fixes. They
+  were left out with a warning.
 - The scans of a method of several periods belong to the experiments of their own period, numbered through all
   periods, as msconvert writes them. Every scan was given to an experiment of the first period, with its scan
   type, polarity and fixed m/z (MTBLS143 SGP: 30 experiments in three periods, all read as experiment 1). When
