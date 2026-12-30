@@ -244,6 +244,9 @@ pub struct Precursor {
     /// UIMF, which records no isolation; and precursor ion and constant neutral loss scans, which have
     /// no isolation target either. msconvert's mzML, and `rawbridge convert`'s, has a placeholder
     /// there: the middle of that range, the product ion or the loss.
+    ///
+    /// For a data-independent scan of a narrower window (SCIEX SWATH) it is the centre of the
+    /// isolation window, not the m/z of an ion.
     pub selected_mz: Option<f64>,
     /// Isolation window target m/z.
     pub isolation_target_mz: Option<f64>,

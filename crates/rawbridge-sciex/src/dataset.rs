@@ -18,14 +18,15 @@ use serde_json::{Value, json};
 
 use crate::FORMAT_ID;
 use crate::layout::{
-    DeviceChannel, ExperimentHeader, IndexRecord, MassRange, SAMPLE_BLOCK_HEADER,
+    DeviceChannel, ExperimentHeader, IndexRecord, MassRange, Period, SAMPLE_BLOCK_HEADER,
     SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER, SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION,
     SCAN_TYPE_ENHANCED_RESOLUTION, SCAN_TYPE_MRM, SCAN_TYPE_NEUTRAL_LOSS, SCAN_TYPE_PRECURSOR_ION,
     SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE, decode_grid_scan,
     decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_mass_ranges, parse_parameter, parse_smrm_window_s, parse_windows, precursor_slot,
-    sample_strings, scans_without_charge_record, tdc_step, tof_calibration, tof_mz, utf16_runs,
+    parse_mass_ranges, parse_parameter, parse_period, parse_smrm_window_s, parse_windows, place,
+    precursor_slot, sample_strings, scans_without_charge_record, swath_windows, tdc_step,
+    tof_calibration, tof_mz, utf16_runs,
 };
 
 /// Largest stream read whole from the compound file (the scan index is the largest).
@@ -35,7 +36,7 @@ const MAX_SCAN: u64 = 1 << 28;
 /// Largest number of values one MRM cycle may expand to.
 const MAX_ROW: usize = 1 << 22;
 
-/// One experiment of the acquisition method (period 0).
+/// One experiment of the acquisition method.
 #[derive(Debug, Clone, Default)]
 pub struct Experiment {
     /// Zero-based experiment number (`ExperimentN`).
@@ -189,6 +190,17 @@ pub struct Sample {
 /// An LC device's channels and, per channel, its values.
 pub type Device = (Vec<DeviceChannel>, Vec<Vec<f64>>);
 
+/// Where a method's TOF product ion scans have their precursors.
+#[derive(Debug)]
+enum ProductPrecursors {
+    /// In each sample's `DDERealTimeData`; the header's m/z is a placeholder.
+    DataDependent,
+    /// In each experiment's header.
+    Fixed,
+    /// The isolation window of each such experiment (`SWATHMethod`); none when they are unusable.
+    Swath(Vec<[f64; 2]>),
+}
+
 /// An open `.wiff`.
 #[derive(Debug)]
 pub struct SciexDataset {
@@ -199,7 +211,9 @@ pub struct SciexDataset {
     scan_len: Option<u64>,
     cfb: Cfb,
     experiments: Vec<Experiment>,
-    periods: usize,
+    product_precursors: ProductPrecursors,
+    /// The periods of the method; none when their scans cannot be told apart.
+    periods: Vec<Period>,
     samples: Vec<Sample>,
     software: Option<String>,
     method_path: Option<String>,
@@ -393,23 +407,52 @@ impl SciexDataset {
         // Method: experiments of period 0.
         let base = method_dir(&cfb, method);
         let base = base.as_str();
-        let periods = cfb
+        let period_count = cfb
             .entries
             .iter()
             .filter(|e| !e.is_stream)
             .filter_map(|e| e.path.strip_prefix(&format!("{base}/Period")))
             .filter(|rest| !rest.contains('/'))
             .count();
-        let mut experiments = Vec::new();
-        for n in 0..4096u32 {
-            let dir = format!("{base}/Period0/Experiment{n}");
-            if !cfb
-                .entries
-                .iter()
-                .any(|e| e.path.eq_ignore_ascii_case(&dir))
-            {
-                break;
+        // Several periods follow each other in the scan index, each with its own experiments, which
+        // are numbered through all of them, as ProteoWizard does.
+        let mut experiment_dirs: Vec<String> = Vec::new();
+        let mut periods = Vec::with_capacity(period_count);
+        let mut first_record = Some(0usize);
+        for p in 0..period_count {
+            let dir = format!("{base}/Period{p}");
+            let first_experiment = experiment_dirs.len();
+            let dirs = (0..4096u32)
+                .map(|n| format!("{dir}/Experiment{n}"))
+                .take_while(|dir| {
+                    let mut entries = cfb.entries.iter();
+                    entries.any(|e| e.path.eq_ignore_ascii_case(dir))
+                });
+            experiment_dirs.extend(dirs);
+            let count = experiment_dirs.len() - first_experiment;
+            let Some(first) = first_record else {
+                continue;
+            };
+            periods.push(Period {
+                first_experiment,
+                experiments: count,
+                first_record: first,
+            });
+            if p + 1 < period_count {
+                first_record = read_stream(&cfb, &mut f, &path, &format!("{dir}/PeriodStream"))
+                    .and_then(|b| parse_period(&b))
+                    .filter(|&(cycles, n)| n == count && cycles > 0)
+                    .and_then(|(cycles, n)| first.checked_add(cycles.checked_mul(n)?));
             }
+        }
+        if periods.len() < period_count {
+            periods.clear();
+            notes.push(format!(
+                "no spectra are listed: the method has {period_count} periods, and PeriodStream does not say which scans belong to each"
+            ));
+        }
+        let mut experiments = Vec::new();
+        for (n, dir) in (0u32..).zip(&experiment_dirs) {
             let header = read_stream(&cfb, &mut f, &path, &format!("{dir}/ExperimentHeader"))
                 .and_then(|b| parse_experiment_header(&b));
             let expected = header.map_or(1 << 16, |h| h.range_count as usize);
@@ -436,7 +479,7 @@ impl SciexDataset {
             // Analyst QS (PXD001561, QSTAR Elite): a storage per range. Its masses are not used:
             // the scan window is in `ExperimentHeaderEx`.
             if ranges.is_empty() {
-                ranges = range_storages(&cfb, &mut f, &path, &dir, expected);
+                ranges = range_storages(&cfb, &mut f, &path, dir, expected);
             }
             if let Some(h) = header
                 && ranges.len() != h.range_count as usize
@@ -469,11 +512,38 @@ impl SciexDataset {
                 scheduled_window_s,
             });
         }
-        if periods > 1 {
-            notes.push(format!(
-                "{periods} periods in the method: only period 0's experiments are described; scans are assigned to experiments by position"
-            ));
-        }
+        let products = experiments
+            .iter()
+            .filter(|e| e.scan_type() == Some(SCAN_TYPE_TOF_PRODUCT))
+            .count();
+        let table = read_stream(&cfb, &mut f, &path, &format!("{base}/SWATHMethod"));
+        let product_precursors = match swath_windows(&table.unwrap_or_default()) {
+            Ok(windows) if windows.is_empty() => {
+                let dde = format!("{base}/DDE");
+                let mut entries = cfb.entries.iter();
+                if entries.any(|e| e.path.eq_ignore_ascii_case(&dde)) {
+                    ProductPrecursors::DataDependent
+                } else {
+                    ProductPrecursors::Fixed
+                }
+            }
+            Ok(windows) if windows.len() == products => ProductPrecursors::Swath(windows),
+            unusable => {
+                let why = unusable.map_or_else(
+                    |e| e,
+                    |w| {
+                        format!(
+                            "SWATHMethod lists {} windows for {products} product ion experiments",
+                            w.len()
+                        )
+                    },
+                );
+                notes.push(format!(
+                    "the precursor m/z of the SWATH scans is missing: {why}"
+                ));
+                ProductPrecursors::Swath(Vec::new())
+            }
+        };
         let software = read_stream(&cfb, &mut f, &path, "FileRec_Str").and_then(|b| {
             utf16_runs(&b, 4).into_iter().find_map(|s| {
                 let i = s.find("Analyst").or_else(|| s.find("SCIEX OS"))?;
@@ -544,12 +614,15 @@ impl SciexDataset {
             let data_len = data_end(&index);
             // An acquisition that stops part-way through a cycle leaves records of its first
             // experiments only; the vendor's library stops at the last whole cycle, and so do we.
-            let partial = index.len() % experiments.len().max(1);
+            let last = periods.iter().rfind(|p| p.first_record < index.len());
+            let in_cycle = last.map_or(0, |p| p.experiments);
+            let partial = last
+                .and_then(|p| (index.len() - p.first_record).checked_rem(in_cycle))
+                .unwrap_or(0);
             if partial > 0 && index.len() > partial {
                 index.truncate(index.len() - partial);
                 notes.push(format!(
-                    "sample {n}: the last cycle is incomplete ({partial} of {} experiments recorded); its records are left out, as the vendor's library leaves them out",
-                    experiments.len()
+                    "sample {n}: the last cycle is incomplete ({partial} of {in_cycle} experiments recorded); its records are left out, as the vendor's library leaves them out"
                 ));
             }
             // Each experiment's own windows: the sample's, else the method's.
@@ -609,6 +682,7 @@ impl SciexDataset {
             notes.extend(missing_precursors(
                 n,
                 &index,
+                &periods,
                 &experiments,
                 &precursors,
                 charge_table.as_deref(),
@@ -655,7 +729,7 @@ impl SciexDataset {
                 spectra: SpectrumTable::default(),
                 devices,
             };
-            s.spectra = spectrum_table(&s, &experiments);
+            s.spectra = spectrum_table(&s, &periods, &experiments);
             samples.push(s);
         }
         // `.wiff.scan` holds one block per sample: a 24-byte header, then the scans its index
@@ -720,6 +794,7 @@ impl SciexDataset {
             scan_len,
             cfb,
             experiments,
+            product_precursors,
             periods,
             samples,
             software,
@@ -730,9 +805,8 @@ impl SciexDataset {
     }
 
     fn experiment_of(&self, record: u32) -> Option<(u32, &Experiment)> {
-        let n = self.experiments.len().max(1) as u32;
-        let e = self.experiments.get((record % n) as usize)?;
-        Some((record / n + 1, e))
+        let (cycle, position) = place(&self.periods, record as usize)?;
+        Some((cycle as u32 + 1, self.experiments.get(position)?))
     }
 
     fn sample(&self, run: u32) -> Result<&Sample> {
@@ -1038,19 +1112,25 @@ impl SciexDataset {
                         .map(|e| e.number)
                         .collect();
                     if let Some(pos) = products.iter().position(|&n| n == exp.number) {
-                        let slot = (cycle as usize - 1) * products.len() + pos;
-                        if let Some((p, v)) = precursor_slot(&s.precursors, slot) {
-                            sp.precursor_mz = Some(p);
-                            extra.insert("precursor_slot_value".into(), json!(v));
+                        if let ProductPrecursors::Swath(windows) = &self.product_precursors {
+                            // No ion is selected: the window, and its centre as the precursor
+                            // m/z. The header's m/z is another one (MTBLS851: 69.015 for 65 to 90).
+                            sp.isolation_window_mz = windows.get(pos).copied();
+                            sp.precursor_mz =
+                                sp.isolation_window_mz.map(|[lo, hi]| f64::midpoint(lo, hi));
+                            extra.insert("data_independent".into(), json!(true));
+                        } else {
+                            let slot = (cycle as usize - 1) * products.len() + pos;
+                            if let Some((p, v)) = precursor_slot(&s.precursors, slot) {
+                                sp.precursor_mz = Some(p);
+                                extra.insert("precursor_slot_value".into(), json!(v));
+                            }
                         }
                     }
-                    // Without data-dependent precursors (SWATH), the experiment's fixed m/z is
-                    // its isolation window's centre.
                     if s.precursors.is_empty()
-                        && let Some(m) = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0)
+                        && matches!(self.product_precursors, ProductPrecursors::Fixed)
                     {
-                        sp.precursor_mz = Some(m);
-                        extra.insert("data_independent".into(), json!(true));
+                        sp.precursor_mz = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0);
                     }
                     // No field states it: the exports label QSTAR (Analyst QS) product ions
                     // collision-induced dissociation and TripleTOF ones beam-type CID.
@@ -1281,10 +1361,7 @@ impl SciexDataset {
                     .collect::<Vec<_>>()
             ),
         );
-        extra.insert(
-            "cycles".into(),
-            json!(s.index.len() / self.experiments.len().max(1)),
-        );
+        extra.insert("cycles".into(), json!(cycles(&self.periods, s.index.len())));
         if s.windows_from_method {
             extra.insert("scheduled_windows".into(), json!("from the method"));
         }
@@ -1511,6 +1588,19 @@ fn derived_windows(experiments: &[Experiment]) -> Vec<(u32, u32)> {
     out
 }
 
+/// Whole cycles in the first `records` index records, over all periods.
+fn cycles(periods: &[Period], records: usize) -> usize {
+    let ends = periods.iter().skip(1).map(|p| p.first_record.min(records));
+    periods
+        .iter()
+        .zip(ends.chain([records]))
+        .filter_map(|(p, end)| {
+            end.saturating_sub(p.first_record)
+                .checked_div(p.experiments)
+        })
+        .sum()
+}
+
 /// Where the data of the scans in `index` end, from the start of the sample's data.
 fn data_end(index: &[IndexRecord]) -> u64 {
     index
@@ -1526,6 +1616,7 @@ fn data_end(index: &[IndexRecord]) -> u64 {
 fn missing_precursors(
     n: u32,
     index: &[IndexRecord],
+    periods: &[Period],
     experiments: &[Experiment],
     precursors: &[u8],
     charges: Option<&[u8]>,
@@ -1551,12 +1642,11 @@ fn missing_precursors(
                 }))
             })
             .collect();
-        let scans: Vec<(u32, u32)> = index
-            .chunks(experiments.len().max(1))
-            .zip(1..)
-            .flat_map(|(cycle, number)| {
-                let data = cycle.iter().zip(&position).filter(|(r, _)| r.byte_len > 0);
-                data.filter_map(move |(_, p)| Some((number, (*p)?)))
+        let with_data = index.iter().enumerate().filter(|(_, r)| r.byte_len > 0);
+        let scans: Vec<(u32, u32)> = with_data
+            .filter_map(|(i, _)| {
+                let (cycle, experiment) = place(periods, i)?;
+                Some((cycle as u32 + 1, (*position.get(experiment)?)?))
             })
             .collect();
         (scans, position.iter().flatten().count())
@@ -1586,19 +1676,21 @@ fn missing_precursors(
 /// The spectra of a sample, in index order: one per (cycle, Q1) for MRM experiments (the
 /// scheduled transitions only), one per non-empty record for TOF and grid experiments. It needs
 /// only the `.wiff`: without the scan data the headers are listed and the peaks are refused.
-fn spectrum_table(sample: &Sample, experiments: &[Experiment]) -> SpectrumTable {
+fn spectrum_table(
+    sample: &Sample,
+    periods: &[Period],
+    experiments: &[Experiment],
+) -> SpectrumTable {
     let mut table = SpectrumTable::default();
-    if experiments.is_empty() {
-        return table;
-    }
-    let n_exp = experiments.len() as u32;
     let mut q1s = HashSet::new();
     for (i, rec) in sample.index.iter().enumerate() {
         if rec.byte_len == 0 {
             continue;
         }
+        let Some(exp) = place(periods, i).and_then(|(_, e)| experiments.get(e)) else {
+            continue;
+        };
         let i = i as u32;
-        let exp = &experiments[(i % n_exp) as usize];
         let (kind, count) = match exp.scan_type() {
             Some(SCAN_TYPE_MRM) => {
                 q1s.clear();
@@ -1754,7 +1846,7 @@ impl SciexDataset {
         Ok(json!({
             "software": self.software,
             "acquisition_method": self.method_path,
-            "periods": self.periods,
+            "periods": self.periods.len(),
             "experiments": self.experiments.iter().map(|e| json!({
                 "experiment": e.number + 1,
                 "scan_type_code": e.header.map(|h| h.scan_type),
@@ -1834,6 +1926,9 @@ impl SciexDataset {
     }
 
     /// Spectrum `spectrum` (0-based) of run `index` of [`runs`](Self::runs).
+    ///
+    /// A SWATH scan selects no ion: its `precursor_mz` is the centre of its `isolation_window_mz`,
+    /// and `extra["data_independent"]` is true.
     pub fn read_spectrum(&mut self, index: u32, spectrum: u64) -> Result<Spectrum> {
         self.spectrum_of(index, spectrum)
     }

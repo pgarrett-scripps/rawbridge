@@ -324,7 +324,7 @@ impl SpectrumListABI {
         if detail_level == DetailLevel::InstantMetadata {
             return Ok(result);
         }
-        let grid = self.wiff.grid(sample, ie.record)?;
+        let grid = self.wiff.grid(sample, ie.record, self.config.beyond_pwiz)?;
         // Base peak: the largest point (count x scale, as f64) and its m/z; TIC: the record's.
         if let Some((y, x)) = grid.base_peak {
             result.set(MS_base_peak_intensity, y, MS_number_of_detector_counts);
