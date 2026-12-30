@@ -16,7 +16,8 @@ use common::{
 
 /// Three transitions (two share Q1 500.5), windows [1000, 3000], [1000, 2000], [2000, 3000] ms;
 /// cycles at 1000, 2000, 3000 ms; the cycle at 2000 ms is all zero (a switch cycle).
-fn write_mrm(dir: &Path) -> std::path::PathBuf {
+/// The first `window_count` windows are stored.
+fn write_mrm(dir: &Path, window_count: usize) -> std::path::PathBuf {
     let base = "MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0";
     let ranges = [
         (500.5f32, 184.0f32, 0.03f32, "A", 30.0f32),
@@ -34,7 +35,8 @@ fn write_mrm(dir: &Path) -> std::path::PathBuf {
         (spans[2].0, spans[2].1, 3000.0, 12.0, 0.0, 0.0),
     ]);
     let mut windows = preamble();
-    for (a, e) in [(1000u32, 3000u32), (1000, 2000), (2000, 3000)] {
+    let stored = [(1000u32, 3000u32), (1000, 2000), (2000, 3000)];
+    for (a, e) in &stored[..window_count] {
         windows.extend_from_slice(&a.to_le_bytes());
         windows.extend_from_slice(&e.to_le_bytes());
     }
@@ -62,7 +64,7 @@ fn write_mrm(dir: &Path) -> std::path::PathBuf {
 #[test]
 fn scheduled_mrm() {
     let tmp = tempfile::tempdir().unwrap();
-    let wiff = write_mrm(tmp.path());
+    let wiff = write_mrm(tmp.path(), 3);
     // opened through the companion: the .wiff beside it is read
     let mut ds = SciexDataset::open(tmp.path().join("mrm.wiff.scan")).unwrap();
     assert_eq!(ds.len(), 4);
@@ -305,7 +307,7 @@ fn answers(ds: &mut SciexDataset) -> serde_json::Value {
 #[test]
 fn reads_the_same_from_memory() {
     let tmp = tempfile::tempdir().unwrap();
-    let wiff = write_mrm(tmp.path());
+    let wiff = write_mrm(tmp.path(), 3);
     let scan = tmp.path().join("mrm.wiff.scan");
     let head = std::fs::read(&wiff).unwrap();
     let fs = mirror(tmp.path());
@@ -436,4 +438,193 @@ fn a_cut_cycle_does_not_move_the_next_sample() {
     };
     assert_eq!([most(0, 0), most(0, 3)], [1.0, 4.0]);
     assert_eq!([most(1, 0), most(1, 1)], [6.0, 7.0]);
+}
+
+/// A method of quadrupole or ion trap scans, given as (scan type, fixed m/z), with `cycles` cycles
+/// of one point each, and the `more` streams of sample 1.
+fn write_grid(
+    dir: &Path,
+    experiments: &[(u16, f64)],
+    cycles: usize,
+    more: &[(&str, Vec<u8>)],
+) -> std::path::PathBuf {
+    // one segment, m/z 100 to 200 in steps of 1, and one point with a count of 5
+    let mut body = (-2i32).to_le_bytes().to_vec();
+    body.extend_from_slice(&1u32.to_le_bytes());
+    for v in [100.0f64, 200.0, 1.0, 1.0] {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend_from_slice(&1u32.to_le_bytes());
+    body.push(0x50);
+    let (scan, spans) = scan_file(&vec![body; cycles * experiments.len()]);
+    let records: Vec<_> = spans
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.0, s.1, 100.0 * (i + 1) as f64, 5.0, 0.0, 0.0))
+        .collect();
+    let mut owned = vec![("SampleSubtree/Sample1/Idx".to_string(), index(&records))];
+    for (i, &(scan_type, fixed_mz)) in experiments.iter().enumerate() {
+        let mut header = experiment_header(scan_type, 0, 0);
+        header[0x2A..0x32].copy_from_slice(&fixed_mz.to_le_bytes());
+        owned.push((
+            format!("MethodSubtree/Method1/DeviceMethod0/Period0/Experiment{i}/ExperimentHeader"),
+            header,
+        ));
+    }
+    let mut streams = sample_streams();
+    streams.extend(owned.iter().map(|(p, b)| (p.as_str(), b.clone())));
+    streams.extend(more.iter().cloned());
+    let wiff = dir.join("grid.wiff");
+    std::fs::write(&wiff, compound_file(&streams)).unwrap();
+    std::fs::write(dir.join("grid.wiff.scan"), scan).unwrap();
+    wiff
+}
+
+/// The m/z a precursor ion scan holds fixed is that of a product, and a neutral loss scan's is a
+/// loss: neither is a precursor.
+#[test]
+fn a_fixed_product_or_loss_is_no_precursor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = write_grid(tmp.path(), &[(5, 184.0), (7, 141.0)], 1, &[]);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let precursor_ion = ds.read_spectrum(0, 0).unwrap();
+    assert_eq!(precursor_ion.extra["scan_type"], "precursor ion");
+    assert_eq!(precursor_ion.precursor_mz, None);
+    assert_eq!(precursor_ion.extra["product_mz"], 184.0);
+    let neutral_loss = ds.read_spectrum(0, 1).unwrap();
+    assert_eq!(neutral_loss.precursor_mz, None);
+    assert_eq!(neutral_loss.extra["neutral_loss_mz"], 141.0);
+}
+
+/// Three enhanced product ion scans, with the tables of their precursors and charges cut short by
+/// the given numbers of bytes: the precursor and charge of each scan, and the warnings.
+#[allow(clippy::type_complexity)]
+fn dependent_scans(
+    precursors_cut: usize,
+    charges_cut: usize,
+) -> (Vec<(Option<f64>, Option<i32>)>, Vec<String>) {
+    let (mut precursors, mut charges) = (preamble(), preamble());
+    for cycle in 0..3u32 {
+        let mut slot = [0u8; 32];
+        slot[..8].copy_from_slice(&(500.0 + f64::from(cycle)).to_le_bytes());
+        precursors.extend_from_slice(&slot);
+        let mut record = [0u8; 76];
+        record[16] = 2;
+        record[40] = 1;
+        record[44..48].copy_from_slice(&cycle.to_le_bytes());
+        charges.extend_from_slice(&record);
+    }
+    precursors.truncate(precursors.len() - precursors_cut);
+    charges.truncate(charges.len() - charges_cut);
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = write_grid(
+        tmp.path(),
+        &[(15, 0.0), (11, 0.0)],
+        3,
+        &[
+            ("SampleSubtree/Sample1/DDERealTimeData", precursors),
+            ("SampleSubtree/Sample1/DDERealTimeDataEx", charges),
+        ],
+    );
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let scans = [1, 3, 5].map(|i| {
+        let s = ds.read_spectrum(0, i).unwrap();
+        (s.precursor_mz, s.precursor_charge)
+    });
+    (scans.to_vec(), ds.warnings().to_vec())
+}
+
+#[test]
+fn a_cut_charge_table_keeps_its_whole_records() {
+    let all = [500.0, 501.0, 502.0].map(|mz| (Some(mz), Some(2)));
+    assert_eq!(dependent_scans(0, 0), (all.to_vec(), Vec::new()));
+    // cut inside the last record, and after the first one
+    let (scans, warnings) = dependent_scans(0, 1);
+    assert_eq!(scans, [all[0], all[1], (Some(502.0), None)]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("charge of 1 of 3"),
+        "{warnings:?}"
+    );
+    let (scans, warnings) = dependent_scans(0, 2 * 76);
+    assert_eq!(scans, [all[0], (Some(501.0), None), (Some(502.0), None)]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("charge of 2 of 3"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_cut_precursor_table_is_said() {
+    let (scans, warnings) = dependent_scans(32, 0);
+    assert_eq!(scans[1], (Some(501.0), Some(2)));
+    assert_eq!(scans[2].0, None);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("precursor m/z of 1 of 3"),
+        "{warnings:?}"
+    );
+}
+
+/// Windows for two of the three transitions of the scheduled MRM method.
+#[test]
+fn a_cut_window_table_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let whole = SciexDataset::open(write_mrm(tmp.path(), 3)).unwrap();
+    assert!(whole.warnings().is_empty(), "{:?}", whole.warnings());
+    let cut = SciexDataset::open(write_mrm(tmp.path(), 2)).unwrap();
+    assert!(
+        cut.warnings().len() == 1 && cut.warnings()[0].contains("2 windows for 3 transitions"),
+        "{:?}",
+        cut.warnings()
+    );
+}
+
+/// Two scheduled MRM experiments of one transition each, recorded at 1000 to 6000 ms in turn: each
+/// has its own windows (MTBLS14720 e11.wiff).
+#[test]
+fn each_experiment_has_its_own_windows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rows = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0].map(|v| f32s(&[-1.01, v]));
+    let (scan, spans) = scan_file(&rows);
+    let records: Vec<_> = spans
+        .iter()
+        .zip(1..)
+        .map(|(s, i)| (s.0, s.1, 1000.0 * f64::from(i), f64::from(i), 0.0, 0.0))
+        .collect();
+    let mut owned = vec![("SampleSubtree/Sample1/Idx".to_string(), index(&records))];
+    // experiment 1 is scheduled for its last cycle only, experiment 2 for all three
+    for (i, q1, start) in [(0, 500.5f32, 5000u32), (1, 600.25, 0)] {
+        let dir = format!("MethodSubtree/Method1/DeviceMethod0/Period0/Experiment{i}");
+        let ranges = mass_ranges(&[(q1, 184.0, 0.05, "A", 30.0)]);
+        let mut windows = preamble();
+        windows.extend_from_slice(&start.to_le_bytes());
+        windows.extend_from_slice(&9000u32.to_le_bytes());
+        owned.push((
+            format!("{dir}/ExperimentHeader"),
+            experiment_header(4, 0, 1),
+        ));
+        owned.push((format!("{dir}/MassRangeEx/MassRangeEx"), ranges));
+        let number = i + 1;
+        owned.push((
+            format!("SampleSubtree/Sample1/SampleDAM/sMRMPro_adw{number}/sMRMPro_adw_Times"),
+            windows,
+        ));
+    }
+    let mut streams = sample_streams();
+    streams.extend(owned.iter().map(|(p, b)| (p.as_str(), b.clone())));
+    let wiff = tmp.path().join("two.wiff");
+    std::fs::write(&wiff, compound_file(&streams)).unwrap();
+    std::fs::write(tmp.path().join("two.wiff.scan"), scan).unwrap();
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let got: Vec<_> = (0..ds.len() as u64)
+        .map(|i| {
+            let s = ds.read_spectrum(0, i).unwrap();
+            (s.precursor_mz.unwrap(), s.intensity)
+        })
+        .collect();
+    let second = |v: f32| (600.25, vec![v]);
+    assert_eq!(
+        got,
+        [second(2.0), second(4.0), (500.5, vec![5.0]), second(6.0)]
+    );
+    assert!(ds.warnings().is_empty(), "{:?}", ds.warnings());
 }

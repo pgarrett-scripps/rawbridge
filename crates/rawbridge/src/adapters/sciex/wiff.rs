@@ -22,7 +22,8 @@ use rawbridge_sciex::layout::{
     SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
     decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings, utf16_runs,
+    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
+    scans_without_charge_record, utf16_runs,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -247,6 +248,8 @@ fn mass_range_bounds(b: &[u8], count: usize) -> Option<Vec<(f32, f32)>> {
 #[derive(Clone, Debug)]
 pub(crate) struct AdcTrace {
     pub name: String,
+    /// The unit the file states, as text (`psi`, `nL/min`).
+    pub unit: Option<String>,
     pub rate_hz: f64,
     pub values: Vec<f64>,
 }
@@ -1587,9 +1590,31 @@ fn open_sample(
     if epi {
         // Charge states: PXD001824 (after EMS and ER), and PXD022088 (after MRM) edited to hold
         // some. pwiz reports none for the TOF files.
-        charges = read_stream(cfb, f, path, &format!("{sdir}/DDERealTimeDataEx"))
-            .map(|ex| dependent_charges(&ex).into_iter().collect())
-            .unwrap_or_default();
+        let name = format!("{sdir}/DDERealTimeDataEx");
+        if has_entry(cfb, &name) {
+            // one that cannot be read lacks every record
+            let table = read_stream(cfb, f, path, &name).unwrap_or_default();
+            charges = dependent_charges(&table).into_iter().collect();
+            let is_dependent =
+                |e: &Experiment| e.product_ion.as_ref().is_some_and(|p| p.data_dependent);
+            let dependent: Vec<usize> = (0..mrm.len()).filter(|&i| is_dependent(&mrm[i])).collect();
+            let scans: Vec<(u32, u32)> = index
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.byte_len > 0)
+                .filter_map(|(i, _)| {
+                    let position = dependent.iter().position(|&d| d == i % mrm.len())?;
+                    Some(((i / mrm.len()) as u32 + 1, position as u32 + 1))
+                })
+                .collect();
+            let missing = scans_without_charge_record(&table, &scans);
+            if missing > 0 {
+                warn(&format!(
+                    "[Reader_ABI] sample {n}: the precursor charge of {missing} of {} data-dependent scans is missing (DDERealTimeDataEx is cut short)",
+                    scans.len()
+                ));
+            }
+        }
     }
     let mut scheduled_windows = Vec::with_capacity(mrm.len());
     let mut windows_from_method = vec![false; mrm.len()];
@@ -2171,6 +2196,7 @@ fn read_device(
         .zip(values)
         .map(|(c, values)| AdcTrace {
             name: c.name,
+            unit: c.unit,
             rate_hz: c.rate_hz,
             values,
         })

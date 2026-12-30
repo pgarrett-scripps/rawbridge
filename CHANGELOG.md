@@ -51,6 +51,10 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Library: pump pressure and flow of SCIEX runs have the unit the file states:** `psi`, `bar`, nanoliters per minute. They had
+  msconvert's pascal and microliters per minute beside numbers in psi and nL/min. `rawbridge convert` still writes those.
+- **SCIEX: a precursor charge table that is cut short keeps its whole records,** with a warning that says how many scans lack
+  their charge. Every charge of the run was missing without a word, also in the output of `rawbridge convert`.
 - **Library: `SciexSettings::sim_as_spectra` and `ignore_zero_intensity_points` are gone.** The first did nothing on any SCIEX
   file, the second failed or did nothing. The options of `rawbridge convert` stay; `--ignoreMissingZeroSamples` now warns
   where it has no effect on SCIEX scans.

@@ -538,6 +538,12 @@ const EDITED: &[(&str, &[usize], &[&str])] = &[
     ("22_epiCEdiffer.wiff", &[], &[]),
     ("23_epiNoCE.wiff", &[], &[]),
     ("28_emptyChargesEx.wiff", &[], &[]),
+    // PXD001824 with the last byte of its charge table cut off: the other charges stay.
+    (
+        "chargesCut1.wiff",
+        &[],
+        &["charge of 1 of 2262 data-dependent scans"],
+    ),
     ("epiQ1res2.wiff", &[], &[]),
     ("epiQ1res3.wiff", &[], &[]),
     // Q1, product ion and MRM methods on another instrument, in positive mode, and with a sample of
@@ -635,6 +641,8 @@ fn edited_files_read_with_a_warning() {
         ),
         ("cutSample1.wiff", 20, &["leaves out the last"]),
         ("tofUnknownModel.wiff", 1, &["unknown instrument type"]),
+        // Half of the charge table: msconvert fails the run.
+        ("chargesCutHalf.wiff", 1, &["data-dependent scans"]),
     ];
     for &(wiff, runs, warnings) in cases {
         let Some(path) = input("edited", wiff) else {

@@ -25,7 +25,7 @@ use crate::layout::{
     decode_tdc, dependent_charges, expand_zero_runs, index_trailing, log_fields, method_dir,
     parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
     parse_mass_ranges, parse_parameter, parse_smrm_window_s, parse_windows, precursor_slot,
-    sample_strings, tdc_step, tof_calibration, tof_mz, utf16_runs,
+    sample_strings, scans_without_charge_record, tdc_step, tof_calibration, tof_mz, utf16_runs,
 };
 
 /// Largest stream read whole from the compound file (the scan index is the largest).
@@ -154,8 +154,10 @@ pub struct Sample {
     pub index: Vec<IndexRecord>,
     /// Bytes after the last whole index record.
     pub index_trailing: usize,
-    /// Scheduled-MRM windows (start, end) in ms per transition.
+    /// Scheduled-MRM windows (start, end) in ms per transition of the first experiment.
     pub windows: Vec<(u32, u32)>,
+    /// The same for each experiment after the first.
+    later_windows: Vec<Vec<(u32, u32)>>,
     /// The windows come from the method (expected times and detection window), not the sample.
     pub windows_from_method: bool,
     /// Text of the `Log` stream.
@@ -550,17 +552,34 @@ impl SciexDataset {
                     experiments.len()
                 ));
             }
-            let windows = read_stream(
-                &cfb,
-                &mut f,
-                &path,
-                &format!("{dir}/SampleDAM/sMRMPro_adw1/sMRMPro_adw_Times"),
-            )
-            .map(|b| parse_windows(&b))
-            .filter(|w| !w.is_empty());
-            let windows_from_method =
-                windows.is_none() && !derived_windows(&experiments).is_empty();
-            let windows = windows.unwrap_or_else(|| derived_windows(&experiments));
+            // Each experiment's own windows: the sample's, else the method's.
+            let mut windows = Vec::with_capacity(experiments.len());
+            let mut windows_from_method = false;
+            for (k, exp) in experiments.iter().enumerate() {
+                let stored = format!("{dir}/SampleDAM/sMRMPro_adw{}/sMRMPro_adw_Times", k + 1);
+                let stored = read_stream(&cfb, &mut f, &path, &stored)
+                    .map(|b| parse_windows(&b))
+                    .filter(|w| !w.is_empty());
+                // Windows are matched to transitions by position.
+                if let Some(w) = &stored
+                    && exp.scan_type() == Some(SCAN_TYPE_MRM)
+                    && w.len() < exp.ranges.len()
+                {
+                    notes.push(format!(
+                        "sample {n}: experiment {} has {} windows for {} transitions (sMRMPro_adw_Times is cut short); the transitions without one are left out",
+                        k + 1,
+                        w.len(),
+                        exp.ranges.len()
+                    ));
+                }
+                windows.push(stored.unwrap_or_else(|| {
+                    let derived = derived_windows(&experiments[k..]);
+                    windows_from_method |= k == 0 && !derived.is_empty();
+                    derived
+                }));
+            }
+            let later_windows = windows.split_off(windows.len().min(1));
+            let windows = windows.pop().unwrap_or_default();
             let log = read_stream(&cfb, &mut f, &path, &format!("{dir}/Log"))
                 .map(|b| utf16_runs(&b, 2).join("\n"));
             let strings = read_stream(&cfb, &mut f, &path, &format!("{dir}/SampleDABE/DATA"))
@@ -578,9 +597,22 @@ impl SciexDataset {
                 .filter(|w| w.is_finite() && *w > 0.0);
             let precursors = read_stream(&cfb, &mut f, &path, &format!("{dir}/DDERealTimeData"))
                 .unwrap_or_default();
-            let charges = read_stream(&cfb, &mut f, &path, &format!("{dir}/DDERealTimeDataEx"))
-                .map(|b| dependent_charges(&b).into_iter().collect())
+            let charge_table = format!("{dir}/DDERealTimeDataEx");
+            let charge_table = cfb.stream(&charge_table).map(|_| {
+                // one that cannot be read lacks every record
+                read_stream(&cfb, &mut f, &path, &charge_table).unwrap_or_default()
+            });
+            let charges = charge_table
+                .as_deref()
+                .map(|b| dependent_charges(b).into_iter().collect())
                 .unwrap_or_default();
+            notes.extend(missing_precursors(
+                n,
+                &index,
+                &experiments,
+                &precursors,
+                charge_table.as_deref(),
+            ));
             let scan_stream = if single_file {
                 match cfb.stream(&format!("{dir}/Scan")) {
                     Some(e) => cfb.sectors(e)?.map(|sectors| (sectors, e.size)),
@@ -608,6 +640,7 @@ impl SciexDataset {
                 index,
                 index_trailing,
                 windows,
+                later_windows,
                 windows_from_method,
                 log,
                 strings,
@@ -1078,9 +1111,8 @@ impl SciexDataset {
         let st = exp.scan_type();
         let fixed = exp.header.and_then(|h| h.fixed_mz).filter(|&m| m > 0.0);
         match st {
-            // The exports give a precursor-ion scan's fixed product as its selected ion.
+            // The fixed m/z is that of a product, not of a precursor.
             Some(SCAN_TYPE_PRECURSOR_ION) => {
-                sp.precursor_mz = fixed;
                 if let Some(m) = fixed {
                     extra.insert("product_mz".into(), json!(m));
                 }
@@ -1488,6 +1520,69 @@ fn data_end(index: &[IndexRecord]) -> u64 {
         .unwrap_or(0)
 }
 
+/// What the tables of the data-dependent scans' precursors (`DDERealTimeData`) and charges
+/// (`DDERealTimeDataEx`) lack for the scans of sample `n` that hold data, one sentence for each. A
+/// complete table has every such scan.
+fn missing_precursors(
+    n: u32,
+    index: &[IndexRecord],
+    experiments: &[Experiment],
+    precursors: &[u8],
+    charges: Option<&[u8]>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut note = |what: &str, table: &str, missing: usize, all: usize| {
+        if missing > 0 {
+            notes.push(format!(
+                "sample {n}: the precursor {what} of {missing} of {all} data-dependent scans is missing ({table} is cut short)"
+            ));
+        }
+    };
+    // The scans of the experiments of these types that hold data, as (cycle, position among
+    // those experiments), both from 1, and the number of those experiments.
+    let scans = |types: &[u16]| {
+        let is_dependent = |e: &Experiment| e.scan_type().is_some_and(|t| types.contains(&t));
+        let position: Vec<Option<u32>> = experiments
+            .iter()
+            .scan(0, |count, e| {
+                Some(is_dependent(e).then(|| {
+                    *count += 1;
+                    *count
+                }))
+            })
+            .collect();
+        let scans: Vec<(u32, u32)> = index
+            .chunks(experiments.len().max(1))
+            .zip(1..)
+            .flat_map(|(cycle, number)| {
+                let data = cycle.iter().zip(&position).filter(|(r, _)| r.byte_len > 0);
+                data.filter_map(move |(_, p)| Some((number, (*p)?)))
+            })
+            .collect();
+        (scans, position.iter().flatten().count())
+    };
+    let grid = [
+        SCAN_TYPE_ENHANCED_PRODUCT_ION,
+        SCAN_TYPE_ENHANCED_RESOLUTION,
+    ];
+    if !precursors.is_empty() {
+        for types in [&[SCAN_TYPE_TOF_PRODUCT][..], &grid] {
+            let (scans, count) = scans(types);
+            let missing = scans.iter().filter(|&&(cycle, position)| {
+                let slot = (cycle as usize - 1) * count + position as usize - 1;
+                precursor_slot(precursors, slot).is_none()
+            });
+            note("m/z", "DDERealTimeData", missing.count(), scans.len());
+        }
+    }
+    if let Some(charges) = charges {
+        let (scans, _) = scans(&grid);
+        let missing = scans_without_charge_record(charges, &scans);
+        note("charge", "DDERealTimeDataEx", missing, scans.len());
+    }
+    notes
+}
+
 /// The spectra of a sample, in index order: one per (cycle, Q1) for MRM experiments (the
 /// scheduled transitions only), one per non-empty record for TOF and grid experiments. It needs
 /// only the `.wiff`: without the scan data the headers are listed and the peaks are refused.
@@ -1547,13 +1642,17 @@ fn for_each_scheduled(sample: &Sample, exp: &Experiment, i: usize, mut f: impl F
     let first_time = sample.index.first().map(|first| first.time_ms);
     let time = rec.time_ms;
     let boundary_switch = rec.tic == 0.0 && Some(time) != first_time;
+    let windows = match (exp.number as usize).checked_sub(1) {
+        None => &sample.windows,
+        Some(later) => sample.later_windows.get(later).unwrap_or(&sample.windows),
+    };
     for (k, range) in exp.ranges.iter().enumerate() {
-        let active = match sample.windows.get(k) {
+        let active = match windows.get(k) {
             Some(&(start, end)) => {
                 let (start, end) = (f64::from(start), f64::from(end));
                 start <= time && time <= end && !(boundary_switch && (time == start || time == end))
             }
-            None => sample.windows.is_empty(),
+            None => windows.is_empty(),
         };
         if active {
             f(k as u32, range.first_mz.to_bits());

@@ -668,56 +668,51 @@ impl Source for MscChromatograms {
         let c = list
             .chromatogram(index, true)
             .map_err(|e| error(e.to_string()))?;
-        let mut out = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
-        if let Some((values, unit)) = recorded(list.as_ref(), index) {
-            out.values = values;
-            out.unit = Some(unit_of(&unit));
+        let mut c = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
+        #[cfg(feature = "sciex")]
+        if let Some(stated) = list
+            .as_any()
+            .downcast_ref::<crate::adapters::sciex::ChromatogramListABI>()
+            .and_then(|l| l.stated_unit(index))
+        {
+            c.unit = unit_named(stated);
         }
         #[cfg(feature = "agilent")]
         if let Some(agilent) = list
             .as_any()
             .downcast_ref::<crate::adapters::agilent::ChromatogramListAgilent>()
-            && agilent.energy_unknown(index)
         {
-            out.collision_energy = None;
+            if let Some((values, unit)) = agilent.recorded(index) {
+                c.values = values;
+                c.unit = unit_named(&unit);
+            }
+            if agilent.energy_unknown(index) {
+                c.collision_energy = None;
+            }
         }
-        Ok(out)
+        Ok(c)
     }
 }
 
-/// The values and unit of a pump or detector trace as the file has them, where msconvert's number
-/// or unit is another.
-#[allow(unused_variables)]
-fn recorded(
-    list: &dyn rawbridge_msdata::model::ChromatogramList,
-    index: usize,
-) -> Option<(Vec<f64>, String)> {
-    #[cfg(feature = "agilent")]
-    if let Some(agilent) = list
-        .as_any()
-        .downcast_ref::<crate::adapters::agilent::ChromatogramListAgilent>()
-    {
-        return agilent.recorded(index);
-    }
-    None
-}
-
-/// A unit as a file names it.
-fn unit_of(text: &str) -> ChromatogramUnit {
-    match text.trim().to_lowercase().as_str() {
-        "abs" | "au" => ChromatogramUnit::AbsorbanceUnit,
-        "pa" => ChromatogramUnit::Pascal,
-        "bar" => ChromatogramUnit::Bar,
-        "psi" => ChromatogramUnit::Psi,
-        // the micro sign or the Greek letter
-        "\u{b5}l/min" | "\u{3bc}l/min" | "ul/min" => ChromatogramUnit::MicrolitersPerMinute,
-        "\u{b0}c" => ChromatogramUnit::DegreeCelsius,
-        "%" => ChromatogramUnit::Percent,
-        "ml/min" => ChromatogramUnit::Other("milliliters per minute".into()),
-        "nl/min" => ChromatogramUnit::Other("nanoliters per minute".into()),
-        "mau" => ChromatogramUnit::Other("milliabsorbance units".into()),
-        _ => ChromatogramUnit::Other(text.trim().to_string()),
-    }
+/// The unit a vendor's file states as text; `None` when it states none.
+#[cfg(any(feature = "agilent", feature = "sciex"))]
+fn unit_named(stated: &str) -> Option<ChromatogramUnit> {
+    use ChromatogramUnit as U;
+    let stated = stated.trim();
+    // the micro sign and the Greek letter mu
+    let plain = stated.to_lowercase().replace(['\u{b5}', '\u{3bc}'], "u");
+    Some(match plain.as_str() {
+        "" => return None,
+        "psi" => U::Psi,
+        "bar" => U::Bar,
+        "pa" => U::Pascal,
+        "ul/min" => U::MicrolitersPerMinute,
+        "abs" => U::AbsorbanceUnit,
+        "mau" => U::Other("milliabsorbance units".into()),
+        "nl/min" => U::Other("nanoliters per minute".into()),
+        "ml/min" => U::Other("milliliters per minute".into()),
+        _ => U::Other(stated.to_string()),
+    })
 }
 
 /// A msconvert chromatogram as a rawbridge [`Chromatogram`].
