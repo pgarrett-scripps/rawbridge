@@ -53,7 +53,7 @@ cargo run --locked -p rawbridge-thermo --example strict_read -- acquisition.raw
 - A peak with a non-finite or non-positive m/z, or an intensity that is not finite or overflows `f32`, is dropped and counted in `dropped_peaks`. It does not fail the scan.
 - The instrument status log is a time series: `RawFileReader::status_log_record` gives the last record written at or before a scan's start time, and `status_log_error` says why a log did not decode. Its records need `OpenOptions::with_records`.
 - Unreadable scans return errors with operation, scan and byte-offset context (`Error::kind`, `Error::context`, `Error::root_cause`).
-- Activation is reported only when qualified (v66 reaction tags 11 = HCD, 9 = ETD). Nondependent MS2 is not evidence of DIA; `is_dia` is a legacy heuristic.
+- Activation and collision energy are those of the last stage, from the scan event, as msconvert has them (SRM: CID); `ce_is_nce` says that the trailer states the energy as normalized. Scans with several ions isolated together have no charge. Nondependent MS2 is not evidence of DIA; `is_dia` is a legacy heuristic.
 
 ## Examples
 

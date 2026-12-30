@@ -491,6 +491,9 @@ pub(crate) fn read_controllers<R: Read + Seek>(
     Ok(infos)
 }
 
+/// The most decimal places a filter string's m/z values can have: 2 and 4 are seen.
+const MAX_FILTER_PRECISION: u32 = 10;
+
 impl RawFileReader {
     /// The instrument model type ProteoWizard parses from the InstID block (see
     /// [`crate::pwiz::instrument_model_type`]).
@@ -735,6 +738,7 @@ impl RawFileReader {
                             trailers.push(ScanTrailer::from_params(&ScanParams(&reused)));
                         }
                     }
+                    ScanTrailer::settle_energy_units(&mut trailers);
                     (hdr, params, trailers)
                 }
                 // The run header counts trailer records, but their schema is not there: charges
@@ -1432,13 +1436,15 @@ impl RawFileReader {
         self.inst_log_record(scan_number).map(StatusLogEntry)
     }
 
-    /// Return a reconstructed Thermo scan filter subset for a given scan
-    /// (1-based scan number), or `None` if the scan is out of range.
+    /// The Thermo filter string of a scan (by scan number), as msconvert writes it: `rawbridge convert`
+    /// renders it with this function.
     ///
-    /// Example output: `"FTMS + p NSI Full ms [350.0000-1500.0000]"`.
+    /// Example output: `"FTMS + p NSI Full ms [350.0000-1500.0000]"`,
+    /// `"ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]"`.
     ///
-    /// Activation clauses are included only for qualified v66 reaction tags.
-    /// See [`crate::scan_filter`] for grammar details.
+    /// `None` if the scan is out of range, or if its event has a part with no known spelling: an unknown
+    /// analyzer, MS order, scan type or activation (infrared multiphoton dissociation is one). See
+    /// [`crate::scan_filter`] for the grammar.
     pub fn scan_filter(&self, scan_number: u32) -> Option<String> {
         let mut out = String::with_capacity(96);
         self.scan_filter_into(scan_number, &mut out).then_some(out)
@@ -1447,73 +1453,48 @@ impl RawFileReader {
     /// Render [`Self::scan_filter`] into `out`, reusing its allocation
     /// instead of returning a new `String`, for a caller walking many scans.
     ///
-    /// `out` is cleared first. Returns false, leaving `out` empty, when the
-    /// scan is out of range or an SRM scan has no stored windows; otherwise
-    /// the bytes written are exactly what [`Self::scan_filter`] returns.
+    /// `out` is cleared first. Returns false, leaving `out` empty, where [`Self::scan_filter`] returns
+    /// `None`; otherwise the bytes written are exactly what it returns.
     pub fn scan_filter_into(&self, scan_number: u32, out: &mut String) -> bool {
-        out.clear();
-        if self.render_scan_filter(scan_number, out).is_none() {
+        let rendered = self.render_scan_filter(scan_number, &mut |_, _| (), out);
+        if rendered.is_err() {
             out.clear();
-            return false;
         }
-        true
+        rendered.is_ok()
     }
 
-    fn render_scan_filter(&self, scan_number: u32, out: &mut String) -> Option<()> {
-        use std::fmt::Write as _;
+    /// [`Self::scan_filter`] with what is not certain about it: `doubt` is called with a key and a
+    /// message for each combination of tokens whose spelling in msconvert's output is not known. The
+    /// error says why there is no filter string.
+    pub fn render_scan_filter(
+        &self,
+        scan_number: u32,
+        doubt: &mut dyn FnMut(&'static str, &str),
+        out: &mut String,
+    ) -> std::result::Result<(), String> {
+        out.clear();
         let first = self.run_header.sample_info.first_scan_number;
-        let idx = scan_number.checked_sub(first)? as usize;
-        let entry = self.scan_index.get(idx)?;
-
-        // SRM files keep one scan event per transition list; the filter string is built from it.
-        if self.flat_peaks {
-            let event = self.scan_event_at(idx)?;
-            let q1 = event.reactions.first()?.precursor_mz;
-            let windows = srm_windows(event);
-            // No ionization token: these files have no scan event, so the
-            // ionization byte is not available, which is what the renderer
-            // does for an unknown ionization anywhere else. The fixed NSI
-            // (v63) and ESI (v66) tokens this wrote are not in the file, and
-            // the embedded methods of PXD056439 (NSI) and PXD041995 (H-ESI)
-            // contradict them (upstream OpenTFRaw b2418f2). The transition's
-            // collision energy stays out of the filter string; it reaches a
-            // caller through the decoded precursor instead
-            // (`RawFileReader::srm_ce_by_event`).
-            // Writing into a String cannot fail; the Result is discarded
-            // rather than unwrapped.
-            let _ = write!(out, "c SRM ms2 {q1:.3}");
-            if !windows.is_empty() {
-                out.push(' ');
-                out.push('[');
-                for (i, (lo, hi)) in windows.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    let _ = write!(out, "{lo:.3}-{hi:.3}");
-                }
-                out.push(']');
-            }
-            return Some(());
+        let scan = scan_number.checked_sub(first).and_then(|idx| {
+            let idx = idx as usize;
+            Some((self.scan_index.get(idx)?, self.scan_event_at(idx)?))
+        });
+        let (entry, event) = scan.ok_or("no scan index entry or scan event")?;
+        let precision = self.run_header.filter_mass_precision;
+        if precision > MAX_FILTER_PRECISION {
+            return Err(format!("implausible filter mass precision {precision}"));
         }
-
-        let event = self.scan_events.get(idx)?;
-        // Precursor m/z and activation energy come from the per-scan params
-        // table (not the event body) for v66+. Fall back silently if missing.
-        let trailer = self.scan_trailer(scan_number);
-        let precursor = trailer.and_then(|t| t.monoisotopic_mz);
-        let energy = trailer.and_then(|t| t.activation_energy);
-        let supplemental = trailer.and_then(|t| t.supplemental_activation_energy);
-        crate::scan_filter::build_filter_with_activation_into(
+        let faims_cv = self
+            .scan_trailer(scan_number)
+            .filter(|t| t.faims_voltage_on == Some(true))
+            .and_then(|t| t.faims_cv);
+        crate::scan_filter::render(
             event,
-            entry,
-            precursor,
-            energy,
-            supplemental,
-            event.qualified_activation(self.version),
-            self.source_cid_energy_ev(scan_number),
+            entry.is_lcq_packet(),
+            precision as usize,
+            faims_cv,
+            doubt,
             out,
-        );
-        Some(())
+        )
     }
 
     /// Source CID energy (eV) from this scan's trailer, or from its explicitly

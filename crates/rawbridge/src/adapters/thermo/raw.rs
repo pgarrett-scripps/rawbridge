@@ -12,7 +12,7 @@ use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_thermo::controller_data::PdaScanInfo;
 use rawbridge_thermo::generic_data::StoredRecord;
-use rawbridge_thermo::scan_event::ScanEvent;
+use rawbridge_thermo::scan_event::{Reaction, ScanEvent};
 use rawbridge_thermo::scan_index::ScanIndexEntry;
 use rawbridge_thermo::{OpenOptions, RawFileReader};
 use std::fs::File;
@@ -104,10 +104,6 @@ const RUN_HEADER_SIZE_V64: u64 = 592 + 13 * 520 + 16 + 40 + 56 + 8 + 8 + 96;
 /// Size of a version 63 RunHeader: SampleInfo, the file names and ten u32 (PXD020246: the TSQ
 /// Quantum instrument block starts right after).
 const RUN_HEADER_SIZE_V63: u64 = 592 + 13 * 520 + 16 + 40;
-/// Offset in the RunHeader of the u32 holding the filter mass precision (the tenth u32 after
-/// the file names). Observed: 2 or 4, matching the decimals of every oracle filter string.
-const FILTER_PRECISION_OFFSET: u64 = 592 + 13 * 520 + 16 + 9 * 4;
-
 fn malformed(msg: impl Into<String>) -> Error {
     Error::Malformed(msg.into())
 }
@@ -141,7 +137,7 @@ impl RawFile {
         }
         let mut f = BufReader::new(File::open(path)?);
         let own = raw.run_header.own_addr;
-        let filter_mass_precision = read_u32_at(&mut f, own + FILTER_PRECISION_OFFSET)?;
+        let filter_mass_precision = raw.run_header.filter_mass_precision;
         if !(0..=10).contains(&filter_mass_precision) {
             return Err(malformed(format!(
                 "[Reader_Thermo] implausible filter mass precision {filter_mass_precision}"
@@ -508,6 +504,34 @@ impl RawFile {
         })
     }
 
+    /// The (m/z, intensity) points RawFileReader sums for a mass range chromatogram: the stored centroids,
+    /// or the profile of a scan that stores none (an ion trap's). They add up to the scan's total ion
+    /// current, in single precision, on every ion-trap profile scan of the public LTQ and LTQ Velos
+    /// files. No SIM or SRM scan of that kind with msconvert's output is known, so a warning says it.
+    pub fn range_points(&self, scan: u32) -> Result<Vec<(f64, f64)>> {
+        let context = |e| raw_error(&format!("scan {scan}"), e);
+        self.with_source(|src| {
+            if self.raw.scan_format != rawbridge_thermo::ScanDataFormat::PacketHeader {
+                // read_scan_peaks: TSQ files keep flat peak records, not packets
+                let peaks = self.raw.read_scan_peaks(src, scan).map_err(context)?;
+                return Ok(peaks.iter().map(|p| (p.mz, f64::from(p.intensity))).collect());
+            }
+            let packet = self.raw.read_scan(src, scan).map_err(context)?;
+            let Some(profile) = packet.profile.as_ref().filter(|_| packet.peaks.is_empty()) else {
+                return Ok(packet.peaks.iter().map(|p| (p.mz, f64::from(p.intensity))).collect());
+            };
+            let (mz, intensity) = pad_profile(profile, &self.event(scan)?.coefficients, scan)?;
+            if intensity.iter().any(|&v| v != 0.0) {
+                self.warn_first("profile chromatogram", || {
+                    format!(
+                        "[ChromatogramList_Thermo] SIM or SRM chromatogram summed from profiles, first in scan {scan}: the scans have no centroids, and no such file was compared with msconvert's output"
+                    )
+                });
+            }
+            Ok(mz.into_iter().zip(intensity).collect())
+        })
+    }
+
     /// Whether profile scan `scan` has a centroid list in the file; `None` for a scan that is not
     /// a profile scan. FT scans store one, ion-trap profile scans do not. A profile without any
     /// signal has no centroids to store and counts as stored.
@@ -590,13 +614,6 @@ pub fn method_isolation_width(method: &str, segment: i32, event: i32) -> Option<
         }
     }
     None
-}
-
-fn read_u32_at(f: &mut BufReader<File>, pos: u64) -> Result<u32> {
-    let mut b = [0u8; 4];
-    f.seek(SeekFrom::Start(pos))?;
-    f.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
 }
 
 fn read_pascal(f: &mut BufReader<File>) -> Result<String> {
@@ -780,40 +797,33 @@ pub fn scan_type(event: &ScanEvent, scan: u32) -> Result<ScanType> {
     })
 }
 
-/// Activation of a reaction word (consumer-side parse pending an upstream API). Only the
-/// words verified against oracle fixtures are read: 1 CID (LTQ Velos, IT-HCD-SPS), 9 ETD
-/// (BSA-FT-ETD), 11 HCD (BSA-FT-HCD and others).
-fn reaction_activation(word: u32, scan: u32) -> Result<(u32, &'static str)> {
-    Ok(match word {
-        1 => (activation::CID, "cid"),
-        // LTQ FT, format 62 (MSV000081157), at MS2 and as last step of MS4
-        5 => (activation::ECD, "ecd"),
-        9 => (activation::ETD, "etd"),
-        11 => (activation::HCD, "hcd"),
-        // proton transfer (MSV000092002, Orbitrap Eclipse) and UVPD (MSV000102883, Fusion Lumos)
-        17 => (activation::PTR, "ptr"),
-        23 => (activation::UVPD, "uvpd"),
-        // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
-        // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
-        // unknown activation; accepted on SRM scans only (see `build_precursors`)
-        12 => (activation::UNKNOWN, ""),
-        w => {
-            return Err(Error::Unsupported(format!(
-                "[Reader_Thermo] scan {scan}: reaction activation word {w} is not supported (only the verified words 1 CID, 5 ECD, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)"
-            )));
-        }
-    })
-}
-
-/// Flag on a reaction word: a further activation of the previous reaction's precursor,
-/// rendered chained in the filter (`766.3613@etd123.04@hcd28.00`). Observed only on the
-/// supplemental step of EThcD (word 4107 = 11 | flag) and ETciD (4097 = 1 | flag) in
-/// PXD070496 (ProteomeTools, Orbitrap Fusion Lumos, RAW format 66).
-const CHAINED: u32 = 0x1000;
-
-/// Whether a reaction word carries the chained-activation flag (`CHAINED`).
-pub fn is_chained(word: u32) -> bool {
-    word & CHAINED != 0
+/// Activation of a reaction as pwiz's flags. Only the words verified against oracle fixtures are read
+/// ([`Reaction::activation`], shared with the library), and a chained one only as the supplemental
+/// step of EThcD and ETciD.
+fn reaction_activation(reaction: &Reaction, scan: u32) -> Result<u32> {
+    use rawbridge_thermo::Activation as A;
+    // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
+    // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
+    // unknown activation; accepted on SRM scans only (see `build_precursors`)
+    if reaction.unknown_long1 == 12 {
+        return Ok(activation::UNKNOWN);
+    }
+    Ok(
+        match reaction.activation().filter(|_| !reaction.is_chained()) {
+            Some(A::CID) => activation::CID,
+            Some(A::ECD) => activation::ECD,
+            Some(A::ETD) => activation::ETD,
+            Some(A::HCD) => activation::HCD,
+            Some(A::PTR) => activation::PTR,
+            Some(A::UVPD) => activation::UVPD,
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "[Reader_Thermo] scan {scan}: reaction activation word {} is not supported (only the verified words 1 CID, 5 ECD, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)",
+                    reaction.unknown_long1
+                )));
+            }
+        },
+    )
 }
 
 /// pwiz vendor_api `PrecursorInfo`.
@@ -833,18 +843,6 @@ pub struct PrecursorInfo {
     pub charge_state: i64,
     /// Monoisotopic m/z, 0 when unknown.
     pub monoisotopic_mz: f64,
-    /// Filter-string token of the activation.
-    pub activation_token: &'static str,
-}
-
-impl PrecursorInfo {
-    /// Filter-string activation token of a reaction word (validated when the scan's
-    /// precursors were built).
-    pub fn token(word: u32) -> &'static str {
-        reaction_activation(word & !CHAINED, 0)
-            .map(|(_, t)| t)
-            .unwrap_or("")
-    }
 }
 
 /// pwiz vendor_api `ScanInfo`: the metadata of one scan.
@@ -873,48 +871,6 @@ pub struct ScanInfo<'a> {
     pub supplemental_activation_type: u32,
     /// pwiz `supplementalActivationEnergy`: the supplemental reaction's energy.
     pub supplemental_activation_energy: f64,
-}
-
-/// The supplemental step of an EThcD or ETciD MS2 event, as (pwiz activation type, energy).
-///
-/// Observed (Peng2021 Herceptin lysC/chymo, format 66, filter
-/// `... d sa Full ms2 449.3022@etd150.00 449.3022@hcd27.00 [...]`): the event has two
-/// reactions with the same precursor m/z, ETD (word 9) first and the supplemental HCD
-/// (word 11) second, and the supplemental activation flag set. The oracle writes one precursor with
-/// ETD + beam-type CID + supplemental beam-type CID, the ETD reaction's energy as collision
-/// energy and the HCD reaction's as supplemental collision energy. ETciD (word 1 second) takes
-/// the same pwiz path. An ion trap stores one ETD reaction and the flag alone: the oracle writes
-/// "sa" and a supplemental CID step of energy 0 (PXD000312, format 63; the method says
-/// "Supplemental Activation: Enabled"). The supplemental word may carry the `CHAINED` flag (PXD070496:
-/// `766.3613@etd123.04@hcd28.00`, the same oracle activation). Any other shape is not a
-/// supplemental activation.
-pub fn supplemental_reaction(
-    reactions: &[rawbridge_thermo::scan_event::Reaction],
-    ms_order: i32,
-    flagged: bool,
-) -> Option<(u32, f64)> {
-    if let [only] = reactions {
-        let etd = only.unknown_long1 == 9 && only.unknown_long2 == 0;
-        return (ms_order == 2 && flagged && etd).then_some((activation::CID, 0.0));
-    }
-    let [primary, supplemental] = reactions else {
-        return None;
-    };
-    if ms_order != 2
-        || !flagged
-        || primary.unknown_long1 != 9
-        || primary.unknown_long2 != 0
-        || supplemental.unknown_long2 != 0
-        || primary.precursor_mz.to_bits() != supplemental.precursor_mz.to_bits()
-    {
-        return None;
-    }
-    let kind = match supplemental.unknown_long1 {
-        11 | 0x100B => activation::HCD,
-        1 | 0x1001 => activation::CID,
-        _ => return None,
-    };
-    Some((kind, supplemental.energy))
 }
 
 /// Flat-peak scan data (TSQ, or a file whose first scan record is under 100 bytes) is not the
@@ -1089,18 +1045,14 @@ impl<'a> ScanInfo<'a> {
             )));
         }
         // EThcD / ETciD: the second reaction is the supplemental step, not a precursor.
-        let reactions = match supplemental_reaction(
-            reactions,
-            self.ms_order,
-            event.preamble.has_supplemental_activation(),
-        ) {
-            Some((kind, energy)) => {
-                self.supplemental_activation_type = kind;
-                self.supplemental_activation_energy = energy;
-                &reactions[..1]
-            }
-            None => &reactions[..],
-        };
+        if let Some((kind, energy)) = event.supplemental_activation() {
+            self.supplemental_activation_type = match kind {
+                rawbridge_thermo::Activation::HCD => activation::HCD,
+                _ => activation::CID,
+            };
+            self.supplemental_activation_energy = energy;
+        }
+        let reactions = event.isolations();
         let sps: Vec<f64> = self.sps_masses()?;
         self.is_sps = !sps.is_empty() && self.ms_order >= 3;
         self.several_sps_masses = self.is_sps && sps.len() > 1;
@@ -1128,7 +1080,7 @@ impl<'a> ScanInfo<'a> {
             )));
         }
         for (i, r) in reactions.iter().enumerate() {
-            let (activation_type, activation_token) = reaction_activation(r.unknown_long1, scan)?;
+            let activation_type = reaction_activation(r, scan)?;
             if activation_type == activation::UNKNOWN {
                 // the SRM reaction word: only on SRM scans, where rawbridge-thermo has no
                 // activation of its own to cross-check
@@ -1146,7 +1098,6 @@ impl<'a> ScanInfo<'a> {
                     activation_energy: r.energy,
                     charge_state: 0,
                     monoisotopic_mz: 0.0,
-                    activation_token,
                 });
                 continue;
             }
@@ -1198,7 +1149,6 @@ impl<'a> ScanInfo<'a> {
                 activation_energy: r.energy,
                 charge_state: 0,
                 monoisotopic_mz: 0.0,
-                activation_token,
             });
         }
         if self.is_sps {
@@ -1459,43 +1409,8 @@ impl<'a> ScanInfo<'a> {
         self.event.preamble.bytes.get(45) == Some(&0)
     }
 
-    /// Lock mass correction on, the filter token "lock" (preamble byte 42 = 0, as byte 8 = 0
-    /// for source CID; MSV000096510).
-    pub fn lock_mass(&self) -> bool {
-        self.event.preamble.bytes.get(42) == Some(&0)
-    }
-
-    /// Wideband activation, the filter token "w" (preamble byte 32 is 1; 25754 "d w" MS2
-    /// scans in PXD022452).
-    pub fn wideband(&self) -> bool {
-        self.event.preamble.is_wideband()
-    }
-
-    /// Turbo scan rate (preamble byte 9: 0 for every "t" filter token observed, 1 on every
-    /// other scan; IT-HCD-SPS, source_cid_test_3scans scan 1, PXD016766 ITMS MS2).
-    pub fn turbo_scan(&self) -> bool {
-        self.event.preamble.bytes.get(9) == Some(&0)
-    }
-
-    /// Rapid ion-trap scan rate, the filter token "r" (preamble byte 129 of the 136-byte
-    /// preamble: 1 on every "r" scan of PXD016766, Orbitrap Eclipse ITMS MS2; 0 on every other
-    /// Tribrid scan and 2 on every Q Exactive scan observed). Another value gives no token.
-    pub fn rapid_scan(&self) -> bool {
-        match self.event.preamble.bytes.get(129) {
-            None | Some(0) | Some(2) => false,
-            Some(1) => true,
-            Some(b) => {
-                self.warn_filter(
-                    "scan rate",
-                    format_args!("unknown scan-rate value {b}, no token written"),
-                );
-                false
-            }
-        }
-    }
-
     /// One warning per kind of doubt about how msconvert spells the filter string.
-    pub fn warn_filter(&self, key: &'static str, what: std::fmt::Arguments<'_>) {
+    fn warn_filter(&self, key: &'static str, what: &str) {
         self.raw.warn_first(key, || {
             format!(
                 "[Reader_Thermo] the filter string may differ from msconvert's, first in scan {}: {what}",
@@ -1510,9 +1425,16 @@ impl<'a> ScanInfo<'a> {
         self.event.preamble.bytes.get(124) == Some(&1)
     }
 
-    /// The scan filter string, rendered as RawFileReader does (see `filter.rs`).
+    /// The scan filter string, rendered as RawFileReader does (`rawbridge_thermo::scan_filter`, shared
+    /// with the library).
     pub fn filter(&self) -> Result<String> {
-        crate::adapters::thermo::filter::render(self, self.raw.filter_mass_precision)
+        let mut out = String::with_capacity(96);
+        let mut doubt = |key, what: &str| self.warn_filter(key, what);
+        self.raw
+            .raw
+            .render_scan_filter(self.scan, &mut doubt, &mut out)
+            .map_err(|e| Error::Unsupported(format!("[Reader_Thermo] scan {}: {e}", self.scan)))?;
+        Ok(out)
     }
 }
 
@@ -1562,6 +1484,7 @@ pub(crate) fn check_named_codes(event: &ScanEvent, scan: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rawbridge_thermo::Activation;
     use rawbridge_thermo::scan_event::Reaction;
 
     fn reaction(mz: f64, energy: f64, word: u32) -> Reaction {
@@ -1573,6 +1496,24 @@ mod tests {
         r
     }
 
+    /// [`ScanEvent::supplemental_activation`] of an MS`level` event with these reactions.
+    fn supplemental_reaction(
+        reactions: &[Reaction],
+        level: u8,
+        flagged: bool,
+    ) -> Option<(rawbridge_thermo::Activation, f64)> {
+        let mut bytes = vec![0u8; 136];
+        bytes[6] = level;
+        bytes[120] = u8::from(flagged);
+        let mut event = ScanEvent::default();
+        event.preamble.bytes = bytes.into();
+        event.reactions = reactions
+            .iter()
+            .map(|r| reaction(r.precursor_mz, r.energy, r.unknown_long1))
+            .collect();
+        event.supplemental_activation()
+    }
+
     #[test]
     fn ethcd_and_etcid_reactions() {
         // Peng2021_Herceptin_lysC.raw scan 1719: 449.3022@etd150.00 449.3022@hcd27.00
@@ -1582,7 +1523,7 @@ mod tests {
         ];
         assert_eq!(
             supplemental_reaction(&ethcd, 2, true),
-            Some((activation::HCD, 27.0))
+            Some((Activation::HCD, 27.0))
         );
         let etcid = [
             reaction(449.302185, 150.0, 9),
@@ -1590,7 +1531,7 @@ mod tests {
         ];
         assert_eq!(
             supplemental_reaction(&etcid, 2, true),
-            Some((activation::CID, 35.0))
+            Some((Activation::CID, 35.0))
         );
         // not supplemental: no supplemental activation flag, MS3, different m/z (MSX), HCD first
         assert_eq!(supplemental_reaction(&ethcd, 2, false), None);
@@ -1601,7 +1542,7 @@ mod tests {
         assert_eq!(supplemental_reaction(&swapped, 2, true), None);
         // one ETD reaction with the flag: supplemental CID of energy 0
         let single = supplemental_reaction(&ethcd[..1], 2, true);
-        assert_eq!(single, Some((activation::CID, 0.0)));
+        assert_eq!(single, Some((Activation::CID, 0.0)));
         assert_eq!(supplemental_reaction(&ethcd[..1], 2, false), None);
         assert_eq!(supplemental_reaction(&ethcd[1..], 2, true), None);
     }
@@ -1616,7 +1557,7 @@ mod tests {
         ];
         assert_eq!(
             supplemental_reaction(&ethcd, 2, true),
-            Some((activation::HCD, 28.0))
+            Some((Activation::HCD, 28.0))
         );
         let etcid = [
             reaction(766.361328125, 123.04, 9),
@@ -1624,7 +1565,7 @@ mod tests {
         ];
         assert_eq!(
             supplemental_reaction(&etcid, 2, true),
-            Some((activation::CID, 35.0))
+            Some((Activation::CID, 35.0))
         );
         // the flag on the primary reaction, or another flag, is not a supplemental step
         let flagged_primary = [
@@ -1634,7 +1575,8 @@ mod tests {
         assert_eq!(supplemental_reaction(&flagged_primary, 2, true), None);
         let other_flag = [reaction(766.36, 123.04, 9), reaction(766.36, 28.0, 0x200B)];
         assert_eq!(supplemental_reaction(&other_flag, 2, true), None);
-        assert!(is_chained(0x100B) && is_chained(0x1001) && !is_chained(11));
+        let chained = |word| reaction(766.36, 28.0, word).is_chained();
+        assert!(chained(0x100B) && chained(0x1001) && !chained(11));
     }
 
     /// Flat-peak files (TSQ) open since their scan event templates are decoded, but only the

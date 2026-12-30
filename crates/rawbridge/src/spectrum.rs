@@ -265,7 +265,9 @@ pub struct Precursor {
     /// Collision energy, in the file's unit (eV, or normalized collision energy on Thermo when
     /// `collision_energy_is_normalized`).
     pub collision_energy: Option<f64>,
-    /// Whether `collision_energy` is a normalized collision energy (Thermo NCE).
+    /// Whether `collision_energy` is a normalized collision energy (Thermo NCE). `false` also when a
+    /// Thermo file does not say: the CID energy of an ion trap (35) and the HCD energy of older
+    /// instruments have no label.
     pub collision_energy_is_normalized: bool,
     /// Native id of the precursor (survey) spectrum, when known.
     pub spectrum_ref: Option<String>,
@@ -388,7 +390,8 @@ pub struct Spectrum {
     pub base_peak_intensity: Option<f64>,
     /// Scan window (lower, upper) m/z.
     pub scan_window: Option<(f64, f64)>,
-    /// Thermo filter string (or another vendor's scan description), when the file has one.
+    /// Thermo filter string, as msconvert writes it (or another vendor's scan description), when the
+    /// file has one.
     pub filter_string: Option<String>,
     /// The mass analyzer that recorded the spectrum, as msconvert reports it; `None` when the
     /// file does not say (no instrument configuration, or one without an analyzer).

@@ -29,6 +29,9 @@ pub struct RunHeader {
     pub scan_params_addr: u64,
     /// Self-address for validation.
     pub own_addr: u64,
+    /// Decimal places of the m/z values in filter strings, the tenth `u32` after the file names: 2 or
+    /// 4 in every file seen, as in msconvert's filter strings for them.
+    pub filter_mass_precision: u32,
 }
 
 impl RunHeader {
@@ -60,7 +63,7 @@ impl RunHeader {
 
             let _own_addr_32 = r.read_u32()?; // defunct
             let _unk3 = r.read_u32()?;
-            let _unk4 = r.read_u32()?;
+            let filter_mass_precision = r.read_u32()?;
 
             // 64-bit addresses
             let scan_index_addr = r.read_u64()?;
@@ -91,6 +94,7 @@ impl RunHeader {
                 scan_trailer_addr,
                 scan_params_addr,
                 own_addr,
+                filter_mass_precision,
             })
         } else {
             // Pre-v64 layout (v57/v60/v62/v63):
@@ -107,7 +111,7 @@ impl RunHeader {
             let _unk2 = r.read_u32()?;
             let own_addr = r.read_u32()? as u64;
             let _unk3 = r.read_u32()?;
-            let _unk4 = r.read_u32()?;
+            let filter_mass_precision = r.read_u32()?;
 
             // Stream addresses from SampleInfo 32-bit fields
             let scan_index_addr = sample_info.scan_index_addr_32 as u64;
@@ -129,6 +133,7 @@ impl RunHeader {
                 scan_trailer_addr,
                 scan_params_addr,
                 own_addr,
+                filter_mass_precision,
             })
         }
     }

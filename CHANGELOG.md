@@ -101,6 +101,18 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   and window, and the selected m/z where the file states no monoisotopic m/z. It was wrong on every MS3 scan with the
   default `thermo.precursors = "reader"`, SPS-MS3 included, where it is the first of the ions isolated together.
   `rawbridge convert` and `"msconvert"` had it right.
+- **Library: Thermo activation and collision energy** are there for every scan msconvert has them for: CID, UVPD, SRM, MS3 and
+  higher, HCD of older instruments, and proton transfer. They were missing without a word.
+- **Library: `Spectrum::filter_string` of Thermo files is the filter string msconvert writes,** with activations and energies
+  (`@cid35.00`), `cv=`, `msx` and the file's m/z precision. It was a string of rawbridge's own.
+- **Library: which Thermo collision energies are normalized.** Stepped energies are marked, also with
+  `precursors = "msconvert"`, and energies set in electronvolts no longer are. The collision energy of EThcD and ETciD is
+  the supplemental step's, not the ETD reaction time.
+- **Library: Thermo scans with several ions isolated together** (MSX, SPS): the isolation window is the listed ion's, no longer the
+  span of all windows, and there is no charge, since the file has one for all.
+- **Library: spectra of a Thermo photodiode array detector** are counted in `ReadReport::excluded`.
+- **Thermo: SIM and SRM chromatograms of ion-trap profile scans** are summed from the profile, with a warning; they were zero. This
+  changes `rawbridge convert` for such files only.
 - **Library: `Spectrum::mass_analyzer` of Thermo TSQ and LCQ files** is the quadrupole and the ion trap. It was `None`.
 - **Library: a normalized collision energy is marked as one** with `thermo.precursors = "msconvert"` too
   (`collision_energy_is_normalized`). It read as electronvolts.

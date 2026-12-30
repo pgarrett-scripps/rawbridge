@@ -312,3 +312,99 @@ fn profile_without_calibration_is_refused_outside_the_ion_trap() {
         .map(|msd| msd.run.spectrum_list_ptr.clone().unwrap().spectrum(0, true));
     assert!(!matches!(converted, Ok(Ok(_))));
 }
+
+/// A multiplexed scan: the library's one precursor has its own window, as msconvert writes it (522.99
+/// +/- 2.5), not the span of all four (270.12 m/z) that the trailer has.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn library_msx_isolation_window_and_filter() {
+    let run = rawbridge::open(fixture("FT-HCD-MSX.raw")).unwrap();
+    for s in run.headers().map(|s| s.unwrap()) {
+        let p = &s.precursors[0];
+        assert!((p.isolation_target_mz.unwrap() - 522.9876).abs() < 1e-3);
+        assert_eq!(p.isolation_lower_offset, Some(2.5));
+        assert_eq!(p.isolation_upper_offset, Some(2.5));
+        let filter = s.filter_string.unwrap();
+        assert!(
+            filter.contains(" Full msx ms2 522.99@hcd27.00 698.07@hcd27.00 "),
+            "{filter}"
+        );
+    }
+}
+
+/// HCD, then CID of four SPS masses: with msconvert's precursors the HCD stage keeps the mark of its
+/// normalized energy, and the CID stage has none.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn normalized_energy_of_an_earlier_stage() {
+    let mut settings = rawbridge::Settings::default();
+    settings.thermo.precursors = rawbridge::ThermoPrecursors::Msconvert;
+    let run = rawbridge::open_with(fixture("IT-HCD-SPS.raw"), &settings).unwrap();
+    let s = run.get_metadata(0).unwrap();
+    let energies: Vec<_> = s
+        .precursors
+        .iter()
+        .map(|p| {
+            (
+                p.collision_energy.unwrap(),
+                p.collision_energy_is_normalized,
+            )
+        })
+        .collect();
+    assert_eq!(energies.last(), Some(&(27.0, true)));
+    assert_eq!(energies.len(), 5);
+    assert!(energies[..4].iter().all(|e| *e == (33.0, false)));
+}
+
+/// Ion-trap profile scans store no centroids: a SIM chromatogram of them is summed from the profile,
+/// which adds up to the scan's total ion current, and not zero. No file with such SIM scans is known,
+/// so the scan type of the 15 full MS1 profile scans of the LTQ Velos file is changed to SIM.
+#[test]
+#[ignore = "needs the pwiz Thermo test RAW files under ~/.cache/msconvert-rs/pwiz"]
+fn sim_chromatogram_of_profile_scans_is_not_zero() {
+    let path = fixture("090701-LTQVelos-unittest-01.raw");
+    let raw = rawbridge_thermo::RawFileReader::open_path(&path).unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let mut at = raw.run_header.scan_trailer_addr as usize;
+    let mut tic = Vec::new();
+    for (event, entry) in raw.scan_events.iter().zip(&raw.scan_index) {
+        let preamble = &event.preamble.bytes[..];
+        let found = bytes[at..]
+            .windows(preamble.len())
+            .position(|w| w == preamble);
+        at += found.unwrap();
+        // MS1, full scan, profile, ion trap
+        if (preamble[6], preamble[7], preamble[5], preamble[40]) == (1, 0, 1, 0) {
+            bytes[at + 7] = 2;
+            tic.push((entry.start_time * 60.0, entry.total_current));
+        }
+        at += preamble.len();
+    }
+    assert_eq!(tic.len(), 15);
+    let copy = tempfile::Builder::new().suffix(".raw").tempfile().unwrap();
+    std::fs::write(copy.path(), bytes).unwrap();
+    let run = rawbridge::open(copy.path()).unwrap();
+    let chromatograms: Vec<_> = run
+        .chromatograms()
+        .unwrap()
+        .iter()
+        .map(|s| s.unwrap())
+        .collect();
+    let mut points: Vec<(f64, f64)> = chromatograms
+        .iter()
+        .filter(|c| c.native_id.contains("SIM SIC"))
+        .flat_map(|c| c.time.iter().copied().zip(c.values.iter().copied()))
+        .filter(|(t, _)| tic.iter().any(|(u, _)| (t - u).abs() < 1e-3))
+        .collect();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(points.len(), 15);
+    for ((_, sum), (_, tic)) in points.iter().zip(&tic) {
+        assert!((sum / tic - 1.0).abs() < 1e-5, "{sum} {tic}");
+    }
+    let report = run.read_report();
+    let warned = report
+        .notes
+        .iter()
+        .any(|w| w.contains("summed from profiles"));
+    assert!(warned, "{report:?}");
+}

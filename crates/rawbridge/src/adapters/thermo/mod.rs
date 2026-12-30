@@ -23,7 +23,6 @@
 
 pub mod chromatogram_list;
 pub mod detail;
-pub mod filter;
 pub mod raw;
 pub mod spectrum_list;
 

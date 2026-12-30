@@ -926,12 +926,17 @@ pub fn read_flat_peaks<R: Read + Seek>(
 /// - bytes 0-3: u32 `n_peaks` (number of active SRM transitions in this window)
 /// - bytes 4-31: other header fields (skipped)
 /// - bytes 32..32+n_peaks*8: m/z window table, one (lo_mz: f32, hi_mz: f32) pair per peak
-/// - bytes 32+n_peaks*8..: peak data, one (channel_idx: u32, mz: f32, intensity: f32) per peak
+/// - bytes 32+n_peaks*8..: peak data, one (u32, mz: f32, intensity: f32) per peak, each m/z inside its
+///   window
+/// - 160 bytes more, not decoded
+///
+/// A count that does not fit the record, or that puts a peak outside its window, is an error: the
+/// windows would be read as peaks, or the other way round.
 pub fn read_scan_srm_v66<R: Read + Seek>(
     source: &mut R,
     data_addr: u64,
     start_offset: u64,
-    _record_size: u32,
+    record_size: u32,
 ) -> Result<Vec<Peak>> {
     // Both are untrusted u64 values read from the file; saturate
     // instead of panicking on overflow for a corrupt combination.
@@ -945,24 +950,32 @@ pub fn read_scan_srm_v66<R: Read + Seek>(
         return Ok(Vec::new());
     }
 
+    const MISMATCH: Error = Error::CorruptData("SRM record does not match its peak count");
+    if 32 + n_peaks as u64 * 20 > u64::from(record_size) {
+        return Err(MISMATCH);
+    }
+
     // Skip remaining header: bytes 4-31 (28 bytes)
     r.skip(28)?;
 
-    // Skip m/z window table: n_peaks × 8 bytes (lo_mz f32 + hi_mz f32 per channel)
-    r.skip(n_peaks * 8)?;
-
-    // Read peak records: (u32 channel_idx, f32 mz, f32 intensity) × n_peaks.
-    // The whole table in one read, then parsed from the bytes;
-    // `read_items_into` applies the same `check_count` allocation bound
-    // (`n_peaks` items of 12 bytes) the field-at-a-time loop did.
+    // The m/z window table, (f32 lo_mz, f32 hi_mz) × n_peaks, and the peak records,
+    // (u32, f32 mz, f32 intensity) × n_peaks, in one read, then parsed from the bytes;
+    // `read_items_into` applies the `check_count` allocation bound (`n_peaks` items of 20 bytes).
     let mut scratch = Vec::new();
-    let block = r.read_items_into(&mut scratch, n_peaks, 12)?;
+    let block = r.read_items_into(&mut scratch, n_peaks, 20)?;
+    let (windows, records) = block.split_at(n_peaks * 8);
+    let f32_at = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     let mut peaks = Vec::with_capacity(n_peaks);
-    for item in block.chunks_exact(12) {
-        // Bytes 0-3 are the channel index, which this reader does not use.
+    for (window, item) in windows.chunks_exact(8).zip(records.chunks_exact(12)) {
+        let mz = f32_at(item, 4);
+        // the peak is at the centre of its window in every scan of the public TSQ files
+        let inside = mz >= f32_at(window, 0) - 0.01 && mz <= f32_at(window, 4) + 0.01;
+        if !inside {
+            return Err(MISMATCH);
+        }
         peaks.push(Peak {
-            mz: f64::from(f32::from_le_bytes([item[4], item[5], item[6], item[7]])),
-            intensity: f32::from_le_bytes([item[8], item[9], item[10], item[11]]),
+            mz: f64::from(mz),
+            intensity: f32_at(item, 8),
         });
     }
 
@@ -1605,8 +1618,9 @@ mod tests {
         bytes.extend_from_slice(&7u32.to_le_bytes()); // channel idx
         bytes.extend_from_slice(&105.0f32.to_le_bytes()); // mz
         bytes.extend_from_slice(&42.0f32.to_le_bytes()); // intensity
+        let size = bytes.len() as u32;
         let mut cursor = Cursor::new(bytes);
-        let peaks = read_scan_srm_v66(&mut cursor, 0, 0, 0).unwrap();
+        let peaks = read_scan_srm_v66(&mut cursor, 0, 0, size).unwrap();
         assert_eq!(peaks.len(), 1);
         assert_eq!(peaks[0].mz, 105.0);
         assert_eq!(peaks[0].intensity, 42.0);
@@ -1682,21 +1696,50 @@ mod tests {
         let expected = [(105.0f32, 42.0f32), (205.5, 1.5), (305.25, 0.0)];
         let mut bytes = (expected.len() as u32).to_le_bytes().to_vec();
         bytes.extend_from_slice(&[0u8; 28]);
-        for index in 0..expected.len() {
+        for (mz, _) in expected {
             // m/z window table: one (lo, hi) pair per channel.
-            bytes.extend_from_slice(&(index as f32).to_le_bytes());
-            bytes.extend_from_slice(&(index as f32 + 1.0).to_le_bytes());
+            bytes.extend_from_slice(&(mz - 0.5).to_le_bytes());
+            bytes.extend_from_slice(&(mz + 0.5).to_le_bytes());
         }
         for (index, (mz, intensity)) in expected.iter().enumerate() {
             bytes.extend_from_slice(&(index as u32).to_le_bytes()); // channel
             bytes.extend_from_slice(&mz.to_le_bytes());
             bytes.extend_from_slice(&intensity.to_le_bytes());
         }
+        let size = bytes.len() as u32;
         let mut cursor = Cursor::new(bytes);
-        let peaks = read_scan_srm_v66(&mut cursor, 0, 0, 0).unwrap();
+        let peaks = read_scan_srm_v66(&mut cursor, 0, 0, size).unwrap();
         assert_eq!(peaks.len(), expected.len());
         for (peak, (mz, intensity)) in peaks.iter().zip(expected) {
             assert_eq!((peak.mz, peak.intensity), (f64::from(mz), intensity));
+        }
+    }
+
+    #[test]
+    fn read_scan_srm_v66_rejects_a_count_that_does_not_fit_the_record() {
+        // Two transitions, then only the count damaged: with 1 the second window would be read as a
+        // peak of m/z 200.1, with 3 the peaks as a window.
+        let record = |count: u32| {
+            let mut bytes = count.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&[0u8; 28]);
+            for mz in [100.0f32, 200.0] {
+                bytes.extend_from_slice(&(mz - 0.1).to_le_bytes());
+                bytes.extend_from_slice(&(mz + 0.1).to_le_bytes());
+            }
+            for mz in [100.0f32, 200.0] {
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+                bytes.extend_from_slice(&mz.to_le_bytes());
+                bytes.extend_from_slice(&42.0f32.to_le_bytes());
+            }
+            // the undecoded rest of the record
+            bytes.extend_from_slice(&[0u8; 160]);
+            let size = bytes.len() as u32;
+            read_scan_srm_v66(&mut Cursor::new(bytes), 0, 0, size)
+        };
+        assert_eq!(record(2).unwrap().len(), 2);
+        for count in [1, 3, 20] {
+            let error = record(count).unwrap_err();
+            assert!(matches!(error, Error::CorruptData(_)), "{count}: {error:?}");
         }
     }
 
@@ -1711,7 +1754,7 @@ mod tests {
         bytes.extend_from_slice(&42.0f32.to_le_bytes());
         bytes.extend_from_slice(&1u32.to_le_bytes()); // channel of peak two only
         let mut cursor = Cursor::new(bytes);
-        let error = read_scan_srm_v66(&mut cursor, 0, 0, 0).unwrap_err();
+        let error = read_scan_srm_v66(&mut cursor, 0, 0, 72).unwrap_err();
         assert!(
             matches!(error, Error::AllocationTooLarge { .. }),
             "got {error:?}"

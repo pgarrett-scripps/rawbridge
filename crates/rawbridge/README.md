@@ -312,6 +312,12 @@ placeholder selected ion there (the middle of the scan window, or the loss), and
 `rawbridge convert`; the library does not pass it on. The isolation window, activation and collision
 energy are returned as the file has them.
 
+A Thermo collision energy is normalized (NCE) when `collision_energy_is_normalized` is true: the scan's
+trailer states it, beside another number for the volts applied. `false` means electronvolts, or that
+the file does not say: the CID energies of ion traps (35) and the HCD energies of older instruments have
+no label, and most methods set them as normalized. A photodiode array detector's spectra are not returned;
+`ReadReport::excluded` counts them.
+
 ### MS level and spectrum type
 
 A SIM scan has MS level 1, so `Run::ms_level(1)` returns it among the survey scans.

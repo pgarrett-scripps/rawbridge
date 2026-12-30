@@ -227,7 +227,7 @@ class Spectrum:
         """The scanned m/z range (lower, upper)."""
     @property
     def filter_string(self) -> str | None:
-        """The Thermo filter string, or another vendor's description of the scan."""
+        """The Thermo filter string as msconvert writes it, or another vendor's description of the scan."""
     @property
     def mass_analyzer(self) -> MassAnalyzer | None:
         """The analyzer that recorded the spectrum; `None` when the file does not say."""
@@ -294,7 +294,10 @@ class Precursor:
         """Collision energy in eV, or normalized (see `collision_energy_is_normalized`)."""
     @property
     def collision_energy_is_normalized(self) -> bool:
-        """Whether `collision_energy` is a normalized collision energy (Thermo NCE)."""
+        """Whether `collision_energy` is a normalized collision energy (Thermo NCE).
+
+        False also when a Thermo file does not say: ion trap CID (35) and HCD of older instruments.
+        """
     @property
     def spectrum_ref(self) -> str | None:
         """The native id of the precursor's spectrum, for `Run.find`."""

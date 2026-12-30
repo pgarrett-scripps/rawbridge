@@ -270,9 +270,23 @@ IT-HCD-SPS conversion cells moved from fail to B.
    selected m/z 384.715 (the trailer's monoisotopic m/z) where msconvert writes 379.711 (pwiz
    resets a monoisotopic m/z outside the isolation window to the isolation m/z). LTQ Velos: 41 of
    85 MS2 differ: no isolation width (msconvert takes it from the instrument method), no
-   activation or collision energy, no precursor intensity, and the precursor scan is the master
+   precursor intensity, and the precursor scan is the master
    scan (scan 3, a zoom scan) where msconvert searches back to the survey scan (scan 2). None of
    these remain with `precursors = "msconvert"`.
 2. **SIM scans** (`include_sim = true`): LTQ Velos has 14 SIM scans that msconvert reports as
    chromatograms; the library returns them as spectra. `include_sim = false` matches msconvert and
    counts them in `ReadReport::excluded`.
+3. **Activation and energy**: the same as msconvert's for the same ion, with three exceptions. Proton
+   transfer (PTR), for which pwiz writes no term, is named; UVPD is `uvpd` where pwiz writes the general
+   "photodissociation"; and the collision energy of EThcD and ETciD is the supplemental step's, where pwiz
+   writes the ETD reaction time (123.04 ms in PXD070496) as electronvolts.
+4. **Charge of multiplexed scans** (MSX): none, since the trailer has one charge for all windows; pwiz
+   writes it for each.
+5. **PDA spectra** are left out and counted in `ReadReport::excluded`.
+
+`filter_string` is the string `rawbridge convert` writes, from the same function
+(`rawbridge_thermo::scan_filter`). The two IRMPD files of MSV000099804, which `convert` refuses, have none.
+
+SIM and SRM chromatograms of scans without centroids (ion-trap profile scans) are summed from the
+profile, by `convert` too, with a warning: no such file was compared with msconvert. The points of a profile
+add up to the scan's total ion current on every LTQ and LTQ Velos scan at hand.

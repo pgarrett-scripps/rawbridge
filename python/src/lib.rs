@@ -279,6 +279,8 @@ impl Precursor {
     }
 
     /// Whether `collision_energy` is a normalized collision energy (Thermo NCE).
+    ///
+    /// False also when a Thermo file does not say: ion trap CID (35) and HCD of older instruments.
     #[getter]
     fn collision_energy_is_normalized(&self) -> bool {
         self.0.collision_energy_is_normalized
@@ -515,7 +517,7 @@ impl Spectrum {
         self.meta.scan_window
     }
 
-    /// The Thermo filter string, or another vendor's description of the scan.
+    /// The Thermo filter string as msconvert writes it, or another vendor's description of the scan.
     #[getter]
     fn filter_string(&self) -> Option<&str> {
         self.meta.filter_string.as_deref()
