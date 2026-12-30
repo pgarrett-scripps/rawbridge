@@ -634,6 +634,10 @@ impl MscBackend {
                     precursor.collision_energy = None;
                 }
             }
+            // msconvert writes them times a factor of the scan
+            if let Some((tic, base_peak)) = list.unscaled_totals(index) {
+                (s.tic, s.base_peak_intensity) = (Some(tic), Some(base_peak));
+            }
         }
         #[cfg(feature = "bruker")]
         if self

@@ -388,6 +388,9 @@ pub struct Spectrum {
     /// `None`, like the base peak, for a timsTOF spectrum that is a part of its frame (a PASEF
     /// isolation window, or a single mobility scan): the file has the values of whole frames only.
     /// msconvert's mzML, and `rawbridge convert`'s, states those of the frame for each part.
+    ///
+    /// For Agilent Q-TOF files, like the base peak intensity, on the scale of the peaks: msconvert
+    /// multiplies both by a factor of the scan, also in the TIC chromatogram.
     pub tic: Option<f64>,
     /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
     /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
