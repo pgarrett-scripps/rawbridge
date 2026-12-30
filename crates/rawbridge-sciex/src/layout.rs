@@ -99,6 +99,8 @@ pub fn scans_without_charge_record(b: &[u8], scans: &[(u32, u32)]) -> usize {
 pub const SCAN_TYPE_Q1: u16 = 0;
 /// Scan type code of a precursor-ion scan (quadrupole; a fixed product m/z).
 pub const SCAN_TYPE_PRECURSOR_ION: u16 = 5;
+/// Scan type code of a product ion scan (quadrupole; a fixed precursor m/z).
+pub const SCAN_TYPE_PRODUCT_ION: u16 = 6;
 /// Scan type code of a constant neutral loss scan (quadrupole; a fixed loss).
 pub const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 /// Scan type code of an enhanced product ion scan (linear ion trap MS/MS of a selected ion).
@@ -440,7 +442,8 @@ pub struct ExperimentHeader {
     /// Number of mass ranges (u32 at 0xB0).
     pub range_count: u32,
     /// The experiment's fixed m/z (f64 at 0x2A): the product of a precursor-ion scan, the loss
-    /// of a neutral-loss scan.
+    /// of a neutral-loss scan, the precursor of a product-ion scan that is neither data-dependent
+    /// (a placeholder there) nor SWATH (another m/z inside the window, not its centre).
     pub fixed_mz: Option<f64>,
 }
 
@@ -452,6 +455,94 @@ pub fn parse_experiment_header(b: &[u8]) -> Option<ExperimentHeader> {
         range_count: le_u32(b, 0xB0)?,
         fixed_mz: le_f64(b, 0x2A).filter(|v| v.is_finite()),
     })
+}
+
+/// The number of acquisition methods in the file (`MethodSubtree/Method<n>`).
+pub fn method_count(cfb: &Cfb) -> usize {
+    cfb.entries
+        .iter()
+        .filter(|e| !e.is_stream)
+        .filter_map(|e| e.path.strip_prefix("MethodSubtree/Method"))
+        .filter(|rest| !rest.contains('/'))
+        .count()
+}
+
+/// `SampleSubtree/SampleTable`: u16 method count and u16 sample count at 0x28, then one 30-byte
+/// record per sample from 0x30 holding its sample number (u16 at 0) and method number (u16 at
+/// 0x16). Each sample's method, `None` for one whose record does not name a method; no table at all
+/// if its method count is not `methods` (MTBLS15115, MTBLS143). pwiz fails only such a sample's run
+/// (MTBLS15115 edited).
+pub fn sample_methods(b: &[u8], methods: usize) -> Option<Vec<Option<u32>>> {
+    let (nm, ns) = (usize::from(le_u16(b, 0x28)?), usize::from(le_u16(b, 0x2A)?));
+    if nm != methods {
+        return None;
+    }
+    Some(
+        (0..ns)
+            .map(|i| {
+                let at = 0x30 + 30 * i;
+                let (number, method) = (le_u16(b, at)?, le_u16(b, at + 0x16)?);
+                (usize::from(number) == i + 1 && (1..=nm).contains(&usize::from(method)))
+                    .then_some(u32::from(method))
+            })
+            .collect(),
+    )
+}
+
+/// One period of a method: its cycles of `experiments` records follow the earlier periods' in the
+/// scan index.
+#[derive(Clone, Copy, Debug)]
+pub struct Period {
+    /// Position of its first experiment in the method's list over all periods.
+    pub first_experiment: usize,
+    /// Its number of experiments.
+    pub experiments: usize,
+    /// Position of its first index record.
+    pub first_record: usize,
+}
+
+/// `PeriodStream`: cycles (u32 at 0x34) and experiments (u32 at 0x4A) of a period (MTBLS143 SGP:
+/// 10 x 1, 10 x 2 and 20 x 27; cycle time and duration in ms are the f64 before them).
+pub fn parse_period(b: &[u8]) -> Option<(usize, usize)> {
+    Some((le_u32(b, 0x34)? as usize, le_u32(b, 0x4A)? as usize))
+}
+
+/// The cycle (from 0, in its period) and the experiment (position in the method's list over all
+/// periods) of index record `record`; `None` without a period of its own that has experiments.
+pub fn place(periods: &[Period], record: usize) -> Option<(usize, usize)> {
+    let p = periods.iter().rfind(|p| p.first_record <= record)?;
+    let k = record - p.first_record;
+    let cycle = k.checked_div(p.experiments)?;
+    Some((cycle, p.first_experiment + k % p.experiments))
+}
+
+/// The isolation windows (start, end) of `SWATHMethod`, one per product-ion experiment: a u16 count
+/// at 0x26, then from 0x28 one 20-byte record per window: f64 start m/z, f64 end m/z, f32 collision
+/// energy spread. Observed on T24_WT_1_cj.wiff (65 windows, the same values as the sample log's
+/// "SWATH Exp" table). A method that is not SWATH has a table without windows: 38 bytes, ending
+/// before the count (Analyst TF), or 40 with count 0 (SCIEX OS 3.4).
+pub fn swath_windows(b: &[u8]) -> Result<Vec<[f64; 2]>, String> {
+    const FIRST: usize = 0x28;
+    const RECORD: usize = 20;
+    let n = le_u16(b, 0x26).map_or(0, usize::from);
+    if n == 0 && b.len() <= FIRST {
+        return Ok(Vec::new());
+    }
+    if n == 0 || b.len() != FIRST + n * RECORD {
+        return Err(format!(
+            "SWATHMethod table of {} bytes for {n} windows is not the verified layout",
+            b.len()
+        ));
+    }
+    (0..n)
+        .map(|k| {
+            let at = FIRST + k * RECORD;
+            match (le_f64(b, at), le_f64(b, at + 8)) {
+                (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && lo < hi => Ok([lo, hi]),
+                _ => Err(format!("SWATH window {}: bad isolation range", k + 1)),
+            }
+        })
+        .collect()
 }
 
 /// One segment of a grid scan: m/z from `first` in steps of `step`; a point's intensity is its

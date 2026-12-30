@@ -17,13 +17,13 @@ use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
-    IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
+    IndexRecord, MassRange, Period, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
     SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_ENHANCED_RESOLUTION,
-    SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
-    decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
-    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
-    parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
-    scans_without_charge_record, utf16_runs,
+    SCAN_TYPE_MRM, SCAN_TYPE_PRODUCT_ION, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT,
+    STREAM_PREAMBLE, decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing,
+    method_count, method_dir, parse_device_channels, parse_device_data, parse_experiment_header,
+    parse_index, parse_period, parse_smrm_window_s, parse_windows, precursor_slot, sample_methods,
+    sample_strings, scans_without_charge_record, swath_windows, utf16_runs,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -133,10 +133,6 @@ pub(crate) enum GridScan {
 const SCAN_TYPE_PRECURSOR_ION: u16 = 5;
 const SCAN_TYPE_NEUTRAL_LOSS: u16 = 7;
 
-/// Scan type code of a product ion scan (MTBLS15115 methods 4 and 5; pwiz: MSn spectrum with
-/// the fixed precursor).
-const SCAN_TYPE_PRODUCT_ION: u16 = 6;
-
 /// pwiz's isolation window offsets (m/z either side of the precursor) at the method's Q1
 /// resolution setting: 1.0 at 0, 0.5 at 1, 0.25 at 2, 2.0 at 3. For any other pwiz writes -0.5; here the
 /// width is left out with a warning.
@@ -171,16 +167,25 @@ pub(crate) struct GridSpectrum {
 /// The pwiz points of a grid scan. A point's m/z is the grid value rounded to 0.01 (but see
 /// `shift`), its intensity count x segment scale. A zero point goes on either side of every run of
 /// points, but not before the first or after the last (the decoder's rule).
-pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, String> {
+///
+/// `as_stored` gives the grid values themselves, without msconvert's rounding and shift.
+pub(crate) fn grid_spectrum(
+    bytes: &[u8],
+    as_stored: bool,
+) -> std::result::Result<GridSpectrum, String> {
     let g = decode_grid_scan(bytes)?;
     // pwiz cuts the first segment's start to three decimals and counts every point from there: a
     // start stored just below its value (607.4399999999999) puts the whole scan 0.001 low
     // (PXD001824: 112881 of 1062432 points, all of them in such scans; every EPI scan of PXD022088).
     let start = g.segments.first().map_or(0.0, |s| s.first * 1000.0);
     let shift = (start.trunc() - start.round()) / 1000.0;
+    let msconvert = |m: f64| {
+        let m = (m * 100.0).round() / 100.0 + shift;
+        (m * 1000.0).round() / 1000.0
+    };
     let at = |k: u64| -> Option<f64> {
-        let m = (g.at(k)?.0 * 100.0).round() / 100.0 + shift;
-        Some((m * 1000.0).round() / 1000.0)
+        let m = g.at(k)?.0;
+        Some(if as_stored { m } else { msconvert(m) })
     };
     // pwiz takes the intensity scale of the next segment once a point lies above that segment's
     // start, but moves on by one segment per point only: the first point after a segment without
@@ -199,7 +204,11 @@ pub(crate) fn grid_spectrum(bytes: &[u8]) -> std::result::Result<GridSpectrum, S
             intensity.push(0.0);
         }
         let m = at(k).ok_or_else(|| format!("point at step {k} lies past the grid"))?;
-        if g.segments.get(segment + 1).is_some_and(|s| m > s.first) {
+        let compared = if as_stored { msconvert(m) } else { m };
+        if g.segments
+            .get(segment + 1)
+            .is_some_and(|s| compared > s.first)
+        {
             segment += 1;
         }
         let v = f64::from(count) * g.segments[segment].scale;
@@ -457,16 +466,12 @@ fn open_swath(
     // Data-dependent (IDA): a `DDE` method storage and a SWATHMethod table with no windows:
     // 38 bytes ending before the count (TripleTOF 5600+ and 6600, Analyst TF) or 40 with count
     // 0 at 0x26 (ZenoTOF 7600, SCIEX OS 3.4).
-    let no_windows = table.len() <= 0x28 && table.get(0x26..0x28).is_none_or(|c| c == [0, 0]);
+    let windows = swath_windows(&table).map_err(unsupported)?;
+    let no_windows = windows.is_empty();
     let data_dependent = has_entry(cfb, &format!("{mdir}/DDE")) && no_windows;
     // Neither: each product-ion experiment has its own precursor in its header (PXD002537,
     // TripleTOF 6600, Analyst TF 1.7: 50 precursors).
     let fixed_precursors = !data_dependent && no_windows;
-    let windows = if data_dependent || fixed_precursors {
-        Vec::new()
-    } else {
-        parse_swath_windows(&table)?
-    };
     if !data_dependent && !fixed_precursors && windows.len() + 1 != experiments {
         return Err(unsupported(format!(
             "the SWATH table lists {} windows for {} product-ion experiments",
@@ -571,7 +576,7 @@ fn open_swath(
             // The window's collision energy as an absolute value: fixed, or the per-window value
             // that rolling collision energy stores (PXD066161: 22.079 on window 1, as pwiz); the
             // SWATH table's spread is not reported.
-            let (lo, hi, _ces) = windows[i - 1];
+            let [lo, hi] = windows[i - 1];
             // As the f32 widened, not its shortest decimal (W6 window 1: 22.07931137085).
             (
                 Some((lo, hi)),
@@ -623,57 +628,6 @@ fn open_swath(
         },
         starts,
     ))
-}
-
-/// `SWATHMethod`: a u16 window count at 0x26, then from 0x28 one 20-byte record per window:
-/// f64 start m/z, f64 end m/z, f32 collision energy spread. Observed on T24_WT_1_cj.wiff (65
-/// windows, the same values as the sample log's "SWATH Exp" table).
-fn parse_swath_windows(b: &[u8]) -> Result<Vec<(f64, f64, f32)>> {
-    const FIRST: usize = 0x28;
-    const RECORD: usize = 20;
-    let n = le_u16(b, 0x26).map_or(0, usize::from);
-    if n == 0 || b.len() != FIRST + n * RECORD {
-        return Err(unsupported(format!(
-            "SWATHMethod table of {} bytes for {n} windows is not the verified layout",
-            b.len()
-        )));
-    }
-    (0..n)
-        .map(|k| {
-            let at = FIRST + k * RECORD;
-            match (le_f64(b, at), le_f64(b, at + 8), le_f32(b, at + 16)) {
-                (Some(lo), Some(hi), Some(ces)) if lo.is_finite() && hi.is_finite() && lo < hi => {
-                    Ok((lo, hi, ces))
-                }
-                _ => Err(malformed(format!(
-                    "SWATH window {}: bad isolation range",
-                    k + 1
-                ))),
-            }
-        })
-        .collect()
-}
-
-/// `SampleSubtree/SampleTable`: u16 method count and u16 sample count at 0x28, then one 30-byte
-/// record per sample from 0x30 holding its sample number (u16 at 0) and method number (u16 at
-/// 0x16). Each sample's method, `None` for one whose record does not name a method; no table at all
-/// if its method count is not `methods` (MTBLS15115, MTBLS143). pwiz fails only such a sample's run
-/// (MTBLS15115 edited).
-fn parse_sample_table(b: &[u8], methods: usize) -> Option<Vec<Option<u32>>> {
-    let (nm, ns) = (usize::from(le_u16(b, 0x28)?), usize::from(le_u16(b, 0x2A)?));
-    if nm != methods {
-        return None;
-    }
-    Some(
-        (0..ns)
-            .map(|i| {
-                let at = 0x30 + 30 * i;
-                let (number, method) = (le_u16(b, at)?, le_u16(b, at + 0x16)?);
-                (usize::from(number) == i + 1 && (1..=nm).contains(&usize::from(method)))
-                    .then_some(u32::from(method))
-            })
-            .collect(),
-    )
 }
 
 /// Each sample's start as the decoder reports it.
@@ -1039,23 +993,17 @@ impl WiffFile {
 
         // Acquisition methods: one per group of samples, each sample naming its own in
         // `SampleTable`.
-        let methods = cfb
-            .entries
-            .iter()
-            .filter(|e| !e.is_stream)
-            .filter_map(|e| e.path.strip_prefix("MethodSubtree/Method"))
-            .filter(|rest| !rest.contains('/'))
-            .count();
-        let sample_methods = if methods == 1 {
+        let methods = method_count(&cfb);
+        let named = if methods == 1 {
             None
         } else {
             let table = read_stream(&cfb, &mut f, path, "SampleSubtree/SampleTable")
                 .ok_or_else(|| malformed(format!("{methods} methods and no SampleTable")))?;
-            Some(parse_sample_table(&table, methods).ok_or_else(|| {
+            Some(sample_methods(&table, methods).ok_or_else(|| {
                 unsupported("SampleTable is not the verified layout (u16 method and sample counts at 0x28, 30-byte records from 0x30)")
             })?)
         };
-        let method = sample_methods
+        let method = named
             .as_ref()
             .map_or(Some(1), |m| m.get(run).copied().flatten())
             .ok_or_else(|| {
@@ -1376,7 +1324,12 @@ impl WiffFile {
     }
 
     /// The EPI grid scan of index record `record` of `sample`.
-    pub(crate) fn grid(&self, sample: &Sample, record: usize) -> Result<GridSpectrum> {
+    pub(crate) fn grid(
+        &self,
+        sample: &Sample,
+        record: usize,
+        as_stored: bool,
+    ) -> Result<GridSpectrum> {
         let r = sample
             .index
             .get(record)
@@ -1385,7 +1338,7 @@ impl WiffFile {
             .scan_data
             .open()?
             .read(sample.scan_base + u64::from(r.offset), r.byte_len)?;
-        grid_spectrum(&buf).map_err(|e| {
+        grid_spectrum(&buf, as_stored).map_err(|e| {
             malformed(format!(
                 "sample {} record {}: {e}",
                 sample.number,
@@ -1397,11 +1350,7 @@ impl WiffFile {
     /// The cycle (from 0, in its period) and the experiment (position in `experiments`) of index
     /// record `record`.
     pub(crate) fn place(&self, record: usize) -> (usize, usize) {
-        let Some(p) = self.periods.iter().rfind(|p| p.first_record <= record) else {
-            return (0, 0);
-        };
-        let k = record - p.first_record;
-        (k / p.experiments, p.first_experiment + k % p.experiments)
+        rawbridge_sciex::layout::place(&self.periods, record).unwrap_or((0, 0))
     }
 
     /// The cycle of index record `record` (from 0), its position among the data-dependent
@@ -1696,23 +1645,6 @@ fn data_end(index: &[IndexRecord]) -> u64 {
         .unwrap_or(0)
 }
 
-/// One period of a method: its cycles of `experiments` records follow the earlier periods' in the
-/// scan index.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Period {
-    /// Position of its first experiment in the method's list over all periods.
-    first_experiment: usize,
-    experiments: usize,
-    /// Position of its first index record.
-    first_record: usize,
-}
-
-/// `PeriodStream`: cycles (u32 at 0x34) and experiments (u32 at 0x4A) of a period (MTBLS143 SGP:
-/// 10 x 1, 10 x 2 and 20 x 27; cycle time and duration in ms are the f64 before them).
-fn parse_period(b: &[u8]) -> Option<(usize, usize)> {
-    Some((le_u32(b, 0x34)? as usize, le_u32(b, 0x4A)? as usize))
-}
-
 /// The MRM experiments of a method (one record each per cycle), or why it is refused. Each
 /// experiment has its own polarity (negative MRM: ZEN22807392, MTBLS15115, MTBLS143; polarity
 /// switching between experiments: MTBLS14720 e11.wiff) and may be scheduled.
@@ -1725,15 +1657,13 @@ fn open_mrm(
     in_first_period: usize,
 ) -> Result<(Layout, Vec<Experiment>, Vec<Option<String>>)> {
     let count = exp_dirs.len();
-    // The decoder describes the first period's experiments.
-    let (mut ranges, starts) = decoder_view(path, method)?;
-    if ranges.len() != in_first_period {
+    let (ranges, starts) = decoder_view(path, method)?;
+    if ranges.len() != count {
         return Err(malformed(format!(
-            "the decoder reports {} experiments, the method's first period holds {in_first_period}",
+            "the decoder reports {} experiments, the method holds {count}",
             ranges.len()
         )));
     }
-    ranges.resize(count, Vec::new());
     let mut layout = None;
     let mut out = Vec::with_capacity(count);
     let mut scan_types = Vec::with_capacity(count);
@@ -2298,11 +2228,11 @@ mod tests {
             b.extend_from_slice(&0f32.to_le_bytes());
         }
         assert_eq!(
-            parse_swath_windows(&b).unwrap(),
-            vec![(399.5, 406.5, 0.0), (405.5, 412.5, 0.0)]
+            swath_windows(&b).unwrap(),
+            vec![[399.5, 406.5], [405.5, 412.5]]
         );
         b.push(0);
-        assert!(parse_swath_windows(&b).is_err());
+        assert!(swath_windows(&b).is_err());
     }
 
     #[test]

@@ -628,3 +628,284 @@ fn each_experiment_has_its_own_windows() {
     );
     assert!(ds.warnings().is_empty(), "{:?}", ds.warnings());
 }
+
+/// One cycle of a TOF survey and two product ion experiments whose headers hold m/z 69.015 and
+/// 93.412, with `more` streams beside: the two product ion spectra and the warnings.
+fn tof_products(more: &[(&str, Vec<u8>)]) -> (Vec<rawbridge_core::Spectrum>, Vec<String>) {
+    let base = "MethodSubtree/Method1/DeviceMethod0/Period0";
+    let mut counts = vec![0xFF; 4];
+    counts.extend_from_slice(&1000u32.to_le_bytes());
+    counts.push(0x05);
+    let (scan, spans) = scan_file(&[counts.clone(), counts.clone(), counts]);
+    let records: Vec<_> = spans
+        .iter()
+        .map(|s| (s.0, s.1, 250.0, 5.0, 5.0, 1000.0))
+        .collect();
+    let mut calibration = preamble();
+    for v in [0.5f64, 1.0] {
+        calibration.extend_from_slice(&v.to_le_bytes());
+    }
+    calibration.extend_from_slice(&0u32.to_le_bytes());
+    calibration.extend_from_slice(&3u32.to_le_bytes());
+    for _ in 0..3 {
+        calibration.extend_from_slice(&0.5f64.to_le_bytes());
+        calibration.extend_from_slice(&2.0f64.to_le_bytes());
+        calibration.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let mut tdc = preamble();
+    tdc.extend_from_slice(&0.025f64.to_le_bytes());
+    let mut owned = vec![
+        ("SampleSubtree/Sample1/Idx".to_string(), index(&records)),
+        (
+            "SampleSubtree/Sample1/TOFCalibrationData".into(),
+            calibration,
+        ),
+        ("SampleSubtree/Sample1/TDCInfo".into(), tdc),
+    ];
+    for (i, scan_type, mz) in [(0, 8, 0.0f64), (1, 9, 69.015), (2, 9, 93.412)] {
+        let mut header = experiment_header(scan_type, 1, 0);
+        header[0x2A..0x32].copy_from_slice(&mz.to_le_bytes());
+        // one TDC bin per stored step
+        let mut header_ex = vec![0u8; 0x40];
+        header_ex[0x38] = 1;
+        owned.push((format!("{base}/Experiment{i}/ExperimentHeader"), header));
+        owned.push((
+            format!("{base}/Experiment{i}/ExperimentHeaderEx"),
+            header_ex,
+        ));
+    }
+    let mut streams = sample_streams();
+    streams.extend(owned.iter().map(|(p, b)| (p.as_str(), b.clone())));
+    streams.extend(more.iter().cloned());
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = tmp.path().join("products.wiff");
+    std::fs::write(&wiff, compound_file(&streams)).unwrap();
+    std::fs::write(tmp.path().join("products.wiff.scan"), scan).unwrap();
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let products = [1, 2].map(|i| ds.read_spectrum(0, i).unwrap());
+    (products.to_vec(), ds.warnings().to_vec())
+}
+
+const SWATH_TABLE: &str = "MethodSubtree/Method1/DeviceMethod0/SWATHMethod";
+
+fn swath_table(windows: &[[f64; 2]]) -> Vec<u8> {
+    let mut b = vec![0u8; 0x26];
+    b.extend_from_slice(&(windows.len() as u16).to_le_bytes());
+    for [low, high] in windows {
+        b.extend_from_slice(&low.to_le_bytes());
+        b.extend_from_slice(&high.to_le_bytes());
+        b.extend_from_slice(&15f32.to_le_bytes());
+    }
+    b
+}
+
+/// The m/z in the header of a SWATH experiment is not the centre of its window (MTBLS851:
+/// 69.01508 for 65 to 90): the window is in `SWATHMethod`.
+#[test]
+fn a_swath_precursor_is_the_centre_of_its_window() {
+    let table = swath_table(&[[65.0, 90.0], [89.0, 115.0]]);
+    let (s, warnings) = tof_products(&[(SWATH_TABLE, table)]);
+    assert_eq!(s[0].precursor_mz, Some(77.5));
+    assert_eq!(s[0].isolation_window_mz, Some([65.0, 90.0]));
+    assert_eq!(s[1].precursor_mz, Some(102.0));
+    assert_eq!(s[1].isolation_window_mz, Some([89.0, 115.0]));
+    assert_eq!(s[0].extra["data_independent"], true);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// Windows that cannot be given to the experiments leave the precursor unknown, with a warning.
+#[test]
+fn an_unusable_swath_table_is_said() {
+    let mut cut = swath_table(&[[65.0, 90.0], [89.0, 115.0]]);
+    cut.pop();
+    for table in [swath_table(&[[65.0, 90.0]]), cut] {
+        let (s, warnings) = tof_products(&[(SWATH_TABLE, table)]);
+        assert_eq!((s[0].precursor_mz, s[1].precursor_mz), (None, None));
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("SWATH"),
+            "{warnings:?}"
+        );
+    }
+}
+
+/// Without windows the header holds the precursor the method fixes (PXD002537), except in a
+/// data-dependent method, where it is a placeholder (1, 2, 3 in PXD028735).
+#[test]
+fn a_fixed_precursor_is_that_of_the_header() {
+    let none = || (SWATH_TABLE, vec![0u8; 0x26]);
+    let (s, _) = tof_products(&[none()]);
+    assert_eq!(s[0].precursor_mz, Some(69.015));
+    assert_eq!(s[0].isolation_window_mz, None);
+    assert!(!s[0].extra.contains_key("data_independent"));
+    let dde = "MethodSubtree/Method1/DeviceMethod0/DDE/DDEMethod";
+    let (s, _) = tof_products(&[none(), (dde, vec![0u8; 8])]);
+    assert_eq!(s[0].precursor_mz, None);
+}
+
+/// A method of two periods, of one precursor ion experiment and of a precursor ion and a neutral
+/// loss one, recorded for 2 and 2 whole cycles and one more record (MTBLS143 has three such
+/// periods). The scan index holds one period after the other; `PeriodStream` has their cycles.
+#[test]
+fn a_scan_belongs_to_the_experiment_of_its_period() {
+    let period = |cycles: u32, experiments: u32| {
+        let mut b = vec![0u8; 0x4E];
+        b[0x34..0x38].copy_from_slice(&cycles.to_le_bytes());
+        b[0x4A..].copy_from_slice(&experiments.to_le_bytes());
+        b
+    };
+    let header = |scan_type, mz: f64| {
+        let mut b = experiment_header(scan_type, 1, 0);
+        b[0x2A..0x32].copy_from_slice(&mz.to_le_bytes());
+        b
+    };
+    let base = "MethodSubtree/Method1/DeviceMethod0";
+    let names = [
+        format!("{base}/Period1/Experiment0/ExperimentHeader"),
+        format!("{base}/Period1/Experiment1/ExperimentHeader"),
+        format!("{base}/Period0/PeriodStream"),
+        format!("{base}/Period1/PeriodStream"),
+    ];
+    let content = [
+        header(5, 369.35),
+        header(7, 141.0),
+        period(2, 1),
+        period(5, 2),
+    ];
+    let more: Vec<_> = names.iter().map(String::as_str).zip(content).collect();
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = write_grid(tmp.path(), &[(5, 184.1)], 7, &more);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    let got: Vec<_> = (0..ds.len() as u64)
+        .map(|i| {
+            let s = ds.read_spectrum(0, i).unwrap();
+            let id = s.native_id.unwrap();
+            let mz = |key| s.extra.get(key).and_then(serde_json::Value::as_f64);
+            (
+                id.strip_prefix("sample=1 period=1 ").unwrap().to_string(),
+                mz("product_mz"),
+                mz("neutral_loss_mz"),
+            )
+        })
+        .collect();
+    let scan = |id: &str, product, loss| (id.to_string(), product, loss);
+    assert_eq!(
+        got,
+        [
+            scan("cycle=1 experiment=1", Some(184.1), None),
+            scan("cycle=2 experiment=1", Some(184.1), None),
+            scan("cycle=1 experiment=2", Some(369.35), None),
+            scan("cycle=1 experiment=3", None, Some(141.0)),
+            scan("cycle=2 experiment=2", Some(369.35), None),
+            scan("cycle=2 experiment=3", None, Some(141.0)),
+        ]
+    );
+    let warnings = ds.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("last cycle is incomplete"),
+        "{warnings:?}"
+    );
+
+    // Without the plan no scan can be given to its experiment.
+    let wiff = write_grid(tmp.path(), &[(5, 184.1)], 7, &more[..2]);
+    let ds = SciexDataset::open(&wiff).unwrap();
+    assert_eq!(ds.len(), 0);
+    assert!(
+        ds.warnings().iter().any(|w| w.contains("PeriodStream")),
+        "{:?}",
+        ds.warnings()
+    );
+}
+
+/// `samples` of one point each, each given with the method number its record in `SampleTable` holds,
+/// and `methods` of one quadrupole experiment each, as (scan type, fixed m/z).
+fn write_methods(dir: &Path, methods: &[(u16, f64)], samples: &[u16]) -> std::path::PathBuf {
+    let mut body = (-2i32).to_le_bytes().to_vec();
+    body.extend_from_slice(&1u32.to_le_bytes());
+    for v in [100.0f64, 200.0, 1.0, 1.0] {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend_from_slice(&1u32.to_le_bytes());
+    body.push(0x50);
+    let mut scan = vec![0u8; 0x2C - 24];
+    let mut table = vec![0u8; 0x30];
+    table[0x28..0x2A].copy_from_slice(&(methods.len() as u16).to_le_bytes());
+    table[0x2A..0x2C].copy_from_slice(&(samples.len() as u16).to_le_bytes());
+    let mut owned = Vec::new();
+    for (number, &method) in (1u16..).zip(samples) {
+        scan.extend_from_slice(&0x1111_1111u32.to_le_bytes());
+        scan.extend_from_slice(&[0; 4]);
+        scan.extend_from_slice(&u32::from(number).to_le_bytes());
+        scan.extend_from_slice(&[0; 12]);
+        scan.extend_from_slice(&body);
+        let mut record = [0u8; 30];
+        record[..2].copy_from_slice(&number.to_le_bytes());
+        record[0x16..0x18].copy_from_slice(&method.to_le_bytes());
+        table.extend_from_slice(&record);
+        owned.push((
+            format!("SampleSubtree/Sample{number}/Idx"),
+            index(&[(0, body.len() as u32, 100.0, 5.0, 0.0, 0.0)]),
+        ));
+    }
+    owned.push(("SampleSubtree/SampleTable".into(), table));
+    for (number, &(scan_type, mz)) in (1..).zip(methods) {
+        let mut header = experiment_header(scan_type, 1, 0);
+        header[0x2A..0x32].copy_from_slice(&mz.to_le_bytes());
+        let method = format!("MethodSubtree/Method{number}/DeviceMethod0");
+        owned.push((
+            format!("{method}/Period0/Experiment0/ExperimentHeader"),
+            header,
+        ));
+    }
+    let mut streams = sample_streams();
+    streams.retain(|(path, _)| *path != "SampleSubtree/SampleTable");
+    streams.extend(owned.iter().map(|(p, b)| (p.as_str(), b.clone())));
+    let wiff = dir.join("methods.wiff");
+    std::fs::write(&wiff, compound_file(&streams)).unwrap();
+    std::fs::write(dir.join("methods.wiff.scan"), scan).unwrap();
+    wiff
+}
+
+/// A Q1 scan method and a product ion scan method (MTBLS15115 has seven methods): each sample is
+/// described by its own, whichever one the file is opened with.
+#[test]
+fn each_sample_is_described_by_its_own_method() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = write_methods(tmp.path(), &[(0, 0.0), (6, 150.0)], &[1, 2, 1]);
+    for method in [1, 2] {
+        let mut ds = SciexDataset::open_method(&wiff, method).unwrap();
+        let got = [0, 1, 2].map(|run| {
+            let s = ds.read_spectrum(run, 0).unwrap();
+            let kind = s.extra["scan_type"].as_str().unwrap().to_string();
+            (s.ms_level, s.precursor_mz, kind)
+        });
+        let q1 = || (1, None, "Q1 scan".to_string());
+        assert_eq!(got, [q1(), (2, Some(150.0), "product ion".into()), q1()]);
+        let levels: Vec<_> = ds.runs().into_iter().map(|r| r.ms_levels).collect();
+        assert_eq!(levels, [vec![1], vec![2], vec![1]]);
+        assert!(ds.warnings().is_empty(), "{:?}", ds.warnings());
+    }
+}
+
+/// A sample whose method cannot be told is refused, the others are read. With one method in the
+/// file there is nothing to tell.
+#[test]
+fn a_sample_of_an_unknown_method_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wiff = write_methods(tmp.path(), &[(0, 0.0), (6, 150.0)], &[1, 99, 2]);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    assert_eq!(ds.read_spectrum(0, 0).unwrap().ms_level, 1);
+    assert_eq!(ds.read_spectrum(2, 0).unwrap().ms_level, 2);
+    let e = ds.read_spectrum(1, 0).unwrap_err().to_string();
+    assert!(e.contains("method") && e.contains("sample 2"), "{e}");
+    assert_eq!(ds.len(), 2);
+    let warnings = ds.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("sample 2"),
+        "{warnings:?}"
+    );
+
+    let wiff = write_methods(tmp.path(), &[(6, 150.0)], &[1, 99]);
+    let mut ds = SciexDataset::open(&wiff).unwrap();
+    assert_eq!(ds.read_spectrum(1, 0).unwrap().precursor_mz, Some(150.0));
+    assert!(ds.warnings().is_empty(), "{:?}", ds.warnings());
+}

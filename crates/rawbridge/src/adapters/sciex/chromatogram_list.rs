@@ -207,7 +207,7 @@ impl ChromatogramListABI {
                     if s.index[i].byte_len == 0 {
                         0.0
                     } else {
-                        self.wiff.grid(s, i)?.base_peak.map_or(0.0, |b| b.0)
+                        self.wiff.grid(s, i, false)?.base_peak.map_or(0.0, |b| b.0)
                     }
                 } else {
                     f64::from(row.iter().copied().fold(0.0f32, f32::max))

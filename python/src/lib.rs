@@ -496,8 +496,8 @@ impl Spectrum {
     }
 
     /// Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part
-    /// of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the
-    /// values of whole frames only.
+    /// of a timsTOF frame (a PASEF isolation window, a single mobility scan) or a drift
+    /// or SONAR bin of a Waters scan: the file has the values of the whole only.
     #[getter]
     fn tic(&self) -> Option<f64> {
         self.meta.tic
@@ -812,6 +812,10 @@ impl Run {
     ///
     /// SRM data are chromatograms unless a setting of the vendor says otherwise, so such a run
     /// can have no spectra at all.
+    ///
+    /// A Thermo SRM transition measured in both polarities has one chromatogram for each.
+    /// msconvert puts the negative scans in the positive one as well: add the points of the
+    /// negative chromatogram of the same `precursor_mz` and `product_mz`, and sort by time.
     fn chromatograms(run: Bound<'_, Self>) -> PyResult<Chromatograms> {
         let count = |run: &rawbridge::Run| Ok(run.chromatograms()?.len());
         let len = run.get().read(run.py(), count)?;

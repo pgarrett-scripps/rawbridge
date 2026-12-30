@@ -406,6 +406,7 @@ impl Settings {
             }
             Format::SciexWiff | Format::SciexWiff2 => {
                 c.srm_as_spectra = self.sciex.srm_as_spectra;
+                c.beyond_pwiz = true;
             }
             Format::MzML | Format::MzMLb => c.beyond_pwiz = true,
             Format::Agilent => {

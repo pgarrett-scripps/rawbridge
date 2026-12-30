@@ -244,6 +244,9 @@ pub struct Precursor {
     /// UIMF, which records no isolation; and precursor ion and constant neutral loss scans, which have
     /// no isolation target either. msconvert's mzML, and `rawbridge convert`'s, has a placeholder
     /// there: the middle of that range, the product ion or the loss.
+    ///
+    /// For a data-independent scan of a narrower window (SCIEX SWATH) it is the centre of the
+    /// isolation window, not the m/z of an ion.
     pub selected_mz: Option<f64>,
     /// Isolation window target m/z.
     pub isolation_target_mz: Option<f64>,
@@ -388,10 +391,17 @@ pub struct Spectrum {
     /// `None`, like the base peak, for a timsTOF spectrum that is a part of its frame (a PASEF
     /// isolation window, or a single mobility scan): the file has the values of whole frames only.
     /// msconvert's mzML, and `rawbridge convert`'s, states those of the frame for each part.
+    /// `None` too for a single drift or SONAR bin of a Waters scan, for the same reason.
+    ///
+    /// For Agilent Q-TOF files, like the base peak intensity, on the scale of the peaks: msconvert
+    /// multiplies both by a factor of the scan, also in the TIC chromatogram.
     pub tic: Option<f64>,
     /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
     /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
     /// read or all have intensity 0. From before denoising, like `tic`.
+    ///
+    /// Waters lock mass functions: MassLynx leaves the lock mass peak out of the base peak it stores,
+    /// so a more intense peak can be among the peaks.
     pub base_peak_mz: Option<f64>,
     /// Base peak intensity. From before denoising, like `tic`.
     pub base_peak_intensity: Option<f64>,

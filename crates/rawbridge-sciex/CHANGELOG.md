@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Each sample of a file with several methods is described by its own (`SampleTable`), as msconvert does. All
+  were described by the first, so a product ion sample could be read as MS1 (MTBLS15115: 7 samples, 7 methods). A
+  sample whose method the file does not name is refused, with a warning. `open_method` now only chooses the
+  method that `vendor_metadata` describes.
+- Product ion scans of a quadrupole (scan type 6) are read, with the precursor m/z the method fixes. They
+  were left out with a warning.
+- The scans of a method of several periods belong to the experiments of their own period, numbered through all
+  periods, as msconvert writes them. Every scan was given to an experiment of the first period, with its scan
+  type, polarity and fixed m/z (MTBLS143 SGP: 30 experiments in three periods, all read as experiment 1). When
+  the file does not say which scans belong to each period, no spectrum is listed, with a warning.
+- `precursor_mz` of a SWATH scan is the centre of its isolation window, which `isolation_window_mz` now
+  gives. It was the m/z in the experiment's header, which is not the centre (MTBLS851: 69.015 for 65 to 90). A
+  window table that cannot be used leaves it out, with a warning.
+- The m/z in the header of a data-dependent experiment is no longer given as the precursor of a run without
+  precursor table: it is a placeholder. `extra["data_independent"]` is only on SWATH scans; scans of a fixed
+  precursor had it too.
 - A precursor ion scan has no `precursor_mz`: the m/z it holds fixed is that of the product, and stays in
   `extra` as `product_mz`. The product was reported as the precursor.
 - A charge table (`DDERealTimeDataEx`) that is cut short keeps the charges of its whole records; one missing byte

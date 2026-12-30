@@ -1479,22 +1479,38 @@ impl RawFileReader {
             Some((self.scan_index.get(idx)?, self.scan_event_at(idx)?))
         });
         let (entry, event) = scan.ok_or("no scan index entry or scan event")?;
-        let precision = self.run_header.filter_mass_precision;
-        if precision > MAX_FILTER_PRECISION {
-            return Err(format!("implausible filter mass precision {precision}"));
-        }
         let faims_cv = self
             .scan_trailer(scan_number)
             .filter(|t| t.faims_voltage_on == Some(true))
             .and_then(|t| t.faims_cv);
-        crate::scan_filter::render(
-            event,
-            entry.is_lcq_packet(),
-            precision as usize,
-            faims_cv,
-            doubt,
-            out,
-        )
+        self.render_event_filter(event, entry.is_lcq_packet(), faims_cv, doubt, out)
+    }
+
+    /// The filter string of an event of [`Self::scan_event_templates`], also of one no scan was
+    /// recorded for; the arguments and the error are those of [`Self::render_scan_filter`].
+    pub fn render_template_filter(
+        &self,
+        event: &ScanEvent,
+        doubt: &mut dyn FnMut(&'static str, &str),
+        out: &mut String,
+    ) -> std::result::Result<(), String> {
+        self.render_event_filter(event, false, None, doubt, out)
+    }
+
+    fn render_event_filter(
+        &self,
+        event: &ScanEvent,
+        lcq: bool,
+        faims_cv: Option<f64>,
+        doubt: &mut dyn FnMut(&'static str, &str),
+        out: &mut String,
+    ) -> std::result::Result<(), String> {
+        out.clear();
+        let precision = self.run_header.filter_mass_precision;
+        if precision > MAX_FILTER_PRECISION {
+            return Err(format!("implausible filter mass precision {precision}"));
+        }
+        crate::scan_filter::render(event, lcq, precision as usize, faims_cv, doubt, out)
     }
 
     /// Source CID energy (eV) from this scan's trailer, or from its explicitly

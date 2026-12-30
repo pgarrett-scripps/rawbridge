@@ -51,8 +51,16 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Changed
 
+- **Thermo SRM in both polarities is written as msconvert writes it:** the negative chromatograms come first, and a positive
+  chromatogram also has the negative scans of its transition. The library keeps the polarities apart; `Run::chromatograms`
+  says how to get msconvert's. The warning that negative SRM was not compared is gone.
+- **Thermo SRM: a transition no scan was recorded for,** in a run stopped early, has an empty chromatogram, as in msconvert.
+  It was left out.
 - **Library: pump pressure and flow of SCIEX runs have the unit the file states:** `psi`, `bar`, nanoliters per minute. They had
   msconvert's pascal and microliters per minute beside numbers in psi and nL/min. `rawbridge convert` still writes those.
+- **Library: SCIEX ion trap and quadrupole scans have the m/z the file states.** Where the m/z range starts at a value stored
+  just below a multiple of 0.001, every point and the base peak were 0.001 low, as msconvert writes them. `rawbridge convert`
+  still does.
 - **SCIEX: a precursor charge table that is cut short keeps its whole records,** with a warning that says how many scans lack
   their charge. Every charge of the run was missing without a word, also in the output of `rawbridge convert`.
 - **Library: `SciexSettings::sim_as_spectra` and `ignore_zero_intensity_points` are gone.** The first did nothing on any SCIEX
@@ -93,12 +101,20 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
     minute, a pressure in bar was given in pascal, and mAU was called absorbance units.
   - The collision energy of an MRM scan or transition is `None` when the file does not say it. It was 0.
   - A read without peaks has the base peak of an ion mobility spectrum.
+  - `tic` and `base_peak_intensity` of a Q-TOF spectrum are on the scale of its peaks. They were times a factor of the
+    scan, up to 9 for MS/MS, which msconvert applies.
 - **timsTOF: large imaging runs open.** A `Frames` table of more than about 1.05 million frames (TSF) or 710,000 (TDF) was
   refused; the limit on metadata now grows with the size of the file.
 - **timsTOF: in-source and broad-band CID (`ScanMode` 3 to 5 of a TDF) are written as in-source CID,** as msconvert writes
   them, by `rawbridge convert` too. They were CID. Not for TSF.
 - **Library: no `tic` and base peak for a part of a timsTOF frame,** a PASEF isolation window or a single mobility scan. They
   were those of the whole frame. `rawbridge convert` still writes them, as msconvert does.
+- **Library: no `tic` for a single drift or SONAR bin of a Waters scan.** It was that of the whole scan.
+  `rawbridge convert` still writes it, as msconvert does.
+- **Library: Waters precursor m/z and collision energies are the stored values.** They had six digits, as in msconvert's
+  mzML: up to 5 ppm off at m/z 1000. `rawbridge convert` still writes those.
+- **Library: the `tic` of a Waters scan is the stored value.** It was rounded to an integer, as msconvert writes it and
+  `rawbridge convert` still does.
 - **Library: timsTOF frames with data that are no spectra are counted** in `ReadReport::excluded`: TSF frames with a profile but
   no line peak, and diaPASEF frames without a window. msconvert leaves them out too.
 - **timsTOF: the mobility of merged ddaPASEF peaks is weighted by the intensities returned,** no longer by the counts before
@@ -246,8 +262,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   serial number, date or frame count stopped the whole run, in the library too, except Thermo's default path. Such a
   part is left out now, with one warning that names it (stderr, `ReadReport.notes`). Thermo, Bruker, Agilent,
   Shimadzu, UIMF and Mobilion; each reader's page in `docs/differences` lists its cases.
-- **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models, SRM in negative
-  polarity, prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles of models that were
+- **The instrument's name alone does not refuse a run:** Thermo SRM and RAW 57 to 63 on other models,
+  prm-PASEF and Synchro-PASEF on other instruments, and Shimadzu quadrupoles of models that were
   not compared are read with a warning. So are Agilent All Ions, Targeted MS/MS and 6560 ion mobility runs of any Q-TOF model and
   writer, and all three and profile-only runs in either polarity. Mobilion runs in negative polarity are read.
 - **`rawbridge convert` converts the other samples** of a file when one cannot be read, and reports that one, as

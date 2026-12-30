@@ -82,8 +82,9 @@ charge state after an MRM survey unless `DDERealTimeDataEx` holds one, beam-type
 grid scan's counts x segment scale, each segment ending where the next starts, m/z = grid value
 rounded to 0.01, one zero point either side of every run. If the first
 segment's start is stored just below a multiple of 0.001 (607.4399999999999), pwiz cuts it to three
-decimals and the whole scan lies 0.001 low; the reader does the same (every EPI scan of E6, 112881 of
-the 1062432 points of E9). **E5** = PXD009850 `B5801_rep2.wiff` (+ scan, 4.3 MB; Analyst 1.6.2, QTRAP
+decimals and the whole scan lies 0.001 low; `rawbridge convert` does the same (every EPI scan of E6, 112881 of
+the 1062432 points of E9). The library and `rawbridge-sciex` give the stored grid values (95.76, not
+95.759). **E5** = PXD009850 `B5801_rep2.wiff` (+ scan, 4.3 MB; Analyst 1.6.2, QTRAP
 5500, 3 samples; PRIDE, CC0); **E6** = PXD022088 `Rcor2KOESC1.wiff` (+ scan, 2.5 MB; Analyst 1.6.3,
 QTRAP 6500+; PRIDE, CC0). Every value strict.
 
@@ -188,6 +189,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
   from 0x28 one 20-byte record per window (f64 start, f64 end, f32 collision energy spread); the same values
   as the sample log's "SWATH Exp" table. pwiz reports the isolation window target as the window centre with
   equal lower/upper offsets (403.0 +- 3.5 for 399.5-406.5) and the selected ion at the centre, no charge.
+  The f64 at 0x2A of `ExperimentHeader` is not that centre (W5: 69.015 for 65-90; W6: 401.269 for 399.5-408.2).
 - **SWATH scan window (T).** `ExperimentHeaderEx` f64 at 0x42 and 0x4A (TOF MS 400-1500, product ion
   140-1750); the `MassRangeEx` first mass (380, 123) is not the scan window.
 - **SWATH spectra (T).** Index records with no data (byte length 0, TIC 0; 27655 of 92598) are not

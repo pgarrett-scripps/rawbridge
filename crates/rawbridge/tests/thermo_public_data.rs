@@ -96,13 +96,18 @@
 //! | MSV000100579 | 07312025_Ecoli-1.3OD_IST30_30S_iso14-19k_HCDce5_IT25_100k_TG0.7_IRMPD25%40ms_5.RAW | 166391 | 1e10b14eaa7ec3cfafd17d34910c5d2f7c93ea58f2cfeb041b0bda2db1d6a8d6 |
 //! | MTBLS3415 | arunJ_20210318_o24433_neg_AIF_SOP4_Kar2_1.raw | 246491124 | 8770c79fffefb1159a6c155a307bc10d97e4df1acbb9f3a5907196ab8b4ee959 |
 //! | MTBLS4938 | 1[Pool1]n-aif_Neg.raw | 361991970 | 473cc9e7b8a45452eee8bfb049166fc229f59b221f86300a0658869562dcb34d |
+//! | Panorama-2233 | 230905TS-03.raw | 1328324 | 9f11e85205b3c232a1950303d943132d0f616c1880c0d5fc409756b5d2b5392a |
+//! | Panorama-2233 | 230906-04.raw | 929774 | 82c1ed30b251d7f67f1a490dedaf8ed5e47dd6049f04325b5110947c987a980a |
+//! | Panorama-2233 | 231024-54.raw | 2264560 | bc8df575e81fec4f1601be8b2af5f30c85ad064e6382d07e185b05d06e5f7e63 |
 //!
 //! URLs: `https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/01/PXD016766/<file>`,
 //! `.../2026/02/PXD066701/<file>`, `.../2026/12/PXD070496/<file>`, `.../2026/05/PXD066444/<file>`, `.../2025/07/PXD066683/<file>`,
 //! `.../2021/03/PXD021708/<file>`, `.../2021/11/PXD022452/<file>`, `.../2020/02/PXD015669/<file>`, `.../2026/04/PXD067389/<file>`, `.../2024/08/PXD029089/<file>`, `.../2026/11/PXD081612/<file>`, `.../2024/12/PXD055586/<file>`, `.../2026/11/PXD072595/<file>`, `.../2026/04/PXD064022/<file>`; MSV000100659 is on MassIVE (`ftp://massive-ftp.ucsd.edu/`, see the dataset page); MSV000096510 is on MassIVE
 //! (CC0): `https://massive.ucsd.edu/ProteoSAFe/DownloadResultFile?file=f.MSV000096510/raw/raw/<file>&forceDownload=true`. The MTBLS files are on MetaboLights:
 //! `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/<accession>/FILES/`, in
-//! `RAW_FILES/NEG/`, `DESI_VMET2_NEG/`, `RAW_FILES/NEGATIVE/` and the directory itself.
+//! `RAW_FILES/NEG/`, `DESI_VMET2_NEG/`, `RAW_FILES/NEGATIVE/` and the directory itself. The Panorama-2233 files (CC BY 4.0,
+//! doi:10.6069/yds0-ar71) are on Panorama Public:
+//! `https://panoramaweb.org/_webdav/Panorama%20Public/2026/Group%20Fleury%20-%203AFANDRO/%40files/RawFiles/<file>`.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -873,6 +878,77 @@ fn pxd020246_tsq_quantum_raw63_srm_matches_oracle() {
     );
     // 7 of the 8-peak reading: the record's peak count is searched, not assumed
     assert_eq!(spectrum_by_scan(&msd, 5968).default_array_length, 7);
+}
+
+/// SRM in both polarities (TSQ Altis): msconvert lists the negative chromatogram first and puts its
+/// scans in the positive chromatogram of the transition too. The library keeps the polarities
+/// apart, and its two chromatograms together are msconvert's positive one.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn srm_in_both_polarities_matches_oracle() {
+    for (name, position, count) in [("230905TS-03.raw", 17, 18), ("231024-54.raw", 18, 23)] {
+        let path = public("Panorama-2233", name);
+        let (msd, warnings) = read_edited(&path, "srm-polarity", |_| {});
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let list = msd.run.chromatogram_list_ptr.clone().unwrap();
+        assert_eq!(list.size(), count);
+        let negative = list.chromatogram(1, true).unwrap();
+        assert_eq!(negative.identity.id, "- SRM SIC 489.3,454.3");
+        assert!(negative.has_cv_param(MS_negative_scan));
+        assert_eq!(negative.default_array_length, 26);
+        let positive = list.chromatogram(position, true).unwrap();
+        assert_eq!(positive.identity.id, "SRM SIC 489.3,454.3");
+        assert!(positive.has_cv_param(MS_positive_scan));
+        assert_eq!(positive.default_array_length, 626);
+
+        let run = rawbridge::open(&path).unwrap();
+        let ours: Vec<_> = run
+            .chromatograms()
+            .unwrap()
+            .iter()
+            .map(|c| c.unwrap())
+            .filter(|c| c.precursor_mz == Some(489.3) && c.product_mz == Some(454.3))
+            .collect();
+        let shape: Vec<_> = ours.iter().map(|c| (c.polarity, c.time.len())).collect();
+        assert_eq!(
+            shape,
+            [
+                (rawbridge::Polarity::Negative, 26),
+                (rawbridge::Polarity::Positive, 600)
+            ]
+        );
+        let mut together: Vec<(f64, f64)> = ours
+            .iter()
+            .flat_map(|c| c.time.iter().copied().zip(c.values.iter().copied()))
+            .collect();
+        together.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let time = &positive.get_time_array().unwrap().data;
+        let values = &positive.get_intensity_array().unwrap().data;
+        assert_eq!(together.len(), time.len());
+        for (i, (t, v)) in together.iter().enumerate() {
+            assert!((t - time[i] * 60.0).abs() < 1e-9 && *v == values[i], "{i}");
+        }
+    }
+}
+
+/// A run stopped before its negative segment (TSQ Altis): msconvert writes the chromatogram of the
+/// transition no scan was recorded for, with no points.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn srm_transition_without_scans_has_an_empty_chromatogram() {
+    let path = public("Panorama-2233", "230906-04.raw");
+    let msd = ReaderThermo
+        .read(&path, &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let ids = chromatogram_ids(&msd);
+    assert_eq!(ids.len(), 18);
+    assert_eq!(
+        ids[..3],
+        ["TIC", "- SRM SIC 489.3,454.3", "SRM SIC 484.3,141"]
+    );
+    let list = msd.run.chromatogram_list_ptr.unwrap();
+    let points = |i| list.chromatogram(i, true).unwrap().default_array_length;
+    assert_eq!((points(1), points(17)), (0, 366));
 }
 
 /// The library's SRM precursors are the ones the oracle-verified adapter reads (`--srmAsSpectra`),

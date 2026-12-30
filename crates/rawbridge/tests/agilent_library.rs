@@ -71,6 +71,55 @@ fn precursor_intensity_is_not_the_total_ion_current_of_the_fragments() {
     }
 }
 
+/// msconvert writes the total ion current and the base peak intensity of a Q-TOF scan times a factor
+/// of its record (`ChromScaleFactor`, not 1 for MS/MS scans here). The library gives them on the
+/// scale of the peaks, with and without reading these; the list `rawbridge convert` writes from
+/// keeps msconvert's.
+#[test]
+fn total_ion_current_and_base_peak_are_on_the_scale_of_the_peaks() {
+    use rawbridge::adapters::agilent::ReaderAgilent;
+    use rawbridge_msdata::io::{Reader, ReaderConfig};
+    use rawbridge_msdata::model::{MS_base_peak_intensity, MS_total_ion_current};
+    let Some(path) = public("MSV000090781/210923_BlankMeOH_1_10uL_75-100.d") else {
+        return;
+    };
+    let written = ReaderAgilent
+        .read(path.to_str().unwrap(), &[], 0, &ReaderConfig::default())
+        .unwrap();
+    let written = written.run.spectrum_list_ptr.as_ref().unwrap();
+    let run = rawbridge::open(&path).unwrap();
+    let mut scaled = 0;
+    for s in read(&run, 300) {
+        let id = &s.native_id;
+        let sum: f64 = s.intensity.iter().map(|&i| f64::from(i)).sum();
+        let largest = s.intensity.iter().copied().fold(0.0, f32::max);
+        let near = |stated: Option<f64>, peaks: f64| (stated.unwrap() / peaks - 1.0).abs() < 1e-4;
+        assert!(near(s.tic, sum), "{id}: {:?} {sum}", s.tic);
+        let base_peak = s.base_peak_intensity;
+        assert!(
+            near(base_peak, largest.into()),
+            "{id}: {base_peak:?} {largest}"
+        );
+        let header = run.get_metadata(s.index).unwrap();
+        assert_eq!(header.tic, s.tic, "{id}");
+        assert_eq!(header.base_peak_intensity, s.base_peak_intensity, "{id}");
+
+        let written = written.spectrum(s.index, false).unwrap();
+        let value = |term| written.params.cv_param(term).value_as::<f64>().unwrap();
+        let factor = value(MS_total_ion_current) / sum;
+        let same = value(MS_base_peak_intensity) / f64::from(largest);
+        assert!((factor - same).abs() < 1e-4 * factor, "{id}");
+        scaled += usize::from(factor > 1.01);
+        if id == "scanId=4908" {
+            assert_eq!((s.tic, s.base_peak_intensity), (Some(27186.0), Some(978.0)));
+            // msconvert's mzML: 1.82395e05 and 6561.54443
+            assert!((value(MS_total_ion_current) - 182_395.0).abs() < 1.0);
+            assert!((value(MS_base_peak_intensity) - 6561.544).abs() < 0.001);
+        }
+    }
+    assert!(scaled > 10, "{scaled}");
+}
+
 /// The numbers and units of pump and detector traces are those of the `.cd` and `.cg` files.
 #[test]
 fn traces_have_the_stored_values_and_units() {
