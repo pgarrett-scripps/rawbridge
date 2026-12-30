@@ -85,15 +85,14 @@ pub enum Ionization {
     GDI = 9,
 }
 
-/// An activation method, from ScanEventPreamble byte 24 or, for the two
-/// electron-transfer variants, from a qualified v66 reaction
-/// ([`crate::scan_event::ScanEvent::qualified_activation`]).
+/// An activation method, from a reaction of the scan event
+/// ([`crate::scan_event::Reaction::activation`]) or from ScanEventPreamble byte 24.
 ///
-/// Only codes with corpus evidence get a named variant (see `CORPUS.md` for
+/// Only byte-24 codes with corpus evidence get a named variant (see `CORPUS.md` for
 /// the public PRIDE files):
 ///   0 = no activation (MS1 scans; `from_byte` returns `None`)
-///   1 = HCD (Q Exactive family; renders as "hcd")
-///   4 = CID/HCD (Fusion/Exploris/Eclipse; renders as "cid" on ITMS, "hcd" on FTMS)
+///   1 = HCD (Q Exactive family)
+///   4 = CID/HCD (Fusion/Exploris/Eclipse)
 ///
 /// Every other byte-24 code decodes as [`Activation::Unknown`] carrying the
 /// raw byte. No public source documents a mapping for those codes, and the
@@ -105,18 +104,17 @@ pub enum Activation {
     /// Higher-energy collisional dissociation - Q Exactive style (code 1).
     HCD,
     /// Collision-induced dissociation / beam-type HCD - Fusion/Exploris style (code 4).
-    /// Renders as "cid" on ITMS analyzers, "hcd" on FTMS analyzers.
     CID,
     /// Electron transfer dissociation. Never decoded from byte 24, which does
     /// not distinguish it: only from a qualified reaction tag.
     ETD,
     /// Electron transfer dissociation with supplemental activation, from the
     /// same qualified sources as [`Activation::ETD`].
-    /// Filter string: `@etd@hcd<se>` - two activation clauses.
+    /// Filter string: `sa` and `@etd<time>@hcd<energy>`.
     EThcD,
     /// Electron transfer dissociation with supplemental CID: a second CID reaction, or one ETD
     /// reaction with the supplemental activation flag.
-    /// Filter string: `@etd@cid<se>`, or `sa` and `@etd` with one reaction.
+    /// Filter string: `sa` and `@etd<time>@cid<energy>`, or `@etd<time>` with one reaction.
     ETciD,
     /// Electron capture dissociation, from the reaction tag 5 (LTQ FT, version 62).
     ECD,
@@ -298,12 +296,9 @@ impl Activation {
         matches!(self, Self::HCD | Self::CID)
     }
 
-    /// Short identifier used in Thermo scan filter strings (e.g. "hcd", "cid").
-    ///
-    /// For [`Activation::CID`] on FTMS instruments the filter string conventionally
-    /// uses "hcd" instead; callers should substitute via
-    /// [`crate::scan_filter::activation_str`]. [`Activation::Unknown`] returns
-    /// "unknown"; the scan filter builder omits the activation clause for it.
+    /// Short name of the method, for all but [`Activation::IRMPD`] (`modeC`), [`Activation::EThcD`]
+    /// and [`Activation::ETciD`] (two tokens) its token in Thermo filter strings (e.g. "hcd", "cid").
+    /// [`Activation::Unknown`] returns "unknown".
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::HCD => "hcd",
