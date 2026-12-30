@@ -21,7 +21,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 fn perr(e: impl std::fmt::Display) -> Error {
     Error::Malformed(format!("[mzPeak] {e}"))
@@ -29,7 +29,8 @@ fn perr(e: impl std::fmt::Display) -> Error {
 
 /// The members of an archive (ZIP or unpacked directory).
 pub struct Archive {
-    members: HashMap<String, FileSlice>,
+    /// With the CRC-32 a ZIP archive states.
+    members: HashMap<String, (FileSlice, Option<u32>)>,
 }
 
 impl Archive {
@@ -44,7 +45,7 @@ impl Archive {
                     let f = Arc::new(File::open(e.path())?);
                     members.insert(
                         e.file_name().to_string_lossy().into_owned(),
-                        FileSlice::new(f, 0, len),
+                        (FileSlice::new(f, 0, len), None),
                     );
                 }
             }
@@ -52,7 +53,8 @@ impl Archive {
             let list = list_members(path)?;
             let f = Arc::new(File::open(path)?);
             for m in list {
-                members.insert(m.name, FileSlice::new(f.clone(), m.start, m.len));
+                let slice = FileSlice::new(f.clone(), m.start, m.len);
+                members.insert(m.name, (slice, Some(m.crc)));
             }
         }
         if !members.contains_key("mzpeak_index.json") {
@@ -71,12 +73,29 @@ impl Archive {
         list_members(path).is_ok_and(|m| m.iter().any(|m| m.name == "mzpeak_index.json"))
     }
 
+    /// A member that is read whole when the archive is opened; its CRC-32 is checked here.
     fn member(&self, name: &str) -> Result<FileSlice> {
+        let (slice, crc) = self.signal_member(name)?;
+        check_crc(name, &slice, crc)?;
+        Ok(slice)
+    }
+
+    /// A member of signal data, which may have many gigabytes: [`Points`] checks its CRC-32 before
+    /// the first spectrum or chromatogram is read from it.
+    fn signal_member(&self, name: &str) -> Result<(FileSlice, Option<u32>)> {
         self.members
             .get(name)
             .cloned()
             .ok_or_else(|| Error::Malformed(format!("[mzPeak] index lists missing member {name}")))
     }
+}
+
+fn check_crc(name: &str, slice: &FileSlice, crc: Option<u32>) -> Result<()> {
+    crc.map_or(Ok(()), |crc| {
+        slice
+            .check(crc)
+            .map_err(|e| perr(format!("member {name}: {e}")))
+    })
 }
 
 /// A Parquet member with its metadata loaded.
@@ -400,11 +419,16 @@ struct Points {
     cols: Vec<SignalCol>,
     /// First row of each row group, plus the total.
     rg_starts: Vec<u64>,
+    name: String,
+    crc: Option<u32>,
+    /// What is wrong with the member, once it has been looked at.
+    damage: OnceLock<Option<String>>,
     cache: Mutex<Option<(usize, Arc<Decoded>)>>,
 }
 
 impl Points {
-    fn open(slice: FileSlice, entity: &str) -> Result<Points> {
+    fn open(archive: &Archive, name: &str, entity: &str) -> Result<Points> {
+        let (slice, crc) = archive.signal_member(name)?;
         let table = Table::open(slice)?;
         let key = format!("{entity}_array_index");
         let index: Value = serde_json::from_str(
@@ -457,11 +481,21 @@ impl Points {
             table,
             cols,
             rg_starts,
+            name: name.to_string(),
+            crc,
+            damage: OnceLock::new(),
             cache: Mutex::new(None),
         })
     }
 
     fn decode(&self, rg: usize) -> Result<Arc<Decoded>> {
+        let damage = self.damage.get_or_init(|| {
+            let checked = check_crc(&self.name, &self.table.slice, self.crc);
+            checked.err().map(|e| e.to_string())
+        });
+        if let Some(damage) = damage {
+            return Err(Error::Malformed(damage.clone()));
+        }
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((r, d)) = cache.as_ref()
             && *r == rg
@@ -998,11 +1032,11 @@ pub fn read_mzpeak(path: &Path) -> Result<MSData> {
         }
     }
     let data = match find(&files, "spectrum", "data_arrays") {
-        Some(f) => Some(Points::open(archive.member(&f.name)?, "spectrum")?),
+        Some(f) => Some(Points::open(&archive, &f.name, "spectrum")?),
         None => None,
     };
     let peaks = match find(&files, "spectrum", "peaks") {
-        Some(f) => Some(Points::open(archive.member(&f.name)?, "spectrum")?),
+        Some(f) => Some(Points::open(&archive, &f.name, "spectrum")?),
         None => None,
     };
     msd.run.spectrum_list_ptr = Some(Arc::new(SpectrumListMzPeak {
@@ -1071,7 +1105,7 @@ pub fn read_mzpeak(path: &Path) -> Result<MSData> {
         }
     }
     let cdata = match find(&files, "chromatogram", "data_arrays") {
-        Some(f) => Some(Points::open(archive.member(&f.name)?, "chromatogram")?),
+        Some(f) => Some(Points::open(&archive, &f.name, "chromatogram")?),
         None => None,
     };
     if !chromatograms.is_empty() || header.chromatogram_dp.is_some() {

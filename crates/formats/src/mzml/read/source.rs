@@ -15,7 +15,7 @@
 //! random access afterwards. Reads use positioned I/O
 //! (`pread`), so the file can be shared between threads without a lock.
 
-use crate::mzml::read::sax::io_err;
+use crate::mzml::read::sax::{Encoding, XmlReader, io_err};
 use rawbridge_msdata::model::{Error, Result};
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -38,6 +38,7 @@ pub(crate) const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 pub(crate) struct Source {
     file: File,
     len: u64,
+    encoding: Encoding,
 }
 
 impl Source {
@@ -70,7 +71,20 @@ impl Source {
             file
         };
         let len = file.metadata().map_err(io_err)?.len();
-        Ok(Source { file, len })
+        let mut source = Source {
+            file,
+            len,
+            encoding: Encoding::Utf8,
+        };
+        let mut head = [0; 512];
+        let n = source.read_at(0, &mut head)?;
+        source.encoding = Encoding::of(&head[..n]);
+        Ok(source)
+    }
+
+    /// The tags and text from `offset` on.
+    pub fn xml_at(&self, offset: u64) -> XmlReader<BufReader<At<'_>>> {
+        XmlReader::new(self.reader_at(offset), offset, self.encoding)
     }
 
     /// Length of the (decompressed) text in bytes.

@@ -252,6 +252,7 @@ pub fn write_mgf_threaded(
                     buf.push_str("END IONS\n");
                     os.write_all(buf.as_bytes())?;
                     scans_written += 1;
+                    sl.written(i);
                 }
 
                 if !progress.update(i, end, "") {

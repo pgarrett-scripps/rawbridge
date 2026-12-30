@@ -120,6 +120,7 @@ impl SerializerMSn {
                         ));
                             }
                         }
+                        sl.written(i);
                     }
                     if !progress.update(i, end, "") {
                         break;

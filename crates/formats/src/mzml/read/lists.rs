@@ -17,7 +17,7 @@
 
 use crate::mzml::read::handlers::{BinaryDataFlag, HChromatogram, HSpectrum, resolve_spectrum};
 use crate::mzml::read::index::Index;
-use crate::mzml::read::sax::{XmlReader, parse};
+use crate::mzml::read::sax::parse;
 use crate::mzml::read::source::Source;
 use rawbridge_msdata::model::references::Resolve;
 use rawbridge_msdata::model::*;
@@ -32,10 +32,17 @@ pub(crate) struct Shared {
     primary: Index,
     scanned: OnceLock<Index>,
     rescan_lock: Mutex<()>,
+    beyond_pwiz: bool,
 }
 
 impl Shared {
-    pub fn new(source: Source, version: i32, referents: Referents, primary: Index) -> Self {
+    pub fn new(
+        source: Source,
+        version: i32,
+        referents: Referents,
+        primary: Index,
+        beyond_pwiz: bool,
+    ) -> Self {
         Shared {
             source,
             version,
@@ -43,6 +50,7 @@ impl Shared {
             primary,
             scanned: OnceLock::new(),
             rescan_lock: Mutex::new(()),
+            beyond_pwiz,
         }
     }
 
@@ -66,11 +74,23 @@ impl Shared {
         Ok(true)
     }
 
+    /// The lists keep the length they were opened with, so a scan that finds more or fewer
+    /// elements than the index has cannot repair them: their readers would miss some.
+    fn check_length(&self, element: &str, len: impl Fn(&Index) -> usize) -> Result<()> {
+        let (listed, found) = (len(&self.primary), len(self.index()));
+        if listed == found {
+            return Ok(());
+        }
+        Err(Error::runtime(format!(
+            "[Index_mzML] The index of the file is damaged: it lists {listed} {element}, and the file has {found}."
+        )))
+    }
+
     fn read_spectrum(&self, identity: &SpectrumIdentity, flag: BinaryDataFlag) -> Result<Spectrum> {
         let offset = u64::try_from(identity.source_file_position).map_err(|_| {
             Error::runtime("[SpectrumList_mzML::spectrum()] Error seeking to <spectrum>.")
         })?;
-        let mut x = XmlReader::new(self.source.reader_at(offset), offset);
+        let mut x = self.source.xml_at(offset);
         let mut s = Spectrum::default();
         let index = self.index();
         parse(
@@ -96,13 +116,14 @@ impl Shared {
                 "[ChromatogramList_mzML::chromatogram()] Error seeking to <chromatogram>.",
             )
         })?;
-        let mut x = XmlReader::new(self.source.reader_at(offset), offset);
+        let mut x = self.source.xml_at(offset);
         let mut c = Chromatogram::default();
         parse(
             &mut x,
             &mut HChromatogram {
                 chromatogram: &mut c,
                 flag,
+                referents: self.beyond_pwiz.then_some(&self.referents),
             },
         )?;
         Ok(c)
@@ -110,6 +131,7 @@ impl Shared {
 
     /// pwiz `SpectrumList_mzMLImpl::spectrum(index, binaryDataFlag, NULL)`.
     pub fn spectrum(&self, index: usize, flag: BinaryDataFlag) -> Result<Spectrum> {
+        self.check_length("spectra", |i| i.spectra.len())?;
         let was_scanned = self.scanned.get().is_some();
         let first = {
             let idx = self.index();
@@ -135,6 +157,7 @@ impl Shared {
                 if was_scanned || !self.rescan()? {
                     return Err(e);
                 }
+                self.check_length("spectra", |i| i.spectra.len())?;
                 let idx = self.index();
                 let identity = idx.spectra.get(index).ok_or_else(|| {
                     Error::runtime("[SpectrumList_mzML::spectrum()] Index out of bounds.")
@@ -156,6 +179,7 @@ impl Shared {
 
     /// pwiz `ChromatogramList_mzMLImpl::chromatogram`.
     pub fn chromatogram(&self, index: usize, flag: BinaryDataFlag) -> Result<Chromatogram> {
+        self.check_length("chromatograms", |i| i.chromatograms.len())?;
         let was_scanned = self.scanned.get().is_some();
         let first = {
             let idx = self.index();
@@ -180,6 +204,7 @@ impl Shared {
                 if was_scanned || !self.rescan()? {
                     return Err(e);
                 }
+                self.check_length("chromatograms", |i| i.chromatograms.len())?;
                 let idx = self.index();
                 let identity = idx.chromatograms.get(index).ok_or_else(|| {
                     Error::runtime("[ChromatogramList_mzML::chromatogram()] Index out of bounds.")
@@ -220,7 +245,7 @@ impl SpectrumListMzML {
 
 impl SpectrumList for SpectrumListMzML {
     fn size(&self) -> usize {
-        self.shared.index().spectra.len()
+        self.shared.primary.spectra.len()
     }
 
     fn spectrum_identity(&self, index: usize) -> Result<&SpectrumIdentity> {
@@ -320,7 +345,7 @@ impl ChromatogramListMzML {
 
 impl ChromatogramList for ChromatogramListMzML {
     fn size(&self) -> usize {
-        self.shared.index().chromatograms.len()
+        self.shared.primary.chromatograms.len()
     }
 
     fn chromatogram_identity(&self, index: usize) -> Result<&ChromatogramIdentity> {

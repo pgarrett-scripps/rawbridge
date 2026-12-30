@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/pgarrett-scripps/msconvert-rs/docs/report.schema.json",
   "title": "rawbridge run report (msconvert-report/1)",
-  "description": "Written by `msconvert --report <PATH>`, an extra that ProteoWizard msconvert does not have. One document per invocation. The report flags are removed from the command line before pwiz's parser sees it, so output files, console text and the exit code are those of the same command without them. Statistics describe the spectra the writer pulled; they are collected while writing, with no second pass over the data.",
+  "description": "Written by `msconvert --report <PATH>`, an extra that ProteoWizard msconvert does not have. One document per invocation. The report flags are removed from the command line before pwiz's parser sees it, so output files, console text and the exit code are those of the same command without them. Statistics describe the spectra written; they are collected while writing, with no second pass over the data.",
   "type": "object",
   "required": ["schema", "msconvert_version", "started", "finished", "args", "files", "merged", "totals"],
   "additionalProperties": false,
@@ -97,7 +97,7 @@
       "items": { "type": "string" }
     },
     "stats": {
-      "description": "Statistics over all runs of the input, taken from the spectra the writer read after filters. Each spectrum counts once, however often the writer asked for it. The MGF and MS2 writers read MS1 spectra and skip them, so those are counted although they are not in the output file.",
+      "description": "Statistics over all runs of the input, taken from the spectra and chromatograms in the output file. What a format leaves out, such as the MS1 spectra of a run written to MGF, is not counted.",
       "type": "object",
       "required": ["spectra", "chromatograms", "rt_seconds", "mz", "ion_mobility"],
       "additionalProperties": false,

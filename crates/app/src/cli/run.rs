@@ -178,13 +178,16 @@ pub trait Engine {
     /// prints `\n` to the status stream and, if runs failed, returns
     /// `Failed("Conversion failed for <k> runs in <file name>.")`.
     ///
-    /// `run` has already printed `processing file: <input>`. Returns the paths written.
+    /// `run` has already printed `processing file: <input>`. `written` has the files this command
+    /// has written so far; the engine adds its own, and replaces neither those nor an input
+    /// ([`crate::cli::output_replaces`]; not in pwiz).
     fn convert_file(
         &self,
         input: &str,
         config: &Config,
+        written: &mut Vec<PathBuf>,
         console: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError>;
+    ) -> Result<(), ConvertError>;
 
     /// `mergeFiles(filenames, config, readers)`:
     /// 1. For each input: status `processing file: <input>`, read all its runs; a read error
@@ -194,7 +197,8 @@ pub trait Engine {
     /// 3. Merge, contact info, filters, `calculating source file checksums`, then
     ///    `\nwriting output file: <output_filename(config, "merged-spectra", run id)>`, strip
     ///    options, write. This happens even when every read failed (an empty merged file).
-    ///    Unlike `processFile`, merge writes no MS:1001885 and does not check output == input.
+    ///    Unlike `processFile`, merge writes no MS:1001885. pwiz does not check output == input;
+    ///    here no input is replaced ([`crate::cli::output_replaces`]).
     ///    Worker threads per [`use_worker_threads_for_merge`].
     /// 4. Return `Ok(failed reads)`.
     ///
@@ -238,8 +242,9 @@ impl Engine for UnwiredEngine {
         &self,
         _: &str,
         _: &Config,
+        _: &mut Vec<PathBuf>,
         _: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError> {
+    ) -> Result<(), ConvertError> {
         Err(ConvertError::Failed(UNWIRED.to_string()))
     }
 
@@ -300,6 +305,20 @@ pub fn run_with_console(config: &Config, engine: &dyn Engine, console: &mut Cons
         );
     }
 
+    if !config.merge
+        && config.output_path != "-"
+        && !config.output_file.is_empty()
+        && config.filenames.len() > 1
+    {
+        // not in pwiz, which writes every input to that file and keeps the last
+        console.stderr(&format!(
+            "[msconvert] --outfile {} is one name for {} inputs, and each would replace the one before; nothing was converted. Convert them one by one, or use --merge.\n",
+            config.output_file,
+            config.filenames.len()
+        ));
+        return 1;
+    }
+
     if config.merge {
         return match engine.merge_files(&config.filenames, config, console) {
             Ok(failed) => exit_code(failed),
@@ -318,10 +337,11 @@ pub fn run_with_console(config: &Config, engine: &dyn Engine, console: &mut Cons
     // pwiz prints a warning here when running on Wine with several files; this build never
     // runs on Wine.
     let mut failed = 0usize;
+    let mut written = Vec::new();
     for filename in &config.filenames {
         console.status(&format!("processing file: {filename}\n"));
-        match engine.convert_file(filename, config, console) {
-            Ok(_) => {}
+        match engine.convert_file(filename, config, &mut written, console) {
+            Ok(()) => {}
             Err(ConvertError::User(m)) => {
                 console.stderr(&format!("{m}\n"));
                 return 1;

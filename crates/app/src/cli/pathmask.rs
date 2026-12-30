@@ -246,20 +246,21 @@ fn wildcard_matches(p: &[char], s: &[char]) -> bool {
 /// as a directory or regular file. Relative masks are resolved against `base` (empty = the
 /// current directory); results are returned as written in the mask. Errors are user errors
 /// (a directory entry that is not UTF-8).
+///
+/// Not in pwiz: a file or directory of exactly that name comes before any pattern, so
+/// `1[Pool1]n.raw` is that file and not `1Pn.raw`.
 pub fn expand_pathmask(pathmask: &str, base: &Path) -> Result<Vec<String>, String> {
+    let is_input =
+        |p: &str| std::fs::metadata(base.join(p)).is_ok_and(|m| m.is_dir() || m.is_file());
+    if !pathmask.is_empty() && is_input(pathmask) {
+        return Ok(vec![pathmask.to_string()]);
+    }
     let matches = if cfg!(windows) {
         glob_win32(pathmask, base)?
     } else {
         glob(pathmask, base)?
     };
-    Ok(matches
-        .into_iter()
-        .filter(|p| {
-            std::fs::metadata(base.join(p))
-                .map(|m| m.is_dir() || m.is_file())
-                .unwrap_or(false)
-        })
-        .collect())
+    Ok(matches.into_iter().filter(|p| is_input(p)).collect())
 }
 
 #[cfg(test)]

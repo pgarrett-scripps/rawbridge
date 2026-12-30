@@ -250,10 +250,7 @@ impl Index {
             .windows(needle.len())
             .position(|w| w == needle)
             .ok_or_else(|| index_error("Index_mzML::readIndex()] <indexListOffset> not found."))?;
-        let mut x = XmlReader::new(
-            source.reader_at(tail_start + at as u64),
-            tail_start + at as u64,
-        );
+        let mut x = source.xml_at(tail_start + at as u64);
         let mut h = HIndexListOffset { offset: 0 };
         parse(&mut x, &mut h)?;
         if h.offset <= 0 || h.offset as u64 >= len {
@@ -265,7 +262,7 @@ impl Index {
             from_index_list: true,
             ..Default::default()
         };
-        let mut x = XmlReader::new(source.reader_at(h.offset as u64), h.offset as u64);
+        let mut x = source.xml_at(h.offset as u64);
         parse(
             &mut x,
             &mut HIndexList {
@@ -284,7 +281,7 @@ impl Index {
     /// pwiz `HandlerIndexCreator` scan from the start of the file.
     pub fn scan(source: &Source, version: i32) -> Result<Index> {
         let mut index = Index::default();
-        let mut x = XmlReader::new(source.reader_at(0), 0);
+        let mut x = source.xml_at(0);
         parse(
             &mut x,
             &mut HIndexCreator {

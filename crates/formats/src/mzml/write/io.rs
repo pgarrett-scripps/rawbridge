@@ -785,6 +785,7 @@ pub fn write_spectrum_list(
                         write_spectrum_pre_encoded(w, &spectrum, i - skipped, msd, config, pre)?;
                     }
                 }
+                list.written(i);
             }
             Ok(())
         },

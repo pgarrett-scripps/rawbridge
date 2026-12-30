@@ -6,6 +6,7 @@ use crate::convert::ConvertObserver;
 use crate::report::list::{Collector, StatsSpectrumList};
 use crate::report::stats::{RunStats, StatsJson};
 use crate::report::sys::{self, RssScope};
+use rawbridge_msdata::io::Format;
 use rawbridge_msdata::model::cv::try_cv_term_info;
 use rawbridge_msdata::model::{
     MS_instrument_model, MS_instrument_serial_number, MS_mass_spectrometer_file_format, MSData,
@@ -160,18 +161,31 @@ struct Current {
 }
 
 impl Current {
-    fn stats(&self) -> Option<RunStats> {
+    /// `format`: that of the output.
+    fn stats(&self, format: Format) -> Option<RunStats> {
         if self.collectors.is_empty() {
             return None;
         }
         let mut st = RunStats::default();
         for (c, chroms) in &self.collectors {
             let mut s = c.stats();
-            s.chromatograms = *chroms;
+            s.chromatograms = if holds_chromatograms(format) {
+                *chroms
+            } else {
+                0
+            };
             st.merge(&s);
         }
         Some(st)
     }
+}
+
+/// Whether a writer of `format` writes the chromatograms of a run.
+fn holds_chromatograms(format: Format) -> bool {
+    !matches!(
+        format,
+        Format::MzXML | Format::Mgf | Format::Ms1 | Format::Cms1 | Format::Ms2 | Format::Cms2
+    )
 }
 
 /// [`ConvertObserver`] filling the entry of the file being converted.
@@ -548,8 +562,9 @@ impl Engine for ReportingEngine<'_> {
         &self,
         input: &str,
         config: &Config,
+        written: &mut Vec<PathBuf>,
         console: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError> {
+    ) -> Result<(), ConvertError> {
         let tap = self.begin_capture(console);
         self.recorder.reset();
         self.recorder
@@ -559,7 +574,7 @@ impl Engine for ReportingEngine<'_> {
             .clear();
         let scope = sys::reset_peak_rss();
         let t0 = Instant::now();
-        let result = self.inner.convert_file(input, config, console);
+        let result = self.inner.convert_file(input, config, written, console);
         let wall = t0.elapsed().as_secs_f64();
         let rss = sys::peak_rss(scope);
         let warnings = self.end_capture(console, tap);
@@ -573,7 +588,7 @@ impl Engine for ReportingEngine<'_> {
             wall_time_s: Some(wall),
             peak_rss_bytes: rss,
             peak_rss_scope: Some(scope.as_str()),
-            stats: cur.stats().map(|s| s.to_json()),
+            stats: cur.stats(config.write_config.format).map(|s| s.to_json()),
             filters: Self::filters(config),
             warnings,
         };
@@ -650,7 +665,7 @@ impl Engine for ReportingEngine<'_> {
             wall_time_s: wall,
             peak_rss_bytes: rss,
             peak_rss_scope: scope.as_str(),
-            stats: cur.stats().map(|s| s.to_json()),
+            stats: cur.stats(config.write_config.format).map(|s| s.to_json()),
             filters: Self::filters(config),
             warnings,
         });

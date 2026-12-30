@@ -787,6 +787,7 @@ fn write_spectra(
                     Err(e) => return Err(e.into()),
                 };
                 meta.push(w.spectrum(&s));
+                sl.written(i);
                 match (s.get_mz_array(), s.get_intensity_array()) {
                     (Some(x), Some(y)) => {
                         bins.push(w.binary_data(&x, &y));

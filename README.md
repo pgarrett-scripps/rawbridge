@@ -139,7 +139,7 @@ Writes one JSON document per invocation to `PATH` (`-` is stdout, after msconver
 
 With `--merge` the file entries record how reading each input went, and the merged output is under `merged`. `totals` sums the files and gives msconvert's exit code.
 
-The statistics come from the spectra the writer pulls (a pass-through spectrum list installed after the filters), so the data is read once. The MGF and MS2 writers read MS1 spectra and skip them, so those spectra are counted although the output file does not contain them. The report flags are removed from the command line before pwiz's parser sees it, so the output files, including the MS:1001885 command line in mzML, the console text and the exit code are the same as for the command without them; `crates/app/tests/report.rs` checks this on the mini parity cells. `--report` is not a pwiz option (pwiz 3.0.26121 has no option starting with `report`, so boost's prefix matching cannot take it either).
+The statistics come from the spectra the writer pulls (a pass-through spectrum list installed after the filters), so the data is read once. Spectra a format leaves out, such as MS1 spectra in MGF, are not counted. The report flags are removed from the command line before pwiz's parser sees it, so the output files, including the MS:1001885 command line in mzML, the console text and the exit code are the same as for the command without them; `crates/app/tests/report.rs` checks this on the mini parity cells. `--report` is not a pwiz option (pwiz 3.0.26121 has no option starting with `report`, so boost's prefix matching cannot take it either).
 
 ## Supported inputs
 

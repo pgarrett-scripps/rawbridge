@@ -34,8 +34,9 @@ impl Engine for Scripted {
         &self,
         input: &str,
         config: &Config,
+        _: &mut Vec<PathBuf>,
         console: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError> {
+    ) -> Result<(), ConvertError> {
         let script = &self.1.iter().find(|(n, _)| *n == input).unwrap().1;
         let out = output_filename(config, input, "source_cid_test_3scans");
         match script {
@@ -43,7 +44,7 @@ impl Engine for Scripted {
                 console.status("calculating source file checksums\n");
                 console.status(&format!("\nwriting output file: {out}\n"));
                 console.status("\n");
-                Ok(vec![out.into()])
+                Ok(())
             }
             Script::ReaderFails => Err(ConvertError::Failed(format!(
                 "[ReaderFail]  don't know how to read {input}"
@@ -251,8 +252,9 @@ impl Engine for AlwaysFails {
         &self,
         _: &str,
         _: &Config,
+        _: &mut Vec<PathBuf>,
         _: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError> {
+    ) -> Result<(), ConvertError> {
         Err(ConvertError::Failed("bad".into()))
     }
     fn merge_files(

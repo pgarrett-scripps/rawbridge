@@ -47,7 +47,8 @@ Port of pwiz `Serializer_mzXML.cpp`, `SpectrumList_mzXML.cpp` and `Reader_mzXML`
   is an out-of-bounds error.
 - **Input handling.** A gzip input is decompressed into memory (pwiz seeks in the compressed
   stream); offsets and output are the same. The XML tokenizer is stricter than pwiz's (attribute
-  syntax, a tag left open at end of input, non-UTF-8 text are errors).
+  syntax, a tag left open at end of input, and text that is neither UTF-8 nor in the ISO-8859-1 or
+  windows-1252 the XML declaration names are errors).
 
 ## pwiz behaviour kept on purpose
 

@@ -10,7 +10,7 @@
 //! closed. Positions are byte offsets of a tag's `<`.
 
 use crate::mzml::read::io_error;
-use crate::mzml::read::sax::{self, Event, XmlReader};
+use crate::mzml::read::sax::{self, Encoding, Event, XmlReader};
 use rawbridge_msdata::io::{Error, Result};
 use std::io::{BufReader, Read};
 use std::sync::Arc;
@@ -28,7 +28,13 @@ fn err(msg: impl Into<String>) -> Error {
 /// pwiz reads inputs through `random_access_compressed_ifstream`, so offsets always refer to
 /// the uncompressed text. A gzip input is decompressed into memory here.
 #[derive(Debug)]
-pub enum Source {
+pub struct Source {
+    data: Data,
+    encoding: Encoding,
+}
+
+#[derive(Debug)]
+enum Data {
     /// A plain file, read with positioned reads.
     File(std::fs::File, u64),
     /// In-memory bytes (gzip input, or a document built in memory).
@@ -50,22 +56,33 @@ impl Source {
             let f = std::fs::File::open(path)?;
             let mut out = Vec::new();
             flate2::read::MultiGzDecoder::new(f).read_to_end(&mut out)?;
-            return Ok(Source::Memory(out.into()));
+            return Ok(Source::from_bytes(out));
         }
         let len = f.metadata()?.len();
-        Ok(Source::File(f, len))
+        let mut source = Source {
+            data: Data::File(f, len),
+            encoding: Encoding::Utf8,
+        };
+        let mut head = [0; 512];
+        let n = source.read_at(0, &mut head)?;
+        source.encoding = Encoding::of(&head[..n]);
+        Ok(source)
     }
 
     /// A source over bytes in memory.
     pub fn from_bytes(bytes: impl Into<Arc<[u8]>>) -> Source {
-        Source::Memory(bytes.into())
+        let bytes = bytes.into();
+        Source {
+            encoding: Encoding::of(&bytes[..bytes.len().min(512)]),
+            data: Data::Memory(bytes),
+        }
     }
 
     /// Length in bytes.
     pub fn len(&self) -> u64 {
-        match self {
-            Source::File(_, n) => *n,
-            Source::Memory(b) => b.len() as u64,
+        match &self.data {
+            Data::File(_, n) => *n,
+            Data::Memory(b) => b.len() as u64,
         }
     }
 
@@ -76,8 +93,8 @@ impl Source {
 
     /// Reads up to `buf.len()` bytes at `offset`.
     pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Source::Memory(b) => {
+        match &self.data {
+            Data::Memory(b) => {
                 if offset >= b.len() as u64 {
                     return Ok(0);
                 }
@@ -86,7 +103,7 @@ impl Source {
                 buf[..n].copy_from_slice(&b[start..start + n]);
                 Ok(n)
             }
-            Source::File(f, _) => {
+            Data::File(f, _) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::FileExt;
@@ -228,7 +245,7 @@ impl<'a> Walker<'a> {
     /// Starts parsing `src` at byte `offset`, reading `capacity` bytes at a time.
     pub fn new(src: &'a Source, offset: u64, capacity: usize) -> Self {
         Walker {
-            tok: XmlReader::new(src.reader_at(offset, capacity), offset),
+            tok: XmlReader::new(src.reader_at(offset, capacity), offset, src.encoding),
             names: Vec::new(),
             pending_end: None,
             finished: false,

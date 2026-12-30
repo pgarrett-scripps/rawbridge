@@ -839,6 +839,7 @@ fn write_scans(
                     bde,
                     instrument_index,
                 )?);
+                sl.written(i);
             }
             Ok(())
         },
