@@ -10,7 +10,7 @@
 mod require_fixtures;
 
 use rawbridge::{Run, Settings};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MZML: &str = "../app/tests/data/mini-parity/inputs/BSA-FT-HCD.mzML";
 
@@ -62,7 +62,7 @@ fn mzml_metadata_reads_have_no_peaks_with_peak_picking() {
 #[cfg(feature = "waters")]
 #[test]
 fn waters_metadata_reads_have_no_peaks_with_peak_picking() {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let path = home.join(
         ".cache/msconvert-rs/pwiz/pwiz/data/vendor_readers/Waters/Reader_Waters_Test.data/MSe_Short.raw",
     );

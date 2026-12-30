@@ -380,6 +380,10 @@ pub struct Spectrum {
     pub injection_time_ms: Option<f64>,
     /// Total ion current, from before [`Settings::denoise`](crate::Settings::denoise): the peaks can add
     /// up to less.
+    ///
+    /// `None`, like the base peak, for a timsTOF spectrum that is a part of its frame (a PASEF
+    /// isolation window, or a single mobility scan): the file has the values of whole frames only.
+    /// msconvert's mzML, and `rawbridge convert`'s, states those of the frame for each part.
     pub tic: Option<f64>,
     /// Base peak m/z, as msconvert writes it. Where that is far from the scan window and from every
     /// peak (some SCIEX TOF spectra), the m/z of the most intense peak, or `None` when the peaks were not
@@ -387,7 +391,8 @@ pub struct Spectrum {
     pub base_peak_mz: Option<f64>,
     /// Base peak intensity. From before denoising, like `tic`.
     pub base_peak_intensity: Option<f64>,
-    /// Scan window (lower, upper) m/z.
+    /// Scan window (lower, upper) m/z; of a scan with several, the range from the lowest to the
+    /// highest limit.
     pub scan_window: Option<(f64, f64)>,
     /// Thermo filter string (or another vendor's scan description), when the file has one.
     pub filter_string: Option<String>,

@@ -80,7 +80,7 @@ Small lossless helpers on the values:
 | `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility, when the spectrum is one mobility scan; `None` for a combined frame |
 | `quadrupole_range` | `Option<QuadrupoleRangeArray>` | the m/z range (`lower`, `upper`) a scanning quadrupole passed for each peak: combined Waters SONAR and Bruker Synchro-PASEF frames. Kept through `peak_picking` as `ion_mobility` |
 | `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
-| `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms |
+| `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms. `tic` and the base peak are `None` for a part of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of whole frames only |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
 | `mass_analyzer` | `Option<MassAnalyzer>` | the analyzer that recorded the spectrum, as msconvert reports it (below); `None` when the file does not say |
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |
@@ -249,7 +249,7 @@ for it, with native id `precursor=N`, after its survey frame. The points of equa
 summed over the frames, smoothed over `smoothing_window` TOF indices (default 1) and centroided
 over `centroiding_window` (default 1); 0 turns a step off. m/z is calibrated, intensities are
 normalized to 100 ms as in the per-frame spectra, and `ion_mobility` is the mean 1/K0 of the points
-in a peak, weighted by their counts. `rt` is that of the survey frame. `ion_mobility = false` leaves the
+in a peak, weighted by their intensities. `rt` is that of the survey frame. `ion_mobility = false` leaves the
 peaks without 1/K0; with `precursor_spectra` the mobility calibration is then not read at all, so a run
 whose calibration is not supported still gives its spectra. The run needs it for its other values.
 

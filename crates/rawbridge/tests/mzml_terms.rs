@@ -11,6 +11,7 @@ const SECOND: &str = r#"unitCvRef="UO" unitAccession="UO:0000010" unitName="seco
 const MILLISECOND: &str = r#"unitCvRef="UO" unitAccession="UO:0000028" unitName="millisecond""#;
 const MICROSECOND: &str = r#"unitCvRef="UO" unitAccession="UO:0000029" unitName="microsecond""#;
 const METER: &str = r#"unitCvRef="UO" unitAccession="UO:0000008" unitName="meter""#;
+const PERCENT: &str = r#"unitCvRef="UO" unitAccession="UO:0000187" unitName="percent""#;
 
 fn cv(accession: &str, value: &str, unit: &str) -> String {
     format!(r#"<cvParam cvRef="MS" accession="{accession}" name="" value="{value}" {unit}/>"#)
@@ -165,4 +166,39 @@ fn a_drift_time_array_is_in_milliseconds() {
     let generic = read("generic", GENERIC_ARRAY, SECOND).expect("the mobility array");
     assert_eq!(generic.values, [25.0, 500.0]);
     assert!(read("generic-none", GENERIC_ARRAY, "").is_none());
+}
+
+#[test]
+fn a_normalized_collision_energy_is_marked_as_such() {
+    let energy = |tag: &str, activation: &str| {
+        let s = read(tag, &group("g", ""), "", activation, &other_array());
+        let p = &s.precursors[0];
+        (p.collision_energy, p.collision_energy_is_normalized)
+    };
+    let normalized = cv("MS:1000138", "30", PERCENT);
+    let volts = cv("MS:1000045", "22.5", "");
+    assert_eq!(energy("nce", &normalized), (Some(30.0), true));
+    assert_eq!(energy("ev", &volts), (Some(22.5), false));
+    assert_eq!(energy("both", &(normalized + &volts)), (Some(22.5), false));
+    assert_eq!(energy("no-energy", ""), (None, false));
+}
+
+#[test]
+fn the_scan_window_is_the_range_of_all_windows() {
+    let window = |tag: &str, windows: &[(f64, f64)]| {
+        let list: String = windows
+            .iter()
+            .map(|(low, high)| {
+                let limits = [("MS:1000501", low), ("MS:1000500", high)];
+                let limits = limits.map(|(term, v)| cv(term, &v.to_string(), ""));
+                format!("<scanWindow>{}</scanWindow>", limits.concat())
+            })
+            .collect();
+        let count = windows.len();
+        let scan = format!(r#"<scanWindowList count="{count}">{list}</scanWindowList>"#);
+        read(tag, &group("g", ""), &scan, "", &other_array()).scan_window
+    };
+    let several = [(475.0, 485.0), (428.0, 438.0), (674.5, 684.5)];
+    assert_eq!(window("windows", &several), Some((428.0, 684.5)));
+    assert_eq!(window("window", &several[..1]), Some((475.0, 485.0)));
 }

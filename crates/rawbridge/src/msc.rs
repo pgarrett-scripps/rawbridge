@@ -11,34 +11,37 @@ use crate::spectrum::{
 };
 use crate::{Backend, Error, Format, Result};
 use rawbridge_msdata::model::{
-    CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DetailLevel, MS_CRM_spectrum,
-    MS_EMR_spectrum, MS_FAIMS_compensation_voltage, MS_MS1_spectrum, MS_MSn_spectrum,
-    MS_SIM_spectrum, MS_SRM_spectrum, MS_Vs_cm_2, MS_absorption_chromatogram,
-    MS_absorption_spectrum, MS_acquisition_software, MS_base_peak_intensity, MS_base_peak_m_z,
-    MS_basepeak_chromatogram, MS_beam_type_collision_induced_dissociation, MS_calibration_spectrum,
-    MS_centroid_spectrum, MS_charge_state, MS_chromatogram_type, MS_collision_energy,
-    MS_collision_induced_dissociation, MS_constant_neutral_gain_spectrum,
-    MS_constant_neutral_loss_spectrum, MS_deconvoluted_inverse_reduced_ion_mobility_array,
+    BinaryDataArray, CVID, CVID_Unknown, CVParam, ChromatogramListPtr, DataProcessingPtr,
+    DetailLevel, IntegerDataArrayPtr, MS_CRM_spectrum, MS_EMR_spectrum,
+    MS_FAIMS_compensation_voltage, MS_MS1_spectrum, MS_MSn_spectrum, MS_SIM_spectrum,
+    MS_SRM_spectrum, MS_Vs_cm_2, MS_absorption_chromatogram, MS_absorption_spectrum,
+    MS_acquisition_software, MS_base_peak_intensity, MS_base_peak_m_z, MS_basepeak_chromatogram,
+    MS_beam_type_collision_induced_dissociation, MS_calibration_spectrum, MS_centroid_spectrum,
+    MS_charge_state, MS_chromatogram_type, MS_collision_energy, MS_collision_induced_dissociation,
+    MS_constant_neutral_gain_spectrum, MS_constant_neutral_loss_spectrum,
+    MS_deconvoluted_inverse_reduced_ion_mobility_array,
     MS_deconvoluted_ion_mobility_drift_time_array, MS_dissociation_method,
     MS_electron_transfer_dissociation, MS_emission_chromatogram, MS_emission_spectrum,
     MS_filter_string, MS_flow_rate_chromatogram, MS_instrument_model, MS_instrument_serial_number,
     MS_intensity_array, MS_inverse_reduced_ion_mobility, MS_ion_injection_time,
     MS_ion_mobility_array, MS_ion_mobility_drift_time, MS_isolation_window_lower_offset,
-    MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_mass_analyzer_type,
-    MS_mass_spectrum, MS_mean_inverse_reduced_ion_mobility_array,
+    MS_isolation_window_target_m_z, MS_isolation_window_upper_offset, MS_m_z_array,
+    MS_mass_analyzer_type, MS_mass_spectrum, MS_mean_inverse_reduced_ion_mobility_array,
     MS_mean_ion_mobility_drift_time_array, MS_ms_level, MS_negative_scan,
-    MS_number_of_detector_counts, MS_peak_intensity, MS_positive_scan, MS_precursor_ion_spectrum,
-    MS_pressure_chromatogram, MS_raw_inverse_reduced_ion_mobility_array,
-    MS_raw_ion_mobility_drift_time_array, MS_scan_start_time, MS_scan_window_lower_limit,
-    MS_scan_window_upper_limit, MS_scanning_quadrupole_position_lower_bound_m_z_array,
+    MS_normalized_collision_energy, MS_number_of_detector_counts, MS_peak_intensity,
+    MS_positive_scan, MS_precursor_ion_spectrum, MS_pressure_chromatogram,
+    MS_raw_inverse_reduced_ion_mobility_array, MS_raw_ion_mobility_drift_time_array,
+    MS_scan_start_time, MS_scan_window_lower_limit, MS_scan_window_upper_limit,
+    MS_scanning_quadrupole_position_lower_bound_m_z_array,
     MS_scanning_quadrupole_position_upper_bound_m_z_array, MS_selected_ion_m_z,
     MS_selected_ion_monitoring_chromatogram, MS_selected_reaction_monitoring_chromatogram,
     MS_spectrum_type, MS_supplemental_beam_type_collision_induced_dissociation,
     MS_supplemental_collision_induced_dissociation, MS_temperature_chromatogram, MS_time_array,
     MS_total_ion_current, MS_total_ion_current_chromatogram, MS_volt_second_per_square_centimeter,
-    ParamContainer, ScanWindow, SpectrumListPtr, UO_absorbance_unit, UO_bar, UO_degree_Celsius,
-    UO_microliters_per_minute, UO_millisecond, UO_pascal, UO_percent, UO_pounds_per_square_inch,
-    UO_second, cv_term_info, time_in_seconds_helper,
+    MS_wavelength_array, ParamContainer, Result as ModelResult, ScanWindow, SpectrumIdentity,
+    SpectrumList, SpectrumListIonMobility, SpectrumListPtr, SpectrumPtr, UO_absorbance_unit,
+    UO_bar, UO_degree_Celsius, UO_microliters_per_minute, UO_millisecond, UO_pascal, UO_percent,
+    UO_pounds_per_square_inch, UO_second, cv_term_info, time_in_seconds_helper,
 };
 use std::path::{Path, PathBuf};
 
@@ -178,6 +181,11 @@ impl MscBackend {
                 msd.run.spectrum_list_ptr = Some(std::sync::Arc::new(frames));
             }
         }
+        if matches!(format, Format::MzML | Format::MzMLb | Format::Mz5) {
+            // the file decides how its arrays are stored
+            let stored = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
+            msd.run.spectrum_list_ptr = Some(std::sync::Arc::new(FloatArrays(stored)));
+        }
         let unfiltered = msd.run.spectrum_list_ptr.clone().ok_or_else(no_list)?;
         if let Some(filter) = filter {
             apply_filter(path, format, &mut msd, filter)?;
@@ -206,6 +214,13 @@ impl MscBackend {
                 "SCIEX scans of an incomplete last cycle (msconvert leaves them out)".into(),
                 sciex.cut_cycle_scans(),
             ));
+        }
+        #[cfg(feature = "bruker")]
+        if let Some(bruker) = unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::bruker::SpectrumListBruker>()
+        {
+            excluded.extend(bruker.left_out().map(|(why, n)| (why.to_string(), n)));
         }
         // The vendors whose SRM and SIM data are chromatograms.
         let srm_vendor = matches!(
@@ -619,6 +634,16 @@ impl MscBackend {
                 }
             }
         }
+        #[cfg(feature = "bruker")]
+        if self
+            .unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::bruker::SpectrumListBruker>()
+            .is_some_and(|bruker| bruker.is_part_of_frame(index))
+        {
+            // msconvert writes those of the whole frame
+            (s.tic, s.base_peak_mz, s.base_peak_intensity) = (None, None, None);
+        }
     }
 
     /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
@@ -639,6 +664,92 @@ impl MscBackend {
             ..crate::Remarks::default()
         };
         Ok((out, remarks))
+    }
+}
+
+/// The spectra of a file format, with the arrays [`convert`] and the peak picking filter read as
+/// floating-point numbers: the mzML and mzMLb readers keep arrays the file stores as integers apart.
+struct FloatArrays(SpectrumListPtr);
+
+impl FloatArrays {
+    fn with_floats(mut s: SpectrumPtr) -> SpectrumPtr {
+        let is_read = |a: &IntegerDataArrayPtr| {
+            let exact = [
+                MS_m_z_array,
+                MS_wavelength_array,
+                MS_intensity_array,
+                MS_scanning_quadrupole_position_lower_bound_m_z_array,
+                MS_scanning_quadrupole_position_upper_bound_m_z_array,
+            ];
+            exact.into_iter().any(|term| a.params.has_cv_param(term))
+                || a.params.has_cv_param_child(MS_ion_mobility_array)
+        };
+        if s.integer_data_array_ptrs.iter().any(is_read) {
+            let s = std::sync::Arc::make_mut(&mut s);
+            let arrays = std::mem::take(&mut s.integer_data_array_ptrs);
+            for a in arrays {
+                if is_read(&a) {
+                    s.binary_data_array_ptrs
+                        .push(std::sync::Arc::new(BinaryDataArray {
+                            data_processing_ptr: a.data_processing_ptr.clone(),
+                            data: a.data.iter().map(|&v| v as f64).collect(),
+                            params: a.params.clone(),
+                        }));
+                } else {
+                    s.integer_data_array_ptrs.push(a);
+                }
+            }
+        }
+        s
+    }
+}
+
+impl SpectrumList for FloatArrays {
+    fn size(&self) -> usize {
+        self.0.size()
+    }
+    fn spectrum_identity(&self, index: usize) -> ModelResult<&SpectrumIdentity> {
+        self.0.spectrum_identity(index)
+    }
+    fn make_spectrum_identity(&self, index: usize) -> ModelResult<SpectrumIdentity> {
+        self.0.make_spectrum_identity(index)
+    }
+    fn spectrum(&self, index: usize, get_binary_data: bool) -> ModelResult<SpectrumPtr> {
+        self.0
+            .spectrum(index, get_binary_data)
+            .map(Self::with_floats)
+    }
+    fn spectrum_with_detail(&self, index: usize, level: DetailLevel) -> ModelResult<SpectrumPtr> {
+        self.0
+            .spectrum_with_detail(index, level)
+            .map(Self::with_floats)
+    }
+    fn known_ms_level(&self, index: usize) -> Option<i32> {
+        self.0.known_ms_level(index)
+    }
+    fn find(&self, id: &str) -> usize {
+        self.0.find(id)
+    }
+    fn data_processing_ptr(&self) -> Option<DataProcessingPtr> {
+        self.0.data_processing_ptr()
+    }
+    fn warn_once(&self, msg: &str) {
+        self.0.warn_once(msg);
+    }
+    fn calibration_spectra_are_omitted(&self) -> bool {
+        self.0.calibration_spectra_are_omitted()
+    }
+    fn peak_picking_note(&self) -> Option<String> {
+        self.0.peak_picking_note()
+    }
+    fn benefits_from_worker_threads(&self) -> bool {
+        self.0.benefits_from_worker_threads()
+    }
+    fn read_ahead_batch(&self) -> usize {
+        self.0.read_ahead_batch()
+    }
+    fn as_ion_mobility(&self) -> Option<&dyn SpectrumListIonMobility> {
+        self.0.as_ion_mobility()
     }
 }
 
@@ -739,11 +850,23 @@ fn convert_chromatogram(
         },
     };
     let (mut time, mut values, mut unit) = (Vec::new(), Vec::new(), None);
-    if let (Some(times), Some(intensities)) = (c.get_time_array(), c.get_intensity_array()) {
-        let term = times.params.cv_param_ref(MS_time_array);
+    // the parameters and values of an array, which the file may store as integers
+    let array = |term: CVID| {
+        let mut floats = c.binary_data_array_ptrs.iter();
+        let mut integers = c.integer_data_array_ptrs.iter();
+        let float = floats.find(|a| a.has_cv_param(term));
+        float.map(|a| (&a.params, a.data.clone())).or_else(|| {
+            let a = integers.find(|a| a.params.has_cv_param(term))?;
+            Some((&a.params, a.data.iter().map(|&v| v as f64).collect()))
+        })
+    };
+    if let (Some((time_params, times)), Some((params, intensities))) =
+        (array(MS_time_array), array(MS_intensity_array))
+    {
+        let term = time_params.cv_param_ref(MS_time_array);
         let mut factor = CVParam::with_value(MS_time_array, 1.0);
         factor.units = time_unit.or(term.map(|t| t.units)).unwrap_or(CVID_Unknown);
-        let seconds = if times.data.is_empty() {
+        let seconds = if times.is_empty() {
             1.0
         } else {
             factor
@@ -752,16 +875,16 @@ fn convert_chromatogram(
                 .filter(|s| *s > 0.0)
                 .ok_or("the times have no unit of time")?
         };
-        if times.data.len() != intensities.data.len() {
+        if times.len() != intensities.len() {
             return Err(format!(
                 "{} times for {} values",
-                times.data.len(),
-                intensities.data.len()
+                times.len(),
+                intensities.len()
             ));
         }
-        time = times.data.iter().map(|t| t * seconds).collect();
-        values.clone_from(&intensities.data);
-        let term = intensities.params.cv_param_ref(MS_intensity_array);
+        time = times.iter().map(|t| t * seconds).collect();
+        values = intensities;
+        let term = params.cv_param_ref(MS_intensity_array);
         unit = term.and_then(|t| match t.units {
             x if x == CVID_Unknown => None,
             x if x == MS_number_of_detector_counts => Some(ChromatogramUnit::Counts),
@@ -992,12 +1115,15 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     let quadrupole_range = array(MS_scanning_quadrupole_position_lower_bound_m_z_array)
         .zip(array(MS_scanning_quadrupole_position_upper_bound_m_z_array))
         .map(|(lower, upper)| QuadrupoleRangeArray { lower, upper });
-    let scan_window = scan.and_then(|sc| sc.scan_windows.first()).and_then(|w| {
+    // the range of all windows, as the Thermo reader gives it
+    let windows = scan.map_or(&[][..], |sc| &sc.scan_windows);
+    let limits = windows.iter().filter_map(|w| {
         Some((
             f64_of(&w.params, MS_scan_window_lower_limit)?,
             f64_of(&w.params, MS_scan_window_upper_limit)?,
         ))
     });
+    let scan_window = limits.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
     let filter_string = scan_params
         .and_then(|sp| sp.cv_param_ref(MS_filter_string))
         .or_else(|| p.cv_param_ref(MS_filter_string))
@@ -1010,7 +1136,8 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
     for pre in s.precursors.iter().filter(|_| !ms1) {
         let w = &pre.isolation_window.params;
         let activation = dissociation(&pre.activation.params);
-        let collision_energy = f64_of(&pre.activation.params, MS_collision_energy);
+        let volts = f64_of(&pre.activation.params, MS_collision_energy);
+        let normalized = f64_of(&pre.activation.params, MS_normalized_collision_energy);
         let spectrum_ref = (!pre.spectrum_id.is_empty()).then(|| pre.spectrum_id.clone());
         let base = Precursor {
             selected_mz: None,
@@ -1021,8 +1148,8 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             intensity: None,
             ion_mobility: None,
             activation,
-            collision_energy,
-            collision_energy_is_normalized: false,
+            collision_energy: volts.or(normalized),
+            collision_energy_is_normalized: volts.is_none() && normalized.is_some(),
             spectrum_ref,
         };
         if pre.selected_ions.is_empty() {
@@ -1043,10 +1170,8 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             });
         }
     }
-    let base_peak_mz = f64_of(p, MS_base_peak_m_z).and_then(|stated| {
-        let windows = scan.map_or(&[][..], |sc| &sc.scan_windows);
-        base_peak_mz(stated, windows, &mz, &intensity)
-    });
+    let base_peak_mz = f64_of(p, MS_base_peak_m_z)
+        .and_then(|stated| base_peak_mz(stated, windows, &mz, &intensity));
     Spectrum {
         index: s.index(),
         native_id: s.id().to_string(),

@@ -67,7 +67,7 @@ pub struct PrecursorSpectrum {
     /// Summed stored counts of every peak, not normalized to an accumulation time.
     pub intensities: Vec<u64>,
     /// 1/K0 of every peak in V·s/cm²: the mean over the points summed into it (by smoothing too),
-    /// weighted by their counts, each with the calibration of its frame. `None` without
+    /// weighted by their intensities, each with the calibration of its frame. `None` without
     /// [`PrecursorMerging::ion_mobility`].
     pub one_over_k0: Option<Vec<f64>>,
 }
@@ -221,10 +221,10 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
             frames,
             tof_indices: peaks.iter().map(|p| p.tof).collect(),
             intensities: peaks.iter().map(|p| p.intensity).collect(),
-            one_over_k0: self.merging.ion_mobility.then(|| {
-                let mean = |p: &Point| p.weighted_k0 / p.weight as f64;
-                peaks.iter().map(mean).collect()
-            }),
+            one_over_k0: self
+                .merging
+                .ion_mobility
+                .then(|| peaks.iter().map(Point::mean_k0).collect()),
         })
     }
 
@@ -276,16 +276,27 @@ impl<R: Borrow<TdfReader>> PrecursorSpectra<R> {
 struct Point {
     tof: u32,
     intensity: u64,
-    /// Stored counts, the weight of the mobility.
-    weight: u64,
+    /// Sum of 1/K0 times intensity.
     weighted_k0: f64,
+    /// Number of points and the sum of their 1/K0, for a peak without intensity.
+    points: u32,
+    k0: f64,
 }
 
 impl Point {
     fn add(&mut self, other: &Point) {
         self.intensity += other.intensity;
-        self.weight += other.weight;
         self.weighted_k0 += other.weighted_k0;
+        self.points += other.points;
+        self.k0 += other.k0;
+    }
+
+    fn mean_k0(&self) -> f64 {
+        if self.intensity > 0 {
+            self.weighted_k0 / self.intensity as f64
+        } else {
+            self.k0 / f64::from(self.points)
+        }
     }
 }
 
@@ -316,13 +327,13 @@ fn add_points(
         };
         let tofs = &frame.tof_indices[range.clone()];
         for (&tof, &count) in tofs.iter().zip(&frame.intensities[range]) {
-            // A stored zero must not leave a peak without a mobility.
-            let weight = u64::from(count.max(1));
+            let intensity = scale(frame.id, count);
             points.push(Point {
                 tof,
-                intensity: scale(frame.id, count),
-                weight,
-                weighted_k0: k0 * weight as f64,
+                intensity,
+                weighted_k0: k0 * intensity as f64,
+                points: 1,
+                k0,
             });
         }
     }
@@ -397,8 +408,9 @@ mod tests {
             .map(|&(tof, intensity, k0)| Point {
                 tof,
                 intensity,
-                weight: intensity,
                 weighted_k0: k0 * intensity as f64,
+                points: 1,
+                k0,
             })
             .collect();
         let merging = PrecursorMerging {
@@ -408,7 +420,7 @@ mod tests {
         };
         merge(points, merging)
             .iter()
-            .map(|p| (p.tof, p.intensity, p.weighted_k0 / p.weight as f64))
+            .map(|p| (p.tof, p.intensity, p.mean_k0()))
             .collect()
     }
 
@@ -417,6 +429,9 @@ mod tests {
         let points = [(7, 10, 1.0), (3, 5, 0.8), (7, 30, 1.2)];
         assert_eq!(merged(&points, 0, 0), [(3, 5, 0.8), (7, 40, 1.15)]);
         assert_eq!(merged(&[], 1, 1), []);
+        // points without intensity do not move the mobility of others, and have one of their own
+        let zeros = [(3, 0, 0.8), (3, 0, 1.0), (7, 0, 1.0), (7, 30, 1.2)];
+        assert_eq!(merged(&zeros, 0, 0), [(3, 0, 0.9), (7, 30, 1.2)]);
     }
 
     #[test]

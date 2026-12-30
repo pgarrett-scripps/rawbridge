@@ -7,6 +7,9 @@ histories follow, unchanged, below the merge.
 
 - `TdfReader::precursor_spectra`: the MS2 spectra of a ddaPASEF run merged per precursor, in TOF indices and stored
   counts, with the 1/K0 of every peak.
+- `FrameInfo::ms_level` gives 2 for MS/MS frames without PASEF (`MsMsType` 2). They were unknown.
+- The defaults of `MetadataLimits::max_rows`, `max_materialized_bytes` and `query_timeout` grow with the size of the
+  file. Imaging runs of more than about 1.05 million frames (TSF) or 710,000 (TDF) could not be opened.
 - `#[non_exhaustive]` on `PrecursorMerging`, `PrecursorSpectrum`, `Limits`, `MetadataLimits`, `MzCalibration`, `Frame`,
   `DecodeBuffers`, `DiaFrameMsMsInfo`, `DiaFrameMsMsWindowGroup`, `MiniTdfPrecursor`, `MiniTdfSpectrum` and the BAF
   `DriftSettings`. `MzCalibration`, `DiaFrameMsMsInfo` and `DiaFrameMsMsWindowGroup` now have a `Default`.
