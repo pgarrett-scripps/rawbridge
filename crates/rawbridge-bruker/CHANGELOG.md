@@ -5,7 +5,7 @@ histories follow, unchanged, below the merge.
 
 ## [Unreleased]
 
-## [0.1.0] - date open
+## [0.1.0] - 2026-12-30
 
 - `TdfReader::precursor_spectra`: the MS2 spectra of a ddaPASEF run merged per precursor, in TOF indices and stored
   counts, with the 1/K0 of every peak.

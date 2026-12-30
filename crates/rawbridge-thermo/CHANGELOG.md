@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - date open
+## [0.1.0] - 2026-12-30
 
 - New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.
 - **Breaking (Rust):** `scan_filter::build_filter`, `build_filter_into` and `activation_str` are gone. They built a string of this crate's own from parts of a scan event; `RawFileReader::scan_filter` and `scan_filter_into` give msconvert's.

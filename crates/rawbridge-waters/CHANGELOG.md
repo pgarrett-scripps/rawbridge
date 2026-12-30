@@ -4,7 +4,7 @@ All notable changes to rawbridge-waters (formerly sage-plus-waters) are recorded
 
 ## [Unreleased]
 
-## [0.1.0] - date open
+## [0.1.0] - 2026-12-30
 
 ### Changed
 

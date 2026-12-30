@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - date open
+## [0.1.0] - 2026-12-30
 
 - Each sample of a file with several methods is described by its own (`SampleTable`), as msconvert does. All
   were described by the first, so a product ion sample could be read as MS1 (MTBLS15115: 7 samples, 7 methods). A

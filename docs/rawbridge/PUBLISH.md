@@ -1,7 +1,6 @@
 # Releasing rawbridge
 
-Status 2026-12-22: nothing has been published or tagged yet; the workspace version is 0.1.0. The first
-release waits for the owner. Versions, tags, the
+Status 2026-12-30: 0.1.0 is the first release; the workspace version is 0.1.0. Versions, tags, the
 GitHub release and the crates.io publish are the owner's call. A release has two parts: the
 binaries on GitHub and the 13 crates on crates.io.
 

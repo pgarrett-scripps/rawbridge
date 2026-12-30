@@ -6,7 +6,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
-## [0.1.0] - date open
+## [0.1.0] - 2026-12-30
 
 ### Added
 
