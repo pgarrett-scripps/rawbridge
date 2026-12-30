@@ -886,6 +886,8 @@ def run_native(path: Path, args, rows, files_log):
         m = ID.search(line, max(0, line.rfind("\"native_id\":") - 1))
         ids.append(json.loads(f'"{m.group(1)}"') if m else None)
     first.wait()
+    if entry["reader"] in UNORDERED:
+        return run_native_unordered(path, args, rows, entry, t0)
     position = {nid: i for i, nid in reversed(list(enumerate(ids))) if nid is not None}
     native = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     native.stdout.readline()
@@ -945,6 +947,60 @@ def run_native(path: Path, args, rows, files_log):
             p.wait()
         entry.update(library_read=lib_n, native_read=len(ids), paired=paired)
         entry["seconds"] = round(time.time() - t0, 1)
+
+
+# Native readers whose spectra come in another order than the library's (SCIEX: by experiment, the
+# library by time): the library's first `limit` ids are looked up in the whole native output.
+UNORDERED = {"SciexDataset"}
+
+
+def native_reason(field, kind, a, b, sa, sn, reader):
+    for f, k, cond, why in KNOWN_NATIVE:
+        if f == field and k == kind:
+            try:
+                if cond(a, b, sa, sn, reader):
+                    return why
+            except (KeyError, TypeError):
+                pass
+    return None
+
+
+def run_native_unordered(path: Path, args, rows, entry, t0):
+    lib = subprocess.run([args.dump, str(path), json.dumps(SETTINGS), str(args.limit)],
+                         capture_output=True, text=True, timeout=args.timeout)
+    lines = [json.loads(l) for l in lib.stdout.splitlines()[1:]]
+    library_spectra = {d["native_id"]: d for d in lines if "native_id" in d and "error" not in d}
+    found = {}
+    native = subprocess.Popen([args.native, str(path), "1000000000"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True)
+    native.stdout.readline()
+    try:
+        for line in native.stdout:
+            m = ID.search(line, max(0, line.rfind("\"native_id\":") - 1))
+            nid = json.loads(f'"{m.group(1)}"') if m else None
+            if nid in library_spectra and nid not in found:
+                found[nid] = json.loads(line)
+                if len(found) == len(library_spectra):
+                    break
+            if time.time() - t0 > args.timeout:
+                entry["stopped"] = f"native output read for {args.timeout} s"
+                break
+    finally:
+        native.kill()
+        native.wait()
+    for nid, raw in library_spectra.items():
+        sa = library(raw)
+        sn = found.get(nid)
+        if sn is None:
+            rows_add(rows, entry, "spectrum", "missing_in_native", nid, None, sa, {}, None)
+            continue
+        if "error" in sn:
+            rows_add(rows, entry, "spectrum", "native error", nid, sn["error"], sa, sn, None)
+            continue
+        for field, kind, a, b in compare_native(sa, sn):
+            rows_add(rows, entry, field, kind, a, b, sa, sn,
+                     native_reason(field, kind, a, b, sa, sn, entry["reader"]))
+    entry.update(library_read=len(lines), paired=len(found), seconds=round(time.time() - t0, 1))
 
 
 def rows_add(rows, entry, field, kind, a, b, sa, sb, reason):
