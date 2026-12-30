@@ -657,6 +657,11 @@ impl RawData {
         Ok(f.scans.iter().map(|s| (s.rt_min, s.stored_tic)).unzip())
     }
 
+    /// The total ion current that [`index_stats`](Self::index_stats) rounds.
+    pub(crate) fn stored_tic(&self, function: i32, scan: usize) -> Option<f32> {
+        Some(self.wf(function).ok()?.scans.get(scan)?.stored_tic)
+    }
+
     fn sdk_first_point_dropped(f: &WatersFunction) -> bool {
         f.scans
             .first()

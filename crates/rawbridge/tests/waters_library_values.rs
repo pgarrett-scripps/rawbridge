@@ -143,3 +143,30 @@ fn set_mass_and_collision_energy_have_the_stored_precision() {
         assert!(finer[0] > 0 && finer[1] > 0, "{finer:?}");
     }
 }
+
+#[test]
+fn total_ion_current_of_a_scan_is_the_stored_one() {
+    let Some((run, msconvert)) = open("091204_NFDM_008.raw", true) else {
+        return;
+    };
+    // A scan, its stored total ion current, and the one msconvert writes.
+    for (id, stored, written) in [
+        ("function=1 process=0 scan=3", 1_478.562_7_f32, 1479.0),
+        ("function=2 process=0 scan=1", 2.025_316_5, 2.0),
+        ("function=9 process=0 scan=2", 0.0, 0.0),
+    ] {
+        let i = msconvert.find(id);
+        for s in [run.get_metadata(i).unwrap(), run.get(i).unwrap()] {
+            assert_eq!(s.native_id, id);
+            assert_eq!(s.tic, Some(f64::from(stored)), "{id}");
+        }
+        let s = msconvert.spectrum(i, false).unwrap();
+        let tic: f64 = s
+            .params
+            .cv_param(MS_total_ion_current)
+            .value
+            .parse()
+            .unwrap();
+        assert_eq!(tic, written, "{id}");
+    }
+}

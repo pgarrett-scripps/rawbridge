@@ -408,13 +408,16 @@ impl SpectrumListWaters {
     /// Take out of the library's spectrum `index` what msconvert writes in place of its own value.
     pub(crate) fn correct(&self, index: usize, s: &mut crate::Spectrum) {
         let ie = self.entry(index);
+        let scan = ie.block.unwrap_or(ie.scan);
         if ie.block.is_some() && !self.config.combine_ion_mobility_spectra {
             // that of the whole scan, on each of its drift or SONAR bins
             s.tic = None;
+        } else if s.tic.is_some() {
+            // rounded to an integer
+            s.tic = self.raw.stored_tic(ie.function, scan).map(f64::from);
         }
         // Set masses and energies went through text of six digits. A value that is not such a text
         // of a stored one (the middle of the scan range in MSe) stays.
-        let scan = ie.block.unwrap_or(ie.scan);
         let stat = |name| self.raw.stored_stat(ie.function, scan, name).ok().flatten();
         let set_masses = [
             stat("Set Mass"),

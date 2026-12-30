@@ -141,7 +141,7 @@ beside each `.raw`, plus the parity oracle). Anything outside these conditions f
   base-peak transition, and msconvert writes that number as the base peak m/z (PXD045304). Values travel as `%.6f` text; the TIC is rounded to an integer, ties to even
   (091204: 1478.5627 -> 1479; ATEHLSTLSEK_LM_684: 163408.5 -> 163408). The docker oracle (pwiz under
   wine) rounds such ties up instead (PXD084819 function 9: 769760.5 -> 769761; PXD026505 function 3:
-  97508.5 -> 97509); the clone follows the Windows-made pwiz references. A negative stored base peak
+  97508.5 -> 97509); the clone follows the Windows-made pwiz references. The library gives the stored TIC. A negative stored base peak
   intensity gives no base peak. The stored base peak of a lock mass function leaves out the peak flagged
   as the lock mass (0x40 of a 12-byte value): in PXD026505 function 3 it is the isotope at m/z 557.34, not the lock
   mass at 556.34. All 185 scans compared, of six runs, follow this (in 183 the lock mass is the most intense peak); msconvert
