@@ -22,8 +22,9 @@ histories follow, unchanged, below the merge.
   `BafDataset` take `&self`, so threads can share one.
 - BAF: `BafDataset` gives no TIC and no base peak intensity where the stored statistics are of no line. They were -1 for a
   spectrum without data, and 0 for a profile in which the instrument software found no line.
-- BAF: an intensity, a summary statistic or a precursor m/z that is not a finite number is an error, in `rawbridge convert`
-  too: NaN was passed on. A collision energy, isolation width or scan range that is none is left out.
+- BAF: an intensity or a precursor m/z that is not a finite number is an error, in `rawbridge convert` too: NaN was passed
+  on. So is a summary statistic for `rawbridge convert`; `BafDataset` then ignores the summary table, with a warning. A
+  collision energy, isolation width or scan range that is not finite is left out.
 
 ## [0.1.0] - 2026-12-28
 

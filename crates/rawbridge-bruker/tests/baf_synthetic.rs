@@ -607,11 +607,14 @@ fn statistics_of_no_line_are_no_tic() {
             "{tag}"
         );
     }
-    // a sum that is not a number is damage
+    // A sum that is not a number is damage: the table is left out, with a warning.
     let mut baf = fixture;
     let at = summary_statistics(&baf, 1);
     baf[at + 16..at + 20].copy_from_slice(&f32::NAN.to_le_bytes());
-    assert_eq!(read_code(&copy("nan-sum", &baf, true), 1), 4);
+    let ds = BafDataset::open(copy("nan-sum", &baf, true)).unwrap();
+    assert!(ds.warnings()[0].contains("not finite"));
+    let s = ds.read_spectrum(0, 0).unwrap();
+    assert_eq!((s.total_ion_current, s.base_peak_intensity), (None, None));
 }
 
 /// An intensity that is not a finite number is damage: an error, not a value among the
