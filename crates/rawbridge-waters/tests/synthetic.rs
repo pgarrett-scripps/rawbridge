@@ -261,7 +261,7 @@ fn write_drift(dir: &Path, scans: usize) {
 fn a_cut_drift_index_is_an_error() {
     let ds = changed(|d| write_drift(d, 2)).unwrap();
     assert_eq!(ds.runs()[1].scan_count, 400);
-    assert_eq!(ds.warnings(), [String::new(); 0]);
+    assert!(ds.warnings().is_empty());
     let block = 12 + 20 * 200;
     // after one scan, inside the second, and inside, before and right after the header
     for keep in [36 + block, 36 + block + 7, 20, 0, 36] {
@@ -340,7 +340,7 @@ fn write_channels(dir: &Path) {
 #[test]
 fn cut_analog_channel_files_give_a_warning() {
     let ds = changed(write_channels).unwrap();
-    assert_eq!(ds.warnings(), [String::new(); 0]);
+    assert!(ds.warnings().is_empty());
     for (file, keep) in [
         ("_CHRO002.DAT", 128 + 19),
         ("_CHRO002.DAT", 100),
