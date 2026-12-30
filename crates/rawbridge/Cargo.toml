@@ -92,6 +92,10 @@ rayon = "1.10"
 peak_alloc = "0.3"
 
 [[example]]
+name = "agreement_dump"
+required-features = ["all-formats"]
+
+[[example]]
 name = "par"
 required-features = ["rayon"]
 

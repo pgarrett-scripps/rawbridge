@@ -1,0 +1,836 @@
+#!/usr/bin/env python3
+"""Agreement test: the library and `rawbridge convert` give the same spectra for every local file.
+
+For every vendor file under a data folder it compares, field by field and spectrum by spectrum:
+
+  (a) `rawbridge::Run`, as JSON lines from `cargo run --example agreement_dump`, with the settings
+      that match msconvert's defaults (no vendor centroiding, one spectrum per mobility scan);
+  (b) the mzML `rawbridge convert` writes for the same spectra, read by the small parser below, which
+      takes the file literally and shares no code with rawbridge.
+
+Each difference is a row: field, kind, a count of spectra and files, one example. A difference
+that is known and documented is listed in KNOWN with its reason and counted apart; every other
+row is a finding. Nothing here fixes anything.
+
+    agreement.py --dump BIN --rawbridge BIN --out DIR [--limit N] [--data DIR] [FILE ...]
+
+Python 3 and numpy only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import collections
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+NS = "{http://psi.hupo.org/ms/mzml}"
+
+# Library settings that match `rawbridge convert`'s defaults (msconvert's).
+SETTINGS = {"combine_ion_mobility_spectra": False, "thermo": {"centroid": False, "include_sim": False}}
+
+# The vendor inputs: suffix of a file or folder, and whether it is a folder.
+SUFFIXES = (".raw", ".d", ".wiff", ".wiff2", ".lcd", ".uimf", ".mbi")
+# Top folders of the data folder that are not test inputs (another session's sampling scratch).
+SKIP = {"random"}
+
+# Known, documented differences: (field, kind, condition on the pair, reason). The condition gets
+# (library value, convert value, library spectrum, convert spectrum, format).
+KNOWN = [
+    (
+        "ms_level",
+        "differs",
+        lambda a, b, sa, sb, f: b is None and a == 1,
+        "the library gives MS level 1 to a mass spectrum whose file states none (Spectrum::ms_level docs)",
+    ),
+    (
+        "ms_level",
+        "differs",
+        lambda a, b, sa, sb, f: b == 0 and a == 1,
+        "msconvert writes MS level 0 for Shimadzu single quadrupole scans; the library gives 1 (Spectrum::ms_level docs)",
+    ),
+    (
+        "ms_level",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: a == 0 and b is None,
+        "a spectrum that is not a mass spectrum (diode array, UV) has MS level 0 in the library; msconvert writes none (Spectrum::ms_level docs)",
+    ),
+    (
+        "precursors",
+        "count",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 1 and len(a) == 0,
+        "msconvert writes a precursor for Shimadzu triple quadrupole MS1 scans; the library none (msc.rs convert)",
+    ),
+    (
+        "precursors.selected_mz",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: True,
+        "a placeholder selected m/z (all-ion fragmentation, UIMF, constant neutral loss) is None in the library (msc.rs is_placeholder)",
+    ),
+    (
+        "scan_ion_mobility",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: sa.get("ion_mobility") is not None or sa["native_id"].startswith("merged="),
+        "a spectrum with per-peak mobility, or a combined frame, has no scan mobility (msconvert writes the middle of the range)",
+    ),
+    # Moved here by the lead on 2026-12-29 after the first table (audits/agreement-7e8d1c8e-2026-12-29.md).
+    (
+        "precursors.intensity",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo: the library gives no precursor intensity where msconvert writes one (lead, 2026-12-29)",
+    ),
+    (
+        "spectrum",
+        "missing_in_convert (SRM spectrum MS2)",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo SRM scans are spectra in the library; msconvert writes them as chromatograms (lead, 2026-12-29)",
+    ),
+    (
+        "base_peak_mz",
+        "differs",
+        lambda a, b, sa, sb, f: abs(b) < 1e-3,
+        "msconvert writes a base peak m/z of about 7e-08 (no m/z); the library takes it from the peaks (msc.rs base_peak_mz)",
+    ),
+    (
+        "base_peak_mz",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: b == 0.0,
+        "msconvert writes base peak m/z 0 (no m/z); the library has None (msc.rs base_peak_mz)",
+    ),
+    (
+        "intensity",
+        "values",
+        lambda a, b, sa, sb, f: f == "UIMF" and same_peaks(sa, sb),
+        "UIMF: points of equal m/z come in another order; the same (m/z, intensity) pairs (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_lower_offset",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_upper_offset",
+        "missing_in_convert",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_lower_offset",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "precursors.isolation_upper_offset",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: f == "Thermo RAW",
+        "Thermo scan whose file states no isolation width: the library and msconvert fill the offsets differently (lead, 2026-12-29)",
+    ),
+    (
+        "mz",
+        "length",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 0 and len(b) == 0,
+        "a UV spectrum without MS level: the library reads its points, msconvert's mzML has none (lead, 2026-12-29)",
+    ),
+    (
+        "intensity",
+        "length",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 0 and len(b) == 0,
+        "a UV spectrum without MS level: the library reads its points, msconvert's mzML has none (lead, 2026-12-29)",
+    ),
+    (
+        "mass_analyzer",
+        "missing_in_library",
+        lambda a, b, sa, sb, f: sa.get("ms_level") == 0,
+        "a diode array spectrum has no mass analyzer (msc.rs convert)",
+    ),
+]
+
+
+# ---------------------------------------------------------------- CV
+
+
+class Cv:
+    """Names and is_a parents of PSI-MS terms, from psi-ms.obo."""
+
+    def __init__(self, path: Path):
+        self.name: dict[str, str] = {}
+        self.parents: dict[str, set[str]] = collections.defaultdict(set)
+        term = None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("[Term]"):
+                term = None
+            elif line.startswith("id: "):
+                term = line[4:].strip()
+            elif term and line.startswith("name: "):
+                self.name[term] = line[6:].strip()
+            elif term and (line.startswith("is_a: ") or line.startswith("relationship: part_of ")):
+                if line.startswith("is_a: "):
+                    self.parents[term].add(line[6:].split("!")[0].strip())
+
+    def is_a(self, term: str, ancestor: str) -> bool:
+        seen, todo = set(), [term]
+        while todo:
+            t = todo.pop()
+            if t == ancestor:
+                return True
+            if t not in seen:
+                seen.add(t)
+                todo.extend(self.parents.get(t, ()))
+        return False
+
+
+# ---------------------------------------------------------------- mzML, literally
+
+
+def params(el, groups) -> list[tuple[str, str, str, str]]:
+    """(accession, value, unit accession, name) of the cvParams of `el`, its param groups first."""
+    out = []
+    for child in el:
+        if child.tag == NS + "referenceableParamGroupRef":
+            out.extend(groups.get(child.get("ref"), []))
+        elif child.tag == NS + "cvParam":
+            out.append(
+                (child.get("accession"), child.get("value", ""), child.get("unitAccession", ""), child.get("name", ""))
+            )
+    return out
+
+
+def user_params(el) -> dict[str, tuple[str, str]]:
+    return {u.get("name"): (u.get("value", ""), u.get("unitAccession", "")) for u in el.findall(NS + "userParam")}
+
+
+def num(p, acc):
+    for a, v, _, _ in p:
+        if a == acc:
+            try:
+                return float(v)
+            except ValueError:
+                return None
+    return None
+
+
+def has(p, acc):
+    return any(a == acc for a, *_ in p)
+
+
+def unit_of(p, acc):
+    for a, _, u, _ in p:
+        if a == acc:
+            return u
+    return None
+
+
+TO_MS = {"UO:0000028": 1.0, "UO:0000010": 1e3, "UO:0000031": 6e4, "": 1.0}
+
+
+def decode(bda, groups, count, cv: Cv):
+    p = params(bda, groups)
+    binary = bda.find(NS + "binary")
+    raw = base64.b64decode(binary.text or "") if binary is not None else b""
+    if has(p, "MS:1000574"):
+        raw = zlib.decompress(raw) if raw else raw
+    elif not has(p, "MS:1000576"):
+        compressions = [a for a, *_ in p if cv.is_a(a, "MS:1000572")]
+        if compressions:
+            return None, p, f"compression {compressions[0]} not read by this parser"
+    dtype = (
+        "<f8" if has(p, "MS:1000523") else "<f4" if has(p, "MS:1000521")
+        else "<i8" if has(p, "MS:1000522") else "<i4" if has(p, "MS:1000519") else None
+    )
+    if dtype is None:
+        return None, p, "no data type"
+    data = np.frombuffer(raw, dtype=dtype).astype(np.float64)
+    if count is not None and len(data) != count:
+        return data, p, f"array length {len(data)} != defaultArrayLength {count}"
+    return data, p, None
+
+
+def read_mzml(path: Path, cv: Cv, limit: int):
+    """The spectra of an mzML, as dicts shaped like the library's serde output."""
+    problems = collections.Counter()
+    spectra = list(iter_mzml(path, cv, limit, problems))
+    return spectra, problems
+
+
+def iter_mzml(path: Path, cv: Cv, limit: int, problems):
+    """The spectra of an mzML one at a time; what it cannot read literally is counted in `problems`."""
+    groups: dict[str, list] = {}
+    analyzers: dict[str, list[tuple[int, str]]] = {}
+    default_ic = None
+    n = 0
+    for event, el in ET.iterparse(str(path), events=("end", "start")):
+        if event == "start":
+            if el.tag == NS + "run":
+                default_ic = el.get("defaultInstrumentConfigurationRef")
+            continue
+        tag = el.tag
+        if tag == NS + "referenceableParamGroup":
+            groups[el.get("id")] = params(el, groups)
+        elif tag == NS + "instrumentConfiguration":
+            found = []
+            for comp in el.iter(NS + "analyzer"):
+                terms = [a for a, *_ in params(comp, groups) if cv.is_a(a, "MS:1000443")]
+                if terms:
+                    found.append((int(comp.get("order", "0")), terms[0]))
+            analyzers[el.get("id")] = found
+        elif tag == NS + "spectrum":
+            s, why = spectrum(el, groups, analyzers, default_ic, cv)
+            for w in why:
+                problems[w] += 1
+            el.clear()
+            yield s
+            n += 1
+            if n >= limit:
+                return
+        elif tag == NS + "chromatogramList":
+            return
+
+
+def spectrum(el, groups, analyzers, default_ic, cv: Cv):
+    why = []
+    p = params(el, groups)
+    count = int(el.get("defaultArrayLength", "0"))
+    scan = el.find(f"{NS}scanList/{NS}scan")
+    sp = params(scan, groups) if scan is not None else []
+    level = num(p, "MS:1000511")
+    out = {
+        "index": int(el.get("index", "-1")),
+        "native_id": el.get("id", ""),
+        "ms_level": None if level is None else int(level),
+        "spectrum_type": sorted(cv.name.get(a, a) for a, *_ in p if cv.is_a(a, "MS:1000559") and a != "MS:1000294"),
+        "polarity": "positive" if has(p, "MS:1000130") else "negative" if has(p, "MS:1000129") else "unknown",
+        "centroided": has(p, "MS:1000127"),
+        "tic": num(p, "MS:1000285"),
+        "base_peak_mz": num(p, "MS:1000504"),
+        "base_peak_intensity": num(p, "MS:1000505"),
+    }
+    rt = num(sp, "MS:1000016")
+    if rt is not None:
+        rt *= {"UO:0000031": 60.0, "UO:0000010": 1.0}.get(unit_of(sp, "MS:1000016"), float("nan"))
+    out["rt"] = rt
+    it = num(sp, "MS:1000927")
+    out["injection_time_ms"] = None if it is None else it * TO_MS.get(unit_of(sp, "MS:1000927"), float("nan"))
+    out["faims_cv"] = num(sp, "MS:1001581") if num(sp, "MS:1001581") is not None else num(p, "MS:1001581")
+    out["filter_string"] = next((v for a, v, *_ in sp + p if a == "MS:1000512"), None)
+    mob = mobility(sp)
+    out["scan_ion_mobility"] = mob
+    window = scan.find(f"{NS}scanWindowList/{NS}scanWindow") if scan is not None else None
+    if window is not None:
+        wp = params(window, groups)
+        lo, hi = num(wp, "MS:1000501"), num(wp, "MS:1000500")
+        out["scan_window"] = [lo, hi] if lo is not None and hi is not None else None
+    else:
+        out["scan_window"] = None
+    up = user_params(el)
+    lo, hi = up.get("ion mobility lower limit"), up.get("ion mobility upper limit")
+    out["ion_mobility_range"] = [float(lo[0]), float(hi[0])] if lo and hi else None
+    ic = (scan.get("instrumentConfigurationRef") if scan is not None else None) or default_ic
+    found = sorted(analyzers.get(ic, []))
+    out["mass_analyzer"] = found[-1][1] if found else None
+
+    arrays = {}
+    for bda in el.iter(NS + "binaryDataArray"):
+        data, bp, problem = decode(bda, groups, count, cv)
+        if problem:
+            why.append(problem)
+        kinds = [a for a, *_ in bp if cv.is_a(a, "MS:1000513")]
+        if not kinds or data is None:
+            continue
+        kind = kinds[0]
+        unit = next((u for a, _, u, _ in bp if a == kind), "")
+        arrays[kind] = (data, unit, cv.name.get(kind, kind))
+    out["mz"] = arrays.get("MS:1000514", (None,))[0]
+    out["intensity"] = arrays.get("MS:1000515", (None,))[0]
+    im = [(k, v) for k, v in arrays.items() if "ion mobility" in v[2] or "inverse reduced" in v[2]]
+    out["ion_mobility"] = None
+    if im:
+        k, (data, unit, name) = im[0]
+        if "inverse reduced" in name or unit == "MS:1002814":
+            out["ion_mobility"] = {"values": data, "unit": "inverse_k0_vs_per_cm2"}
+        else:
+            out["ion_mobility"] = {"values": data * TO_MS.get(unit, float("nan")), "unit": "drift_time_ms"}
+    lower = next((v[0] for v in arrays.values() if v[2] == "scanning quadrupole position lower bound m/z array"), None)
+    upper = next((v[0] for v in arrays.values() if v[2] == "scanning quadrupole position upper bound m/z array"), None)
+    out["quadrupole_range"] = {"lower": lower, "upper": upper} if lower is not None and upper is not None else None
+
+    precursors = []
+    for pre in el.iterfind(f"{NS}precursorList/{NS}precursor"):
+        iw = pre.find(NS + "isolationWindow")
+        wp = params(iw, groups) if iw is not None else []
+        act = pre.find(NS + "activation")
+        ap = params(act, groups) if act is not None else []
+        base = {
+            "isolation_target_mz": num(wp, "MS:1000827"),
+            "isolation_lower_offset": num(wp, "MS:1000828"),
+            "isolation_upper_offset": num(wp, "MS:1000829"),
+            "activation": sorted(cv.name.get(a, a) for a, *_ in ap if cv.is_a(a, "MS:1000044") and a != "MS:1000044"),
+            "collision_energy": num(ap, "MS:1000045"),
+            "collision_energy_is_normalized": has(ap, "MS:1000138"),
+            "spectrum_ref": pre.get("spectrumRef"),
+        }
+        ions = pre.findall(f"{NS}selectedIonList/{NS}selectedIon")
+        if not ions:
+            precursors.append({**base, "selected_mz": None, "charge": None, "intensity": None, "ion_mobility": None})
+        for ion in ions:
+            ip = params(ion, groups)
+            charge = num(ip, "MS:1000041")
+            precursors.append(
+                {
+                    **base,
+                    "selected_mz": num(ip, "MS:1000744"),
+                    "charge": None if charge is None else int(charge),
+                    "intensity": num(ip, "MS:1000042"),
+                    "ion_mobility": mobility(ip),
+                }
+            )
+    out["precursors"] = precursors
+    return out, why
+
+
+def mobility(p):
+    v = num(p, "MS:1002815")
+    if v is not None:
+        return {"value": v, "unit": "inverse_k0_vs_per_cm2"}
+    v = num(p, "MS:1002476")
+    if v is not None:
+        return {"value": v * TO_MS.get(unit_of(p, "MS:1002476"), float("nan")), "unit": "drift_time_ms"}
+    return None
+
+
+# ---------------------------------------------------------------- the library's side
+
+
+ANALYZERS = {
+    "orbitrap": "MS:1000484", "fticr": "MS:1000079", "tof": "MS:1000084", "astral": "MS:1003379",
+    "quadrupole": "MS:1000081", "quadrupole_ion_trap": "MS:1000082",
+    "radial_ejection_linear_ion_trap": "MS:1000083", "axial_ejection_linear_ion_trap": "MS:1000078",
+    "linear_ion_trap": "MS:1000291", "ion_trap": "MS:1000264", "magnetic_sector": "MS:1000080",
+}
+SPECTRUM_TYPES = {
+    "ms1": "MS1 spectrum", "msn": "MSn spectrum", "sim": "SIM spectrum", "srm": "SRM spectrum",
+    "crm": "CRM spectrum", "precursor_ion": "precursor ion spectrum",
+    "constant_neutral_loss": "constant neutral loss spectrum",
+    "constant_neutral_gain": "constant neutral gain spectrum", "calibration": "calibration spectrum",
+    "electromagnetic_radiation": "electromagnetic radiation spectrum",
+    "absorption": "absorption spectrum", "emission": "emission spectrum",
+}
+DISSOCIATIONS = {
+    "cid": "collision-induced dissociation", "hcd": "beam-type collision-induced dissociation",
+    "etd": "electron transfer dissociation", "ecd": "electron capture dissociation",
+    "ead": "electron activated dissociation", "uvpd": "ultraviolet photodissociation",
+    "irmpd": "infrared multiphoton dissociation",
+    "supplemental_cid": "supplemental collision-induced dissociation",
+    "supplemental_hcd": "supplemental beam-type collision-induced dissociation",
+}
+
+
+def enum_name(v, table):
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return table.get(v, v)
+    if isinstance(v, dict):
+        if "other" in v:
+            return v["other"]["accession"] if isinstance(v["other"], dict) else v["other"]
+        return next(iter(v.values()))
+    return str(v)
+
+
+def library(s: dict) -> dict:
+    """A library spectrum in the parser's shape."""
+    s = dict(s)
+    s["mass_analyzer"] = enum_name(s.get("mass_analyzer"), ANALYZERS)
+    t = enum_name(s.get("spectrum_type"), SPECTRUM_TYPES)
+    s["spectrum_type"] = t
+    s["mz"] = np.asarray(s.get("mz", []), dtype=np.float64)
+    s["intensity"] = np.asarray(s.get("intensity", []), dtype=np.float64)
+    if s.get("ion_mobility"):
+        s["ion_mobility"] = {**s["ion_mobility"], "values": np.asarray(s["ion_mobility"]["values"])}
+    if s.get("quadrupole_range"):
+        q = s["quadrupole_range"]
+        s["quadrupole_range"] = {"lower": np.asarray(q["lower"]), "upper": np.asarray(q["upper"])}
+    for p in s.get("precursors", []):
+        p["activation"] = sorted(enum_name(a, DISSOCIATIONS) for a in p.get("activation", []))
+    return s
+
+
+# ---------------------------------------------------------------- comparison
+
+
+def close(a, b, rel=1e-6, abs_=1e-9):
+    if a is None or b is None:
+        return a is b
+    if isinstance(a, float) or isinstance(b, float):
+        if math.isnan(a) and math.isnan(b):
+            return True
+        return abs(a - b) <= abs_ + rel * max(abs(a), abs(b))
+    return a == b
+
+
+def show(v):
+    if isinstance(v, np.ndarray):
+        head = ", ".join(f"{x:.6g}" for x in v[:3])
+        return f"[{len(v)}: {head}{', ...' if len(v) > 3 else ''}]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}: {show(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ", ".join(show(x) for x in v) + "]"
+    return repr(v)
+
+
+def compare_arrays(name, a, b, out):
+    a = np.asarray([] if a is None else a, dtype=np.float64)
+    b = np.asarray([] if b is None else b, dtype=np.float64)
+    if len(a) != len(b):
+        out.append((name, "length", a, b))
+        return
+    if len(a) == 0:
+        return
+    tol = 1e-9 + 1e-6 * np.maximum(np.abs(a), np.abs(b))
+    bad = ~((np.abs(a - b) <= tol) | (np.isnan(a) & np.isnan(b)))
+    if bad.any():
+        out.append((name, "values", a, b))
+
+
+def compare(sa: dict, sb: dict) -> list:
+    """(field, kind, library value, convert value) for every difference of two spectra."""
+    out = []
+    for f in ("native_id", "ms_level", "polarity", "centroided", "rt", "tic", "base_peak_mz", "base_peak_intensity",
+              "injection_time_ms", "faims_cv", "filter_string", "mass_analyzer"):
+        a, b = sa.get(f), sb.get(f)
+        if not close(a, b):
+            kind = "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs"
+            out.append((f, kind, a, b))
+    t = sa.get("spectrum_type")
+    if t is None and sb["spectrum_type"]:
+        out.append(("spectrum_type", "missing_in_library", t, sb["spectrum_type"]))
+    elif t is not None and t not in sb["spectrum_type"]:
+        out.append(("spectrum_type", "differs", t, sb["spectrum_type"]))
+    for f in ("scan_window", "ion_mobility_range"):
+        a, b = sa.get(f), sb.get(f)
+        if (a is None) != (b is None) or (a is not None and not all(close(x, y) for x, y in zip(a, b))):
+            kind = "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs"
+            out.append((f, kind, a, b))
+    a, b = sa.get("scan_ion_mobility"), sb.get("scan_ion_mobility")
+    if (a is None) != (b is None) or (a and (a["unit"] != b["unit"] or not close(a["value"], b["value"]))):
+        kind = "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs"
+        out.append(("scan_ion_mobility", kind, a, b))
+    compare_arrays("mz", sa["mz"], sb["mz"], out)
+    compare_arrays("intensity", sa["intensity"], sb["intensity"], out)
+    a, b = sa.get("ion_mobility"), sb.get("ion_mobility")
+    if (a is None) != (b is None):
+        out.append(("ion_mobility", "missing_in_library" if a is None else "missing_in_convert", a, b))
+    elif a:
+        if a["unit"] != b["unit"]:
+            out.append(("ion_mobility.unit", "differs", a["unit"], b["unit"]))
+        compare_arrays("ion_mobility", a["values"], b["values"], out)
+    a, b = sa.get("quadrupole_range"), sb.get("quadrupole_range")
+    if (a is None) != (b is None):
+        out.append(("quadrupole_range", "missing_in_library" if a is None else "missing_in_convert", a, b))
+    elif a:
+        compare_arrays("quadrupole_range.lower", a["lower"], b["lower"], out)
+        compare_arrays("quadrupole_range.upper", a["upper"], b["upper"], out)
+    pa, pb = sa.get("precursors", []), sb.get("precursors", [])
+    if len(pa) != len(pb):
+        out.append(("precursors", "count", pa, pb))
+    for x, y in zip(pa, pb):
+        for f in ("selected_mz", "isolation_target_mz", "isolation_lower_offset", "isolation_upper_offset", "charge",
+                  "intensity", "collision_energy", "collision_energy_is_normalized", "spectrum_ref", "activation"):
+            a, b = x.get(f), y.get(f)
+            if not close(a, b):
+                kind = "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs"
+                out.append((f"precursors.{f}", kind, a, b))
+        a, b = x.get("ion_mobility"), y.get("ion_mobility")
+        if (a is None) != (b is None) or (a and not close(a["value"], b["value"])):
+            kind = "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs"
+            out.append(("precursors.ion_mobility", kind, a, b))
+    return out
+
+
+def same_peaks(sa, sb) -> bool:
+    """The same (m/z, intensity) pairs, in any order."""
+    pairs = lambda s: sorted(zip(np.asarray(s["mz"]).tolist(), np.asarray(s["intensity"]).tolist()))
+    return len(sa["mz"]) == len(sb["mz"]) and all(
+        close(x[0], y[0]) and close(x[1], y[1]) for x, y in zip(pairs(sa), pairs(sb))
+    )
+
+
+def known(field, kind, a, b, sa, sb, fmt):
+    for f, k, cond, reason in KNOWN:
+        if f == field and k == kind:
+            try:
+                if cond(a, b, sa, sb, fmt):
+                    return reason
+            except (KeyError, TypeError):
+                pass
+    return None
+
+
+# ---------------------------------------------------------------- driver
+
+
+def inputs(data: Path):
+    found = []
+    for root, dirs, files in os.walk(data):
+        if Path(root) == data:
+            dirs[:] = [d for d in dirs if d not in SKIP]
+        for name in sorted(dirs):
+            if name.endswith(SUFFIXES):
+                found.append(Path(root) / name)
+        dirs[:] = [d for d in dirs if not d.endswith(SUFFIXES)]
+        for name in sorted(files):
+            if name.endswith(SUFFIXES) and not name.endswith(".mbi.mzML"):
+                found.append(Path(root) / name)
+    return sorted(found)
+
+
+def native_ids(path: Path, limit: int) -> list[str]:
+    """The native ids of the spectra of an mzML, in order, without decoding them."""
+    ids = []
+    for _, el in ET.iterparse(str(path), events=("start",)):
+        if el.tag == NS + "spectrum":
+            ids.append(el.get("id", ""))
+            if len(ids) >= limit:
+                break
+        elif el.tag == NS + "chromatogramList":
+            break
+    return ids
+
+
+def last_line(p: subprocess.CompletedProcess) -> str:
+    text = [l.strip() for l in (p.stderr + "\n" + p.stdout).splitlines() if l.strip()]
+    return " / ".join(text[-3:]) if text else f"exit {p.returncode}"
+
+
+def run_file(path: Path, args, cv: Cv, rows, files_log):
+    """Compare one file, one spectrum pair at a time (a profile spectrum can have a million points).
+
+    Spectra pair by native id, in the order both sides give them: a spectrum only one side has is
+    a row of its own and does not shift the pairs after it."""
+    t0 = time.time()
+    entry = {"file": str(path), "vendor": path.relative_to(args.data).parts[0] if args.data in path.parents else ""}
+    files_log.append(entry)
+    tmp = Path(tempfile.mkdtemp(prefix="agreement-", dir=args.scratch))
+    try:
+        # never more than `limit` spectra, also where the library cannot open the file
+        cmd = [args.rawbridge, "convert", str(path), "-o", str(tmp), "--mzML", "--filter", f"index [0,{args.limit - 1}]"]
+        conv = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
+        written = sorted(tmp.glob("*.mzML"))
+        problems = collections.Counter()
+        if conv.returncode != 0 or not written:
+            entry["convert_error"] = last_line(conv)
+        dump = subprocess.Popen(
+            [args.dump, str(path), json.dumps(SETTINGS), str(args.limit)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        head = json.loads(dump.stdout.readline() or "{}")
+        entry["format"], entry["library_len"] = head.get("format"), head.get("len")
+        if "convert_error" in entry:
+            dump.kill()
+            dump.wait()
+            if not head:
+                entry["library_error"] = (dump.stderr.read().strip().splitlines() or ["no output"])[-1:]
+            return
+        entry["convert_outputs"] = len(written)
+        ids = native_ids(written[0], args.limit)
+        position = {nid: i for i, nid in reversed(list(enumerate(ids)))}
+        converted = iter_mzml(written[0], cv, args.limit, problems)
+        cursor = 0  # the next converted spectrum
+        lib_n = failed = points = 0
+        for line in dump.stdout:
+            raw = json.loads(line)
+            if "native_id" not in raw and "error" not in raw:
+                continue  # the read report
+            lib_n += 1
+            if "error" in raw:
+                failed += 1
+                continue
+            sa = library(raw)
+            points += len(sa["mz"])
+            j = position.get(sa["native_id"])
+            if j is None:
+                if len(ids) == args.limit and cursor >= len(ids):
+                    continue  # past the spectra convert was asked for
+                kind = f"missing_in_convert ({sa.get('spectrum_type') or 'no type'} MS{sa.get('ms_level')})"
+                reason = known("spectrum", kind, sa["native_id"], None, sa, {}, entry["format"])
+                rows_add(rows, entry, "spectrum", kind, sa["native_id"], None, sa, {}, reason)
+                continue
+            if j < cursor:
+                rows_add(rows, entry, "spectrum", "order differs", sa["native_id"], ids[j], sa, {}, None)
+                continue
+            while cursor < j:
+                skipped = next(converted)
+                rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped["native_id"], skipped, skipped, None)
+                cursor += 1
+            sb = next(converted)
+            cursor += 1
+            for field, kind, a, b in compare(sa, sb):
+                reason = known(field, kind, a, b, sa, sb, entry["format"])
+                rows_add(rows, entry, field, kind, a, b, sa, sb, reason)
+            if points > args.max_points or time.time() - t0 > args.timeout:
+                entry["stopped"] = f"after {lib_n} spectra ({points} points)"
+                dump.kill()
+                break
+        else:
+            # what convert has past the library's last spectrum, where the library gave all of its own
+            if entry["library_len"] is not None and entry["library_len"] <= args.limit:
+                for skipped in converted:
+                    rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped["native_id"], skipped, skipped, None)
+        dump.wait(timeout=120)
+        err = dump.stderr.read()
+        if dump.returncode != 0 and "stopped" not in entry:
+            entry["library_error"] = err.strip().splitlines()[-1:] or ["exit %d" % dump.returncode]
+        entry["parser_problems"] = dict(problems)
+        entry.update(library_read=lib_n, convert_read=len(ids), library_failed=failed)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        entry["seconds"] = round(time.time() - t0, 1)
+
+
+def rows_add(rows, entry, field, kind, a, b, sa, sb, reason):
+    key = (field, kind, reason or "")
+    r = rows.setdefault(key, {"spectra": 0, "files": set(), "vendors": set(), "example": None})
+    r["spectra"] += 1
+    r["files"].add(entry["file"])
+    r["vendors"].add(entry.get("vendor") or "?")
+    if r["example"] is None:
+        nid = (sa or {}).get("native_id", "")
+        r["example"] = f"{entry['file']} | {nid} | library {show(a)} | convert {show(b)}"
+
+
+def table(rows, files_log, args) -> str:
+    out = ["# Agreement test: library (`Run`) against `rawbridge convert`", ""]
+    out.append(f"rawbridge {args.commit}, {len(files_log)} files, first {args.limit} spectra of each. "
+               f"Library settings: `{json.dumps(SETTINGS)}` (msconvert's defaults). One row per kind of difference; "
+               "spectra = spectrum pairs with it.")
+    out.append("")
+    for title, want_known in (("New (not in the known list)", False), ("Known and documented", True)):
+        out += [f"## {title}", "", "| Field | Kind | Spectra | Files | Vendors | Example (file, native id, values) |",
+                "|---|---|---|---|---|---|"]
+        items = sorted(((k, v) for k, v in rows.items() if bool(k[2]) == want_known), key=lambda kv: -kv[1]["spectra"])
+        for (field, kind, reason), r in items:
+            example = r["example"].replace("|", "/").replace(str(args.data) + "/", "")
+            if reason:
+                example += f" ({reason})"
+            out.append(f"| {field} | {kind} | {r['spectra']} | {len(r['files'])} | {', '.join(sorted(r['vendors']))} | {example} |")
+        out.append("")
+    stopped = [f for f in files_log if f.get("stopped")]
+    if stopped:
+        out += ["## Files compared in part (point or time limit)", ""]
+        out += [f"- {f['file'].replace(str(args.data) + '/', '')}: {f['stopped']}" for f in stopped]
+        out.append("")
+    both = [f for f in files_log if f.get("library_error") and f.get("convert_error")]
+    errors = [f for f in files_log if bool(f.get("library_error")) != bool(f.get("convert_error"))]
+    out += ["## Files only one side could read", "", "| File | Library error | Convert error |", "|---|---|---|"]
+    for f in errors:
+        lib = "; ".join(f.get("library_error", [])) if f.get("library_error") else ""
+        out.append(f"| {f['file'].replace(str(args.data) + '/', '')} | {lib[:200]} | {f.get('convert_error', '')[:200]} |")
+    out.append("")
+    if both:
+        out += [f"Both sides refuse {len(both)} files (damaged or not a run): "
+                + ", ".join(f["file"].replace(str(args.data) + "/", "") for f in both[:8])
+                + (" ..." if len(both) > 8 else ""), ""]
+    probs = collections.Counter()
+    for f in files_log:
+        probs.update(f.get("parser_problems", {}))
+    if probs:
+        out += ["## mzML the parser could not take literally", ""]
+        out += [f"- {k}: {v} spectra" for k, v in probs.most_common()]
+    return "\n".join(out) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("files", nargs="*", type=Path)
+    ap.add_argument("--data", type=Path, default=Path.home() / "Data/public/rawbridge")
+    ap.add_argument("--dump", required=True, help="the agreement_dump example binary")
+    ap.add_argument("--rawbridge", required=True, help="the rawbridge binary")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--limit", type=int, default=300)
+    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--max-points", type=int, default=30_000_000, help="stop a file after this many library peaks")
+    ap.add_argument("--scratch", type=Path, default=None)
+    ap.add_argument("--commit", default="?")
+    ap.add_argument("--obo", type=Path,
+                    default=Path.home() / ".cache/msconvert-rs/pwiz/pwiz/data/common/psi-ms.obo")
+    ap.add_argument("--max-bytes", type=float, default=float("inf"), help="skip inputs larger than this")
+    ap.add_argument("--vendor", action="append", help="only inputs under this top folder of --data")
+    ap.add_argument("--merge", type=Path, nargs="+", help="write one table from the out folders of earlier runs")
+    args = ap.parse_args()
+    args.data = args.data.resolve()
+    args.out.mkdir(parents=True, exist_ok=True)
+    if args.merge:
+        rows, log = {}, []
+        for d in args.merge:
+            for r in json.loads((d / "rows.json").read_text()):
+                key = (r["field"], r["kind"], r["reason"])
+                m = rows.setdefault(key, {"spectra": 0, "files": set(), "vendors": set(), "example": None})
+                m["spectra"] += r["spectra"]
+                m["files"].update(r["files"])
+                m["vendors"].update(r["vendors"])
+                m["example"] = m["example"] or r["example"]
+            log += json.loads((d / "files.json").read_text())
+        (args.out / "table.md").write_text(table(rows, log, args))
+        print(args.out / "table.md")
+        return finish(rows, log)
+    cv = Cv(args.obo)
+    files = [f.resolve() for f in args.files] or inputs(args.data)
+    if args.vendor:
+        files = [f for f in files if f.relative_to(args.data).parts[0] in args.vendor]
+    rows, log = {}, []
+    for n, f in enumerate(files, 1):
+        size = sum(p.stat().st_size for p in f.rglob("*") if p.is_file()) if f.is_dir() else f.stat().st_size
+        if size > args.max_bytes:
+            log.append({"file": str(f), "skipped": f"{size / 1e9:.1f} GB"})
+            continue
+        try:
+            run_file(f, args, cv, rows, log)
+        except subprocess.TimeoutExpired:
+            log[-1]["convert_error"] = "timeout"
+        except Exception as e:  # one bad file does not stop the census
+            log[-1]["library_error"] = [f"agreement.py: {type(e).__name__}: {e}"]
+        print(f"[{n}/{len(files)}] {f.name}: {log[-1].get('seconds', '-')} s", file=sys.stderr, flush=True)
+        (args.out / "files.json").write_text(json.dumps(log, indent=1))
+        save_rows(rows, args.out)
+    save_rows(rows, args.out)
+    (args.out / "table.md").write_text(table(rows, log, args))
+    print(args.out / "table.md")
+    return finish(rows, log)
+
+
+def finish(rows, log) -> int:
+    """1 when a row is not in the documented list, or only one side can read a file."""
+    new = sum(1 for (_, _, reason) in rows if not reason)
+    one_side = sum(1 for f in log if bool(f.get("library_error")) != bool(f.get("convert_error")))
+    print(f"{new} kinds of difference not in the documented list; {one_side} files only one side reads",
+          file=sys.stderr)
+    return 1 if new or one_side else 0
+
+
+def save_rows(rows, out: Path):
+    data = [
+        {"field": f, "kind": k, "reason": r, "spectra": v["spectra"], "files": sorted(v["files"]),
+         "vendors": sorted(v["vendors"]), "example": v["example"]}
+        for (f, k, r), v in rows.items()
+    ]
+    (out / "rows.json").write_text(json.dumps(data, indent=1))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

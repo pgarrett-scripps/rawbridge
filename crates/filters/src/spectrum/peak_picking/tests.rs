@@ -342,6 +342,78 @@ fn ion_mobility_is_kept_on_request_only() {
     assert_eq!(mobility.data.len(), mz.data.len());
 }
 
+/// Two mobility scans whose m/z ranges follow each other (review A-filters-1, its input): the
+/// Gaussian picker picks each scan on its own, in the library (which keeps the mobility) and in a
+/// conversion (which does not). pwiz's local maximum sees the frame as one profile, as in pwiz.
+#[test]
+fn adjacent_mobility_scans_are_picked_apart() {
+    let mut s = Spectrum::default();
+    s.params.set(MS_ms_level, 1, CVID_Unknown);
+    s.params.set_cv(MS_profile_spectrum);
+    s.set_mz_intensity_arrays(
+        &[100.0, 100.01],
+        &[10.0, 20.0],
+        MS_number_of_detector_counts,
+    )
+    .unwrap();
+    let mut a = BinaryDataArray::default();
+    a.params.set_cv(MS_raw_ion_mobility_array);
+    a.data = vec![1.0, 2.0];
+    s.binary_data_array_ptrs.push(Arc::new(a));
+    let inner: SpectrumListPtr = Arc::new(SpectrumListSimple {
+        spectra: vec![Arc::new(s)],
+        ..Default::default()
+    });
+    let pick = |detector: PeakDetectorPtr, keep| {
+        let picked = SpectrumListPeakPicker::new(
+            inner.clone(),
+            Some(detector),
+            IntegerSet::parsed("1-").unwrap(),
+        )
+        .keeping_ion_mobility(keep)
+        .spectrum(0, true)
+        .unwrap();
+        let arrays = &picked.binary_data_array_ptrs;
+        (0..arrays[0].data.len())
+            .filter(|&i| arrays[1].data[i] > 0.0)
+            .map(|i| {
+                let mobility = arrays.get(2).map(|a| a.data[i]);
+                (
+                    (arrays[0].data[i] * 1e6).round() / 1e6,
+                    arrays[1].data[i],
+                    mobility,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let gaussians: [PeakDetectorPtr; 2] = [
+        Arc::new(GaussianFitPeakDetector::default()),
+        Arc::new(GaussianFitPeakDetector::new(0.0, 1.0, PeakIntensity::Area).unwrap()),
+    ];
+    for detector in gaussians {
+        let name = format!("{:?}", detector.settings());
+        assert_eq!(
+            pick(detector.clone(), true),
+            [(100.0, 10.0, Some(1.0)), (100.01, 20.0, Some(2.0))],
+            "{name}"
+        );
+        assert_eq!(
+            pick(detector, false),
+            [(100.0, 10.0, None), (100.01, 20.0, None)],
+            "{name}"
+        );
+    }
+    // local maximum: the same peaks with and without the mobility kept
+    let local = |keep| {
+        let peaks = pick(Arc::new(LocalMaximumPeakDetector::new(3)), keep);
+        peaks
+            .into_iter()
+            .map(|(mz, i, _)| (mz, i))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(local(true), local(false));
+}
+
 #[test]
 fn cwt_peak_detector() {
     // CwtPeakDetectorTest.cpp; data copied verbatim to cwt_test_data.txt

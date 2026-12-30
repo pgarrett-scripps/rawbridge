@@ -37,9 +37,9 @@ use crate::integer_set::IntegerSet;
 use crate::istream::is_space;
 use crate::peak_filter::append_processing_method;
 use rawbridge_msdata::model::{
-    BinaryDataArrayPtr, CVParam, DetailLevel, LexicalCast, MS_centroid_spectrum,
-    MS_ion_mobility_array, MS_ms_level, MS_peak_picking, MS_profile_spectrum,
-    MS_scanning_quadrupole_position_lower_bound_m_z_array,
+    BinaryDataArrayPtr, CVParam, DetailLevel, LexicalCast, MS_EMR_spectrum, MS_absorption_spectrum,
+    MS_centroid_spectrum, MS_emission_spectrum, MS_ion_mobility_array, MS_ms_level,
+    MS_peak_picking, MS_profile_spectrum, MS_scanning_quadrupole_position_lower_bound_m_z_array,
     MS_scanning_quadrupole_position_upper_bound_m_z_array, MS_spectrum_representation,
     SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr, UserParam,
 };
@@ -71,6 +71,12 @@ pub trait PeakDetector: Send + Sync {
         _samples: &mut Vec<usize>,
     ) -> Option<std::result::Result<(), String>> {
         None
+    }
+
+    /// Whether the detector picks each mobility scan of a combined spectrum on its own, so that no
+    /// peak joins two scans. pwiz's pickers do not: they see the frame as one profile.
+    fn picks_mobility_scans_apart(&self) -> bool {
+        false
     }
 
     /// Name recorded in the processing method. pwiz: `name()`.
@@ -115,6 +121,8 @@ pub struct SpectrumListPeakPicker {
     stored: Option<StoredMode>,
     /// [`FilterContext::keep_ion_mobility`].
     keep_ion_mobility: bool,
+    /// [`FilterContext::unstated_ms_level_is_1`].
+    unstated_ms_level_is_1: bool,
 }
 
 /// How a [`SpectrumListPeakPicker`] gets stored centroids.
@@ -229,6 +237,7 @@ impl SpectrumListPeakPicker {
             min_detail_level: AtomicU8::new(detail_to_u8(DetailLevel::InstantMetadata)),
             stored,
             keep_ion_mobility: false,
+            unstated_ms_level_is_1: false,
         }
     }
 
@@ -242,19 +251,41 @@ impl SpectrumListPeakPicker {
         self
     }
 
-    /// [`PeakDetector::detect_samples`] for the per-point arrays `per_point`: the
-    /// picked peaks in m/z order, with those arrays cut down to them. `None` when the picker
-    /// cannot tell.
+    /// Picks a mass spectrum whose file states no MS level, or 0, as MS level 1, the level the
+    /// library gives it. pwiz does not pick it.
+    #[must_use]
+    pub fn taking_unstated_ms_level_as_1(mut self, yes: bool) -> Self {
+        self.unstated_ms_level_is_1 = yes;
+        self
+    }
+
+    /// [`PeakDetector::detect_samples`] for the per-point arrays `per_point`, one range of
+    /// `scans` at a time: the picked peaks in m/z order, with those arrays cut down to them.
+    /// `None` when the picker cannot tell.
     #[allow(clippy::type_complexity)]
     fn detect_with_arrays(
         algorithm: &dyn PeakDetector,
         x: &[f64],
         y: &[f64],
+        scans: &[std::ops::Range<usize>],
         per_point: &mut [BinaryDataArrayPtr],
     ) -> Option<std::result::Result<(Vec<f64>, Vec<f64>), String>> {
         let (mut xp, mut yp, mut samples) = (Vec::new(), Vec::new(), Vec::new());
-        if let Err(e) = algorithm.detect_samples(x, y, &mut xp, &mut yp, &mut samples)? {
-            return Some(Err(e));
+        for scan in scans {
+            let first = samples.len();
+            let whole = *scan == (0..x.len());
+            if let Err(e) = algorithm.detect_samples(
+                if whole { x } else { &x[scan.clone()] },
+                if whole { y } else { &y[scan.clone()] },
+                &mut xp,
+                &mut yp,
+                &mut samples,
+            )? {
+                return Some(Err(e));
+            }
+            for sample in &mut samples[first..] {
+                *sample += scan.start;
+            }
         }
         let mut order: Vec<usize> = (0..xp.len()).collect();
         order.sort_by(|&a, &b| xp[a].total_cmp(&xp[b])); // stable
@@ -295,6 +326,27 @@ impl SpectrumListPeakPicker {
     pub fn ms_levels(&self) -> &IntegerSet {
         &self.ms_levels_to_peak_pick
     }
+}
+
+/// The mobility scans of a combined spectrum: the runs of points with the same value in its first
+/// ion mobility array of `len` values. One range of all points without one.
+fn mobility_scans(arrays: &[BinaryDataArrayPtr], len: usize) -> Vec<std::ops::Range<usize>> {
+    let Some(mobility) = arrays.iter().find(|a| {
+        a.data.len() == len
+            && (a.has_cv_param(MS_ion_mobility_array)
+                || a.has_cv_param_child(MS_ion_mobility_array))
+    }) else {
+        return std::iter::once(0..len).collect();
+    };
+    let mut scans = Vec::new();
+    let mut start = 0;
+    for end in 1..=len {
+        if end == len || mobility.data[end].to_bits() != mobility.data[end - 1].to_bits() {
+            scans.push(start..end);
+            start = end;
+        }
+    }
+    scans
 }
 
 fn runtime(msg: impl Into<String>) -> rawbridge_msdata::model::Error {
@@ -347,7 +399,16 @@ impl SpectrumList for SpectrumListPeakPicker {
 
         let mut s = self.fetch(index, detail_level)?;
 
-        let ms_level: i32 = s.cv_param(MS_ms_level).value_as()?;
+        let mut ms_level: i32 = s.cv_param(MS_ms_level).value_as()?;
+        let light = [
+            MS_EMR_spectrum,
+            MS_absorption_spectrum,
+            MS_emission_spectrum,
+        ];
+        if self.unstated_ms_level_is_1 && ms_level <= 0 && !light.iter().any(|&t| s.has_cv_param(t))
+        {
+            ms_level = 1;
+        }
         if !self.ms_levels_to_peak_pick.contains(ms_level) {
             return Ok(s);
         }
@@ -527,6 +588,14 @@ impl SpectrumList for SpectrumListPeakPicker {
         }
         let mz_arr = arrays[mz_index].clone();
         let int_arr = arrays[int_index].clone();
+        // the mobility scans of a combined spectrum, for a detector that picks them apart
+        // (arrays of different lengths go to the detector whole: it reports them)
+        let scans =
+            if algorithm.picks_mobility_scans_apart() && arrays[int_index].data.len() == mz_len {
+                mobility_scans(arrays, mz_len)
+            } else {
+                std::iter::once(0..mz_len).collect()
+            };
         let mut per_point = Vec::new();
         let (mut mobility, mut quadrupole) = (false, false);
         let mut i = 2;
@@ -560,6 +629,7 @@ impl SpectrumList for SpectrumListPeakPicker {
                 algorithm.as_ref(),
                 &mz_arr.data,
                 &int_arr.data,
+                &scans,
                 &mut per_point,
             )
         };
@@ -582,14 +652,25 @@ impl SpectrumList for SpectrumListPeakPicker {
                     ));
                 }
                 let (mut x_peak_values, mut y_peak_values) = (Vec::new(), Vec::new());
-                algorithm
-                    .detect(
-                        &mz_arr.data,
-                        &int_arr.data,
-                        &mut x_peak_values,
-                        &mut y_peak_values,
-                    )
-                    .map_err(|e| wrap(&e))?;
+                for scan in scans {
+                    let whole = scan == (0..mz_len);
+                    algorithm
+                        .detect(
+                            if whole {
+                                &mz_arr.data
+                            } else {
+                                &mz_arr.data[scan.clone()]
+                            },
+                            if whole {
+                                &int_arr.data
+                            } else {
+                                &int_arr.data[scan]
+                            },
+                            &mut x_peak_values,
+                            &mut y_peak_values,
+                        )
+                        .map_err(|e| wrap(&e))?;
+                }
                 (x_peak_values, y_peak_values)
             }
         };
@@ -718,7 +799,8 @@ fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spec
     if !vendor_requested {
         return Ok(Arc::new(
             SpectrumListPeakPicker::new(inner, Some(algorithm), ms_levels_to_centroid)
-                .keeping_ion_mobility(ctx.keep_ion_mobility),
+                .keeping_ion_mobility(ctx.keep_ion_mobility)
+                .taking_unstated_ms_level_as_1(ctx.unstated_ms_level_is_1),
         ));
     }
     let name = algorithm.name();
@@ -735,7 +817,10 @@ fn create(ctx: &FilterContext, inner: SpectrumListPtr, arg: &str) -> Result<Spec
             ));
         }
     }
-    Ok(Arc::new(list.keeping_ion_mobility(ctx.keep_ion_mobility)))
+    Ok(Arc::new(
+        list.keeping_ion_mobility(ctx.keep_ion_mobility)
+            .taking_unstated_ms_level_as_1(ctx.unstated_ms_level_is_1),
+    ))
 }
 
 /// `peakPicking gaussian [snr=<x>] [valley=<x>] [intensity=area|apex] [msLevel=<ms_levels>]`

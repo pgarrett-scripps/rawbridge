@@ -78,7 +78,9 @@ fn files() -> Vec<(PathBuf, OpenReader, usize, usize)> {
             115_975,
             108_735,
         ),
-        (mobilion("ccs.mbi"), Box::new(ReaderMobilion), 27198, 27394),
+        // Gaussian: each mobility scan picked on its own (27394 when scans that follow each other in
+        // m/z were picked as one profile)
+        (mobilion("ccs.mbi"), Box::new(ReaderMobilion), 27198, 27218),
     ];
     all.into_iter()
         .filter_map(|(path, reader, local_maxima, gaussian)| {
