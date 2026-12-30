@@ -455,6 +455,33 @@ pub fn parse_experiment_header(b: &[u8]) -> Option<ExperimentHeader> {
     })
 }
 
+/// One period of a method: its cycles of `experiments` records follow the earlier periods' in the
+/// scan index.
+#[derive(Clone, Copy, Debug)]
+pub struct Period {
+    /// Position of its first experiment in the method's list over all periods.
+    pub first_experiment: usize,
+    /// Its number of experiments.
+    pub experiments: usize,
+    /// Position of its first index record.
+    pub first_record: usize,
+}
+
+/// `PeriodStream`: cycles (u32 at 0x34) and experiments (u32 at 0x4A) of a period (MTBLS143 SGP:
+/// 10 x 1, 10 x 2 and 20 x 27; cycle time and duration in ms are the f64 before them).
+pub fn parse_period(b: &[u8]) -> Option<(usize, usize)> {
+    Some((le_u32(b, 0x34)? as usize, le_u32(b, 0x4A)? as usize))
+}
+
+/// The cycle (from 0, in its period) and the experiment (position in the method's list over all
+/// periods) of index record `record`; `None` without a period of its own that has experiments.
+pub fn place(periods: &[Period], record: usize) -> Option<(usize, usize)> {
+    let p = periods.iter().rfind(|p| p.first_record <= record)?;
+    let k = record - p.first_record;
+    let cycle = k.checked_div(p.experiments)?;
+    Some((cycle, p.first_experiment + k % p.experiments))
+}
+
 /// The isolation windows (start, end) of `SWATHMethod`, one per product-ion experiment: a u16 count
 /// at 0x26, then from 0x28 one 20-byte record per window: f64 start m/z, f64 end m/z, f32 collision
 /// energy spread. Observed on T24_WT_1_cj.wiff (65 windows, the same values as the sample log's

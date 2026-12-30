@@ -17,11 +17,11 @@ use rawbridge_msdata::io::{Error, Result};
 use rawbridge_msdata::warning::{optional, warn};
 use rawbridge_sciex::SciexDataset;
 use rawbridge_sciex::layout::{
-    IndexRecord, MassRange, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
+    IndexRecord, MassRange, Period, SAMPLE_BLOCK_HEADER, SAMPLE_BLOCK_MAGIC, SCAN_FILE_HEADER,
     SCAN_TYPE_ENHANCED_MS, SCAN_TYPE_ENHANCED_PRODUCT_ION, SCAN_TYPE_ENHANCED_RESOLUTION,
     SCAN_TYPE_MRM, SCAN_TYPE_Q1, SCAN_TYPE_TOF_MS, SCAN_TYPE_TOF_PRODUCT, STREAM_PREAMBLE,
     decode_grid_scan, dependent_charges, expand_zero_runs, index_trailing, method_dir,
-    parse_device_channels, parse_device_data, parse_experiment_header, parse_index,
+    parse_device_channels, parse_device_data, parse_experiment_header, parse_index, parse_period,
     parse_smrm_window_s, parse_windows, precursor_slot, sample_strings,
     scans_without_charge_record, swath_windows, utf16_runs,
 };
@@ -1382,11 +1382,7 @@ impl WiffFile {
     /// The cycle (from 0, in its period) and the experiment (position in `experiments`) of index
     /// record `record`.
     pub(crate) fn place(&self, record: usize) -> (usize, usize) {
-        let Some(p) = self.periods.iter().rfind(|p| p.first_record <= record) else {
-            return (0, 0);
-        };
-        let k = record - p.first_record;
-        (k / p.experiments, p.first_experiment + k % p.experiments)
+        rawbridge_sciex::layout::place(&self.periods, record).unwrap_or((0, 0))
     }
 
     /// The cycle of index record `record` (from 0), its position among the data-dependent
@@ -1681,23 +1677,6 @@ fn data_end(index: &[IndexRecord]) -> u64 {
         .unwrap_or(0)
 }
 
-/// One period of a method: its cycles of `experiments` records follow the earlier periods' in the
-/// scan index.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Period {
-    /// Position of its first experiment in the method's list over all periods.
-    first_experiment: usize,
-    experiments: usize,
-    /// Position of its first index record.
-    first_record: usize,
-}
-
-/// `PeriodStream`: cycles (u32 at 0x34) and experiments (u32 at 0x4A) of a period (MTBLS143 SGP:
-/// 10 x 1, 10 x 2 and 20 x 27; cycle time and duration in ms are the f64 before them).
-fn parse_period(b: &[u8]) -> Option<(usize, usize)> {
-    Some((le_u32(b, 0x34)? as usize, le_u32(b, 0x4A)? as usize))
-}
-
 /// The MRM experiments of a method (one record each per cycle), or why it is refused. Each
 /// experiment has its own polarity (negative MRM: ZEN22807392, MTBLS15115, MTBLS143; polarity
 /// switching between experiments: MTBLS14720 e11.wiff) and may be scheduled.
@@ -1710,15 +1689,13 @@ fn open_mrm(
     in_first_period: usize,
 ) -> Result<(Layout, Vec<Experiment>, Vec<Option<String>>)> {
     let count = exp_dirs.len();
-    // The decoder describes the first period's experiments.
-    let (mut ranges, starts) = decoder_view(path, method)?;
-    if ranges.len() != in_first_period {
+    let (ranges, starts) = decoder_view(path, method)?;
+    if ranges.len() != count {
         return Err(malformed(format!(
-            "the decoder reports {} experiments, the method's first period holds {in_first_period}",
+            "the decoder reports {} experiments, the method holds {count}",
             ranges.len()
         )));
     }
-    ranges.resize(count, Vec::new());
     let mut layout = None;
     let mut out = Vec::with_capacity(count);
     let mut scan_types = Vec::with_capacity(count);

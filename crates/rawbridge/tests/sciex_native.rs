@@ -7,8 +7,9 @@
 #[path = "../../../tests/support/require_fixtures.rs"]
 mod require_fixtures;
 
+use rawbridge::SpectrumType;
 use rawbridge_sciex::SciexDataset;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Every spectrum of `wiff`'s first sample as (library, native), at most `limit`.
@@ -20,20 +21,28 @@ fn pairs(wiff: &str, limit: usize) -> Option<Vec<(rawbridge::Spectrum, rawbridge
         require_fixtures::skip(format!("missing {}", path.display()));
         return None;
     }
-    let mut native = SciexDataset::open(&path).unwrap();
-    let count = native.runs()[0].scan_count.min(2 * limit as u64);
-    let mut by_id: HashMap<_, _> = (0..count)
-        .map(|i| native.read_spectrum(0, i).unwrap())
-        .map(|s| (s.native_id.clone().unwrap(), s))
-        .collect();
     let run = rawbridge::open(&path).unwrap();
-    let pairs: Vec<_> = run
-        .spectra()
-        .take(limit)
-        .map(Result::unwrap)
-        .filter_map(|s| {
-            let n = by_id.remove(&s.native_id)?;
-            Some((s, n))
+    let library: Vec<_> = run.spectra().take(limit).map(Result::unwrap).collect();
+    let mut wanted: HashSet<_> = library.iter().map(|s| s.native_id.clone()).collect();
+    let mut native = SciexDataset::open(&path).unwrap();
+    let mut by_id = HashMap::new();
+    // the native reader also lists the MRM scans, which are chromatograms in the library
+    for i in 0..native.runs()[0].scan_count {
+        if wanted.is_empty() {
+            break;
+        }
+        let s = native.read_spectrum(0, i).unwrap();
+        let id = s.native_id.clone().unwrap();
+        if wanted.remove(&id) {
+            by_id.insert(id, s);
+        }
+    }
+    let pairs: Vec<_> = library
+        .into_iter()
+        .map(|s| {
+            let n = by_id.remove(&s.native_id);
+            let n = n.unwrap_or_else(|| panic!("{wiff}: no native {}", s.native_id));
+            (s, n)
         })
         .collect();
     assert!(!pairs.is_empty());
@@ -95,5 +104,33 @@ fn a_swath_precursor_is_the_centre_of_its_window() {
             assert!((window[0] - (target - low)).abs() < 1e-9);
             assert!((window[1] - (target + high)).abs() < 1e-9);
         }
+    }
+}
+
+/// Precursor ion and neutral loss scans, of methods with one and with three periods: the same scans
+/// under the same ids.
+#[test]
+fn scans_have_the_experiment_of_their_period() {
+    for (wiff, experiments) in [
+        ("MTBLS143/51803_R014_SGN_PL_20121126.wiff", 51),
+        ("MTBLS143/51803_R014_SGP_PL_20121126.wiff", 30),
+    ] {
+        let Some(pairs) = pairs(wiff, 2000) else {
+            continue;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for (s, n) in &pairs {
+            let id = &s.native_id;
+            assert!(s.mz == n.mz, "{wiff} {id}");
+            assert!((s.rt - n.rt_s.unwrap()).abs() < 1e-6, "{wiff} {id}");
+            let kind = match s.spectrum_type {
+                Some(SpectrumType::PrecursorIon) => "precursor ion",
+                Some(SpectrumType::ConstantNeutralLoss) => "neutral loss",
+                _ => panic!("{wiff} {id}: {:?}", s.spectrum_type),
+            };
+            assert_eq!(n.extra["scan_type"], kind, "{wiff} {id}");
+            seen.insert(n.extra["experiment"].as_u64().unwrap());
+        }
+        assert_eq!(seen, (1..=experiments).collect(), "{wiff}");
     }
 }
