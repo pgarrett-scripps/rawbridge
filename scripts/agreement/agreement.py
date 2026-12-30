@@ -248,13 +248,13 @@ KNOWN = [
     (
         "tic",
         "differs",
-        lambda a, b, sa, sb, f: f == "Agilent MassHunter",
+        lambda a, b, sa, sb, f: f == "Agilent MassHunter" and one_scale_factor(sa, sb),
         "Agilent Q-TOF: the library states the TIC without msconvert's ChromScaleFactor (lead, 2026-12-29)",
     ),
     (
         "base_peak_intensity",
         "differs",
-        lambda a, b, sa, sb, f: f == "Agilent MassHunter",
+        lambda a, b, sa, sb, f: f == "Agilent MassHunter" and one_scale_factor(sa, sb),
         "Agilent Q-TOF: the library states the base peak intensity without msconvert's ChromScaleFactor (lead, 2026-12-29)",
     ),
     (
@@ -705,6 +705,16 @@ def compare(sa: dict, sb: dict) -> list:
 
 def near(a, b, rel) -> bool:
     return a is not None and b is not None and abs(a - b) <= rel * max(abs(a), abs(b))
+
+
+def one_scale_factor(sa, sb) -> bool:
+    """msconvert's TIC and base peak intensity are the library's times one factor above 0."""
+    try:
+        f1 = sb["tic"] / sa["tic"]
+        f2 = sb["base_peak_intensity"] / sa["base_peak_intensity"]
+    except (KeyError, TypeError, ZeroDivisionError):
+        return False
+    return f1 > 0 and near(f1, f2, 1e-4)
 
 
 def drift_bin(s) -> bool:
