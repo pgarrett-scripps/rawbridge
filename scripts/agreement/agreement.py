@@ -630,6 +630,8 @@ def run_file(path: Path, args, cv: Cv, rows, files_log):
     try:
         # never more than `limit` spectra, also where the library cannot open the file
         cmd = [args.rawbridge, "convert", str(path), "-o", str(tmp), "--mzML", "--filter", f"index [0,{args.limit - 1}]"]
+        if path.suffix.lower() in (".wiff", ".wiff2"):
+            cmd += ["--runIndexSet", "0"]  # the sample the library reads (sciex.sample = 0)
         conv = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
         written = sorted(tmp.glob("*.mzML"))
         problems = collections.Counter()
@@ -703,6 +705,145 @@ def run_file(path: Path, args, cv: Cv, rows, files_log):
         entry["seconds"] = round(time.time() - t0, 1)
 
 
+# Known differences between the library and a vendor's native reader: (field, kind, condition,
+# reason), the condition as in KNOWN plus the reader's type name.
+KNOWN_NATIVE = [
+    (
+        "precursors.collision_energy",
+        "differs",
+        lambda a, b, sa, sn, r: r == "BafDataset" and close(a, -b),
+        "BAF: the native reader keeps the stored sign of the collision energy (negative mode); the library gives its size (lead, 2026-12-29)",
+    ),
+]
+
+
+def compare_native(sa: dict, sn: dict) -> list:
+    """(field, kind, library value, native value) for the fields the native reader gives."""
+    out = []
+    for f in ("ms_level", "polarity", "centroided", "rt", "tic", "base_peak_mz", "base_peak_intensity",
+              "injection_time_ms"):
+        if f in sn and not close(sa.get(f), sn[f]):
+            a, b = sa.get(f), sn[f]
+            kind = "missing_in_library" if a is None else "missing_in_native" if b is None else "differs"
+            out.append((f, kind, a, b))
+    for f in ("scan_window",):
+        if f in sn:
+            a, b = sa.get(f), sn[f]
+            if (a is None) != (b is None) or (a is not None and not all(close(x, y) for x, y in zip(a, b))):
+                kind = "missing_in_library" if a is None else "missing_in_native" if b is None else "differs"
+                out.append((f, kind, a, b))
+    if "scan_ion_mobility" in sn:
+        a, b = sa.get("scan_ion_mobility"), sn["scan_ion_mobility"]
+        if (a is None) != (b is None) or (a and (a["unit"] != b["unit"] or not close(a["value"], b["value"]))):
+            kind = "missing_in_library" if a is None else "missing_in_native" if b is None else "differs"
+            out.append(("scan_ion_mobility", kind, a, b))
+    if "mz" in sn:
+        compare_arrays("mz", sa["mz"], np.asarray(sn["mz"], dtype=np.float64), out)
+    if "intensity" in sn:
+        compare_arrays("intensity", sa["intensity"], np.asarray(sn["intensity"], dtype=np.float64), out)
+    if "ion_mobility" in sn:
+        a, b = sa.get("ion_mobility"), sn["ion_mobility"]
+        if (a is None) != (b is None):
+            out.append(("ion_mobility", "missing_in_library" if a is None else "missing_in_native", a, b))
+        elif a:
+            compare_arrays("ion_mobility", a["values"], np.asarray(b["values"]), out)
+    if "precursors" in sn:
+        pa, pn = sa.get("precursors", []), sn["precursors"]
+        if len(pa) != len(pn):
+            out.append(("precursors", "count", pa, pn))
+        for x, y in zip(pa, pn):
+            for f, b in y.items():
+                a = x.get(f)
+                if not close(a, b):
+                    kind = "missing_in_library" if a is None else "missing_in_native" if b is None else "differs"
+                    out.append((f"precursors.{f}", kind, a, b))
+    return out
+
+
+ID = re.compile(r'"native_id":"((?:[^"\\]|\\.)*)"')
+
+
+def run_native(path: Path, args, rows, files_log):
+    """The library against the vendor's native reader (example native_dump), paired by native id."""
+    t0 = time.time()
+    entry = {"file": str(path), "vendor": path.relative_to(args.data).parts[0] if args.data in path.parents else ""}
+    files_log.append(entry)
+    cmd = [args.native, str(path), str(args.limit)]
+    first = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    head = json.loads(first.stdout.readline() or "{}")
+    entry["reader"], entry["native_len"] = head.get("reader"), head.get("len")
+    entry["granularity"] = head.get("granularity")
+    if not entry["reader"]:
+        first.kill()
+        first.wait()
+        entry["skipped"] = "no native reader"
+        return
+    ids = []
+    for line in first.stdout:
+        m = ID.search(line, max(0, line.rfind("\"native_id\":") - 1))
+        ids.append(json.loads(f'"{m.group(1)}"') if m else None)
+    first.wait()
+    position = {nid: i for i, nid in reversed(list(enumerate(ids))) if nid is not None}
+    native = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    native.stdout.readline()
+    lib = subprocess.Popen([args.dump, str(path), json.dumps(SETTINGS), str(args.limit)],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    lhead = json.loads(lib.stdout.readline() or "{}")
+    entry["format"], entry["library_len"] = lhead.get("format"), lhead.get("len")
+    cursor = lib_n = paired = points = 0
+    try:
+        for line in lib.stdout:
+            raw = json.loads(line)
+            if "native_id" not in raw:
+                continue
+            lib_n += 1
+            if "error" in raw:
+                continue
+            sa = library(raw)
+            points += len(sa["mz"])
+            j = position.get(sa["native_id"])
+            if j is None:
+                if len(ids) == args.limit and cursor >= len(ids):
+                    continue
+                rows_add(rows, entry, "spectrum", "missing_in_native", sa["native_id"], None, sa, {}, None)
+                continue
+            if j < cursor:
+                rows_add(rows, entry, "spectrum", "order differs", sa["native_id"], ids[j], sa, {}, None)
+                continue
+            while cursor < j:
+                skipped = json.loads(native.stdout.readline())
+                if "error" in skipped:
+                    rows_add(rows, entry, "spectrum", "native error", None, skipped["error"], skipped, skipped, None)
+                else:
+                    rows_add(rows, entry, "spectrum", "missing_in_library", None, skipped.get("native_id"), skipped, skipped, None)
+                cursor += 1
+            sn = json.loads(native.stdout.readline())
+            cursor += 1
+            if "error" in sn:
+                rows_add(rows, entry, "spectrum", "native error", sa["native_id"], sn["error"], sa, sn, None)
+                continue
+            paired += 1
+            for field, kind, a, b in compare_native(sa, sn):
+                reason = None
+                for f, k, cond, why in KNOWN_NATIVE:
+                    if f == field and k == kind:
+                        try:
+                            if cond(a, b, sa, sn, entry["reader"]):
+                                reason = why
+                        except (KeyError, TypeError):
+                            pass
+                rows_add(rows, entry, field, kind, a, b, sa, sn, reason)
+            if points > args.max_points or time.time() - t0 > args.timeout:
+                entry["stopped"] = f"after {lib_n} spectra ({points} points)"
+                break
+    finally:
+        for p in (lib, native):
+            p.kill()
+            p.wait()
+        entry.update(library_read=lib_n, native_read=len(ids), paired=paired)
+        entry["seconds"] = round(time.time() - t0, 1)
+
+
 def rows_add(rows, entry, field, kind, a, b, sa, sb, reason):
     key = (field, kind, reason or "")
     r = rows.setdefault(key, {"spectra": 0, "files": set(), "vendors": set(), "example": None})
@@ -711,11 +852,13 @@ def rows_add(rows, entry, field, kind, a, b, sa, sb, reason):
     r["vendors"].add(entry.get("vendor") or "?")
     if r["example"] is None:
         nid = (sa or {}).get("native_id", "")
-        r["example"] = f"{entry['file']} | {nid} | library {show(a)} | convert {show(b)}"
+        other = "native" if entry.get("reader") else "convert"
+        r["example"] = f"{entry['file']} | {nid} | library {show(a)} | {other} {show(b)}"
 
 
 def table(rows, files_log, args) -> str:
-    out = ["# Agreement test: library (`Run`) against `rawbridge convert`", ""]
+    other = "the native reader of each vendor crate (`native_dump`)" if getattr(args, "native", None) else "`rawbridge convert`"
+    out = [f"# Agreement test: library (`Run`) against {other}", ""]
     out.append(f"rawbridge {args.commit}, {len(files_log)} files, first {args.limit} spectra of each. "
                f"Library settings: `{json.dumps(SETTINGS)}` (msconvert's defaults). One row per kind of difference; "
                "spectra = spectrum pairs with it.")
@@ -760,7 +903,8 @@ def main():
     ap.add_argument("files", nargs="*", type=Path)
     ap.add_argument("--data", type=Path, default=Path.home() / "Data/public/rawbridge")
     ap.add_argument("--dump", required=True, help="the agreement_dump example binary")
-    ap.add_argument("--rawbridge", required=True, help="the rawbridge binary")
+    ap.add_argument("--rawbridge", help="the rawbridge binary (library against convert)")
+    ap.add_argument("--native", help="the native_dump example binary (library against the native reader)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--limit", type=int, default=300)
     ap.add_argument("--timeout", type=int, default=1800)
@@ -800,7 +944,10 @@ def main():
             log.append({"file": str(f), "skipped": f"{size / 1e9:.1f} GB"})
             continue
         try:
-            run_file(f, args, cv, rows, log)
+            if args.native:
+                run_native(f, args, rows, log)
+            else:
+                run_file(f, args, cv, rows, log)
         except subprocess.TimeoutExpired:
             log[-1]["convert_error"] = "timeout"
         except Exception as e:  # one bad file does not stop the census
