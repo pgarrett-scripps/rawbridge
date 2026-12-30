@@ -633,8 +633,36 @@ impl Source for MscChromatograms {
         let c = list
             .chromatogram(index, true)
             .map_err(|e| error(e.to_string()))?;
-        convert_chromatogram(index, &c, self.time_unit).map_err(error)
+        let mut c = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
+        #[cfg(feature = "sciex")]
+        if let Some(stated) = list
+            .as_any()
+            .downcast_ref::<crate::adapters::sciex::ChromatogramListABI>()
+            .and_then(|l| l.stated_unit(index))
+        {
+            c.unit = unit_named(stated);
+        }
+        Ok(c)
     }
+}
+
+/// The unit a vendor's file states as text; `None` when it states none.
+#[cfg(feature = "sciex")]
+fn unit_named(stated: &str) -> Option<ChromatogramUnit> {
+    use ChromatogramUnit as U;
+    let stated = stated.trim();
+    // the micro sign and the Greek letter mu
+    let plain = stated.to_lowercase().replace(['\u{b5}', '\u{3bc}'], "u");
+    Some(match plain.as_str() {
+        "" => return None,
+        "psi" => U::Psi,
+        "bar" => U::Bar,
+        "pa" => U::Pascal,
+        "ul/min" => U::MicrolitersPerMinute,
+        "nl/min" => U::Other("nanoliters per minute".into()),
+        "ml/min" => U::Other("milliliters per minute".into()),
+        _ => U::Other(stated.to_string()),
+    })
 }
 
 /// A msconvert chromatogram as a rawbridge [`Chromatogram`].

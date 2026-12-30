@@ -119,6 +119,17 @@ impl ChromatogramListABI {
         self.dp = Some(dp);
     }
 
+    /// The unit the file states for the pressure or flow trace at `index`, empty when it states
+    /// none; `None` for the other chromatograms. msconvert calls every pressure pascal and every
+    /// flow microliters per minute.
+    pub(crate) fn stated_unit(&self, index: usize) -> Option<&str> {
+        let entry = self.index.get(index)?;
+        let trace = [MS_pressure_chromatogram, MS_flow_rate_chromatogram]
+            .contains(&entry.chromatogram_type)
+            .then(|| self.sample().adc.get(entry.transition))??;
+        Some(trace.unit.as_deref().unwrap_or_default())
+    }
+
     fn sample(&self) -> &Sample {
         &self.wiff.sample
     }
