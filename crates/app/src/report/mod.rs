@@ -3,7 +3,7 @@
 //! The report flags are taken off the command line before pwiz's parser sees it
 //! ([`extract_args`]), so everything msconvert writes (output files, the MS:1001885 command
 //! line, console text, exit code) is what the same command without them produces. Statistics
-//! are collected from the spectra the writer pulls ([`list::StatsSpectrumList`]), with no
+//! are collected from the spectra the writer pulls and writes ([`list::StatsSpectrumList`]), with no
 //! second pass over the data. Format: `docs/report.schema.json`.
 
 pub mod list;
@@ -119,7 +119,8 @@ pub fn run_reported(
             emit_outcome(&outcome, &mut Console::stdio(false));
             (outcome.exit_code, None)
         }
-        Ok(config) => {
+        Ok(mut config) => {
+            config.report_path = (path != "-").then(|| path.clone());
             if !config.parse_notices.is_empty() {
                 Console::stdio(false).stdout(&config.parse_notices);
             }

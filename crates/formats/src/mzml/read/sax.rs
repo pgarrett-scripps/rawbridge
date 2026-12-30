@@ -15,7 +15,8 @@
 //! Differences from pwiz, all fail-closed or more permissive only for legal XML:
 //! comments may contain `>` (pwiz rejects them), a start tag left open at end of
 //! input is an error (pwiz stops silently), attribute syntax is checked strictly,
-//! and names, values and text must be UTF-8.
+//! and names, values and text must be UTF-8, or in the single-byte [`Encoding`] the XML
+//! declaration names.
 
 use rawbridge_msdata::model::{Error, Result};
 use std::io::BufRead;
@@ -33,6 +34,61 @@ fn err(msg: impl Into<String>) -> Error {
 pub(crate) fn io_err(e: std::io::Error) -> Error {
     Error::Runtime(format!("[SAXParser] I/O error: {e}"))
 }
+
+/// What bytes that are not UTF-8 mean, from the XML declaration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Encoding {
+    /// Nothing: they are an error.
+    #[default]
+    Utf8,
+    Latin1,
+    Windows1252,
+}
+
+impl Encoding {
+    /// From the first bytes of a document.
+    pub fn of(head: &[u8]) -> Encoding {
+        let declaration = || {
+            let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+            let end = head.windows(2).position(|w| w == b"?>")?;
+            let text = std::str::from_utf8(head[..end].strip_prefix(b"<?xml")?).ok()?;
+            let (_, rest) = text.split_once("encoding")?;
+            let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let (name, _) = rest[1..].split_once(quote)?;
+            Some(name.to_ascii_lowercase())
+        };
+        match declaration().as_deref() {
+            Some("iso-8859-1" | "latin1") => Encoding::Latin1,
+            Some("windows-1252" | "cp1252") => Encoding::Windows1252,
+            _ => Encoding::Utf8,
+        }
+    }
+
+    /// Turns `text` into UTF-8. Text that is UTF-8 already stays as it is whatever the document
+    /// declares: msconvert and `rawbridge convert` write UTF-8 into an mzXML file that says
+    /// ISO-8859-1.
+    fn decode(self, text: &mut Vec<u8>) {
+        if self == Encoding::Utf8 || std::str::from_utf8(text).is_ok() {
+            return;
+        }
+        let decoded: String = text
+            .iter()
+            .map(|&b| match (self, b) {
+                (Encoding::Windows1252, 0x80..=0x9f) => WINDOWS_1252_80_9F[usize::from(b - 0x80)],
+                _ => char::from(b),
+            })
+            .collect();
+        *text = decoded.into_bytes();
+    }
+}
+
+/// The characters of the bytes 0x80 to 0x9F in windows-1252. The five bytes without a character
+/// keep their value, as the WHATWG encoding standard has it.
+const WINDOWS_1252_80_9F: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
+    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+];
 
 /// A parsed start tag. Attribute values are kept raw and unescaped on access, as
 /// pwiz does (an invalid escape is an error only for attributes that are read).
@@ -273,17 +329,19 @@ pub(crate) struct XmlReader<R: BufRead> {
     /// Whether the current handler wants character data; when false, text is
     /// skipped without being copied (most of an mzML file is base64 text).
     want_text: bool,
+    encoding: Encoding,
 }
 
 impl<R: BufRead> XmlReader<R> {
     /// `start` is the byte offset of the reader's first byte.
-    pub fn new(r: R, start: u64) -> Self {
+    pub fn new(r: R, start: u64, encoding: Encoding) -> Self {
         XmlReader {
             r,
             pos: start,
             buf: Vec::with_capacity(1 << 12),
             pending_tag: None,
             want_text: true,
+            encoding,
         }
     }
 
@@ -337,10 +395,9 @@ impl<R: BufRead> XmlReader<R> {
             let lead = text.iter().take_while(|&&b| is_ws(b)).count();
             let trail = text[lead..].iter().rev().take_while(|&&b| is_ws(b)).count();
             let event = (text.len() > lead + trail).then(|| {
-                Event::Text(
-                    text[lead..text.len() - trail].to_vec(),
-                    text_start + lead as u64,
-                )
+                let mut shown = text[lead..text.len() - trail].to_vec();
+                self.encoding.decode(&mut shown);
+                Event::Text(shown, text_start + lead as u64)
             });
             self.buf = text;
             if let Some(e) = event {
@@ -400,7 +457,9 @@ impl<R: BufRead> XmlReader<R> {
                     if !t.ends_with(b"]]>") && !self.read_through(b"]]>", &mut t)? {
                         Err(unterminated())
                     } else {
-                        Ok(Some(Event::Text(t[8..t.len() - 3].to_vec(), pos)))
+                        let mut shown = t[8..t.len() - 3].to_vec();
+                        self.encoding.decode(&mut shown);
+                        Ok(Some(Event::Text(shown, pos)))
                     }
                 } else if t.starts_with(b"!DOCTYPE") {
                     // internal subset: read through the closing "]>"
@@ -458,6 +517,7 @@ impl<R: BufRead> XmlReader<R> {
         while t.last().is_some_and(|&b| is_ws(b)) {
             t.pop();
         }
+        self.encoding.decode(t);
         if t.is_empty() {
             return Err(err(format!(
                 "[SAXParser::parse()] Empty tag at offset {pos}."

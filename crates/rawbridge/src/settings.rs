@@ -407,6 +407,7 @@ impl Settings {
             Format::SciexWiff | Format::SciexWiff2 => {
                 c.srm_as_spectra = self.sciex.srm_as_spectra;
             }
+            Format::MzML | Format::MzMLb => c.beyond_pwiz = true,
             Format::Agilent => {
                 c.sim_as_spectra = self.agilent.sim_as_spectra;
                 c.srm_as_spectra = self.agilent.srm_as_spectra;
@@ -414,8 +415,6 @@ impl Settings {
             Format::Thermo
             | Format::Shimadzu
             | Format::Uimf
-            | Format::MzML
-            | Format::MzMLb
             | Format::Mz5
             | Format::Mgf
             | Format::Mobilion => {}

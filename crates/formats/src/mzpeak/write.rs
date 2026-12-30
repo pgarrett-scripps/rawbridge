@@ -1267,6 +1267,7 @@ pub fn write_mzpeak(
                         &mut data,
                         &mut peaks,
                     )?;
+                    list.written(i);
                 }
                 Ok(())
             },

@@ -1,4 +1,4 @@
-//! Per-run spectrum statistics, accumulated from the spectra the writer pulls.
+//! Per-run spectrum statistics, accumulated from the spectra the writer writes.
 
 use rawbridge_msdata::model::cv::{cv_is_a, try_cv_term_info};
 use rawbridge_msdata::model::{
@@ -145,7 +145,7 @@ pub struct RunStats {
 }
 
 impl RunStats {
-    /// Counts a spectrum seen for the first time.
+    /// Counts a spectrum.
     pub fn add_spectrum(&mut self, s: &SpectrumSummary) {
         self.spectra += 1;
         *self.by_ms_level.entry(s.ms_level.unwrap_or(0)).or_default() += 1;
@@ -157,16 +157,6 @@ impl RunStats {
         if !s.has_binary {
             self.spectra_without_binary += 1;
         }
-        self.add_data(s);
-    }
-
-    /// Adds the binary-data part of a spectrum first seen without binary data.
-    pub fn add_binary_later(&mut self, s: &SpectrumSummary) {
-        self.spectra_without_binary = self.spectra_without_binary.saturating_sub(1);
-        self.add_data(s);
-    }
-
-    fn add_data(&mut self, s: &SpectrumSummary) {
         self.mz.merge(s.mz);
         self.ion_mobility.merge(s.ion_mobility);
         for t in &s.ion_mobility_terms {
@@ -350,15 +340,9 @@ mod tests {
         let mut b = RunStats::default();
         b.add_spectrum(&SpectrumSummary::of(
             &spectrum(2, 5.0, UO_second, &[300.0], true),
-            false,
-        ));
-        b.chromatograms = 2;
-        assert_eq!(b.spectra_without_binary, 1);
-        b.add_binary_later(&SpectrumSummary::of(
-            &spectrum(2, 5.0, UO_second, &[300.0], true),
             true,
         ));
-        assert_eq!(b.spectra_without_binary, 0);
+        b.chromatograms = 2;
         a.merge(&b);
         assert_eq!(a.spectra, 3);
         assert_eq!(a.by_ms_level.get(&1), Some(&1));

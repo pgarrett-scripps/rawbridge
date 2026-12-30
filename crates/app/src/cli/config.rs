@@ -46,6 +46,8 @@ pub struct Config {
     /// Text msconvert printed to stdout while parsing (the configuration file notice), already
     /// emitted by `main` before `run`.
     pub parse_notices: String,
+    /// Not in pwiz: the file `--report` writes, which no output may replace.
+    pub report_path: Option<String>,
 }
 
 impl Default for Config {
@@ -69,6 +71,7 @@ impl Default for Config {
             threads: None,
             command_line_parameters: String::new(),
             parse_notices: String::new(),
+            report_path: None,
         }
     }
 }

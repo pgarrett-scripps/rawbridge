@@ -416,6 +416,7 @@ impl Converter {
         input: &str,
         msd: &mut MSData,
         config: &Config,
+        written: &[PathBuf],
         console: &mut Console,
     ) -> rawbridge_msdata::io::Result<Option<PathBuf>> {
         if !config.contact_filename.is_empty() {
@@ -466,6 +467,10 @@ impl Converter {
                 "[msconvert] Output filepath is the same as input filepath".to_string(),
             ));
         }
+        // looked at before the first run was written; a file system may still take two names for one
+        if let Some(why) = crate::cli::output_replaces(config, &output_filename, written) {
+            return Err(Error::Unsupported(why));
+        }
         if let Some(o) = &self.observer {
             o.before_write(Some(input), msd);
         }
@@ -484,21 +489,64 @@ impl Converter {
         Ok(Some(PathBuf::from(output_filename)))
     }
 
-    /// `processFile(filename, config, readers, args)` after its first status line. Returns the
-    /// files written (none for `-o -`).
+    /// `processFile(filename, config, readers, args)` after its first status line, for a command
+    /// that has written nothing yet. Returns the files written (none for `-o -`).
     pub fn process_file(
         &self,
         input: &str,
         config: &Config,
         console: &mut Console,
     ) -> Result<Vec<PathBuf>, ConvertError> {
+        let mut written = Vec::new();
+        self.convert_file(input, config, &mut written, console)?;
+        Ok(written)
+    }
+
+    /// Why the runs of `input` cannot all be written: an output that is another input, an earlier
+    /// output, or that of another run of the same file.
+    fn refused(
+        input: &str,
+        runs: &[MSData],
+        config: &Config,
+        written: &[PathBuf],
+    ) -> Option<String> {
+        if config.output_path == "-" {
+            return None;
+        }
+        let mut names = std::collections::HashSet::new();
+        runs.iter().find_map(|msd| {
+            let output = crate::cli::output_filename(config, input, &msd.run.id);
+            if crate::cli::output_is_input(input, &output) {
+                return None; // process_run has msconvert's message for it
+            }
+            let why = crate::cli::output_replaces(config, &output, written);
+            if why.is_some() || names.insert(output.clone()) {
+                return why;
+            }
+            Some(format!(
+                "[msconvert] {} runs of this file would be written to {output}; none was. Use --runIndexSet to convert one at a time.",
+                runs.len()
+            ))
+        })
+    }
+
+    fn convert_runs(
+        &self,
+        input: &str,
+        config: &Config,
+        written: &mut Vec<PathBuf>,
+        console: &mut Console,
+    ) -> Result<(), ConvertError> {
         let runs = self.read_runs(input, config).map_err(to_convert_error)?;
         let mut runs = select_runs(runs, config)?;
 
+        if let Some(why) = Self::refused(input, &runs, config, written) {
+            return Err(ConvertError::Failed(why));
+        }
+
         let mut failed = 0usize;
-        let mut written = Vec::new();
         for (i, msd) in runs.iter_mut().enumerate() {
-            match self.process_run(input, msd, config, console) {
+            match self.process_run(input, msd, config, written, console) {
                 Ok(Some(p)) => written.push(p),
                 Ok(None) => {}
                 Err(Error::User(m)) => return Err(ConvertError::User(m)),
@@ -515,7 +563,7 @@ impl Converter {
                 path_filename(input)
             )));
         }
-        Ok(written)
+        Ok(())
     }
 
     /// `mergeFiles(filenames, config, readers)`: returns the number of inputs that could not
@@ -527,6 +575,14 @@ impl Converter {
         config: &Config,
         console: &mut Console,
     ) -> Result<usize, ConvertError> {
+        if config.write_config.format == rawbridge_msdata::io::Format::MzXML {
+            // each merged spectrum has a source file of its own, and an mzXML file holds only the
+            // spectra of the run's: msconvert writes the file without any
+            return Err(ConvertError::User(
+                "[msconvert] --merge cannot write mzXML: msconvert leaves out every spectrum of such a file. Choose another output format."
+                    .to_string(),
+            ));
+        }
         let mut runs = Vec::new();
         let mut failed = 0usize;
         for input in inputs {
@@ -555,6 +611,12 @@ impl Converter {
         console: &mut Console,
     ) -> rawbridge_msdata::io::Result<()> {
         let mut msd = merger::merge(runs)?;
+        if config.output_path != "-" {
+            let output = crate::cli::output_filename(config, "merged-spectra", &msd.run.id);
+            if let Some(why) = crate::cli::output_replaces(config, &output, &[]) {
+                return Err(Error::Unsupported(why));
+            }
+        }
         if !config.contact_filename.is_empty() {
             edits::add_contact_info(&mut msd, &config.contact_filename, &mut |s| {
                 console.stderr(s)
@@ -622,9 +684,10 @@ impl Engine for Converter {
         &self,
         input: &str,
         config: &Config,
+        written: &mut Vec<PathBuf>,
         console: &mut Console,
-    ) -> Result<Vec<PathBuf>, ConvertError> {
-        self.process_file(input, config, console)
+    ) -> Result<(), ConvertError> {
+        self.convert_runs(input, config, written, console)
     }
 
     fn merge_files(

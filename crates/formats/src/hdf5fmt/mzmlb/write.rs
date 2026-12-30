@@ -390,6 +390,7 @@ fn write_spectrum_list(
                     ));
                 }
                 write_spectrum(w, conn, &spectrum, i - skipped, msd, config)?;
+                list.written(i);
             }
             Ok(())
         },

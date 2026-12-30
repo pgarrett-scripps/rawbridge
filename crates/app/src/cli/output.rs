@@ -3,7 +3,7 @@
 //! semantics, and the same-file check of `processFile` (msconvert.cpp:1083-1087).
 
 use crate::cli::config::Config;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `path(s).filename()` (boost::filesystem v3, POSIX): the last component; `.` for a path that
 /// ends in a separator (other than the root).
@@ -117,6 +117,32 @@ pub fn output_is_input(input_filename: &str, output_filename: &str) -> bool {
         return true;
     }
     same_file(Path::new(input_filename), Path::new(output_filename))
+}
+
+/// What `output_filename` would replace of the files this command reads (all inputs, except the
+/// one it is converted from, for which there is [`output_is_input`]) and of those it has written:
+/// the reason not to write it, for the user. msconvert replaces them without a word.
+pub fn output_replaces(
+    config: &Config,
+    output_filename: &str,
+    written: &[PathBuf],
+) -> Option<String> {
+    let output = Path::new(output_filename);
+    // a file that is not there replaces nothing
+    std::fs::metadata(output).ok()?;
+    let is = |path: &str| !crate::cli::parse::is_http(path) && same_file(Path::new(path), output);
+    let what = if let Some(input) = config.filenames.iter().find(|i| is(i)) {
+        format!("would replace the input {input}")
+    } else if written.iter().any(|w| same_file(w, output)) {
+        "was already written by this command, from another run".to_string()
+    } else if config.report_path.as_deref().is_some_and(is) {
+        "is the report of this command".to_string()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "[msconvert] Output file {output_filename} {what}; it is left as it is. Use -o or --outfile to give another name."
+    ))
 }
 
 #[cfg(unix)]

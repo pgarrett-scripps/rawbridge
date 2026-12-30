@@ -17,7 +17,7 @@ pub mod run;
 
 pub use config::{Config, Format, WriteConfig};
 pub use integer_set::IntegerSet;
-pub use output::{output_filename, output_is_input};
+pub use output::{output_filename, output_is_input, output_replaces};
 pub use parse::{CliOutcome, OutcomeKind, command_line_parameters, parse_args, parse_args_in};
 pub use run::{
     CONSOLE_EOL, Console, ConvertError, Engine, UnwiredEngine, emit_outcome, run, run_with_console,

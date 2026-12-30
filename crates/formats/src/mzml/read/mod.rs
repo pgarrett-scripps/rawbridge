@@ -36,7 +36,7 @@ use lists::Shared;
 use rawbridge_msdata::io::{Error as IoError, Reader, ReaderConfig, Result as IoResult};
 use rawbridge_msdata::model::cv::MS_Conversion_to_mzML;
 use rawbridge_msdata::model::*;
-use sax::{XmlReader, parse};
+use sax::parse;
 use source::{GZIP_MAGIC, Source, decompressed_head};
 use std::path::Path;
 use std::sync::Arc;
@@ -88,14 +88,14 @@ impl Reader for ReaderMzML {
         path: &str,
         _head: &[u8],
         run_index: usize,
-        _config: &ReaderConfig,
+        config: &ReaderConfig,
     ) -> IoResult<MSData> {
         if run_index != 0 {
             return Err(IoError::Unsupported(
                 "[Reader_mzML::read] multiple runs not supported".into(),
             ));
         }
-        open(Path::new(path), true).map_err(io_error)
+        open(Path::new(path), true, config.beyond_pwiz).map_err(io_error)
     }
 
     fn read_ids(&self, _path: &str, _head: &[u8]) -> IoResult<Vec<String>> {
@@ -121,10 +121,11 @@ fn gunzip_prefix(head: &[u8]) -> Option<Vec<u8>> {
 /// pwiz `Serializer_mzML::read`: header, index and lazy lists, without
 /// [`fill_in_common_metadata`]. Accepts gzip-compressed input.
 pub fn read_mzml(path: &Path) -> IoResult<MSData> {
-    open(path, false).map_err(io_error)
+    open(path, false, false).map_err(io_error)
 }
 
-fn open(path: &Path, common_metadata: bool) -> Result<MSData> {
+/// `beyond_pwiz`: see [`ReaderConfig::beyond_pwiz`].
+pub(crate) fn open(path: &Path, common_metadata: bool, beyond_pwiz: bool) -> Result<MSData> {
     let source = Source::open(path)?;
     let mut head = vec![0u8; 512.min(source.len() as usize)];
     source.read_at(0, &mut head)?;
@@ -132,8 +133,9 @@ fn open(path: &Path, common_metadata: bool) -> Result<MSData> {
         .ok_or_else(|| Error::runtime("[MSDataFile::Reader_mzML] This isn't happening."))?;
 
     let mut msd = MSData::new();
+    let mut stated_spectra = None;
     {
-        let mut x = XmlReader::new(source.reader_at(0), 0);
+        let mut x = source.xml_at(0);
         if indexed {
             parse(&mut x, &mut HIndexedMzML)?;
         }
@@ -142,6 +144,7 @@ fn open(path: &Path, common_metadata: bool) -> Result<MSData> {
             &mut HMSData {
                 msd: &mut msd,
                 version: 0,
+                stated_spectra: &mut stated_spectra,
             },
         )?;
     }
@@ -152,8 +155,28 @@ fn open(path: &Path, common_metadata: bool) -> Result<MSData> {
     } else {
         0
     };
-    let index = Index::read_or_build(&source, version)?;
-    let shared = Arc::new(Shared::new(source, version, msd.referents(), index));
+    let mut index = Index::read_or_build(&source, version)?;
+    if let Some(stated) = stated_spectra
+        && index.from_index_list
+        && index.spectra.len() != stated
+    {
+        if beyond_pwiz {
+            index = Index::scan(&source, version)?;
+        } else {
+            // written as msconvert does, from the index alone
+            rawbridge_msdata::warning::warn(&format!(
+                "[Reader_mzML::read] The index of the file lists {} spectra, and the file states {stated}; only those in the index are read.",
+                index.spectra.len()
+            ));
+        }
+    }
+    let shared = Arc::new(Shared::new(
+        source,
+        version,
+        msd.referents(),
+        index,
+        beyond_pwiz,
+    ));
     let dp = if common_metadata {
         Some(fill_in_common_metadata(&path.to_string_lossy(), &mut msd))
     } else {

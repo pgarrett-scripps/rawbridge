@@ -191,6 +191,10 @@ pub struct ReaderConfig {
     /// over gigabytes when opening. For the library, which does not return it; `rawbridge convert`
     /// writes it and never sets this.
     pub skip_source_file_sha1: bool,
+    /// Not in pwiz: read what an mzML or mzMLb file holds and pwiz does not read, which are
+    /// chromatogram arrays described in a `referenceableParamGroup` and spectra the file's index
+    /// leaves out. For the library; `rawbridge convert` never sets this.
+    pub beyond_pwiz: bool,
 }
 
 impl Default for ReaderConfig {
@@ -214,6 +218,7 @@ impl Default for ReaderConfig {
             dda_processing: false,
             selected_ion_mobility: false,
             skip_source_file_sha1: false,
+            beyond_pwiz: false,
         }
     }
 }

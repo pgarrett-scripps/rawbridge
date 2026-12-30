@@ -78,14 +78,14 @@ impl Reader for ReaderMzMLb {
         path: &str,
         _head: &[u8],
         run_index: usize,
-        _config: &ReaderConfig,
+        config: &ReaderConfig,
     ) -> IoResult<MSData> {
         if run_index != 0 {
             return Err(IoError::Unsupported(
                 "[Reader_mzML::read] multiple runs not supported".into(),
             ));
         }
-        read_mzmlb(Path::new(path), true)
+        read(Path::new(path), true, config.beyond_pwiz)
     }
 }
 
@@ -472,6 +472,11 @@ fn extract_xml(conn: &ConnectionMzMLb) -> IoResult<(tempfile::NamedTempFile, Sou
 
 /// pwiz `Reader_mzMLb::read` (with `fillInCommonMetadata` when `common_metadata`).
 pub fn read_mzmlb(path: &Path, common_metadata: bool) -> IoResult<MSData> {
+    read(path, common_metadata, false)
+}
+
+/// `beyond_pwiz`: see [`ReaderConfig::beyond_pwiz`].
+fn read(path: &Path, common_metadata: bool, beyond_pwiz: bool) -> IoResult<MSData> {
     let path_str = path.to_string_lossy().into_owned();
     let conn = ConnectionMzMLb::open(&path_str, false)?;
     let (tmp, xml) = extract_xml(&conn)?;
@@ -485,7 +490,8 @@ pub fn read_mzmlb(path: &Path, common_metadata: bool) -> IoResult<MSData> {
             ));
         }
     }
-    let mut msd = crate::mzml::read::read_mzml(tmp.path())?;
+    let mut msd = crate::mzml::read::open(tmp.path(), false, beyond_pwiz)
+        .map_err(crate::mzml::read::io_error)?;
     let dp = if common_metadata {
         Some(crate::mzml::read::fill_in_common_metadata(
             &path_str, &mut msd,

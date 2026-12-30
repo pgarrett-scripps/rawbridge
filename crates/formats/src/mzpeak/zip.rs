@@ -243,6 +243,8 @@ pub struct Member {
     pub start: u64,
     /// Member length in bytes.
     pub len: u64,
+    /// CRC-32 of the member, from the central directory.
+    pub crc: u32,
 }
 
 fn le16(b: &[u8], at: usize) -> u16 {
@@ -314,6 +316,7 @@ pub fn list_members(path: &Path) -> io::Result<Vec<Member>> {
         }
         let flags = le16(&cd, p + 8);
         let method = le16(&cd, p + 10);
+        let crc = le32(&cd, p + 16);
         let mut csize = le32(&cd, p + 20) as u64;
         let mut usize_ = le32(&cd, p + 24) as u64;
         let name_len = le16(&cd, p + 28) as usize;
@@ -364,6 +367,7 @@ pub fn list_members(path: &Path) -> io::Result<Vec<Member>> {
             name,
             start,
             len: csize,
+            crc,
         });
         p = end;
     }
@@ -390,6 +394,26 @@ impl FileSlice {
         let file = self.file.clone();
         FileAt { file, pos: at }.read_exact(&mut buf)?;
         Ok(buf)
+    }
+
+    /// Reads the whole range and compares its CRC-32 with `crc`.
+    pub fn check(&self, crc: u32) -> io::Result<()> {
+        let mut rest = FileAt {
+            file: self.file.clone(),
+            pos: self.start,
+        }
+        .take(self.len);
+        let mut hasher = crc32fast::Hasher::new();
+        let mut buf = vec![0; (1 << 20).min(self.len as usize).max(1)];
+        let mut read = 0;
+        while let n @ 1.. = rest.read(&mut buf)? {
+            hasher.update(&buf[..n]);
+            read += n as u64;
+        }
+        if read != self.len || hasher.finalize() != crc {
+            return Err(bad("the data are damaged (CRC-32 mismatch)"));
+        }
+        Ok(())
     }
 
     /// Reads the whole range.

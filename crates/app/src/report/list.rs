@@ -1,10 +1,11 @@
-//! A transparent spectrum list that records [`RunStats`] as the writer pulls spectra.
+//! A transparent spectrum list that records [`RunStats`] of the spectra the writer pulls and writes.
 
 use crate::report::stats::{RunStats, SpectrumSummary};
 use rawbridge_msdata::model::{
     DataProcessingPtr, DetailLevel, IndexList, Result, Spectrum, SpectrumIdentity, SpectrumList,
     SpectrumListIonMobility, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
 };
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +26,8 @@ pub struct Collector {
 struct CollectorState {
     /// States of indexes past the size given at construction.
     extra: Vec<u8>,
+    /// Spectra pulled and not (yet) written.
+    pulled: BTreeMap<usize, SpectrumSummary>,
     stats: RunStats,
 }
 
@@ -60,17 +63,29 @@ impl Collector {
             }
         };
         match old {
-            UNSEEN => st.stats.add_spectrum(&summary),
-            METADATA if with_binary => st.stats.add_binary_later(&summary),
+            UNSEEN => {}
+            METADATA if with_binary => {}
             _ => return,
         }
+        st.pulled.insert(index, summary);
         match self.seen.get(index) {
             Some(a) => a.store(new_state, Ordering::Relaxed),
             None => st.extra[index - self.seen.len()] = new_state,
         }
     }
 
-    /// The statistics so far.
+    /// Counts spectrum `index` as written. Writers go in index order, so what is still there of
+    /// the spectra before it was left out of the file.
+    pub fn written(&self, index: usize) {
+        let mut st = self.lock();
+        let later = st.pulled.split_off(&index);
+        st.pulled = later;
+        if let Some(summary) = st.pulled.remove(&index) {
+            st.stats.add_spectrum(&summary);
+        }
+    }
+
+    /// The statistics of the spectra written so far.
     pub fn stats(&self) -> RunStats {
         self.lock().stats.clone()
     }
@@ -151,6 +166,10 @@ impl SpectrumList for StatsSpectrumList {
     fn warn_once(&self, msg: &str) {
         self.inner.warn_once(msg)
     }
+    fn written(&self, index: usize) {
+        self.collector.written(index);
+        self.inner.written(index);
+    }
     fn min_level_accepted(
         &self,
         predicate: &dyn Fn(&Spectrum) -> Option<bool>,
@@ -205,6 +224,10 @@ mod tests {
         for i in 0..3 {
             wrapped.spectrum(i, true).unwrap();
         }
+        assert_eq!(collector.stats().spectra, 0);
+        for i in 0..3 {
+            wrapped.written(i);
+        }
         wrapped.spectrum(2, true).unwrap();
         let st = collector.stats();
         assert_eq!(st.spectra, 3);
@@ -216,8 +239,10 @@ mod tests {
     #[test]
     fn metadata_only_fetch_is_counted() {
         let (wrapped, collector) = StatsSpectrumList::wrap(list(2));
+        wrapped.spectrum(0, false).unwrap();
         wrapped.spectrum(1, false).unwrap();
         wrapped.spectrum(1, false).unwrap();
+        wrapped.written(1);
         let st = collector.stats();
         assert_eq!(st.spectra, 1);
         assert_eq!(st.spectra_without_binary, 1);

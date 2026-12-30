@@ -434,6 +434,7 @@ impl<'s, 'a> TextWriter<'s, 'a> {
                     break;
                 }
                 self.child().spectrum(&*sl.spectrum(index, true)?);
+                sl.written(index);
             }
         }
         Ok(self)

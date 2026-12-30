@@ -847,10 +847,11 @@ impl<R: BufRead> Handler<R> for HSpectrum<'_> {
 }
 
 /// pwiz `HandlerChromatogram` (pwiz parses chromatograms with schema version 0 and
-/// without resolving array param groups before decoding).
+/// without resolving array param groups before decoding: `referents` is `None` then).
 pub(crate) struct HChromatogram<'a> {
     pub chromatogram: &'a mut Chromatogram,
     pub flag: BinaryDataFlag,
+    pub referents: Option<&'a Referents>,
 }
 
 impl<R: BufRead> Handler<R> for HChromatogram<'_> {
@@ -883,7 +884,7 @@ impl<R: BufRead> Handler<R> for HChromatogram<'_> {
                 tag,
                 &mut c.binary_data_array_ptrs,
                 &mut c.integer_data_array_ptrs,
-                None,
+                self.referents,
                 c.default_array_length,
                 self.flag,
             ),
@@ -900,6 +901,7 @@ impl<R: BufRead> Handler<R> for HChromatogram<'_> {
 struct HRun<'a> {
     run: &'a mut Run,
     version: i32,
+    stated_spectra: &'a mut Option<usize>,
 }
 
 impl<R: BufRead> Handler<R> for HRun<'_> {
@@ -928,7 +930,11 @@ impl<R: BufRead> Handler<R> for HRun<'_> {
             // IgnoreSpectrumList: the lists are read lazily through the index. pwiz stops at
             // <spectrumList> and would parse a <chromatogramList> preceding it into a list it
             // then replaces; stopping at either is equivalent.
-            "spectrumList" | "chromatogramList" => Ok(Status::Done),
+            "spectrumList" => {
+                *self.stated_spectra = tag.string("count")?.trim().parse().ok();
+                Ok(Status::Done)
+            }
+            "chromatogramList" => Ok(Status::Done),
             "sourceFileRefList" if self.version == 1 => Ok(Status::Ok),
             "sourceFileRef" if self.version == 1 => {
                 if let Some(sf) = placeholder(tag.xml_id("ref")?, |id| SourceFile::new(id, "", ""))
@@ -946,6 +952,8 @@ impl<R: BufRead> Handler<R> for HRun<'_> {
 pub(crate) struct HMSData<'a> {
     pub msd: &'a mut MSData,
     pub version: i32,
+    /// The `count` of `<spectrumList>`.
+    pub stated_spectra: &'a mut Option<usize>,
 }
 
 /// pwiz's schema version from `xsi:schemaLocation` (text between "mzML" and ".xsd"
@@ -1069,6 +1077,7 @@ impl<R: BufRead> Handler<R> for HMSData<'_> {
                 &mut HRun {
                     run: &mut msd.run,
                     version: self.version,
+                    stated_spectra: self.stated_spectra,
                 },
                 tag,
             ),

@@ -734,6 +734,16 @@ fn f64_of(c: &ParamContainer, cvid: CVID) -> Option<f64> {
     value(c.cv_param_ref(cvid))
 }
 
+/// The intensity of an MGF `PEPMASS` with a tab before it: msconvert splits the line at a space
+/// only, and leaves both numbers in the selected ion m/z.
+fn after_tab(ion: &ParamContainer) -> Option<f64> {
+    let (_, rest) = ion
+        .cv_param_ref(MS_selected_ion_m_z)?
+        .value
+        .split_once('\t')?;
+    rest.split_ascii_whitespace().next()?.parse().ok()
+}
+
 /// Whether `s` is a spectrum of light, from a diode array detector: its m/z array holds
 /// wavelengths. The CV's terms for the three kinds have no common parent.
 fn has_wavelengths(s: &rawbridge_msdata::model::Spectrum) -> bool {
@@ -958,7 +968,7 @@ pub(crate) fn convert(s: &rawbridge_msdata::model::Spectrum) -> Spectrum {
             precursors.push(Precursor {
                 selected_mz,
                 charge: value(ip.cv_param_ref(MS_charge_state)),
-                intensity: f64_of(ip, MS_peak_intensity),
+                intensity: after_tab(ip).or_else(|| f64_of(ip, MS_peak_intensity)),
                 ion_mobility: mobility(ip),
                 ..base.clone()
             });

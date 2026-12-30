@@ -81,6 +81,25 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **`rawbridge convert` never replaces a file it was given or has just written.** `run.mgf run.mzML`,
+  a `--merge` named like one of its inputs, and two inputs with one run id lost data without a word,
+  as in msconvert. They are errors now, and `--outfile` with several inputs needs `--merge`.
+
+- **`--merge --mzXML` is refused.** It wrote a file without spectra, as msconvert does.
+
+- **`--report` counts the spectra and chromatograms in the output file.** It counted those the
+  writer read, also the ones the format leaves out (MS1 spectra in MGF).
+
+- **mzML and mzXML files in ISO-8859-1 or windows-1252 are read.** One such letter was an error.
+
+- **A damaged mzML index can no longer shorten a run.** The library reads all spectra when the index
+  lists fewer than the file states; where the gap shows only while reading, it is an error.
+
+- **mzPeak: a member that does not match its CRC-32 is an error.** It was read as it was.
+
+- **Library: chromatogram arrays described in a parameter group (mzML, mzMLb), and an MGF precursor
+  intensity after a tab.** The first was an error, the second was missing.
+
 - **Library: SCIEX scans of an incomplete last cycle are counted in `ReadReport::excluded`.** An acquisition stopped within
   a cycle leaves scans that msconvert leaves out; so does the library, and it now says how many. Spectra are unchanged.
 - **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.

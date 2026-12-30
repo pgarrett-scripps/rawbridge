@@ -499,15 +499,19 @@ fn identification_uses_registry_order_and_reports_unknown() {
 }
 
 #[test]
-fn same_run_ids_overwrite_like_pwiz() {
+fn runs_of_one_file_do_not_replace_each_other() {
     let s = Scratch::new("collide");
     let input = s.file("a.fake", "dup,dup");
     let (c, _) = converter();
     let cfg = config(&s, vec![input.clone()]);
     let (mut con, _, _) = Console::capture(false);
-    let written = c.process_file(&input, &cfg, &mut con).unwrap();
-    assert_eq!(written.len(), 2);
-    assert_eq!(s.names(), vec!["a.fake", "dup.txt"]);
+    let refused = c.process_file(&input, &cfg, &mut con).unwrap_err();
+    assert!(matches!(&refused, ConvertError::Failed(m) if m.contains("2 runs of this file")));
+    assert_eq!(s.names(), vec!["a.fake"]);
+    // one at a time they are written
+    let mut cfg = cfg;
+    cfg.run_index_set.parse("1").unwrap();
+    assert_eq!(c.process_file(&input, &cfg, &mut con).unwrap().len(), 1);
 }
 
 #[test]

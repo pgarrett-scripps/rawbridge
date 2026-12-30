@@ -251,6 +251,10 @@ pub trait SpectrumList: AsAnySpectrumList + Send + Sync {
         }
     }
 
+    /// Told by a writer once it has written spectrum `index`, for a list that counts them. A writer
+    /// that leaves a spectrum out does not call it. Not in pwiz.
+    fn written(&self, _index: usize) {}
+
     /// Lowest detail level at which `predicate` accepts a spectrum (`None` =
     /// indeterminate, try the next spectrum). pwiz: `min_level_accepted`.
     fn min_level_accepted(
