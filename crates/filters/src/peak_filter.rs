@@ -7,8 +7,8 @@
 //! pwiz: `SpectrumList_PeakFilter` + `SpectrumDataFilter`.
 
 use rawbridge_msdata::model::{
-    DataProcessing, DetailLevel, ProcessingMethod, Spectrum, SpectrumIdentity, SpectrumList,
-    SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
+    DataProcessing, DetailLevel, MS_ion_mobility_array, ProcessingMethod, Spectrum,
+    SpectrumIdentity, SpectrumList, SpectrumListPtr, SpectrumListWrapper, SpectrumPtr,
 };
 use std::sync::Arc;
 
@@ -41,14 +41,25 @@ pub fn append_processing_method(
     dp.processing_methods.push(method);
 }
 
-/// The m/z values of `spectrum` must ascend for a filter that searches them. The peaks of a combined
-/// ion mobility frame are in the order of the mobility scans.
+/// The largest fall in m/z between neighbours that is not taken for another order of the peaks:
+/// Astral scans store neighbours out of order by up to 0.057 m/z (PRIDE PXD066701), and the Thermo
+/// reader has the same limit.
+const MAX_MZ_STEP_BACK: f64 = 1.0;
+
+/// Refuses `spectrum` for a filter that searches the m/z values, when they are in another order.
+/// The peaks of a combined ion mobility frame are in the order of the mobility scans; without an ion
+/// mobility array, small steps back are left to the filter, as in pwiz.
 pub(crate) fn require_mz_order(
     filter: &str,
     spectrum: &Spectrum,
 ) -> rawbridge_msdata::model::Result<()> {
+    let combined = spectrum
+        .binary_data_array_ptrs
+        .iter()
+        .any(|a| a.has_cv_param_child(MS_ion_mobility_array));
+    let limit = if combined { 0.0 } else { MAX_MZ_STEP_BACK };
     match spectrum.get_mz_array() {
-        Some(mz) if mz.data.windows(2).any(|w| w[0] > w[1]) => {
+        Some(mz) if mz.data.windows(2).any(|w| w[0] - w[1] > limit) => {
             Err(rawbridge_msdata::model::Error::runtime(format!(
                 "[{filter}] spectrum \"{}\": the peaks are not in m/z order, as in a combined ion mobility frame, and this filter needs that order. Use it without --combineIonMobilitySpectra, or put \"mzWindow [0,100000]\" before it, which sorts the peaks",
                 spectrum.id()

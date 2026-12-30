@@ -390,3 +390,97 @@ fn every_peak_of_a_combined_frame_keeps_its_mobility() {
         }
     }
 }
+
+fn orbitrap() -> Arc<InstrumentConfiguration> {
+    let mut ic = InstrumentConfiguration::new("IC1");
+    ic.component_list
+        .push(Component::from_cvid(MS_orbitrap, 1).unwrap());
+    Arc::new(ic)
+}
+
+/// Reads every spectrum of `sl` through `filter`; `None` when all are read, else the first error.
+fn first_error(filter: &str, sl: SpectrumListPtr) -> Option<String> {
+    let mut msd = tiny();
+    msd.instrument_configuration_ptrs = vec![orbitrap()];
+    msd.run.spectrum_list_ptr = Some(sl);
+    if let Err(e) = wrap(&mut msd, filter) {
+        return Some(e.what().to_string());
+    }
+    let sl = msd.run.spectrum_list_ptr.clone().unwrap();
+    (0..sl.size()).find_map(|i| sl.spectrum(i, true).err().map(|e| e.to_string()))
+}
+
+/// An MS1, an MS2 and four MS1 spectra of an Orbitrap with the peaks `mz`, and an ion mobility for
+/// each when `combined`.
+fn list_with_peaks(mz: &[f64], combined: bool) -> SpectrumListPtr {
+    let original = tiny().run.spectrum_list_ptr.unwrap();
+    let mut list = SpectrumListSimple::default();
+    for (index, source) in [0, 1, 0, 0, 0, 0].into_iter().enumerate() {
+        let mut s = (*original.spectrum(source, true).unwrap()).clone();
+        s.identity.index = index;
+        let intensity: Vec<f64> = (0..mz.len()).map(|i| 10.0 + i as f64).collect();
+        s.set_mz_intensity_arrays(mz, &intensity, MS_number_of_detector_counts)
+            .unwrap();
+        for scan in &mut s.scan_list.scans {
+            scan.instrument_configuration_ptr = Some(orbitrap());
+            scan.set(MS_scan_start_time, 1.0 + index as f64, UO_second);
+            // turbocharger takes configuration 1 for the survey scans
+            scan.set_value(MS_preset_scan_configuration, source as i32 + 1);
+        }
+        for p in &mut s.precursors {
+            p.activation.set_cv(MS_ETD);
+        }
+        if combined {
+            let mut mobility = BinaryDataArray {
+                data: vec![1.0; mz.len()],
+                ..Default::default()
+            };
+            mobility.set_cv(MS_mean_inverse_reduced_ion_mobility_array);
+            s.binary_data_array_ptrs.push(Arc::new(mobility));
+        }
+        list.spectra.push(Arc::new(s));
+    }
+    Arc::new(list)
+}
+
+/// Good Astral scans have neighbours out of order by up to 0.057 m/z; msconvert filters them.
+#[test]
+fn small_steps_back_in_mz_are_filtered() {
+    let sorted = [200.0, 300.0, 300.05, 400.0, 500.0];
+    let small_step = [200.0, 300.05, 300.0, 400.0, 500.0];
+    let other_order = [200.0, 400.0, 300.0, 300.05, 500.0];
+    for filter in [
+        "MS2Denoise",
+        "MS2Deisotope hi_res",
+        "MS2Deisotope Poisson",
+        "ETDFilter",
+        "zeroSamples addMissing=2",
+        "precursorRefine",
+        "precursorRecalculation",
+        "turbocharger",
+    ] {
+        let error = |mz: &[f64], combined| first_error(filter, list_with_peaks(mz, combined));
+        let refused = |e: &Option<String>| e.as_ref().is_some_and(|e| e.contains("m/z order"));
+        assert_eq!(error(&sorted, false), None, "{filter}");
+        assert_eq!(error(&small_step, false), None, "{filter}");
+        assert!(!refused(&error(&sorted, true)), "{filter}");
+        assert!(refused(&error(&small_step, true)), "{filter}");
+        assert!(refused(&error(&other_order, false)), "{filter}");
+    }
+}
+
+#[test]
+fn which_mz_orders_are_refused() {
+    use crate::peak_filter::require_mz_order;
+    for (mz, combined, refused) in [
+        (&[200.0, 300.05, 300.0][..], false, false),
+        (&[200.0, 301.0, 300.0], false, false),
+        (&[200.0, 301.1, 300.0], false, true),
+        (&[200.0, 300.05, 300.0], true, true),
+        (&[200.0, 300.0, 300.0], true, false),
+        (&[], true, false),
+    ] {
+        let s = list_with_peaks(mz, combined).spectrum(1, true).unwrap();
+        assert_eq!(require_mz_order("f", &s).is_err(), refused, "{mz:?}");
+    }
+}

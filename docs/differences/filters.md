@@ -32,3 +32,5 @@ The peaks of a combined frame are in the order of the mobility scans, and each h
   `zeroSamples addMissing`, `demultiplex`, `turbocharger`, `precursorRefine`, `precursorRecalculation`, `diaUmpire`
   and `mzRefiner`. pwiz searches the unsorted m/z values and picks wrong peaks (`MS2Denoise` keeps 1 of 123 peaks of
   the first Hela frame, 6 when it is sorted). `mzWindow [0,100000]` before the filter sorts the peaks.
+  Without an ion mobility array only a fall of more than 1.0 m/z is refused: good Astral scans have neighbours out of
+  order by up to 0.057 (PXD066701), and these are filtered as in msconvert.
