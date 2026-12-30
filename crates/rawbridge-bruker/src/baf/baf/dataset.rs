@@ -181,6 +181,15 @@ fn read_record(file: &SourceFile, path: &Path, at: u64, file_len: u64) -> Result
     Ok((tag, read_exact(file, path, at, len)?))
 }
 
+/// TIC and base peak intensity of line statistics (first and last sample, minimum, maximum, sum).
+/// A minimum of -1 marks statistics of no line: a spectrum without data (all five are -1), or a
+/// profile in which no line was found (maximum and sum 0).
+fn tic_and_base_peak(stats: &[f32; 5]) -> (Option<f64>, Option<f64>) {
+    let [_, _, minimum, maximum, sum] = stats.map(f64::from);
+    let known = |v: f64| (minimum >= 0.0 && v.is_finite()).then_some(v);
+    (known(sum), known(maximum))
+}
+
 impl BafDataset {
     /// Open a `.d` directory, or the `analysis.baf` inside one.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -742,6 +751,7 @@ impl BafDataset {
             &h.variables,
             h.variable_id(name),
         )
+        .filter(|v| v.is_finite())
     }
 
     /// The scan window of spectrum `k`: `Mode_ScanBegin`/`Mode_ScanEnd` from its segment's
@@ -779,6 +789,9 @@ impl BafDataset {
             ])
         };
         let first = window(lists.first()?)?;
+        if first.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
         lists
             .iter()
             .all(|l| window(l) == Some(first))
@@ -851,8 +864,7 @@ impl BafDataset {
             }
         }
         if let Some(sm) = &e.summary {
-            sp.total_ion_current = Some(f64::from(sm.stats[4]));
-            sp.base_peak_intensity = Some(f64::from(sm.stats[3]));
+            (sp.total_ion_current, sp.base_peak_intensity) = tic_and_base_peak(&sm.stats);
         }
         sp.centroided = e.profile.is_none();
         sp.extra.insert("segment".into(), json!(s.segment));
@@ -904,11 +916,16 @@ impl BafDataset {
             sp.intensity = b.intensity.iter().map(|&x| x as f32).collect();
             sp.centroided = true;
             if sp.total_ion_current.is_none() {
-                sp.total_ion_current = Some(f64::from(b.stats[4]));
-                sp.base_peak_intensity = Some(f64::from(b.stats[3]));
+                (sp.total_ion_current, sp.base_peak_intensity) = tic_and_base_peak(&b.stats);
             }
         } else {
             sp.centroided = true;
+        }
+        if let Some(i) = sp.intensity.iter().position(|v| !v.is_finite()) {
+            return Err(bad(format!(
+                "spectrum {}: intensity {i} is {}",
+                e.record.id, sp.intensity[i]
+            )));
         }
         if sp.mz.windows(2).any(|w| w[1] < w[0]) {
             let mut idx: Vec<usize> = (0..sp.mz.len()).collect();

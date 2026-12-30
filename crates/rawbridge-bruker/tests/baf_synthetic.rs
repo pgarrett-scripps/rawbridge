@@ -585,11 +585,7 @@ fn summary_statistics(baf: &[u8], id: u32) -> usize {
 #[test]
 fn statistics_of_no_line_are_no_tic() {
     let fixture = std::fs::read(fixture().join("analysis.baf")).unwrap();
-    for (tag, statistics) in [
-        ("none", [-1f32; 5]),
-        ("lines", [0.0, 39.0, -1.0, 0.0, 0.0]),
-        ("nan", [0.0, 39.0, 150.0, f32::NAN, f32::NAN]),
-    ] {
+    for (tag, statistics) in [("none", [-1f32; 5]), ("lines", [0.0, 39.0, -1.0, 0.0, 0.0])] {
         let mut baf = fixture.clone();
         let at = summary_statistics(&baf, 1);
         for (k, v) in statistics.iter().enumerate() {
@@ -611,6 +607,11 @@ fn statistics_of_no_line_are_no_tic() {
             "{tag}"
         );
     }
+    // a sum that is not a number is damage
+    let mut baf = fixture;
+    let at = summary_statistics(&baf, 1);
+    baf[at + 16..at + 20].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert_eq!(read_code(&copy("nan-sum", &baf, true), 1), 4);
 }
 
 /// An intensity that is not a finite number is damage: an error, not a value among the
@@ -659,9 +660,9 @@ fn intensity_that_is_not_a_number_is_refused() {
     }
 }
 
-/// A precursor value that is not a number is unknown.
+/// A collision energy that is not a number is unknown; a precursor m/z that is none is damage.
 #[test]
-fn precursor_values_that_are_not_numbers_are_left_out() {
+fn precursor_values_that_are_not_numbers_are_not_returned() {
     let fixture = std::fs::read(fixture().join("analysis.baf")).unwrap();
     let at = spectrum_record(&fixture, 2);
     let end = at + 300;
@@ -681,7 +682,5 @@ fn precursor_values_that_are_not_numbers_are_left_out() {
     let mut baf = fixture.clone();
     let mz = find(&300.25f32.to_le_bytes());
     baf[mz..mz + 4].copy_from_slice(&f32::NAN.to_le_bytes());
-    let s = read("precursor-nan", &baf);
-    assert_eq!((s.ms_level, s.precursor_mz), (2, None));
-    assert_eq!(s.isolation_window_mz, None);
+    assert_eq!(read_code(&copy("precursor-nan", &baf, true), 1), 4);
 }
