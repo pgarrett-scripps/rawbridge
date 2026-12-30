@@ -266,8 +266,8 @@ KNOWN = [
     (
         "tic",
         "differs",
-        lambda a, b, sa, sb, f: f == "Waters RAW" and near(a, b, 1e-4),
-        "Waters: the library's TIC is not rounded as msconvert's text (lead, 2026-12-29)",
+        lambda a, b, sa, sb, f: f == "Waters RAW" and a is not None and b is not None and abs(a - b) <= 0.5,
+        "Waters: msconvert rounds the TIC to an integer; the library does not (lead, 2026-12-29)",
     ),
     (
         "precursors.selected_mz",
