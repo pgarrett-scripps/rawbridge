@@ -311,7 +311,7 @@ fn cut_statistics_of_an_ms1_function_give_a_warning() {
     let read = |keep: usize| {
         changed(|d| std::fs::write(d.join("_FUNC001.STS"), &whole[..keep]).unwrap()).unwrap()
     };
-    assert_eq!(read(whole.len()).warnings(), [String::new(); 0]);
+    assert!(read(whole.len()).warnings().is_empty());
     for keep in [whole.len() - 3, whole.len() - 8, 40, 0] {
         let ds = read(keep);
         assert_eq!((ds.len(), ds.warnings().len()), (4, 1), "{keep}");
