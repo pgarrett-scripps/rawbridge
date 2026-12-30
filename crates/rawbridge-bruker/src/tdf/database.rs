@@ -13,6 +13,9 @@ use std::{
 
 /// Bounds for reading one metadata table. A record is never assembled larger
 /// than `max_materialized_bytes` plus a header, and never larger than the file.
+///
+/// `max_rows`, `max_materialized_bytes` and `query_timeout` grow with the size of the file where they
+/// have their default value: in an imaging run every pixel is a frame. Any other value holds as it is.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct MetadataLimits {
@@ -40,6 +43,27 @@ impl Default for MetadataLimits {
             max_pages_read: 16 * 1024 * 1024,
             query_timeout: Duration::from_secs(30),
         }
+    }
+}
+
+impl MetadataLimits {
+    /// The limits for a file of `length` bytes. A row of `Frames` takes 70 to 100 bytes in the file
+    /// and 7 to 8 times that here.
+    fn for_file(mut self, length: u64) -> Self {
+        let default = Self::default();
+        let times = |n: u64| usize::try_from(length.saturating_mul(n)).unwrap_or(usize::MAX);
+        if self.max_rows == default.max_rows {
+            self.max_rows = self.max_rows.max(times(1) / 16);
+        }
+        if self.max_materialized_bytes == default.max_materialized_bytes {
+            self.max_materialized_bytes = self.max_materialized_bytes.max(times(16));
+        }
+        if self.query_timeout == default.query_timeout {
+            // 5 MB/s, for a file on a slow network drive
+            let slowest = Duration::from_secs(length / 5_000_000);
+            self.query_timeout = self.query_timeout.max(slowest);
+        }
+        self
     }
 }
 
@@ -217,6 +241,7 @@ impl MetadataDatabase {
         // Walk every b-tree once, so a damaged file fails here rather than on
         // a later read.
         sqlite::validate(path)?;
+        let limits = limits.for_file(std::fs::metadata(path)?.len());
         Ok(Self {
             pager: Mutex::new(Pager::open(path)?),
             limits,
@@ -954,5 +979,31 @@ mod tests {
                 eprintln!("DUMP {} {name}", file.display());
             }
         }
+    }
+
+    #[test]
+    fn default_limits_grow_with_the_file() {
+        const MB: u64 = 1 << 20;
+        let default = MetadataLimits::default();
+        let small = default.for_file(10 * MB);
+        assert_eq!(small.max_rows, default.max_rows);
+        assert_eq!(small.max_materialized_bytes, default.max_materialized_bytes);
+        assert_eq!(small.query_timeout, default.query_timeout);
+        // a TSF of four million frames has 276 MB, 513 bytes a row here; a TDF 92 MB a million, 753
+        let tsf = default.for_file(276 * MB);
+        assert!(tsf.max_rows > 4_000_000 && tsf.max_materialized_bytes > 4_000_000 * 513);
+        let tdf = default.for_file(4 * 92 * MB);
+        assert!(tdf.max_rows > 4_000_000 && tdf.max_materialized_bytes > 4_000_000 * 753);
+        assert!(tdf.query_timeout > default.query_timeout);
+        // a limit that was set stays
+        let set = MetadataLimits {
+            max_rows: 20,
+            max_materialized_bytes: 1024,
+            query_timeout: Duration::from_secs(1),
+            ..default
+        };
+        let set = set.for_file(u64::MAX);
+        assert_eq!((set.max_rows, set.max_materialized_bytes), (20, 1024));
+        assert_eq!(set.query_timeout, Duration::from_secs(1));
     }
 }

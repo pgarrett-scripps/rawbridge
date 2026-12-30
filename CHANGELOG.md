@@ -81,6 +81,20 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ### Fixed
 
+- **timsTOF: large imaging runs open.** A `Frames` table of more than about 1.05 million frames (TSF) or 710,000 (TDF) was
+  refused; the limit on metadata now grows with the size of the file.
+- **timsTOF: in-source and broad-band CID (`ScanMode` 3 to 5 of a TDF) are written as in-source CID,** as msconvert writes
+  them, by `rawbridge convert` too. They were CID. Not for TSF.
+- **Library: no `tic` and base peak for a part of a timsTOF frame,** a PASEF isolation window or a single mobility scan. They
+  were those of the whole frame. `rawbridge convert` still writes them, as msconvert does.
+- **Library: timsTOF frames with data that are no spectra are counted** in `ReadReport::excluded`: TSF frames with a profile but
+  no line peak, and diaPASEF frames without a window. msconvert leaves them out too.
+- **timsTOF: the mobility of merged ddaPASEF peaks is weighted by the intensities returned,** no longer by the counts before
+  they are scaled to the accumulation time.
+- **Library: mzML and mzMLb arrays stored as integers are read,** of spectra and chromatograms. The spectra had no intensities,
+  the chromatograms no points, and peak picking failed.
+- **Library: a normalized collision energy an mzML file states (MS:1000138) is read,** and marked as normalized.
+- **Library: `scan_window` of an mzML scan with several windows is their whole range,** as for Thermo files, no longer the first.
 - **Library: SCIEX scans of an incomplete last cycle are counted in `ReadReport::excluded`.** An acquisition stopped within
   a cycle leaves scans that msconvert leaves out; so does the library, and it now says how many. Spectra are unchanged.
 - **Library: `Run::info` gives the acquisition type of the SCIEX sample's own method,** not of the file's first.

@@ -75,12 +75,12 @@ pub struct FrameInfo {
 }
 
 impl FrameInfo {
-    /// MS level from `MsMsType`: 0 is MS1, 8 (ddaPASEF), 9 (diaPASEF) and 10 (prmPASEF) are MS2,
-    /// anything else is unknown.
+    /// MS level from `MsMsType`: 0 is MS1; 2 (MS/MS without PASEF), 8 (ddaPASEF), 9 (diaPASEF) and
+    /// 10 (prmPASEF) are MS2; anything else is unknown.
     pub fn ms_level(&self) -> Option<u8> {
         match self.msms_type {
             0 => Some(1),
-            8..=10 => Some(2),
+            2 | 8..=10 => Some(2),
             _ => None,
         }
     }

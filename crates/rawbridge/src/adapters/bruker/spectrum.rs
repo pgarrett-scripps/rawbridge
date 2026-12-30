@@ -21,6 +21,8 @@ struct VendorSpectrum {
     bpi: f64,
     one_over_k0: f64,
     window_group: u32,
+    /// In-source or broad-band CID.
+    in_source: bool,
     isolation: Option<Isolation>,
     maldi: bool,
 }
@@ -137,7 +139,11 @@ pub(crate) fn build(
                 let k = lexical::lexical_cast_string(&k);
                 selected_ion.set(MS_inverse_reduced_ion_mobility, k, MS_Vs_cm_2);
             }
-            precursor.activation.set_cv(MS_CID);
+            precursor.activation.set_cv(if v.in_source {
+                MS_in_source_collision_induced_dissociation
+            } else {
+                MS_CID
+            });
             if !is_pass_entire_dia_pasef_frame {
                 precursor.selected_ions.push(selected_ion);
             }
@@ -385,6 +391,8 @@ fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpec
                 one_over_k0,
                 window_group: f.window_group,
                 isolation,
+                // TimsData.cpp translateScanMode: in-source or broad-band CID
+                in_source: matches!(f.info.scan_mode, Some(3..=5)),
                 maldi: false,
             })
         }
@@ -401,6 +409,7 @@ fn vendor_spectrum(list: &SpectrumListBruker, index: usize) -> Result<VendorSpec
                 one_over_k0: 0.0,
                 window_group: 0,
                 isolation: t.msms.get(&f.id).cloned(),
+                in_source: false,
                 maldi: t.maldi.contains_key(&f.id),
             })
         }

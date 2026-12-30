@@ -385,7 +385,7 @@ impl TdfFrame {
         self.info.retention_time_seconds
     }
 
-    /// 1, or 2 for a ddaPASEF or diaPASEF frame; `None` for other MS/MS types.
+    /// 1, or 2 for an MS/MS frame, with or without PASEF; `None` for an unknown type.
     #[getter]
     fn ms_level(&self) -> Option<u8> {
         self.info.ms_level()
@@ -582,7 +582,7 @@ pub(crate) struct PrecursorSpectrum {
     intensities: Py<PyArray1<u64>>,
     /// The calibrated m/z of every peak.
     mz: Py<PyArray1<f64>>,
-    /// The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts.
+    /// The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their intensities.
     ///
     /// `None` when read with `ion_mobility=False`.
     one_over_k0: Option<Py<PyArray1<f64>>>,

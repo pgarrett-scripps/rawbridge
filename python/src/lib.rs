@@ -491,19 +491,21 @@ impl Spectrum {
         self.meta.injection_time_ms
     }
 
-    /// Total ion current, from before `denoise`: the peaks can add up to less.
+    /// Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part of
+    /// a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of
+    /// whole frames only.
     #[getter]
     fn tic(&self) -> Option<f64> {
         self.meta.tic
     }
 
-    /// m/z of the most intense peak, from before `denoise`.
+    /// m/z of the most intense peak, from before `denoise`. `None` where `tic` is.
     #[getter]
     fn base_peak_mz(&self) -> Option<f64> {
         self.meta.base_peak_mz
     }
 
-    /// Intensity of the most intense peak, from before `denoise`.
+    /// Intensity of the most intense peak, from before `denoise`. `None` where `tic` is.
     #[getter]
     fn base_peak_intensity(&self) -> Option<f64> {
         self.meta.base_peak_intensity

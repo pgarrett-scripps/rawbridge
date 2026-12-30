@@ -215,13 +215,16 @@ class Spectrum:
         """Ion injection time in milliseconds."""
     @property
     def tic(self) -> float | None:
-        """Total ion current, from before `denoise`: the peaks can add up to less."""
+        """Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part of
+        a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of
+        whole frames only.
+        """
     @property
     def base_peak_mz(self) -> float | None:
-        """m/z of the most intense peak, from before `denoise`."""
+        """m/z of the most intense peak, from before `denoise`. `None` where `tic` is."""
     @property
     def base_peak_intensity(self) -> float | None:
-        """Intensity of the most intense peak, from before `denoise`."""
+        """Intensity of the most intense peak, from before `denoise`. `None` where `tic` is."""
     @property
     def scan_window(self) -> tuple[float, float] | None:
         """The scanned m/z range (lower, upper)."""
@@ -542,7 +545,7 @@ class TdfFrame:
         """Retention time in seconds."""
     @property
     def ms_level(self) -> int | None:
-        """1, or 2 for a ddaPASEF or diaPASEF frame; `None` for other MS/MS types."""
+        """1, or 2 for an MS/MS frame, with or without PASEF; `None` for an unknown type."""
     @property
     def accumulation_time_ms(self) -> float | None:
         """Accumulation time in milliseconds."""
@@ -643,7 +646,7 @@ class PrecursorSpectrum:
         """The calibrated m/z of every peak."""
     @property
     def one_over_k0(self) -> NDArray[np.float64] | None:
-        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their counts.
+        """The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their intensities.
 
         `None` when read with `ion_mobility=False`.
         """

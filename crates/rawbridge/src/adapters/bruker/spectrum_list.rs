@@ -57,6 +57,31 @@ impl SpectrumListBruker {
         self.base.set_data_processing_ptr(Some(dp));
     }
 
+    /// Whether spectrum `index` is an isolation window or a mobility scan of a frame, so that the
+    /// frame's `SummedIntensities` and `MaxIntensity`, which msconvert writes, are not its own.
+    pub(crate) fn is_part_of_frame(&self, index: usize) -> bool {
+        match &self.data.backend {
+            Backend::Tdf(t) if self.data.combine => t.combined[index].window.is_some(),
+            Backend::Tdf(_) => true,
+            Backend::Tsf(_) => false,
+        }
+    }
+
+    /// Frames with data that are no spectra of this run: why, and how many.
+    pub(crate) fn left_out(&self) -> Option<(&'static str, usize)> {
+        let left_out = match &self.data.backend {
+            Backend::Tdf(t) => (
+                "diaPASEF MS2 frames without an isolation window (msconvert leaves them out)",
+                t.frames_without_window(),
+            ),
+            Backend::Tsf(t) => (
+                "TSF frames whose line spectrum has no peaks; their profile is not read (msconvert leaves them out)",
+                t.profiles_without_peaks,
+            ),
+        };
+        Some(left_out).filter(|(_, n)| *n > 0)
+    }
+
     /// Native ID of spectrum `index` (pwiz `createIndex`).
     fn native_id(&self, index: usize) -> String {
         match &self.data.backend {

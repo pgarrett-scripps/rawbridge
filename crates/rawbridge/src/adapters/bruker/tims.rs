@@ -265,6 +265,8 @@ pub(crate) struct Tsf {
     /// MaldiFrameInfo (chip, spot) by frame id.
     pub maldi: HashMap<u64, (i64, String)>,
     /// Frames passing preferOnlyMsLevel, as positions in `frames`.
+    /// Frames with a profile that are not in `spectra`, as `NumPeaks` counts no peak.
+    pub profiles_without_peaks: usize,
     pub spectra: Vec<u32>,
     pub has_profile: bool,
     pub has_line: bool,
@@ -936,6 +938,16 @@ impl Tdf {
         })
     }
 
+    /// The diaPASEF MS2 frames with peaks but without a `DiaFrameMsMsInfo` row, which give no
+    /// spectrum.
+    pub fn frames_without_window(&self) -> usize {
+        let is_dia = self.kind == PasefKind::Dia;
+        let without = |f: &&TdfFrame| {
+            is_dia && f.ms_level > 1 && f.windows.is_empty() && f.info.peak_count > 0
+        };
+        self.frames.iter().filter(without).count()
+    }
+
     /// (frame position, 0-based scan) of per-scan spectrum `index`.
     pub fn scan_at(&self, index: usize) -> Option<(u32, u32)> {
         self.scan_window_at(index).map(|(f, s, _)| (f, s))
@@ -1215,6 +1227,11 @@ impl Tsf {
             })
             .map(|(i, _)| i as u32)
             .collect();
+        let profiles_without_peaks = frames
+            .iter()
+            .filter(|f| has_profile && f.binary_offset.is_some())
+            .filter(|f| f.peak_count == Some(0) || (f.peak_count.is_none() && has_line))
+            .count();
         if !has_profile && !has_line {
             return Err(Error::Unsupported(
                 "[Reader_Bruker] TSF GlobalMetadata declares neither line (HasLineSpectra) nor profile (HasProfileSpectra) spectra".into(),
@@ -1228,6 +1245,7 @@ impl Tsf {
             msms,
             maldi,
             spectra,
+            profiles_without_peaks,
             has_profile,
             has_line,
             mz_models: Mutex::new(HashMap::new()),
