@@ -590,14 +590,49 @@ impl Backend for MscBackend {
 }
 
 impl MscBackend {
+    #[cfg(feature = "agilent")]
+    fn agilent(&self) -> Option<&crate::adapters::agilent::SpectrumListAgilent> {
+        self.unfiltered.as_any().downcast_ref()
+    }
+
+    /// Whether msconvert's reader leaves out, in a read without peaks, metadata that it computes
+    /// from the peaks it decodes anyway: the base peak of Agilent ion mobility spectra.
+    fn computes_metadata_from_peaks(&self) -> bool {
+        #[cfg(feature = "agilent")]
+        if let Some(list) = self.agilent() {
+            return list.has_ion_mobility();
+        }
+        false
+    }
+
+    /// Take out what msconvert writes of a spectrum in place of a value the file does not have.
+    #[allow(unused_variables)]
+    fn correct(&self, index: usize, s: &mut Spectrum) {
+        #[cfg(feature = "agilent")]
+        if let Some(list) = self.agilent() {
+            let energy_unknown = list.energy_unknown(index);
+            for precursor in &mut s.precursors {
+                // the total ion current of the MS/MS scan itself
+                precursor.intensity = None;
+                if energy_unknown {
+                    precursor.collision_energy = None;
+                }
+            }
+        }
+    }
+
     /// The spectrum at `index`, with peaks when asked for, whatever its MS level.
     fn read(&self, index: usize, peaks: bool) -> Result<(Spectrum, crate::Remarks)> {
         // The peak picking filter decodes and picks even at this detail level, as pwiz's does.
         let list = if peaks { &self.list } else { &self.unfiltered };
         let s = list
-            .spectrum(index, peaks)
+            .spectrum(index, peaks || self.computes_metadata_from_peaks())
             .map_err(|e| self.spectrum_error(index, e.to_string()))?;
         let mut out = convert(&s);
+        self.correct(index, &mut out);
+        if !peaks {
+            out.clear_peaks();
+        }
         out.metadata_only = !peaks;
         let remarks = crate::Remarks {
             picked: peaks && self.is_picked(&s),
@@ -633,7 +668,55 @@ impl Source for MscChromatograms {
         let c = list
             .chromatogram(index, true)
             .map_err(|e| error(e.to_string()))?;
-        convert_chromatogram(index, &c, self.time_unit).map_err(error)
+        let mut out = convert_chromatogram(index, &c, self.time_unit).map_err(error)?;
+        if let Some((values, unit)) = recorded(list.as_ref(), index) {
+            out.values = values;
+            out.unit = Some(unit_of(&unit));
+        }
+        #[cfg(feature = "agilent")]
+        if let Some(agilent) = list
+            .as_any()
+            .downcast_ref::<crate::adapters::agilent::ChromatogramListAgilent>()
+            && agilent.energy_unknown(index)
+        {
+            out.collision_energy = None;
+        }
+        Ok(out)
+    }
+}
+
+/// The values and unit of a pump or detector trace as the file has them, where msconvert's number
+/// or unit is another.
+#[allow(unused_variables)]
+fn recorded(
+    list: &dyn rawbridge_msdata::model::ChromatogramList,
+    index: usize,
+) -> Option<(Vec<f64>, String)> {
+    #[cfg(feature = "agilent")]
+    if let Some(agilent) = list
+        .as_any()
+        .downcast_ref::<crate::adapters::agilent::ChromatogramListAgilent>()
+    {
+        return agilent.recorded(index);
+    }
+    None
+}
+
+/// A unit as a file names it.
+fn unit_of(text: &str) -> ChromatogramUnit {
+    match text.trim().to_lowercase().as_str() {
+        "abs" | "au" => ChromatogramUnit::AbsorbanceUnit,
+        "pa" => ChromatogramUnit::Pascal,
+        "bar" => ChromatogramUnit::Bar,
+        "psi" => ChromatogramUnit::Psi,
+        // the micro sign or the Greek letter
+        "\u{b5}l/min" | "\u{3bc}l/min" | "ul/min" => ChromatogramUnit::MicrolitersPerMinute,
+        "\u{b0}c" => ChromatogramUnit::DegreeCelsius,
+        "%" => ChromatogramUnit::Percent,
+        "ml/min" => ChromatogramUnit::Other("milliliters per minute".into()),
+        "nl/min" => ChromatogramUnit::Other("nanoliters per minute".into()),
+        "mau" => ChromatogramUnit::Other("milliabsorbance units".into()),
+        _ => ChromatogramUnit::Other(text.trim().to_string()),
     }
 }
 

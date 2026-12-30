@@ -479,6 +479,13 @@ pub struct ScanRecord {
 }
 
 impl ScanRecord {
+    /// Q-TOF All Ions: a scan stored as MS1 at a collision energy, positive in both polarities
+    /// (MTBLS8088). Its ions are fragments of everything the source lets in; ProteoWizard reads it as
+    /// MS/MS, also when the energy is negative.
+    pub fn is_all_ions(&self) -> bool {
+        self.ms_level == 1 && self.collision_energy.is_some_and(|e| e != 0.0)
+    }
+
     /// The block of `format_id`, if the record has one with data.
     pub fn block(&self, format_id: i32) -> Option<&SpectrumBlock> {
         self.blocks.iter().find(|b| b.format_id == format_id)

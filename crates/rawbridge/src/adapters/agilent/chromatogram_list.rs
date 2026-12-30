@@ -52,6 +52,23 @@ impl ChromatogramListAgilent {
         list
     }
 
+    /// The values and unit of a device signal as the file has them: MHDAC scales pressures and
+    /// flows, and the unit msconvert writes is not always that of its values.
+    pub(crate) fn recorded(&self, index: usize) -> Option<(Vec<f64>, String)> {
+        let Source::Signal(k) = self.index.get(index)?.source else {
+            return None;
+        };
+        let signal = &self.data.signals[k];
+        Some((signal.values.clone(), signal.stored_unit.clone()))
+    }
+
+    /// Whether chromatogram `index` is a transition without a known collision energy, for which
+    /// msconvert writes 0.
+    pub(crate) fn energy_unknown(&self, index: usize) -> bool {
+        matches!(self.index.get(index), Some(IndexEntry { source: Source::Transition(k), .. })
+            if self.data.transitions[*k].energy_unknown)
+    }
+
     pub(crate) fn set_data_processing_ptr(&mut self, dp: DataProcessingPtr) {
         self.base.dp = Some(dp);
     }
@@ -251,7 +268,7 @@ impl ChromatogramList for ChromatogramListAgilent {
             Source::Signal(k) => {
                 let s = &self.data.signals[k];
                 if get_binary_data {
-                    let y: Vec<f64> = s.values.iter().map(|&v| f64::from(v)).collect();
+                    let y: Vec<f64> = s.written().collect();
                     result.set_time_intensity_arrays(&s.times, &y, UO_minute, s.unit)?;
                 }
                 result.default_array_length = s.times.len();

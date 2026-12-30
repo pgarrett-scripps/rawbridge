@@ -4,6 +4,11 @@ All notable changes to rawbridge-agilent (formerly sage-plus-agilent). Versions 
 
 ## [Unreleased]
 
+- Fixed: Q-TOF All Ions scans at a collision energy are MS level 2 and have their energy, as in ProteoWizard. They are
+  stored as MS1 and were returned so. `ScanRecord::is_all_ions` tells them; `ScanRecord::ms_level` is still as stored.
+- Fixed: the collision energy of MRM scans with an energy per product is `None`: it is in the acquisition method, and
+  the record's 0 was returned.
+
 ## [0.1.0] - 2026-12-28
 
 - `AgilentDataset` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial

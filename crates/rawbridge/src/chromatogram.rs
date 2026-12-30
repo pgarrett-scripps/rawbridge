@@ -71,6 +71,8 @@ pub struct Chromatogram {
     /// Intensities or measured values, parallel to `time`, in `unit`.
     pub values: Vec<f64>,
     /// The unit of `values`, as the file has it; nothing is converted. `None` when it does not say.
+    /// `rawbridge convert` writes msconvert's numbers and units, which differ for Agilent pump and
+    /// detector traces.
     pub unit: Option<ChromatogramUnit>,
     /// Polarity.
     pub polarity: Polarity,
@@ -78,7 +80,7 @@ pub struct Chromatogram {
     pub precursor_mz: Option<f64>,
     /// Q3 m/z of an SRM transition.
     pub product_mz: Option<f64>,
-    /// Collision energy in eV.
+    /// Collision energy in eV. `None` when it is not known, where msconvert writes 0.
     pub collision_energy: Option<f64>,
 }
 
