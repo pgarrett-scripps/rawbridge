@@ -1443,7 +1443,7 @@ impl RawFileReader {
     /// `"ITMS + c NSI d Full ms2 371.10@cid35.00 [90.00-385.00]"`.
     ///
     /// `None` if the scan is out of range, or if its event has a part with no known spelling: an unknown
-    /// analyzer, MS order, scan type or activation (infrared multiphoton dissociation is one). See
+    /// analyzer, MS order, scan type or activation. See
     /// [`crate::scan_filter`] for the grammar.
     pub fn scan_filter(&self, scan_number: u32) -> Option<String> {
         let mut out = String::with_capacity(96);

@@ -252,7 +252,8 @@ pub struct Precursor {
     pub isolation_upper_offset: Option<f64>,
     /// Charge state, when known.
     pub charge: Option<i32>,
-    /// Precursor intensity, when the file records it.
+    /// Precursor intensity, when the file records it. Always `None` for Thermo files, which do not:
+    /// msconvert takes it from the peaks of the survey scan. `thermo.precursors = "msconvert"` gives that.
     pub intensity: Option<f64>,
     /// Precursor ion mobility, when the file has one. On timsTOF, 1/K0: for ddaPASEF that of the
     /// precursor's apex; for prmPASEF the value the method states for the target, not a measured one.

@@ -171,19 +171,28 @@ fn event_level(event: &ScanEvent) -> u32 {
 /// The scan that triggered the level-`level` scan at index `idx` when the
 /// trailer names none: the nearest earlier scan one level lower. An MSn
 /// scan (n > 2) prefers the nearest MS(n-1) scan of the same cycle whose
-/// first reaction isolated the same precursor.
+/// first reaction isolated the same precursor. An MS2 scan prefers a survey scan
+/// over its ion's m/z among those recorded together, with no MSn scan between; a
+/// zoom scan is none (PRIDE PXD000187, an LCQ: survey, zoom, MS2).
 fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -> Option<u32> {
     let parent_level = level.checked_sub(1).filter(|&l| l > 0)?;
-    let target = (parent_level > 1)
-        .then(|| events.get(idx as usize)?.reactions.first())
-        .flatten()
+    let target = events
+        .get(idx as usize)
+        .and_then(|e| e.reactions.first())
         .map(|r| r.precursor_mz);
     let mut nearest = None;
     for j in (idx.saturating_sub(MASTER_SEARCH_SCANS)..idx).rev() {
         let event = events.get(j as usize)?;
         let found = event_level(event);
         if found == parent_level {
+            if event.preamble.scan_type() == Some(crate::ScanType::Zoom) {
+                continue;
+            }
             let matches = target.is_none_or(|mz| {
+                if parent_level == 1 {
+                    let mut ranges = event.fraction_collectors.iter();
+                    return ranges.any(|r| (r.low_mz..=r.high_mz).contains(&mz));
+                }
                 event
                     .reactions
                     .first()
@@ -193,7 +202,7 @@ fn derived_master(events: &[ScanEvent], first_scan: u32, idx: u32, level: u32) -
                 return first_scan.checked_add(j);
             }
             nearest = nearest.or(first_scan.checked_add(j));
-        } else if found < parent_level {
+        } else if found < parent_level || (parent_level == 1 && nearest.is_some()) {
             break;
         }
     }
@@ -1075,6 +1084,36 @@ mod tests {
         assert_eq!(master(6), Some(15));
         // No same-precursor MS2 in the cycle: the nearest one.
         assert_eq!(master(7), Some(16));
+    }
+
+    #[test]
+    fn derived_master_is_a_survey_scan_over_the_ion() {
+        let survey = |low_mz: f64, high_mz: f64, scan_type: u8| {
+            let mut e = event(1, None);
+            std::sync::Arc::make_mut(&mut e.preamble.bytes)[7] = scan_type;
+            e.fraction_collectors = vec![crate::scan_event::FractionCollector { low_mz, high_mz }];
+            e
+        };
+        // as PXD000187: survey, zoom of 699.74, its MS2, zoom of 458.96, its MS2; then two surveys
+        let events = [
+            survey(300.0, 1600.0, 0),
+            survey(695.0, 705.0, 1),
+            event(2, Some(699.74)),
+            survey(454.0, 464.0, 1),
+            event(2, Some(458.96)),
+            survey(300.0, 700.0, 0),
+            survey(700.0, 1600.0, 0),
+            event(2, Some(500.0)),
+            event(2, Some(900.0)),
+            // outside both
+            event(2, Some(200.0)),
+        ];
+        let master = |idx| derived_master(&events, 1, idx, 2);
+        assert_eq!([master(2), master(4)], [Some(1), Some(1)]);
+        assert_eq!(
+            [master(7), master(8), master(9)],
+            [Some(6), Some(7), Some(7)]
+        );
     }
 
     #[test]

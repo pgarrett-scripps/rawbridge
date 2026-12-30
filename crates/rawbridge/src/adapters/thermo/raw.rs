@@ -802,6 +802,8 @@ pub fn scan_type(event: &ScanEvent, scan: u32) -> Result<ScanType> {
 /// step of EThcD and ETciD.
 fn reaction_activation(reaction: &Reaction, scan: u32) -> Result<u32> {
     use rawbridge_thermo::Activation as A;
+    // IRMPD (MSV000099804, `@modeC` in the filter string) has no activation in pwiz: CID in the
+    // oracle's spectra, with the reaction's energy
     // TSQ SRM reactions (PXD072595, PXD064022): no activation in the oracle's filter
     // strings, and CID with the reaction's energy in its spectra, pwiz's default for an
     // unknown activation; accepted on SRM scans only (see `build_precursors`)
@@ -816,9 +818,10 @@ fn reaction_activation(reaction: &Reaction, scan: u32) -> Result<u32> {
             Some(A::HCD) => activation::HCD,
             Some(A::PTR) => activation::PTR,
             Some(A::UVPD) => activation::UVPD,
+            Some(A::IRMPD) => activation::UNKNOWN,
             _ => {
                 return Err(Error::Unsupported(format!(
-                    "[Reader_Thermo] scan {scan}: reaction activation word {} is not supported (only the verified words 1 CID, 5 ECD, 9 ETD, 11 HCD, 17 PTR and 23 UVPD are read)",
+                    "[Reader_Thermo] scan {scan}: reaction activation word {} is not supported (only the verified words 1 CID, 5 ECD, 9 ETD, 11 HCD, 17 PTR, 23 UVPD and 29 IRMPD are read)",
                     reaction.unknown_long1
                 )));
             }
@@ -1084,7 +1087,7 @@ impl<'a> ScanInfo<'a> {
             if activation_type == activation::UNKNOWN {
                 // the SRM reaction word: only on SRM scans, where rawbridge-thermo has no
                 // activation of its own to cross-check
-                if self.scan_type != ScanType::Srm {
+                if r.unknown_long1 == 12 && self.scan_type != ScanType::Srm {
                     return Err(Error::Unsupported(format!(
                         "[Reader_Thermo] scan {scan}: reaction word {} is verified on SRM scans only",
                         r.unknown_long1

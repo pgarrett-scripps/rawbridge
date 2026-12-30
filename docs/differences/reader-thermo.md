@@ -97,7 +97,7 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   - An SRM scan without Q3 ranges, and analyzer code 6 on any scan type but SRM (`analyzer_byte_6_only_on_srm_scans`).
   - A run header chosen by sage-plus-raw that is not the first type-0 controller's. The table numbers the controllers MS 0, ADCard 2
     (pump pressure), PDA 3, UV-type 4 (CAD, pumps) and Other 5 (pwiz writes nothing for it).
-  - Reaction words other than the verified 1 (CID), 9 (ETD), 11 (HCD), 17 (PTR) and 23 (UVPD), including every even
+  - Reaction words other than the verified 1 (CID), 9 (ETD), 11 (HCD), 17 (PTR), 23 (UVPD) and 29 (IRMPD), including every even
     word (flag bit 0 unobserved); a word that disagrees with sage-plus-raw's
     `qualified_activation()` or with the preamble's electron-transfer flag.
   - A reaction without precursor m/z, nonzero second reaction words, and any reaction-word flag
@@ -238,6 +238,7 @@ change. Files under `~/Data/public/rawbridge/thermo/<accession>/`, SHA-256 in
 | SRM, TSQ Quantum (RAW 63) | PXD020246 joh_wt2_3-1.RAW | reads, tier A, default and `--srmAsSpectra`: format 63 is read for single-controller TSQ SRM files only; flat peak records with the peak count searched (every peak plausible); filters listed with numbers compared as numbers (330.681 before 1008.046); collision energies of SRM scans rounded from 15 significant digits ("@cid19.92" for 19.915; other scans keep exact rounding, which no oracle contradicts) |
 | SRM, TSQ Altis Plus and Quantiva (RAW 66) | PXD057351, PXD054661 (Altis Plus); PXD052260, PXD022314, PXD024448, PXD019525, PXD017262 (Quantiva); also PXD059393 (Altis, Xcalibur 3.4.3292) | reads, default and `--srmAsSpectra`; filters with the same Q1 are listed by their number of Q3 ranges first (PXD052260) |
 | Proton transfer (reaction word 17) | MSV000092002 (two files), MSV000095009 | reads: `@ptr`, no activation term, as pwiz; an MS3 with one SPS mass keeps the trailer's charge state (MSV000095009), with several it has none (PXD016766) |
+| IRMPD (reaction word 29) | MSV000099804 (two files, Orbitrap Chromium: read with `--ignoreUnknownInstrumentError` only, as msconvert) | reads: `@modeC` in the filter string, CID with the reaction's energy in the activation, as pwiz |
 | UVPD (reaction word 23) | MSV000102883, PXD025884, PXD043713 | reads: `@uvpd`, photodissociation, no collision energy |
 | UV channel, unlabelled pump channels | PXD029252 ("UV 1" after the pump chromatograms; values times 1000, as pwiz), PXD001819 (none for a pump channel without a label) | reads |
 | SRM, TSQ Vantage and Quantum Ultra (RAW 63, 64, 66) | Vantage: PXD041914 (63), PXD042394, PXD008606, PXD011263, PXD014272 (64), PXD036704 (66); Quantum Ultra: PXD006054 (64) | reads, default and `--srmAsSpectra`: scan packet type 24, whose descriptors give the address and size of the peaks (rawbridge-thermo `read_srm_packet`); TSQ Quantum files use the same packets |
@@ -270,22 +271,27 @@ IT-HCD-SPS conversion cells moved from fail to B.
    selected m/z 384.715 (the trailer's monoisotopic m/z) where msconvert writes 379.711 (pwiz
    resets a monoisotopic m/z outside the isolation window to the isolation m/z). LTQ Velos: 41 of
    85 MS2 differ: no isolation width (msconvert takes it from the instrument method), no
-   precursor intensity, and the precursor scan is the master
-   scan (scan 3, a zoom scan) where msconvert searches back to the survey scan (scan 2). None of
+   precursor intensity. None of
    these remain with `precursors = "msconvert"`.
 2. **SIM scans** (`include_sim = true`): LTQ Velos has 14 SIM scans that msconvert reports as
    chromatograms; the library returns them as spectra. `include_sim = false` matches msconvert and
    counts them in `ReadReport::excluded`.
-3. **Activation and energy**: the same as msconvert's for the same ion, with three exceptions. Proton
+3. **Activation and energy**: the same as msconvert's for the same ion, with four exceptions (5. is the fourth). Proton
    transfer (PTR), for which pwiz writes no term, is named; UVPD is `uvpd` where pwiz writes the general
    "photodissociation"; and the collision energy of EThcD and ETciD is the supplemental step's, where pwiz
    writes the ETD reaction time (123.04 ms in PXD070496) as electronvolts.
 4. **Charge of multiplexed scans** (MSX): none, since the trailer has one charge for all windows; pwiz
    writes it for each.
-5. **PDA spectra** are left out and counted in `ReadReport::excluded`.
+5. **IRMPD** is `irmpd` without a collision energy, where pwiz writes CID and the laser power as electronvolts.
+6. **Precursor scan**: where the trailer names no master scan, the survey scan before, also when pwiz writes none
+   (data-independent runs such as PXD031322). The first precursor of an SPS scan differs too: the library's is
+   the first mass of the scan's list, which is the lowest (469.16 for scan 5 of PXD016766), and pwiz lists them from the
+   last (954.46). All of them were isolated together.
+7. **Precursor intensity**: none; pwiz takes it from the peaks of the survey scan.
+8. **PDA spectra** are left out and counted in `ReadReport::excluded`.
 
 `filter_string` is the string `rawbridge convert` writes, from the same function
-(`rawbridge_thermo::scan_filter`). The two IRMPD files of MSV000099804, which `convert` refuses, have none.
+(`rawbridge_thermo::scan_filter`).
 
 SIM and SRM chromatograms of scans without centroids (ion-trap profile scans) are summed from the
 profile, by `convert` too, with a warning: no such file was compared with msconvert. The points of a profile

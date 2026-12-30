@@ -492,8 +492,7 @@ pub(crate) fn render(
                 let _ = write!(out, " {}", fixed(r.precursor_mz, precision));
             }
             let token = match r.activation() {
-                // the filter string of an IRMPD scan is not known
-                Some(crate::Activation::IRMPD) | None if r.unknown_long1 != 12 => {
+                None if r.unknown_long1 != 12 => {
                     return Err(format!(
                         "reaction activation word {} has no known filter token",
                         r.unknown_long1
@@ -502,6 +501,8 @@ pub(crate) fn render(
                 // no activation token: the SRM reaction word 12 (TSQ Altis), written as the bare
                 // precursor mass ("SRM ms2 546.593 [...]")
                 None => continue,
+                // RawFileReader has no name for it (MSV000099804)
+                Some(crate::Activation::IRMPD) => "modeC",
                 Some(activation) => activation.as_str(),
             };
             // 15-significant-digit rounding is verified on SRM scans only (PXD020246)

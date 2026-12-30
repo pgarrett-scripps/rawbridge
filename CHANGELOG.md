@@ -110,6 +110,8 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   the supplemental step's, not the ETD reaction time.
 - **Library: Thermo scans with several ions isolated together** (MSX, SPS): the isolation window is the listed ion's, no longer the
   span of all windows, and there is no charge, since the file has one for all.
+- **Library: the precursor scan of LCQ MS2 scans** is the survey scan, no longer the zoom scan between them.
+- **Thermo: IRMPD scans are read** by `rawbridge convert` as by msconvert (`@modeC`, CID); the library calls them IRMPD.
 - **Library: spectra of a Thermo photodiode array detector** are counted in `ReadReport::excluded`.
 - **Thermo: SIM and SRM chromatograms of ion-trap profile scans** are summed from the profile, with a warning; they were zero. This
   changes `rawbridge convert` for such files only.

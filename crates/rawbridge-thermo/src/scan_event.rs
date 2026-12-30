@@ -17,7 +17,7 @@ const CHAINED: u32 = 0x1000;
 
 impl Reaction {
     /// The activation the reaction word (`unknown_long1`) names; `None` for any other word, and for
-    /// 12, which TSQ SRM reactions have. Each word was compared with msconvert's output, but for 29.
+    /// 12, which TSQ SRM reactions have. Each word was compared with msconvert's output.
     pub fn activation(&self) -> Option<crate::Activation> {
         use crate::Activation as A;
         Some(match self.unknown_long1 & !CHAINED {

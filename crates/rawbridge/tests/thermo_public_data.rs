@@ -2604,6 +2604,78 @@ fn ms3_charge_and_monoisotopic_mz_are_the_isolated_ions() {
     assert_eq!(chain, (38774, 38774, 0));
 }
 
+/// IRMPD, reaction word 29, on an Orbitrap Chromium, which msconvert reads with
+/// `--ignoreUnknownInstrumentError` only: `@modeC` in the filter string, and CID with the reaction's
+/// energy. The library names the method; 19 is a laser power in percent, no collision energy.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn msv000099804_irmpd_matches_oracle() {
+    for (name, text, energy) in [
+        (
+            "ADH_MS2_IRMPD_19prct.raw",
+            "FTMS + p NSI sid=150.00 Full ms2 5900.5000@modeC19.00 [600.0000-8000.0000]",
+            19.0,
+        ),
+        (
+            "PK_nTD_IRMPD_3ms_20prct.raw",
+            "FTMS + p NSI sid=150.00 Full ms2 7029.0000@modeC20.00 [600.0000-8000.0000]",
+            20.0,
+        ),
+    ] {
+        let path = public("MSV000099804", name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let s = spectrum_by_scan(&msd, 1);
+        assert_eq!(filter(&s), text);
+        let theirs = rawbridge::spectrum_from_msconvert(&s);
+        assert_eq!(
+            theirs.precursors[0].activation,
+            [rawbridge::Dissociation::Cid]
+        );
+        assert_eq!(theirs.precursors[0].collision_energy, Some(energy));
+        let ours = rawbridge::open(&path).unwrap().get(0).unwrap();
+        assert_eq!(ours.filter_string.as_deref(), Some(text));
+        assert_eq!(
+            ours.precursors[0].activation,
+            [rawbridge::Dissociation::Irmpd]
+        );
+        assert_eq!(ours.precursors[0].collision_energy, None);
+    }
+}
+
+/// The precursor scan of ion-trap MS2 scans is the survey scan, as in msconvert, not the zoom scan
+/// recorded between them.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn precursor_scan_is_the_survey_scan_not_the_zoom_scan() {
+    for (accession, name, expected) in [
+        ("PXD000187", "AV_120522_Bin4_10.raw", 1059),
+        ("PXD000297", "2DE_2DE_10-2D.raw", 340),
+        ("PXD000594", "ingel_5.RAW", 1479),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let run = rawbridge::open(&path).unwrap();
+        let mut ms2 = 0;
+        let headers = run.headers().map(|s| s.unwrap());
+        for ours in headers.filter(|s| s.ms_level == 2) {
+            let theirs = list.spectrum(list.find(&ours.native_id), false).unwrap();
+            assert_eq!(
+                ours.precursors[0].spectrum_ref.as_deref(),
+                Some(theirs.precursors[0].spectrum_id.as_str()),
+                "{name} {}",
+                ours.native_id
+            );
+            ms2 += 1;
+        }
+        assert_eq!(ms2, expected, "{name}");
+    }
+}
+
 /// The spectra of a photodiode array detector are counted as left out.
 #[test]
 #[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]

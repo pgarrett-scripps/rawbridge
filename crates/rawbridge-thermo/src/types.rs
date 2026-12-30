@@ -125,7 +125,8 @@ pub enum Activation {
     /// Ultraviolet photodissociation, from the reaction tag 23 (MassIVE MSV000102883).
     UVPD,
     /// Infrared multiphoton dissociation, from the reaction tag 29 (MassIVE MSV000099804, two
-    /// runs named for it). msconvert's output for it is not known.
+    /// Orbitrap Chromium runs named for it). msconvert calls it `modeC` in the filter string and CID
+    /// in the activation.
     IRMPD,
     /// A non-zero byte-24 code with no established meaning. Holds the raw byte.
     Unknown(u8),

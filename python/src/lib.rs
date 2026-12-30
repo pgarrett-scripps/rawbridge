@@ -245,7 +245,7 @@ impl Precursor {
         self.0.charge
     }
 
-    /// The precursor's intensity, when the file has it.
+    /// The precursor's intensity, when the file has it. Always None for Thermo files.
     #[getter]
     fn intensity(&self) -> Option<f64> {
         self.0.intensity

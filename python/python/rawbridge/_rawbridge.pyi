@@ -278,7 +278,7 @@ class Precursor:
         """The charge state, when known."""
     @property
     def intensity(self) -> float | None:
-        """The precursor's intensity, when the file has it."""
+        """The precursor's intensity, when the file has it. Always None for Thermo files."""
     @property
     def ion_mobility(self) -> IonMobility | None:
         """The precursor's ion mobility, when the file has it.
