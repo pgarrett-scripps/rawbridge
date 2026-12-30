@@ -491,9 +491,9 @@ impl Spectrum {
         self.meta.injection_time_ms
     }
 
-    /// Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part of
-    /// a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of
-    /// whole frames only.
+    /// Total ion current, from before `denoise`: the peaks can add up to less. `None` for a part
+    /// of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the
+    /// values of whole frames only.
     #[getter]
     fn tic(&self) -> Option<f64> {
         self.meta.tic

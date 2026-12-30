@@ -582,7 +582,8 @@ pub(crate) struct PrecursorSpectrum {
     intensities: Py<PyArray1<u64>>,
     /// The calibrated m/z of every peak.
     mz: Py<PyArray1<f64>>,
-    /// The 1/K0 of every peak in V·s/cm², the mean over its points weighted by their intensities.
+    /// The 1/K0 of every peak in V·s/cm², the mean over its points weighted by
+    /// their intensities.
     ///
     /// `None` when read with `ion_mobility=False`.
     one_over_k0: Option<Py<PyArray1<f64>>>,
