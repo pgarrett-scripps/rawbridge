@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A precursor ion scan has no `precursor_mz`: the m/z it holds fixed is that of the product, and stays in
+  `extra` as `product_mz`. The product was reported as the precursor.
+- A charge table (`DDERealTimeDataEx`) that is cut short keeps the charges of its whole records; one missing byte
+  removed every charge of the run. `warnings` says how many scans lack their charge, and the same for a cut
+  precursor table (`DDERealTimeData`) and for scheduled windows that are fewer than the transitions.
+- Each scheduled MRM experiment is read with its own windows. Every experiment was read with those of the
+  first, so values of the others were left out (MTBLS14720 e11.wiff).
 - The samples after one whose last cycle is incomplete are read. The left-out scans were not counted when
   the next sample's data were looked for in the `.wiff.scan`, so every spectrum of the later samples was refused.
 

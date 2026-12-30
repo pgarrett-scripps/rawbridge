@@ -3,6 +3,8 @@
 //! an empty list or an error string, never a panic.
 //! Vocabulary and derivation: OpenReadout's `docs/formats/sciex-wiff.md`, `docs/provenance/sciex-wiff.md`.
 
+use std::collections::HashSet;
+
 use rawbridge_core::bytes::{le_f32, le_f64, le_u16, le_u32, utf16le, utf16le_units};
 use rawbridge_core::cfb::Cfb;
 
@@ -55,25 +57,42 @@ pub const DEPENDENT_RECORD: usize = 76;
 /// Precursor charges of the data-dependent scans (`DDERealTimeDataEx`, after the preamble):
 /// 76-byte records holding, among others, the u16 charge at 16 (0: not determined), the
 /// dependent experiment's position (from 1) at 40 and the cycle (from 0) at 44. Returns
-/// ((cycle from 1, dependent position from 1), charge) for every record with a charge; empty
-/// when the stream is not whole records.
+/// ((cycle from 1, dependent position from 1), charge) for every whole record with a charge; see
+/// [`scans_without_charge_record`] for a stream that is cut short.
 pub fn dependent_charges(b: &[u8]) -> Vec<((u32, u32), u16)> {
     let Some(body) = b.get(STREAM_PREAMBLE..) else {
         return Vec::new();
     };
-    if body.is_empty() || !body.len().is_multiple_of(DEPENDENT_RECORD) {
-        return Vec::new();
-    }
     body.as_chunks::<DEPENDENT_RECORD>()
         .0
         .iter()
         .filter_map(|r| {
             let charge = le_u16(r, 16)?;
-            let position = le_u32(r, 40)?;
-            let cycle = le_u32(r, 44)?.checked_add(1)?;
-            (charge > 0).then_some(((cycle, position), charge))
+            (charge > 0).then_some((dependent_scan(r)?, charge))
         })
         .collect()
+}
+
+/// The (cycle from 1, dependent position from 1) of a `DDERealTimeDataEx` record.
+fn dependent_scan(record: &[u8]) -> Option<(u32, u32)> {
+    let position = le_u32(record, 40)?;
+    Some((le_u32(record, 44)?.checked_add(1)?, position))
+}
+
+/// How many of `scans`, the data-dependent scans that hold data as (cycle from 1, dependent
+/// position from 1), have no whole record in `DDERealTimeDataEx`. A complete stream has a record
+/// for each, also where no charge was determined (all five samples seen: PXD001824, PXD009850,
+/// PXD022088), so more than 0 means that charges are lost.
+pub fn scans_without_charge_record(b: &[u8], scans: &[(u32, u32)]) -> usize {
+    let recorded: HashSet<(u32, u32)> = b
+        .get(STREAM_PREAMBLE..)
+        .unwrap_or_default()
+        .as_chunks::<DEPENDENT_RECORD>()
+        .0
+        .iter()
+        .filter_map(|r| dependent_scan(r))
+        .collect();
+    scans.iter().filter(|s| !recorded.contains(s)).count()
 }
 
 /// Scan type code of a Q1 full scan (quadrupole MS1).

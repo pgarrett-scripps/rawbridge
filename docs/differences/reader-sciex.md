@@ -183,6 +183,7 @@ Analyst 1.7.0, QTRAP 6500, 1 sample, 33 transitions, `MassRangeEx` layout, two L
 - **LC traces.** `Devices/Device_K/{Channel,DevData}` channels numbered across devices; pressure and flow
   channels written unscaled with pwiz's units (pascal, microliters per minute; the file says psi and nL/min),
   time = index / rate (P: 2 Hz, 1148 and 3508 points).
+  The library gives the same numbers with the unit the file states (`Run::chromatograms`).
 - **SWATH method (T).** `MethodSubtree/Method1/DeviceMethod0/SWATHMethod`: u16 window count at 0x26, then
   from 0x28 one 20-byte record per window (f64 start, f64 end, f32 collision energy spread); the same values
   as the sample log's "SWATH Exp" table. pwiz reports the isolation window target as the window centre with
@@ -339,6 +340,8 @@ a public file and converting the copy with msconvert 3.0.26121; the copies and i
 | fewer stored windows than transitions | the run fails | the same |
 | mass ranges with different collision energies, one of 0, or none | the first one's; none written | the same |
 | EPI charge states after an MRM survey | written | the same |
+| EPI charge table cut inside its last record (PXD001824 less one byte) | the charges of the whole records, warning | the same, no warning |
+| EPI charge table that ends at an earlier record | the same | the run fails |
 | LC trace in another unit or at another rate, or with a cut last row | written as stored; the cut row is dropped | the same |
 | LC device without channels or data | its traces are left out, warning | the conversion fails |
 | no sample name | empty, warning | the file fails |
