@@ -728,7 +728,14 @@ impl AgilentDataset {
             .profile_path
             .as_ref()
             .ok_or_else(|| Error::corrupt(FORMAT_ID, "MSProfile.bin is missing"))?;
-        let bytes = Self::read_block_bytes(&self.fs, path, b.offset, b.byte_count)?;
+        let mut bytes = Self::read_block_bytes(&self.fs, path, b.offset, b.byte_count)?;
+        // Demultiplexed files store an empty drift scan as the grid alone, without the first bin
+        // (MSV000103159: 185501 scans, all with a total ion current of 0). With a total ion
+        // current the block is cut short.
+        const GRID_BYTES: usize = 20;
+        if bytes.len() == GRID_BYTES && r.tic == 0.0 {
+            bytes.extend_from_slice(&0i32.to_le_bytes());
+        }
         let p = decode_ims_profile(&bytes).map_err(|e| {
             Error::unsupported(
                 FORMAT_ID,
