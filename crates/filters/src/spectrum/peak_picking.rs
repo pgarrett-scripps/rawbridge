@@ -336,7 +336,7 @@ fn mobility_scans(arrays: &[BinaryDataArrayPtr], len: usize) -> Vec<std::ops::Ra
             && (a.has_cv_param(MS_ion_mobility_array)
                 || a.has_cv_param_child(MS_ion_mobility_array))
     }) else {
-        return vec![0..len];
+        return std::iter::once(0..len).collect();
     };
     let mut scans = Vec::new();
     let mut start = 0;
@@ -594,7 +594,7 @@ impl SpectrumList for SpectrumListPeakPicker {
             if algorithm.picks_mobility_scans_apart() && arrays[int_index].data.len() == mz_len {
                 mobility_scans(arrays, mz_len)
             } else {
-                vec![0..mz_len]
+                std::iter::once(0..mz_len).collect()
             };
         let mut per_point = Vec::new();
         let (mut mobility, mut quadrupole) = (false, false);
