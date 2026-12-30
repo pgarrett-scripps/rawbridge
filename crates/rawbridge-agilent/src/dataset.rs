@@ -708,6 +708,8 @@ impl AgilentDataset {
     /// The stored bins of an ion-mobility drift-bin record (`records()[index]`) and its m/z
     /// calibration: `None` for a record without a profile block.
     pub fn ims_profile(&self, index: usize) -> Result<Option<(ImsProfile, Calibration)>> {
+        /// The first flight time, the bin width and the header word, without the first bin.
+        const GRID_BYTES: usize = 20;
         let r = self
             .records
             .get(index)
@@ -732,7 +734,6 @@ impl AgilentDataset {
         // Demultiplexed files store an empty drift scan as the grid alone, without the first bin
         // (MSV000103159: 185501 scans, all with a total ion current of 0). With a total ion
         // current the block is cut short.
-        const GRID_BYTES: usize = 20;
         if bytes.len() == GRID_BYTES && r.tic == 0.0 {
             bytes.extend_from_slice(&0i32.to_le_bytes());
         }
