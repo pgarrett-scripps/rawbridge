@@ -1001,7 +1001,10 @@ def native_reason(field, kind, a, b, sa, sn, reader):
 def run_native_unordered(path: Path, args, rows, entry, t0):
     lib = subprocess.run([args.dump, str(path), json.dumps(SETTINGS), str(args.limit)],
                          capture_output=True, text=True, timeout=args.timeout)
-    lines = [json.loads(l) for l in lib.stdout.splitlines()[1:]]
+    out = lib.stdout.splitlines()
+    head = json.loads(out[0]) if out else {}
+    entry["format"], entry["library_len"] = head.get("format"), head.get("len")
+    lines = [json.loads(l) for l in out[1:]]
     library_spectra = {d["native_id"]: d for d in lines if "native_id" in d and "error" not in d}
     found = {}
     native = subprocess.Popen([args.native, str(path), "1000000000"], stdout=subprocess.PIPE,
