@@ -440,6 +440,7 @@ fn apply_filter(
     };
     let context = rawbridge_filters::FilterContext {
         keep_ion_mobility: true,
+        unstated_ms_level_is_1: true,
         ..rawbridge_filters::FilterContext::new(msd)
     };
     let filtered =

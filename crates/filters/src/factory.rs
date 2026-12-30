@@ -39,6 +39,10 @@ pub struct FilterContext<'a> {
     /// `peakPicking` keeps the ion mobility of the peaks it picks, or warns that it cannot. pwiz
     /// drops it without notice, so this is false for a conversion and set by the library only.
     pub keep_ion_mobility: bool,
+    /// `peakPicking` takes a mass spectrum whose file states no MS level, or 0, as MS level 1, the
+    /// level the library gives it. pwiz leaves such a spectrum unpicked, so this is false for a
+    /// conversion and set by the library only.
+    pub unstated_ms_level_is_1: bool,
 }
 
 impl<'a> FilterContext<'a> {
@@ -48,6 +52,7 @@ impl<'a> FilterContext<'a> {
             msd,
             progress: None,
             keep_ion_mobility: false,
+            unstated_ms_level_is_1: false,
         }
     }
 

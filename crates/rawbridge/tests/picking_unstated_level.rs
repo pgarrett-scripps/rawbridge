@@ -19,7 +19,10 @@ fn a_profile_without_ms_level_is_picked_as_ms1() {
     let text = match (text.find("<indexedmzML"), text.find("<mzML")) {
         (Some(_), Some(start)) => {
             let end = text.find("</mzML>").unwrap() + "</mzML>".len();
-            format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n{}\n", &text[start..end])
+            format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n{}\n",
+                &text[start..end]
+            )
         }
         _ => text,
     };
@@ -31,7 +34,10 @@ fn a_profile_without_ms_level_is_picked_as_ms1() {
 
     let mut settings = rawbridge::Settings::default();
     settings.peak_picking.enabled = true;
-    let picked = rawbridge::open_with(&path, &settings).unwrap().get(0).unwrap();
+    let picked = rawbridge::open_with(&path, &settings)
+        .unwrap()
+        .get(0)
+        .unwrap();
     assert_eq!(picked.ms_level, 1);
     assert!(picked.centroided, "the library's MS level 1 is picked");
     assert!(picked.len() < profile.len());
