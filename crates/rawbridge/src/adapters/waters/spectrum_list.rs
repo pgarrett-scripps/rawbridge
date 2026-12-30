@@ -405,6 +405,35 @@ impl SpectrumListWaters {
             .map(Arc::new)
     }
 
+    /// Take out of the library's spectrum `index` what msconvert writes in place of its own value.
+    pub(crate) fn correct(&self, index: usize, s: &mut crate::Spectrum) {
+        let ie = self.entry(index);
+        if ie.block.is_some() && !self.config.combine_ion_mobility_spectra {
+            // that of the whole scan, on each of its drift or SONAR bins
+            s.tic = None;
+        }
+        // Set masses and energies went through text of six digits. A value that is not such a text
+        // of a stored one (the middle of the scan range in MSe) stays.
+        let scan = ie.block.unwrap_or(ie.scan);
+        let stat = |name| self.raw.stored_stat(ie.function, scan, name).ok().flatten();
+        let set_masses = [
+            stat("Set Mass"),
+            self.raw.stored_daughter_set_mass(ie.function).ok(),
+        ];
+        let energies = [stat("Collision Energy").map(f32::abs)];
+        let restore = |value: &mut Option<f64>, stored: &[Option<f32>]| {
+            let mut stored = stored.iter().flatten();
+            if let Some(v) = stored.find(|&&v| *value == Some(super::raw::sts_stat_value(v))) {
+                *value = Some(f64::from(*v));
+            }
+        };
+        for p in &mut s.precursors {
+            restore(&mut p.selected_mz, &set_masses);
+            restore(&mut p.isolation_target_mz, &set_masses);
+            restore(&mut p.collision_energy, &energies);
+        }
+    }
+
     /// Instrument, software, start time and acquisition type.
     pub(crate) fn run_info(&self) -> rawbridge_core::RunInfo {
         use rawbridge_core::AcquisitionType::{Dda, Dia, Unknown};

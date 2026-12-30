@@ -645,6 +645,14 @@ impl MscBackend {
             // msconvert writes those of the whole frame
             (s.tic, s.base_peak_mz, s.base_peak_intensity) = (None, None, None);
         }
+        #[cfg(feature = "waters")]
+        if let Some(waters) = self
+            .unfiltered
+            .as_any()
+            .downcast_ref::<crate::adapters::waters::SpectrumListWaters>()
+        {
+            waters.correct(index, s);
+        }
     }
 
     #[allow(unused_variables)]

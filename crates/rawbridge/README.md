@@ -80,7 +80,7 @@ Small lossless helpers on the values:
 | `scan_ion_mobility` | `Option<IonMobility>` | the scan's own mobility, when the spectrum is one mobility scan; `None` for a combined frame |
 | `quadrupole_range` | `Option<QuadrupoleRangeArray>` | the m/z range (`lower`, `upper`) a scanning quadrupole passed for each peak: combined Waters SONAR and Bruker Synchro-PASEF frames. Kept through `peak_picking` as `ion_mobility` |
 | `ion_mobility_range` | `Option<(f64, f64)>` | (lower, upper) 1/K0 a combined timsTOF spectrum covers; for PASEF MS2, the range of the isolation |
-| `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms. `tic` and the base peak are `None` for a part of a timsTOF frame (a PASEF isolation window, a single mobility scan): the file has the values of whole frames only |
+| `faims_cv`, `injection_time_ms`, `tic`, `base_peak_mz`, `base_peak_intensity` | `Option<f64>` | FAIMS CV in volts, injection time in ms. `tic` and the base peak are `None` for a part of a timsTOF frame (a PASEF isolation window, a single mobility scan), `tic` also for a single drift or SONAR bin of a Waters scan: the file has the values of the whole only |
 | `scan_window`, `filter_string` | `Option<(f64, f64)>`, `Option<String>` | Thermo filter string when present |
 | `mass_analyzer` | `Option<MassAnalyzer>` | the analyzer that recorded the spectrum, as msconvert reports it (below); `None` when the file does not say |
 | `precursors` | `Vec<Precursor>` | selected m/z, isolation target and lower/upper offsets, charge, intensity, ion mobility, activation (`Vec<Dissociation>`), collision energy (NCE flag), precursor scan id |

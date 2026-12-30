@@ -743,13 +743,23 @@ impl RawData {
     /// without a space of files of 2001 (MSV000069968). The value travels as `%g` text (six
     /// significant digits: set mass 1229.81 in 091204_NFDM_008.raw).
     pub(crate) fn sts_stat(&self, function: i32, scan: usize, name: &str) -> Result<Option<f64>> {
+        Ok(self.stored_stat(function, scan, name)?.map(sts_stat_value))
+    }
+
+    /// The value [`sts_stat`](Self::sts_stat) rounds.
+    pub(crate) fn stored_stat(
+        &self,
+        function: i32,
+        scan: usize,
+        name: &str,
+    ) -> Result<Option<f32>> {
         let f = self.wf(function)?;
         let Some(l) = f.stats_layout.as_ref() else {
             return Ok(None);
         };
         Ok(l.named_field(name)
             .and_then(|x| l.value(&f.stats, scan, x))
-            .map(|v| sts_stat_value(v as f32)))
+            .map(|v| v as f32))
     }
 
     /// The stored single-precision Set Mass of a scan, as the MassLynx DDA processor reports it
@@ -806,12 +816,14 @@ impl RawData {
     /// The set mass of a quadrupole product-ion (Daughters) function: the f32 at +0x18 of its
     /// `_FUNCTNS.INF` record, as `%g` text (160109_Mix1_calcurve_070.raw function 17: 602.795).
     pub(crate) fn daughter_set_mass(&self, function: i32) -> Result<f64> {
+        Ok(sts_stat_value(self.stored_daughter_set_mass(function)?))
+    }
+
+    /// The value [`daughter_set_mass`](Self::daughter_set_mass) rounds.
+    pub(crate) fn stored_daughter_set_mass(&self, function: i32) -> Result<f32> {
         let f = self.function(function)?;
         let at = (f.number as usize - 1) * FUNCTION_RECORD;
-        Ok(sts_stat_value(le_f32(
-            &self.records[at..at + FUNCTION_RECORD],
-            0x18,
-        )))
+        Ok(le_f32(&self.records[at..at + FUNCTION_RECORD], 0x18))
     }
 
     /// The stored points of one scan as (stored mass, calibrated m/z, intensity), in double
