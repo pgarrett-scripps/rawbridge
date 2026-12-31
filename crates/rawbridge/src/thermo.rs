@@ -6,6 +6,9 @@
 
 use crate::spectrum::{Dissociation, MassAnalyzer, Polarity, Precursor, Spectrum, SpectrumType};
 use crate::{Backend, Error, ErrorKind, Remarks, Result, Settings, ThermoSettings};
+use crate::{instrument, thermo_terms};
+use rawbridge_cv::{CVID, CVID_Unknown, MS_FAIMS_compensation_voltage, MS_PDA};
+use rawbridge_thermo::pwiz::{InstrumentModelType, MassAnalyzerType};
 use rawbridge_thermo::{
     OpenOptions, PrecursorInfo, RawFileReader, ScanMetadata, ScanMode, scan_metadata,
     try_extract_spectrum_into,
@@ -46,12 +49,55 @@ pub(crate) struct ThermoBackend {
 /// See [`crate::read_run_info`].
 pub(crate) fn read_run_info(path: &Path) -> Result<crate::RunInfo> {
     let mut warnings = Vec::new();
-    let info = rawbridge_thermo::read_run_info(path, &mut warnings)
+    let head = rawbridge_thermo::read_run_head(path, &mut warnings)
         .map_err(|e| thermo_error(path, None, e))?;
     for warning in warnings {
         crate::print_warning(&warning);
     }
+    let mut info = head.info;
+    describe_instrument(&mut info, head.model, None, head.has_pda);
     Ok(info)
+}
+
+/// Add the instrument as PSI-MS terms, from the tables `rawbridge convert` uses. `first` is the
+/// ionization and the analyzer of the first scan, when the scans are read.
+fn describe_instrument(
+    info: &mut crate::RunInfo,
+    model: InstrumentModelType,
+    first: Option<(CVID, MassAnalyzerType)>,
+    has_pda: bool,
+) {
+    // msconvert writes "Orbitrap Exploris 480" for an Orbitrap GC
+    let written = (model != InstrumentModelType::Orbitrap_GC)
+        .then(|| thermo_terms::translate_as_instrument_model(model));
+    info.instrument_model_term = written.and_then(instrument::model_term);
+    let source = first.map_or(CVID_Unknown, |(ionization, _)| ionization);
+    let mut configurations: Vec<Vec<CVID>> = Vec::new();
+    for parts in thermo_terms::configurations_of_model(model) {
+        // a detector alone has no ion source
+        let with_source = parts.first().is_some_and(|&(_, order)| order > 1);
+        let source = with_source.then_some(source);
+        configurations.push(
+            source
+                .into_iter()
+                .chain(parts.iter().map(|p| p.0))
+                .collect(),
+        );
+    }
+    if configurations.is_empty()
+        && let Some((ionization, analyzer)) = first
+    {
+        let parts = thermo_terms::configuration_of_analyzer(analyzer);
+        let parts = parts.map_or(Vec::new(), |(analyzer, detector)| vec![analyzer, detector]);
+        configurations.push([vec![ionization], parts].concat());
+    }
+    if has_pda && !configurations.iter().any(|c| c.contains(&MS_PDA)) {
+        configurations.push(vec![MS_PDA]);
+    }
+    info.instrument_configurations = configurations
+        .into_iter()
+        .filter_map(instrument::configuration)
+        .collect();
 }
 
 /// A rawbridge-thermo error, kept typed: the source to downcast and its category.
@@ -393,8 +439,23 @@ impl Backend for ThermoBackend {
     fn info(&self) -> Result<crate::RunInfo> {
         let mut source = self.take_handle()?;
         let mut warnings = Vec::new();
-        let info = rawbridge_thermo::run_info(&self.raw, &mut source, &mut warnings);
+        let mut info = rawbridge_thermo::run_info(&self.raw, &mut source, &mut warnings);
         self.give_handle(source);
+        let first = self.raw.scan_event_at(0).map(|event| {
+            let ionization = thermo_terms::ionization_type(event.preamble.ionization());
+            let analyzer = scan_analyzer(&self.raw, 0);
+            (
+                thermo_terms::translate_as_ionization_type(ionization),
+                rawbridge_thermo::pwiz::mass_analyzer_type(analyzer, self.pwiz_model),
+            )
+        });
+        let has_pda = self.raw.raw_file_info.has_pda();
+        describe_instrument(&mut info, self.pwiz_model, first, has_pda);
+        let first_scan = self.raw.run_header.sample_info.first_scan_number;
+        let faims = (0..self.raw.num_scans)
+            .filter_map(|i| self.raw.scan_trailer(first_scan.checked_add(i)?))
+            .any(|t| t.faims_voltage_on == Some(true) && t.faims_cv.is_some());
+        info.ion_mobility_type = faims.then(|| instrument::term(MS_FAIMS_compensation_voltage));
         for warning in warnings {
             crate::print_warning(&warning);
         }

@@ -2,7 +2,7 @@
 //!
 //! `cargo run -p rawbridge --features all-formats --example agreement_dump -- FILE [SETTINGS_JSON] [LIMIT]`
 //!
-//! The first line is the run: `{"format", "len"}`. Then one line per spectrum (index below
+//! The first line is the run: `{"format", "len", "info"}`, the last the [`rawbridge::RunInfo`]. Then one line per spectrum (index below
 //! LIMIT): the [`rawbridge::Spectrum`] as serde writes it, or `{"index", "error"}`. The last line
 //! is the read report.
 
@@ -20,7 +20,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let limit: usize = args.next().map_or(Ok(usize::MAX), |n| n.parse())?;
     let run = rawbridge::open_with(&path, &settings)?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    let head = serde_json::json!({"format": run.format().to_string(), "len": run.len()});
+    let head = serde_json::json!({
+        "format": run.format().to_string(),
+        "len": run.len(),
+        "info": run.info()?,
+    });
     writeln!(out, "{head}")?;
     for index in 0..run.len().min(limit) {
         let line = match run.get(index) {

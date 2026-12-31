@@ -49,7 +49,8 @@ opening the file.
   in nm in `mz`. `ms_level(1)` leaves them out; plain iteration returns them, and the read report says so.
 - **`Run.info`**: `instrument_model`, `serial_number`, `start_time` (ISO 8601), `software` and `acquisition` (`"dda"`,
   `"dia"`, `"prm"`, `"srm"`, `"unknown"`), as the file states them; `None` where it does not. Ordinary data-independent
-  Thermo runs are `"unknown"`.
+  Thermo runs are `"unknown"`. `instrument_model_term`, `instrument_configurations` (ion source, analyzers, detectors) and
+  `ion_mobility_type` are PSI-MS terms (`CvTerm`: `accession`, `name`); `sample_id` is the sample's.
 - **`Run.chromatograms()`**: a sequence of `Chromatogram`: `kind` (`"tic"`, `"srm"`, `"pressure"`, ...), `time` in
   seconds, `values` with their `unit`, and for SRM `precursor_mz` and `product_mz`. An SRM run has its data here and
   no spectra, unless `srm_as_spectra` is set (SCIEX and Agilent).

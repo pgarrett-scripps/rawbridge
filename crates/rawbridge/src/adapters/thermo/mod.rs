@@ -31,7 +31,7 @@ pub use spectrum_list::SpectrumListThermo;
 
 use crate::adapters::pwiz_conversion;
 use crate::adapters::thermo::detail::{
-    InstrumentModelType, MassAnalyzerType, ScanType, create_instrument_configurations_for_model,
+    InstrumentModelType, ScanType, create_instrument_configurations_for_model,
     translate_as_inlet_type, translate_as_instrument_model, translate_as_ionization_type,
 };
 use crate::adapters::thermo::raw::{ControllerType, RawFile};
@@ -198,21 +198,9 @@ fn create_instrument_configurations(rawfile: &RawFile) -> IoResult<Vec<Instrumen
     if configurations.is_empty() {
         let mut ic = InstrumentConfiguration::default();
         ic.component_list.0.push(common_source);
-        let (analyzer, detector) = match first.mass_analyzer_type() {
-            MassAnalyzerType::Fticr => (MS_FT_ICR, MS_inductive_detector),
-            MassAnalyzerType::Orbitrap => (MS_orbitrap, MS_inductive_detector),
-            MassAnalyzerType::LinearIonTrap => {
-                (MS_radial_ejection_linear_ion_trap, MS_electron_multiplier)
-            }
-            MassAnalyzerType::QuadrupoleIonTrap => (MS_quadrupole_ion_trap, MS_electron_multiplier),
-            MassAnalyzerType::MagneticSector => (MS_magnetic_sector, MS_electron_multiplier),
-            MassAnalyzerType::Astral => (
-                MS_asymmetric_track_lossless_time_of_flight_analyzer,
-                MS_electron_multiplier,
-            ),
-            _ => (CVID_Unknown, CVID_Unknown),
-        };
-        if analyzer != CVID_Unknown {
+        if let Some((analyzer, detector)) =
+            crate::thermo_terms::configuration_of_analyzer(first.mass_analyzer_type())
+        {
             ic.component_list
                 .0
                 .push(Component::from_cvid(analyzer, 2).map_err(IoError::Model)?);

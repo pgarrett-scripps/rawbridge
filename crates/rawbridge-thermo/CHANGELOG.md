@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `RunInfo` has the sample id of the sequence row. `read_run_head` gives, with the run information, the instrument model as
+  pwiz parses it and whether the file has a photodiode array detector (`RawFileInfo::has_pda`).
+
 ## [0.1.0] - 2026-12-30
 
 - New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.

@@ -20,5 +20,5 @@ pub mod time;
 
 pub use error::{Error, Result};
 pub use model::{SignalChannelInfo, SpectraInfo, Spectrum, SpectrumView, Trace, TraceInfo};
-pub use run_info::{AcquisitionType, RunInfo, Software};
+pub use run_info::{AcquisitionType, CvTerm, InstrumentConfiguration, RunInfo, Software};
 pub use source::{ByteSource, DirSource, Fs, Input, SourceFile};

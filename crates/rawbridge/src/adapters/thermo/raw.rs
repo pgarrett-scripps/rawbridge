@@ -1313,21 +1313,8 @@ impl<'a> ScanInfo<'a> {
 
     /// pwiz `ionizationType`.
     pub fn ionization_type(&self) -> IonizationType {
-        use rawbridge_thermo::Ionization as I;
-        match self.event.preamble.ionization() {
-            Some(I::EI) => IonizationType::EI,
-            Some(I::CI) => IonizationType::CI,
-            Some(I::FABI) => IonizationType::FAB,
-            Some(I::ESI) => IonizationType::ESI,
-            Some(I::APCI) => IonizationType::APCI,
-            Some(I::NSI) => IonizationType::NSI,
-            Some(I::TSI) => IonizationType::TSP,
-            Some(I::FDI) => IonizationType::FD,
-            Some(I::MALDI) => IonizationType::MALDI,
-            Some(I::GDI) => IonizationType::GD,
-            // Unnamed codes are refused by `check_named_codes`.
-            None | Some(_) => IonizationType::Unknown,
-        }
+        // Unnamed codes are refused by `check_named_codes`.
+        crate::thermo_terms::ionization_type(self.event.preamble.ionization())
     }
 
     /// pwiz `massAnalyzerType`.

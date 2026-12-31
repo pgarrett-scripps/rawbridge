@@ -569,7 +569,10 @@ impl Backend for MscBackend {
     }
 
     fn info(&self) -> Result<crate::RunInfo> {
-        Ok(self.native_info().unwrap_or_else(|| self.metadata_info()))
+        let mut info = self.native_info().unwrap_or_else(|| self.metadata_info());
+        let (msd, list) = (&self.metadata, self.unfiltered.as_ref());
+        crate::instrument::fill(&mut info, self.format, msd, list);
+        Ok(info)
     }
 
     fn chromatograms(&self) -> Result<Box<dyn Source>> {

@@ -154,6 +154,33 @@ fn encode_xml_datetime(secs: i64) -> String {
     )
 }
 
+/// Analyzers and detector of a triple quadrupole.
+const TRIPLE_QUADRUPOLE: [CVID; 4] = [
+    MS_quadrupole,
+    MS_quadrupole,
+    MS_quadrupole,
+    MS_conversion_dynode_electron_multiplier,
+];
+
+/// Analyzers and detector of the Q-TOF.
+const QTOF: [CVID; 4] = [
+    MS_quadrupole,
+    MS_quadrupole,
+    MS_TOF,
+    MS_microchannel_plate_detector,
+];
+
+/// Analyzers and detector of the instrument that wrote `rawfile`, by its data kind, which msconvert
+/// does not tell apart. The detector of a single quadrupole is not known.
+pub(crate) fn analyzers_and_detectors(rawfile: &RawFile) -> &'static [CVID] {
+    match rawfile {
+        RawFile::Qtof(_) => &QTOF,
+        RawFile::Quad(_) => &[MS_quadrupole],
+        RawFile::Srm(_) | RawFile::Scans(_) => &TRIPLE_QUADRUPOLE,
+        _ => &[],
+    }
+}
+
 /// pwiz `initializeInstrumentConfigurationPtrs`.
 fn initialize_instrument_configuration_ptrs(
     msd: &mut MSData,
@@ -182,20 +209,15 @@ fn initialize_instrument_configuration_ptrs(
     let component =
         |cvid: CVID, order: i32| Component::from_cvid(cvid, order).map_err(IoError::Model);
     ic.component_list.push(component(MS_ESI, 1)?);
-    if !rawfile.transitions().is_empty() {
-        // assume transitions present means SRM and QQQ
-        ic.component_list.push(component(MS_quadrupole, 2)?);
-        ic.component_list.push(component(MS_quadrupole, 3)?);
-        ic.component_list.push(component(MS_quadrupole, 4)?);
-        ic.component_list
-            .push(component(MS_conversion_dynode_electron_multiplier, 5)?);
+    // assume transitions present means SRM and QQQ; pwiz writes the Q-TOF template for
+    // single-quadrupole files and triple-quadrupole scans too
+    let template = if rawfile.transitions().is_empty() {
+        QTOF
     } else {
-        // pwiz writes this Q-TOF template for single-quadrupole files too
-        ic.component_list.push(component(MS_quadrupole, 2)?);
-        ic.component_list.push(component(MS_quadrupole, 3)?);
-        ic.component_list.push(component(MS_TOF, 4)?);
-        ic.component_list
-            .push(component(MS_microchannel_plate_detector, 5)?);
+        TRIPLE_QUADRUPOLE
+    };
+    for (order, cvid) in (2..).zip(template) {
+        ic.component_list.push(component(cvid, order)?);
     }
     ic.component_list[4].set_cv(MS_pulse_counting);
 

@@ -17,8 +17,9 @@ exclude = ["tests/", "compare-sage-plus/"]
 # (module `adapters`).
 # thermo-msconvert: the chromatograms of Thermo runs. The msconvert layer is there anyway.
 default = ["thermo", "thermo-msconvert", "bruker", "mzml", "mgf"]
-# Thermo .raw, read directly through rawbridge-thermo (no msconvert model).
-thermo = ["dep:rawbridge-thermo"]
+# Thermo .raw, read directly through rawbridge-thermo (no msconvert model;
+# rawbridge-cv names the terms of RunInfo).
+thermo = ["dep:rawbridge-thermo", "dep:rawbridge-cv"]
 # Lets ThermoSettings.precursors = "msconvert" take precursors from the Thermo adapter
 # (adapters::thermo, pwiz's precursor rules); peaks still come from rawbridge-thermo.
 thermo-msconvert = ["thermo", "msc"]

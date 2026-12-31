@@ -19,8 +19,8 @@ Usage:
   rawbridge info <file>...                  detected format and spectrum count
   rawbridge info --json <file>...           instrument, serial number, software and start time,
                                             one JSON object per file and line; reads only the
-                                            header of a Thermo file, so its acquisition is
-                                            always unknown
+                                            header of a Thermo file, so its acquisition, ion
+                                            source and ion mobility are always unknown
   rawbridge --version                       print the version
   rawbridge --help                          print this help
 ";
