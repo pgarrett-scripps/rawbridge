@@ -48,6 +48,16 @@ fn library(path: &Path) -> Terms {
     }
 }
 
+/// An XML id with its escapes ("_x0031_" is "1") as the text it stands for.
+fn unescaped(id: &str) -> String {
+    let escape = Regex::new("_x([0-9a-fA-F]{4})_").unwrap();
+    let char_of = |c: &regex::Captures| {
+        let code = u32::from_str_radix(&c[1], 16).unwrap();
+        char::from_u32(code).unwrap().to_string()
+    };
+    escape.replace_all(id, char_of).into_owned()
+}
+
 /// The same from the text of an mzML, read without rawbridge's parser.
 fn written(mzml: &str) -> Terms {
     let all = |pattern: &str, text: &str| -> Vec<String> {
@@ -80,7 +90,7 @@ fn written(mzml: &str) -> Terms {
     let mobility = r#"accession="(MS:(?:1002476|1002815|1001581))""#;
     Terms {
         model: or_dash(model),
-        sample: or_dash(first(r#"<sample id="([^"]*)""#, head)),
+        sample: or_dash(first(r#"<sample id="([^"]*)""#, head).map(|id| unescaped(&id))),
         configurations: configurations.filter(|c| c != "- / - / -").collect(),
         ion_mobility: or_dash(first(mobility, mzml)),
     }
