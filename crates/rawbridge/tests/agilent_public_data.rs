@@ -79,6 +79,18 @@ fn assert_matches_oracle_with(accession: &str, path: &str, subdir: &str, config:
         content(&theirs),
         "{accession} {name}: fileContent"
     );
+    let components = |msd: &MSData| -> Vec<_> {
+        let configurations = &msd.instrument_configuration_ptrs;
+        configurations
+            .iter()
+            .map(|ic| format!("{:?}", ic.component_list))
+            .collect()
+    };
+    assert_eq!(
+        components(&ours),
+        components(&theirs),
+        "{accession} {name}: ion source, analyzers and detector"
+    );
 
     let (mut ab, mut ba) = (SpectrumListSimple::default(), SpectrumListSimple::default());
     diff_spectrum_list(
@@ -583,6 +595,19 @@ fn sim_triple_quadrupole() {
 #[test]
 fn sim_gc_single_quadrupole() {
     assert_matches_oracle_with("sim", "N3-one-segment.D", "", &as_spectra());
+}
+
+/// A 6495C with an Agilent Jet Stream source (`IonMode` 2048), which msconvert writes as
+/// nanoelectrospray.
+#[test]
+fn panorama_1965_6495c_jet_stream() {
+    let ((), warnings) = rawbridge_msdata::warning::collect(|| {
+        assert_matches_oracle("panorama-1965", "plate3-a3.d");
+    });
+    assert!(
+        !warnings.iter().any(|w| w.contains("ion source left out")),
+        "{warnings:?}"
+    );
 }
 
 /// Chip-cube acquisition (IonMode 512) without an MSPeak.bin: pwiz fails on it

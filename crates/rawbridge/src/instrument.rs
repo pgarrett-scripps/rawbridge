@@ -81,6 +81,18 @@ mod from_msdata {
                 ic.ion_source = None;
             }
         }
+        #[cfg(feature = "agilent")]
+        if let Some(agilent) = list
+            .as_any()
+            .downcast_ref::<crate::adapters::agilent::SpectrumListAgilent>()
+        {
+            let modes = agilent.configured_modes();
+            for (ic, mode) in info.instrument_configurations.iter_mut().zip(modes) {
+                if is_plain_electrospray(mode) {
+                    ic.ion_source = Some(term(MS_electrospray_ionization));
+                }
+            }
+        }
         #[cfg(feature = "shimadzu")]
         if let Some(shimadzu) = list
             .as_any()
@@ -117,6 +129,14 @@ mod from_msdata {
             format,
             Format::SciexWiff | Format::SciexWiff2 | Format::Shimadzu | Format::Mobilion
         )
+    }
+
+    /// Whether an Agilent file states electrospray and no more: msconvert writes microelectrospray for
+    /// every electrospray source, and nanoelectrospray for a Jet Stream source.
+    #[cfg(feature = "agilent")]
+    fn is_plain_electrospray(mode: crate::adapters::agilent::IonizationMode) -> bool {
+        use crate::adapters::agilent::IonizationMode::{Esi, JetStream};
+        matches!(mode, Esi | JetStream)
     }
 
     /// The term of the model the file names, `named`, where msconvert writes another model's:
@@ -199,6 +219,16 @@ mod from_msdata {
             assert_eq!(sciex(MS_TripleTOF_5600, "NLXTOF"), None);
             let tof = sciex(MS_TripleTOF_5600, "TripleTOF 5600");
             assert_eq!(tof.as_deref(), Some("TripleTOF 5600"));
+        }
+
+        #[cfg(feature = "agilent")]
+        #[test]
+        fn agilent_electrospray_and_jet_stream_are_electrospray() {
+            use crate::adapters::agilent::IonizationMode;
+            let plain = |code| is_plain_electrospray(IonizationMode::from_code(code).unwrap());
+            assert!(plain(64) && plain(2048));
+            // multimode, electron ionization, APCI and nanoelectrospray keep msconvert's term
+            assert!([1, 2, 32, 512].into_iter().all(|code| !plain(code)));
         }
 
         #[test]

@@ -81,6 +81,9 @@ pub enum IonizationMode {
     Esi,
     /// 512: nanoelectrospray (PXD032664: pwiz writes nanoelectrospray, nanospray inlet).
     NanoEsi,
+    /// 2048: Agilent Jet Stream, an electrospray source with heated sheath gas (6495C, Panorama
+    /// 1965: pwiz writes nanoelectrospray, nanospray inlet).
+    JetStream,
 }
 
 impl IonizationMode {
@@ -92,6 +95,7 @@ impl IonizationMode {
             32 => Some(IonizationMode::Apci),
             64 => Some(IonizationMode::Esi),
             512 => Some(IonizationMode::NanoEsi),
+            2048 => Some(IonizationMode::JetStream),
             _ => None,
         }
     }
@@ -123,22 +127,28 @@ pub enum MSStorageMode {
     PeakDetectedSpectrum,
 }
 
+/// The modes [`create_instrument_configurations`] writes a configuration for, in its order.
+pub fn configured_modes(ion_modes: &[IonizationMode]) -> Vec<IonizationMode> {
+    // std::set<IonizationMode> iterates in enum order
+    let mut modes = ion_modes.to_vec();
+    modes.sort();
+    modes.dedup();
+    // pwiz sets CVID_Unknown terms on the source; a source without a known ionization is not
+    // written (MultiMode: observed on RS080906_MMI_PIscan_CE35_250ms.d, which has no
+    // componentList)
+    modes.retain(|&mode| translate_as_ionization_type(mode).is_some());
+    modes
+}
+
 /// `createInstrumentConfigurations(rawfile)`: one configuration per ionization mode.
 pub fn create_instrument_configurations(
     device_type: DeviceType,
     ion_modes: &[IonizationMode],
 ) -> Result<Vec<InstrumentConfiguration>> {
     let mut configurations = Vec::new();
-    // std::set<IonizationMode> iterates in enum order
-    let mut modes = ion_modes.to_vec();
-    modes.sort();
-    modes.dedup();
-    for mode in modes {
+    for mode in configured_modes(ion_modes) {
         let ionization = translate_as_ionization_type(mode);
         let inlet = translate_as_inlet_type(mode);
-        // pwiz sets CVID_Unknown terms on the source; a source without a known ionization is not
-        // written (MultiMode: observed on RS080906_MMI_PIscan_CE35_250ms.d, which has no
-        // componentList)
         let (Some(ionization), Some(inlet)) = (ionization, inlet) else {
             continue;
         };
@@ -218,7 +228,7 @@ pub fn translate_as_ionization_type(mode: IonizationMode) -> Option<CVID> {
         IonizationMode::Ei => Some(MS_electron_ionization),
         IonizationMode::Apci => Some(MS_atmospheric_pressure_chemical_ionization),
         IonizationMode::Esi => Some(MS_microelectrospray),
-        IonizationMode::NanoEsi => Some(MS_nanoelectrospray),
+        IonizationMode::NanoEsi | IonizationMode::JetStream => Some(MS_nanoelectrospray),
         IonizationMode::MultiMode => None,
     }
 }
@@ -228,7 +238,7 @@ pub fn translate_as_inlet_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
         IonizationMode::Ei | IonizationMode::Apci => Some(MS_direct_inlet),
         IonizationMode::Esi => Some(MS_electrospray_inlet),
-        IonizationMode::NanoEsi => Some(MS_nanospray_inlet),
+        IonizationMode::NanoEsi | IonizationMode::JetStream => Some(MS_nanospray_inlet),
         IonizationMode::MultiMode => None,
     }
 }

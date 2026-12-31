@@ -101,8 +101,8 @@ It also describes the instrument in PSI-MS terms (`CvTerm`: `accession`, `name`)
 | `sample_id` | the sample id (Thermo), the sample name (Agilent), the run's sample (mzML) |
 
 Where msconvert writes a value the file does not state, it is missing here: the ion source of SCIEX, Shimadzu and Mobilion
-files is always electrospray in its output. Wrong values are corrected: a Bruker impact is not of the maXis series, and a
-Shimadzu single or triple quadrupole is not a Q-TOF.
+files is always electrospray in its output. Wrong values are corrected: a Bruker impact is not of the maXis series, a
+Shimadzu single or triple quadrupole is not a Q-TOF, and an Agilent Jet Stream source is electrospray, not nanoelectrospray.
 
 `rawbridge::read_run_info(path)` gives the same without spectra. It reads only the header of a Thermo file, whatever its
 size, so what its scans tell is missing there: `acquisition` is always `Unknown`, the ion sources and the `ion_mobility_type`

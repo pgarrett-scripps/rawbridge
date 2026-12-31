@@ -34,6 +34,13 @@ use std::sync::Mutex;
 /// it (observed on GFb_4Scan_TimeSegs_1530_100ng.d, MRM Neg C5.d and Thyrxox 5 TS Diff Scan B.d).
 const MRM_Q3_OFFSET: f64 = 0.004;
 
+/// The Q3 of a transition from the product m/z its scans store. MHDAC rounds it to 10 decimals: all
+/// 489 transitions of four files that store 32-bit floats (Panorama 1965, MSV000102622, two of pwiz)
+/// have msconvert's value only so, and one of them another last digit in its chromatogram id.
+fn transition_q3(stored: f64) -> f64 {
+    ((stored - MRM_Q3_OFFSET) * 1e10).round() / 1e10
+}
+
 fn unsupported(msg: impl Into<String>) -> Error {
     Error::Unsupported(format!("[Reader_Agilent] {}", msg.into()))
 }
@@ -563,7 +570,7 @@ impl MassHunterData {
         }
         if let Some((id, code)) = unknown_ion_mode {
             warn(&format!(
-                "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 2 EI, 32 APCI, 64 ESI, 512 nanoESI)"
+                "[Reader_Agilent] ion source left out: scan {id} has IonMode {code:?} (known: 1 multimode, 2 EI, 32 APCI, 64 ESI, 512 nanoESI, 2048 Jet Stream)"
             ));
         }
         let warn_mode = |mode: &str, list: Compared, is_mode: &dyn Fn(&Row) -> bool| {
@@ -1061,7 +1068,7 @@ impl MassHunterData {
                     out.push(Transition {
                         q1: first.rec.mz_of_interest.unwrap_or(0.0),
                         sim: false,
-                        q3: mz - MRM_Q3_OFFSET,
+                        q3: transition_q3(mz),
                         polarity: first.polarity,
                         collision_energy,
                         energy_unknown,

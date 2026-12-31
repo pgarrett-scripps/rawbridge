@@ -17,6 +17,7 @@ mod detail;
 mod spectrum_list;
 
 pub use chromatogram_list::ChromatogramListAgilent;
+pub(crate) use detail::IonizationMode;
 pub use spectrum_list::SpectrumListAgilent;
 
 use crate::adapters::pwiz_conversion;

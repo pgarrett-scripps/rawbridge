@@ -130,6 +130,15 @@ fn no_source(t: &mut Terms) {
     }
 }
 
+/// Agilent: the file states electrospray, msconvert writes `written`.
+fn electrospray(t: &mut Terms, written: &str) {
+    no_model(t);
+    for c in &mut t.configurations {
+        assert!(c.starts_with(&format!("{written} / ")), "{c}");
+        *c = c.replacen(written, "MS:1000073", 1);
+    }
+}
+
 fn check(path: &Path, model: &str, mobility: &str, correction: Correction) {
     let mut expected = convert(path);
     correction(&mut expected);
@@ -188,7 +197,13 @@ fn public_files_have_the_terms_convert_writes() {
         no_model(t);
         no_source(t);
     };
-    let files: [(&str, &str, &str, Correction); 14] = [
+    let microelectrospray: Correction = |t| electrospray(t, "MS:1000397");
+    let jet_stream: Correction = |t| electrospray(t, "MS:1000398");
+    let nanoelectrospray: Correction = |t| {
+        no_model(t);
+        assert!(t.configurations[0].starts_with("MS:1000398 / "));
+    };
+    let files: [(&str, &str, &str, Correction); 16] = [
         (
             "thermo/MTBLS10098/174 ab0583_ftms neg 310317_Recal.raw",
             "MS:1000555",
@@ -219,7 +234,14 @@ fn public_files_have_the_terms_convert_writes() {
             "-",
             no_source,
         ),
-        ("agilent/PXD020215/MC2.d", "-", "-", no_model),
+        ("agilent/PXD020215/MC2.d", "-", "-", microelectrospray),
+        ("agilent/panorama-1965/plate3-a3.d", "-", "-", jet_stream),
+        (
+            "agilent/PXD001507/HemocyteCellIngelS4_6.d",
+            "-",
+            "-",
+            nanoelectrospray,
+        ),
         (
             "agilent/MSV000103159/S815172745.d.DeMP.d",
             "-",

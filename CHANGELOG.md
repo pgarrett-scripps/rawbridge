@@ -13,6 +13,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `ion_mobility_type` and `sample_id`, from the values `rawbridge convert` writes. Values msconvert writes without the file
   stating them are `None`, and models and analyzers it gets wrong are corrected (Bruker impact and compact, Shimadzu
   quadrupoles). `rawbridge convert` is unchanged.
+  The ion source of Agilent electrospray and Jet Stream runs is electrospray ionization, not msconvert's micro- and nanoelectrospray.
 
 ### Changed
 
@@ -20,6 +21,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   nearly equal, and `rawbridge convert` now does too (679 of 4,838 scans of a Q Exactive PRM run, up to 1.5e-4 ppm). The
   library keeps the scan's own calibration; the new `ThermoSettings::profile_calibration = "msconvert"` gives msconvert's.
   LTQ FT profiles, whose m/z were off in the last bit, are equal too, in the library as well.
+
+### Fixed
+
+- **Agilent Jet Stream sources (`IonMode` 2048, e.g. 6495C)** are written as msconvert writes them, nanoelectrospray with a
+  nanospray inlet. The ion source, analyzers and detector were left out with a warning.
+- **Agilent MRM: the product m/z is rounded to 10 decimals,** as msconvert's is. The last digit of a chromatogram id could
+  differ (1 of 27 transitions of a 6495C run).
 
 ## [0.1.0] - 2026-12-30
 
