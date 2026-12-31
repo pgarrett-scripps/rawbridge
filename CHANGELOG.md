@@ -14,6 +14,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   stating them are `None`, and models and analyzers it gets wrong are corrected (Bruker impact and compact, Shimadzu
   quadrupoles). `rawbridge convert` is unchanged.
 
+### Changed
+
+- **Thermo profile m/z is msconvert's in every bit:** msconvert gives many scans the calibration of an earlier scan that is
+  nearly equal, and `rawbridge convert` now does too (679 of 4,838 scans of a Q Exactive PRM run, up to 1.5e-4 ppm). The
+  library keeps the scan's own calibration; the new `ThermoSettings::profile_calibration = "msconvert"` gives msconvert's.
+  LTQ FT profiles, whose m/z were off in the last bit, are equal too, in the library as well.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

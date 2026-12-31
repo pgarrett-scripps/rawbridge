@@ -200,7 +200,7 @@ pub struct ThermoSettings {
     /// for FT scans, and rawbridge's. A scan stored without centroids comes back without peaks,
     /// with a warning and counted in [`crate::ReadReport::empty_profile_only`], unless
     /// [`PeakPickingSettings::enabled`] picks it. `false` returns profile scans as msconvert writes them without
-    /// peak picking:
+    /// peak picking (but see [`Self::profile_calibration`]):
     /// the stored bins plus the zero-intensity bins RawFileReader adds around each chunk.
     pub centroid: bool,
     /// Keep SIM scans as spectra. Default `true`. `false`
@@ -212,6 +212,12 @@ pub struct ThermoSettings {
     /// window, a monoisotopic m/z outside the isolation window reset to the isolation m/z,
     /// precursor intensity from the survey scan, and the precursor scan found by search.
     pub precursors: ThermoPrecursors,
+    /// Which calibration gives profile points their m/z. Default `scan`: the scan's own.
+    /// `msconvert` gives msconvert's m/z, bit for bit: it uses an earlier scan's calibration when the
+    /// two are nearly equal, which moves m/z by up to about 2e-4 ppm
+    /// (LTQ FT: 2e-3). Centroids are stored with
+    /// their m/z and do not depend on it.
+    pub profile_calibration: ThermoCalibration,
     /// The former place of [`Settings::decode_ms1`].
     #[serde(rename = "decode_ms1", skip_serializing)]
     former_decode_ms1: MovedDecodeMs1,
@@ -229,12 +235,25 @@ pub enum ThermoPrecursors {
     Msconvert,
 }
 
+/// Calibration of Thermo profiles; see [`ThermoSettings::profile_calibration`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ThermoCalibration {
+    /// The scan's own.
+    #[default]
+    Scan,
+    /// The one msconvert uses, often an earlier scan's.
+    Msconvert,
+}
+
 impl Default for ThermoSettings {
     fn default() -> Self {
         ThermoSettings {
             centroid: true,
             include_sim: true,
             precursors: ThermoPrecursors::Reader,
+            profile_calibration: ThermoCalibration::Scan,
             former_decode_ms1: MovedDecodeMs1,
         }
     }

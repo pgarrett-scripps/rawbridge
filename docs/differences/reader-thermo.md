@@ -80,8 +80,8 @@ Principle: anything not verified against an oracle fixture fails closed with a p
   rawbridge's profile apex is at 2018.512 and pwiz's at 2027.105. Stored centroids are the same in both.
 - **One closing zero more (2026-12-22).** In one scan (PRIDE PXD000129, scan 314 of 2284, LTQ FT) the
   last signal bin lies 7 bins before the end of the scan range, and rawbridge writes the zero-intensity
-  point at the last bin, which pwiz leaves out. No other scan with a gap of 1 to 12 bins was found, so
-  pwiz's rule is not known.
+  point at the last bin, which pwiz leaves out. Scan 1222 of the same file also has one point more than
+  pwiz's. pwiz's rule is not known.
 - **Damaged centroids (2026-12-23).** pwiz writes a centroid list with garbage in it as it is (m/z and
   intensity up to 1e34, PXD015669 damaged download) and an empty spectrum for a packet it cannot read, both without a
   message; rawbridge stops with an error. The check is an m/z more than 1 below the one before; the small
@@ -262,6 +262,48 @@ such files change from ETD to EThcD when it moves to this code.
 All 54 cached Thermo parity cells were rerun against this build: no cell regressed; the two
 IT-HCD-SPS conversion cells moved from fail to B.
 
+## Profile calibration
+
+2026-12-30, branch `rb/thermo-calibration-reuse`. Every scan event holds the calibration coefficients that turn
+the frequencies of the scan's profile into m/z. msconvert does not always use the scan's own: it gives a scan the
+coefficients of an earlier scan when the two scan events are equal and every coefficient is within 0.01 (absolute).
+`rawbridge convert` does the same; the library does with `thermo.profile_calibration = "msconvert"`, and uses the
+scan's own by default. Stored centroids have their m/z in the file and are not affected.
+
+**The rule** (`rawbridge_thermo::msconvert_calibration_events`), found by comparing outputs of msconvert 3.0.26121
+(`--64`), with no vendor code:
+
+- All scan events of the run take part, in scan order, centroid scans included.
+- Two events are compared by their fixed part, reactions, mass ranges and source CID values, which must be
+  identical, and last by their coefficients, all of them, each with the tolerance of 0.01. A NaN equals nothing.
+- "Within 0.01" is not transitive, so the order of the search decides which earlier scan is found. It is neither the
+  first match nor the last, nor that of a binary search in a sorted list. It is that of a red-black tree that splits
+  full nodes on the way down and searches and inserts in one pass. A match elsewhere in the tree can be missed; the scan then
+  keeps its own coefficients.
+
+**Evidence.** m/z arrays equal to msconvert's in every bit, of all spectra of the file:
+
+| File | Coefficients | Spectra | convert | Library default | First match | Last match |
+| --- | --- | --- | --- | --- | --- | --- |
+| Panorama 1795 27042023_SP_T52L1_RT0A_P1 | 5 | 4,838 | 4,838 | 4,159 | 4,825 | 4,807 |
+| PXD065497 20230214_SL_296 | 5 | 20,598 | 20,598 | 12,612 | - | - |
+| PXD065497 20230214_SL_295 | 5 | 23,260 | 23,260 | 18,752 | - | - |
+| PXD066444 NB_Q_06_tSIM1 | 5 | 7,878 | 7,878 | 6,734 | 7,861 | 7,806 |
+| PXD067389 ..._EThcD_mz400-900_CV-85 | 7 | 9,823 | 9,823 | 8,316 | 9,748 | 9,702 |
+| PXD029089 ACE_0298_JP01 | 7 | 16,343 | 16,343 | 15,598 | 16,338 | 16,324 |
+| PXD001353 Sample8_AspN (LTQ FT) | 4 | 2,267 | 2,267 | 1,832 | - | - |
+| PXD000129 Dredd_2h_N_1 (LTQ FT, NaN) | 4 | 2,284 | 2,282 | 2,282 | - | - |
+
+The two scans of PXD000129 differ by one closing zero (above). Ten more files with 5 or 7 coefficients are equal in all spectra,
+and four in all MS1 profiles (MSV000098360, PXD021708, PXD081612, PXD003881). In PXD065497 20230214_SL_295 a
+search followed by a separate insertion is wrong for 5 scans. Few scans show that centroid scans take part
+(PXD021708) and that the source CID values are compared before the coefficients (MSV000098360, PXD081612).
+
+**Size.** Up to 1.5e-4 ppm on Q Exactive files, 2.1e-4 ppm on an LTQ Orbitrap Discovery and an Orbitrap Velos Pro, 1.8e-3 ppm on the LTQ FT.
+
+**Four coefficients (LTQ FT).** The last bit of m/z was wrong in many points (293 of 795 in scan 1 of Sample8_AspN):
+msconvert computes the formula A + B/f + C/f² as A + (B + C/f)/f.
+
 ## Where the library's Thermo defaults differ from msconvert
 
 `rawbridge convert` has none of these; they apply to `rawbridge::open` with default settings
@@ -290,6 +332,8 @@ IT-HCD-SPS conversion cells moved from fail to B.
    last (954.46). All of them were isolated together.
 7. **Precursor intensity**: none; pwiz takes it from the peaks of the survey scan.
 8. **PDA spectra** are left out and counted in `ReadReport::excluded`.
+9. **Profile m/z** (`profile_calibration = "scan"`): from the scan's own calibration, where msconvert often uses an
+   earlier scan's. See [Profile calibration](#profile-calibration).
 
 `filter_string` is the string `rawbridge convert` writes, from the same function
 (`rawbridge_thermo::scan_filter`).

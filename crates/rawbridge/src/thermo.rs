@@ -41,6 +41,8 @@ pub(crate) struct ThermoBackend {
     /// configuration msconvert writes for it (for `Spectrum::mass_analyzer`).
     pwiz_model: rawbridge_thermo::pwiz::InstrumentModelType,
     configured_analyzers: Vec<rawbridge_thermo::pwiz::MassAnalyzerType>,
+    /// The event whose calibration each scan's profile has, for `profile_calibration = "msconvert"`.
+    msconvert_calibration: Option<Vec<u32>>,
     /// The Thermo adapter's spectrum list, for `precursors = "msconvert"`.
     #[cfg(feature = "thermo-msconvert")]
     msconvert: Option<rawbridge_msdata::model::SpectrumListPtr>,
@@ -196,6 +198,12 @@ impl ThermoBackend {
             }
             scans.push(idx);
         }
+        let msconvert_calibration = match settings.profile_calibration {
+            crate::ThermoCalibration::Scan => None,
+            crate::ThermoCalibration::Msconvert => Some(
+                rawbridge_thermo::msconvert_calibration_events(&raw.scan_events),
+            ),
+        };
         let pda_spectra = pda_spectra(&raw, &mut source);
         let msconvert = match settings.precursors {
             crate::ThermoPrecursors::Reader => None,
@@ -223,6 +231,7 @@ impl ThermoBackend {
             pda_spectra,
             pwiz_model,
             configured_analyzers,
+            msconvert_calibration,
             #[cfg(feature = "thermo-msconvert")]
             msconvert,
         })
@@ -301,7 +310,7 @@ impl ThermoBackend {
 }
 
 impl ThermoBackend {
-    /// A profile scan as msconvert writes it: the stored bins plus the zero-intensity bins
+    /// A profile scan as msconvert writes it, but for [`ThermoSettings::profile_calibration`]: the stored bins plus the zero-intensity bins
     /// RawFileReader adds around each chunk (`Profile::padded_mz_intensity`, shared with
     /// the Thermo adapter). `None` when the packet has no profile block.
     #[allow(clippy::type_complexity)]
@@ -315,10 +324,14 @@ impl ThermoBackend {
             Ok(p) => p,
             Err(e) => return Some(Err(thermo_error(&self.path, Some(index), e))),
         };
+        let event = match &self.msconvert_calibration {
+            Some(events) => events.get(meta.index).map_or(meta.index, |&e| e as usize),
+            None => meta.index,
+        };
         let coefficients = self
             .raw
             .scan_events
-            .get(meta.index)
+            .get(event)
             .map_or(&[][..], |e| &e.coefficients[..]);
         packet.profile.as_ref().map(|p| {
             rawbridge_thermo::validate_profile_calibration(coefficients, meta.analyzer)

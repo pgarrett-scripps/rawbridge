@@ -79,6 +79,8 @@ pub struct RawFile {
     /// Controller table, in file order.
     pub controllers: Vec<Controller>,
     method_text: std::sync::OnceLock<Option<String>>,
+    /// The event whose calibration each scan's profile has, found when a profile is first read.
+    calibration: std::sync::OnceLock<Vec<u32>>,
     /// How many [`ScanInfo`]s were built: lets a test prove a list reads the file in a bounded
     /// number of passes (review finding 3: SRM chromatograms were quadratic).
     scan_info_builds: std::sync::atomic::AtomicUsize,
@@ -204,6 +206,7 @@ impl RawFile {
             filter_mass_precision: filter_mass_precision as usize,
             controllers,
             method_text: std::sync::OnceLock::new(),
+            calibration: std::sync::OnceLock::new(),
             scan_info_builds: std::sync::atomic::AtomicUsize::new(0),
             pda: std::sync::OnceLock::new(),
             warned: Mutex::default(),
@@ -381,6 +384,19 @@ impl RawFile {
             .ok_or_else(|| malformed("[Reader_Thermo] scan without a scan event"))
     }
 
+    /// The calibration coefficients of a scan's profile. As in msconvert, often an earlier scan's
+    /// that are within 0.01 of the scan's own ([`rawbridge_thermo::msconvert_calibration_events`]).
+    fn calibration(&self, scan: u32) -> Result<&[f64]> {
+        let own = self.event(scan)?;
+        let from = self
+            .calibration
+            .get_or_init(|| rawbridge_thermo::msconvert_calibration_events(&self.raw.scan_events))
+            .get(self.idx(scan)?)
+            .and_then(|&at| self.raw.scan_events.get(at as usize))
+            .unwrap_or(own);
+        Ok(&from.coefficients)
+    }
+
     /// Scan index entry for a scan number.
     pub fn index_entry(&self, scan: u32) -> Result<&ScanIndexEntry> {
         Ok(&self.raw.scan_index[self.idx(scan)?])
@@ -471,12 +487,13 @@ impl RawFile {
                 };
                 {
                     if !centroid {
+                        let coefficients = self.calibration(scan)?;
                         rawbridge_thermo::validate_profile_calibration(
-                            &event.coefficients,
+                            coefficients,
                             self.raw.scan_analyzer(idx as usize),
                         )
                         .map_err(|e| raw_error(&format!("scan {scan}"), e))?;
-                        return pad_profile(profile, &event.coefficients, scan);
+                        return pad_profile(profile, coefficients, scan);
                     }
                     // Vendor centroiding returns the stored centroid list (verified against
                     // pwiz's -centroid.mzML references for FT scans). Ion-trap profile scans
@@ -520,7 +537,7 @@ impl RawFile {
             let Some(profile) = packet.profile.as_ref().filter(|_| packet.peaks.is_empty()) else {
                 return Ok(packet.peaks.iter().map(|p| (p.mz, f64::from(p.intensity))).collect());
             };
-            let (mz, intensity) = pad_profile(profile, &self.event(scan)?.coefficients, scan)?;
+            let (mz, intensity) = pad_profile(profile, self.calibration(scan)?, scan)?;
             if intensity.iter().any(|&v| v != 0.0) {
                 self.warn_first("profile chromatogram", || {
                     format!(

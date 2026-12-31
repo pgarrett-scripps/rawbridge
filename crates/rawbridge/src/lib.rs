@@ -58,7 +58,7 @@ pub use rawbridge_core::{AcquisitionType, CvTerm, InstrumentConfiguration, RunIn
 pub use report::ReadReport;
 pub use settings::{
     AgilentSettings, BrukerSettings, DdaPasefMs2, PeakPickingAlgorithm, PeakPickingSettings,
-    SciexSettings, Settings, ThermoPrecursors, ThermoSettings, WatersSettings,
+    SciexSettings, Settings, ThermoCalibration, ThermoPrecursors, ThermoSettings, WatersSettings,
 };
 pub use spectrum::{
     Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, MassAnalyzer, Polarity,
