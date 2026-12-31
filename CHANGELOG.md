@@ -6,6 +6,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Fixed
+
+- **Agilent Jet Stream sources (`IonMode` 2048, e.g. 6495C)** are written as msconvert writes them, nanoelectrospray with a
+  nanospray inlet. The ion source, analyzers and detector were left out with a warning.
+- **Agilent MRM: the product m/z is rounded to 10 decimals,** as msconvert's is. The last digit of a chromatogram id could
+  differ (1 of 27 transitions of a 6495C run).
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

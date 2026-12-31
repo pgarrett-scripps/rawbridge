@@ -81,6 +81,9 @@ pub enum IonizationMode {
     Esi,
     /// 512: nanoelectrospray (PXD032664: pwiz writes nanoelectrospray, nanospray inlet).
     NanoEsi,
+    /// 2048: Agilent Jet Stream, an electrospray source with heated sheath gas (6495C, Panorama
+    /// 1965: pwiz writes nanoelectrospray, nanospray inlet).
+    JetStream,
 }
 
 impl IonizationMode {
@@ -92,6 +95,7 @@ impl IonizationMode {
             32 => Some(IonizationMode::Apci),
             64 => Some(IonizationMode::Esi),
             512 => Some(IonizationMode::NanoEsi),
+            2048 => Some(IonizationMode::JetStream),
             _ => None,
         }
     }
@@ -218,7 +222,7 @@ pub fn translate_as_ionization_type(mode: IonizationMode) -> Option<CVID> {
         IonizationMode::Ei => Some(MS_electron_ionization),
         IonizationMode::Apci => Some(MS_atmospheric_pressure_chemical_ionization),
         IonizationMode::Esi => Some(MS_microelectrospray),
-        IonizationMode::NanoEsi => Some(MS_nanoelectrospray),
+        IonizationMode::NanoEsi | IonizationMode::JetStream => Some(MS_nanoelectrospray),
         IonizationMode::MultiMode => None,
     }
 }
@@ -228,7 +232,7 @@ pub fn translate_as_inlet_type(mode: IonizationMode) -> Option<CVID> {
     match mode {
         IonizationMode::Ei | IonizationMode::Apci => Some(MS_direct_inlet),
         IonizationMode::Esi => Some(MS_electrospray_inlet),
-        IonizationMode::NanoEsi => Some(MS_nanospray_inlet),
+        IonizationMode::NanoEsi | IonizationMode::JetStream => Some(MS_nanospray_inlet),
         IonizationMode::MultiMode => None,
     }
 }
