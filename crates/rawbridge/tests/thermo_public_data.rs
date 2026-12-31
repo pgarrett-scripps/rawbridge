@@ -2320,10 +2320,22 @@ fn msv000081157_ecd_matches_oracle() {
         assert_eq!(filter(&s), text);
         let ecd = |p: &Precursor| p.activation.has_cv_param(MS_electron_capture_dissociation);
         assert_eq!(s.precursors.iter().filter(|p| ecd(p)).count(), 1);
+        // msconvert also lists the two stages that isolated the ion without fragmenting it
+        let level = if name == ms2 { 2 } else { 4 };
+        assert_eq!(s.precursors.len(), level - 1);
+        let s = rawbridge::open(&path).unwrap().get(0).unwrap();
+        assert_eq!((usize::from(s.ms_level), s.precursors.len()), (level, 1));
+        assert_eq!(s.precursors[0].activation, [rawbridge::Dissociation::Ecd]);
+        let last = text
+            .split_once("@ecd")
+            .unwrap()
+            .0
+            .rsplit(' ')
+            .next()
+            .unwrap();
+        let mz = s.precursors[0].isolation_target_mz.unwrap();
+        assert_eq!(format!("{mz:.2}"), last);
     }
-    let run = rawbridge::open(public("MSV000081157", ms2)).unwrap();
-    let s = run.get(0).unwrap();
-    assert_eq!(s.precursors[0].activation, [rawbridge::Dissociation::Ecd]);
 }
 
 /// LCQ Deca XP (format 57): centroid scans, and zoom scans stored as profile.

@@ -342,7 +342,7 @@ struct Spectrum {
     /// Combined Waters SONAR and Bruker Synchro-PASEF frames have it.
     #[pyo3(get)]
     quadrupole_range: Option<Py<QuadrupoleRangeArray>>,
-    /// The precursors, empty for MS1.
+    /// The precursors, empty for MS1. A Thermo MS3 or higher scan has one, the ion isolated for its last stage.
     #[pyo3(get)]
     precursors: Py<PyTuple>,
 }

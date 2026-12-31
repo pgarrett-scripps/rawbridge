@@ -319,9 +319,12 @@ msconvert computes the formula A + B/f + C/f² as A + (B + C/f)/f.
 2. **SIM scans** (`include_sim = true`): LTQ Velos has 14 SIM scans that msconvert reports as
    chromatograms; the library returns them as spectra. `include_sim = false` matches msconvert and
    counts them in `ReadReport::excluded`.
-3. **Activation and energy**: the same as msconvert's for the same ion, with four exceptions (5. is the fourth). Proton
-   transfer (PTR), for which pwiz writes no term, is named; UVPD is `uvpd` where pwiz writes the general
-   "photodissociation"; and the collision energy of EThcD and ETciD is the supplemental step's, where pwiz
+3. **Activation and energy**: the same as msconvert's for the same ion, with five exceptions (5. is the fifth). Proton
+   transfer (PTR), for which pwiz writes no term, is named. UVPD is `uvpd` where pwiz writes the general
+   "photodissociation": the instrument method says `ActivationType = UVPD` (PXD025884, where its `UVPD Activation
+   Time = 30` is the value of the scan's reaction, and PXD043713), those scans have reaction word 23, as have those of
+   MSV000102883, whose file has no method, and pwiz's own filter string says `@uvpd`. EThcD and ETciD are ETD and one
+   supplemental step, where pwiz writes that step a second time as a plain HCD or CID. And the collision energy of EThcD and ETciD is the supplemental step's, where pwiz
    writes the ETD reaction time (123.04 ms in PXD070496) as electronvolts.
 4. **Charge of multiplexed scans** (MSX): none, since the trailer has one charge for all windows; pwiz
    writes it for each.
@@ -330,6 +333,11 @@ msconvert computes the formula A + B/f + C/f² as A + (B + C/f)/f.
    (data-independent runs such as PXD031322). The first precursor of an SPS scan differs too: the library's is
    the first mass of the scan's list, which is the lowest (469.16 for scan 5 of PXD016766), and pwiz lists them from the
    last (954.46). All of them were isolated together.
+   **MS3 and higher:** one precursor, the ion isolated for the last stage, where pwiz also lists the earlier stages and every
+   SPS mass. The files state these stages: the two scans of MassIVE MSV000081157 are MS4, with three reactions in the scan event
+   (786.00 CID 0, 786.00 CID 0, 785.70 ECD 3.2). The two CID steps at energy 0 isolated the ion again without
+   fragmenting it, so pwiz's two extra precursors "CID 0 eV" are no further ions. The filter string has all stages, and so
+   has `precursors = "msconvert"`.
 7. **Precursor intensity**: none; pwiz takes it from the peaks of the survey scan.
 8. **PDA spectra** are left out and counted in `ReadReport::excluded`.
 9. **Profile m/z** (`profile_calibration = "scan"`): from the scan's own calibration, where msconvert often uses an

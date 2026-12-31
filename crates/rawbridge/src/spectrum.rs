@@ -416,7 +416,8 @@ pub struct Spectrum {
     /// configuration, or one without an analyzer). It differs from msconvert's for Shimadzu single and
     /// triple quadrupoles, where msconvert writes time-of-flight.
     pub mass_analyzer: Option<MassAnalyzer>,
-    /// Precursors, empty for MS1.
+    /// Precursors, empty for MS1. A Thermo MS3 or higher scan has one, the ion isolated for its last
+    /// stage; `filter_string` names the earlier stages, and `thermo.precursors = "msconvert"` lists them.
     pub precursors: Vec<Precursor>,
     /// True when the peaks were deliberately not decoded (see the vendor settings); the
     /// metadata is still filled in.

@@ -312,6 +312,25 @@ KNOWN = [
         lambda a, b, sa, sb, f: sa.get("ms_level") == 0,
         "a diode array spectrum has no mass analyzer (msc.rs convert)",
     ),
+    # The two Thermo rows left at d4e4c6c2, and one a longer run shows (2026-12-31).
+    (
+        "precursors",
+        "count",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and sa["ms_level"] >= 3 and len(a) == 1 and len(b) > 1 and last_stage(a[0], b),
+        "Thermo MS3 and higher: the library gives the ion isolated for the last stage; msconvert also the earlier stages and every SPS mass (reader-thermo.md 6)",
+    ),
+    (
+        "precursors.activation",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and a == ["ultraviolet photodissociation"] and b == ["photodissociation"],
+        "Thermo UVPD: the file states UV; msconvert writes the general term (reader-thermo.md 3)",
+    ),
+    (
+        "precursors.activation",
+        "differs",
+        lambda a, b, sa, sb, f: f == "Thermo RAW" and supplemental_twice(a, b),
+        "Thermo EThcD and ETciD: msconvert writes the supplemental step as a plain HCD or CID too (reader-thermo.md 3)",
+    ),
 ]
 
 
@@ -739,6 +758,19 @@ def cut_by_msconvert(a, b) -> bool:
     """Every library m/z equal to msconvert's or up to 0.001 above it."""
     d = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
     return len(d) > 0 and bool(((d >= -1e-9) & (d <= 0.0011)).all())
+
+
+def last_stage(p, converted) -> bool:
+    """Whether msconvert has the library's one precursor too, with no dissociation the library lacks."""
+    return any(close(p["isolation_target_mz"], q["isolation_target_mz"]) and set(q["activation"]) <= set(p["activation"])
+               for q in converted)
+
+
+def supplemental_twice(a, b) -> bool:
+    """Whether `b` is `a`, an ETD with a supplemental step, plus the plain term of that step."""
+    plain = {"supplemental collision-induced dissociation": "collision-induced dissociation",
+             "supplemental beam-type collision-induced dissociation": "beam-type collision-induced dissociation"}
+    return "electron transfer dissociation" in a and any(x in plain and sorted([*a, plain[x]]) == sorted(b) for x in a)
 
 
 def has_etd(s) -> bool:
