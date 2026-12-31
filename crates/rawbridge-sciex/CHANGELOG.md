@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 - Each sample of a file with several methods is described by its own (`SampleTable`), as msconvert does. All
   were described by the first, so a product ion sample could be read as MS1 (MTBLS15115: 7 samples, 7 methods). A
   sample whose method the file does not name is refused, with a warning. `open_method` now only chooses the
@@ -32,9 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first, so values of the others were left out (MTBLS14720 e11.wiff).
 - The samples after one whose last cycle is incomplete are read. The left-out scans were not counted when
   the next sample's data were looked for in the `.wiff.scan`, so every spectrum of the later samples was refused.
-
-## [0.1.0] - 2026-12-28
-
 - `SciexDataset` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
   number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. The native calls stay
   (`read_spectrum`, `find_spectrum`, `read_trace`), with `runs` and `traces` listing what they take.

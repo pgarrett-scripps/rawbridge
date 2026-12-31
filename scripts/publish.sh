@@ -88,12 +88,24 @@ for name in "${ORDER[@]}"; do
                 | select(.kind == null and .path != null) | .name' <<<"$META")
 done
 
+# The HTTP status of a page. No answer (000) is asked again by a new curl, which may get another of
+# crates.io's addresses: one of them can be out of reach.
+http_status() {
+    local code try
+    for try in 1 2 3 4 5 6 7 8; do
+        code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -A "$UA" "$1") || true
+        [[ $code != 000 ]] && break
+        sleep 1
+    done
+    echo "$code"
+}
+
 # 200: this version exists. 404 on the version but 200 on the crate: an existing crate (update).
 crate_status() {
     local name=$1 version=$2 code
-    code=$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "https://crates.io/api/v1/crates/$name/$version")
+    code=$(http_status "https://crates.io/api/v1/crates/$name/$version")
     if [[ $code == 200 ]]; then echo published; return; fi
-    code=$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "https://crates.io/api/v1/crates/$name")
+    code=$(http_status "https://crates.io/api/v1/crates/$name")
     case $code in
         200) echo update ;;
         404) echo new ;;

@@ -5,6 +5,8 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 - Opening a file and reading a scan take only the bytes needed. Every scan header read took up to 1 MiB of the
   file with it: 15 GB for a 101 MB file. The OLE2 container is read with rawbridge-core and no longer with the
   `cfb` crate.
@@ -14,9 +16,6 @@ All notable changes to rawbridge-shimadzu (formerly sage-plus-shimadzu). The for
 - `QtofSpectrum::precursor_mz` of triple-quadrupole scans is that of product ion scans only. For the others it was the
   start of the range, the first SIM ion, the fixed product ion or the loss, which msconvert writes: now in
   `msconvert_precursor_mz`.
-
-## [0.1.0] - 2026-12-28
-
 - `Reader` has the methods every rawbridge reader has: `open`, `info` (a `RunInfo`: instrument, serial
   number, start time, software, acquisition type), `len`, `is_empty` and `warnings`. New; it opens any of the four data kinds,
   whose own types have the methods too (`len` was `scan_count`, `warnings` was `notes`).

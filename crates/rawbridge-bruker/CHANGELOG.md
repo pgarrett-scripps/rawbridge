@@ -5,6 +5,8 @@ histories follow, unchanged, below the merge.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 - `TdfReader::precursor_spectra`: the MS2 spectra of a ddaPASEF run merged per precursor, in TOF indices and stored
   counts, with the 1/K0 of every peak.
 - `FrameInfo::ms_level` gives 2 for MS/MS frames without PASEF (`MsMsType` 2). They were unknown.
@@ -28,9 +30,6 @@ histories follow, unchanged, below the merge.
 - BAF: an intensity or a precursor m/z that is not a finite number is an error, in `rawbridge convert` too: NaN was passed
   on. So is a summary statistic for `rawbridge convert`; `BafDataset` then ignores the summary table, with a warning. A
   collision energy, isolation width or scan range that is not finite is left out.
-
-## [0.1.0] - 2026-12-28
-
 - `Reader`, `TdfReader`, `TsfReader` and `BafDataset` have the methods every rawbridge reader has: `open`, `info` (a
   `RunInfo`: instrument, serial number, start time, software, acquisition type), `len`, `is_empty` and `warnings`.
   BAF: `BafDataset::open` takes a path (`BrukerBafReader` is gone) and `runs` lists the run.
