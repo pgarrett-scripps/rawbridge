@@ -72,5 +72,8 @@ pub use spectrum::{
     validate_profile_calibration, MasterScanCheck, PrecursorInfo, ScanMetadata, SpectrumArrays,
     SpectrumHeader, SpectrumRecord,
 };
-pub use stream::{iter_spectra_from_path, read_run_info, run_info, SpectrumIter, SpectrumReader};
+pub use stream::{
+    iter_spectra_from_path, read_run_head, read_run_info, run_info, RunHead, SpectrumIter,
+    SpectrumReader,
+};
 pub use types::*;

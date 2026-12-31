@@ -569,7 +569,7 @@ fn run_info_has_the_instrument_of_every_thermo_block() {
 }
 
 /// [`rawbridge::read_run_info`] is [`Run::info`]; of a Thermo file, whose scans it does not read, all
-/// but the acquisition type.
+/// but the acquisition type, the ion sources, the ion mobility, and the analyzer of an unknown model.
 #[test]
 fn run_info_without_opening_the_run() {
     // RAW formats 57, 60, 62, 63, 64 and 66
@@ -590,6 +590,13 @@ fn run_info_without_opening_the_run() {
         let mut expected = rawbridge::open(&path).unwrap().info().unwrap().clone();
         assert!(expected.start_time.is_some(), "{}", path.display());
         expected.acquisition = AcquisitionType::Unknown;
+        expected.ion_mobility_type = None;
+        for configuration in &mut expected.instrument_configurations {
+            configuration.ion_source = None;
+        }
+        if expected.instrument_model_term.is_none() {
+            expected.instrument_configurations.clear();
+        }
         let found = rawbridge::read_run_info(&path).unwrap();
         assert_eq!(found, expected, "{}", path.display());
     }

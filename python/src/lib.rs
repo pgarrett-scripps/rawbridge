@@ -940,6 +940,12 @@ struct RunInfo {
     /// The acquisition software.
     #[pyo3(get)]
     software: Py<PyTuple>,
+    /// The ways the instrument can measure a spectrum.
+    ///
+    /// An Orbitrap Fusion has one that ends in the Orbitrap and one that ends in the ion trap.
+    /// Empty when the instrument is not known well enough.
+    #[pyo3(get)]
+    instrument_configurations: Py<PyTuple>,
 }
 
 impl RunInfo {
@@ -950,7 +956,16 @@ impl RunInfo {
         });
         let software: Vec<_> = software.map(|s| Py::new(py, s)).collect::<PyResult<_>>()?;
         let software = PyTuple::new(py, software)?.unbind();
-        Ok(RunInfo { info, software })
+        let configurations = info.instrument_configurations.iter();
+        let configurations: Vec<_> = configurations
+            .map(|c| Py::new(py, InstrumentConfiguration::new(py, c)?))
+            .collect::<PyResult<_>>()?;
+        let instrument_configurations = PyTuple::new(py, configurations)?.unbind();
+        Ok(RunInfo {
+            info,
+            software,
+            instrument_configurations,
+        })
     }
 }
 
@@ -960,6 +975,33 @@ impl RunInfo {
     #[getter]
     fn instrument_model(&self) -> Option<&str> {
         self.info.instrument_model.as_deref()
+    }
+
+    /// The PSI-MS term of the instrument model.
+    ///
+    /// `None` when no term is known for it, or only a manufacturer's general one. It can name a
+    /// series.
+    #[getter]
+    fn instrument_model_term(&self) -> Option<CvTerm> {
+        self.info.instrument_model_term.as_ref().map(CvTerm::from)
+    }
+
+    /// Id of the sample.
+    ///
+    /// Of a Thermo file it is the sample id of the sequence row, of an Agilent file the sample
+    /// name, of an mzML file the id of the run's sample.
+    #[getter]
+    fn sample_id(&self) -> Option<&str> {
+        self.info.sample_id.as_deref()
+    }
+
+    /// The kind of ion mobility value the spectra of the file have.
+    ///
+    /// Drift time, inverse reduced ion mobility (timsTOF) or FAIMS compensation voltage. `None` for
+    /// a file without ion mobility, and for mzML and MGF, where only the spectra tell.
+    #[getter]
+    fn ion_mobility_type(&self) -> Option<CvTerm> {
+        self.info.ion_mobility_type.as_ref().map(CvTerm::from)
     }
 
     /// Instrument serial number.
@@ -996,6 +1038,77 @@ impl RunInfo {
         Ok(format!(
             "RunInfo(instrument_model={model}, start_time={start}, acquisition='{}')",
             self.acquisition()
+        ))
+    }
+}
+
+/// A term of the PSI-MS vocabulary.
+#[pyclass(module = "rawbridge", frozen, get_all, eq, hash)]
+#[derive(PartialEq, Eq, Hash)]
+struct CvTerm {
+    /// Accession, for example `MS:1001911`.
+    accession: String,
+    /// Name, for example `Q Exactive`.
+    name: String,
+}
+
+impl From<&rawbridge::CvTerm> for CvTerm {
+    fn from(term: &rawbridge::CvTerm) -> Self {
+        CvTerm {
+            accession: term.accession.clone(),
+            name: term.name.clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl CvTerm {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let accession = PyString::new(py, &self.accession).repr()?;
+        let name = PyString::new(py, &self.name).repr()?;
+        Ok(format!("CvTerm(accession={accession}, name={name})"))
+    }
+}
+
+/// Ion source, mass analyzers and detectors, in the order the ions pass them.
+#[pyclass(module = "rawbridge", frozen, get_all)]
+struct InstrumentConfiguration {
+    /// The ionization, `None` when the file does not state it.
+    ion_source: Option<Py<CvTerm>>,
+    /// Mass analyzers. A triple quadrupole has three.
+    analyzers: Py<PyTuple>,
+    /// Detectors.
+    detectors: Py<PyTuple>,
+}
+
+impl InstrumentConfiguration {
+    fn new(py: Python<'_>, from: &rawbridge::InstrumentConfiguration) -> PyResult<Self> {
+        let terms = |terms: &[rawbridge::CvTerm]| {
+            let terms = terms.iter().map(|t| Py::new(py, CvTerm::from(t)));
+            let terms: Vec<_> = terms.collect::<PyResult<_>>()?;
+            PyResult::Ok(PyTuple::new(py, terms)?.unbind())
+        };
+        let ion_source = from.ion_source.as_ref();
+        Ok(InstrumentConfiguration {
+            ion_source: ion_source
+                .map(|t| Py::new(py, CvTerm::from(t)))
+                .transpose()?,
+            analyzers: terms(&from.analyzers)?,
+            detectors: terms(&from.detectors)?,
+        })
+    }
+}
+
+#[pymethods]
+impl InstrumentConfiguration {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let source = self.ion_source.as_ref().map(|t| t.bind(py));
+        let source = source.into_pyobject(py)?.repr()?;
+        let (analyzers, detectors) = (self.analyzers.bind(py), self.detectors.bind(py));
+        Ok(format!(
+            "InstrumentConfiguration(ion_source={source}, analyzers={}, detectors={})",
+            analyzers.repr()?,
+            detectors.repr()?
         ))
     }
 }
@@ -1249,6 +1362,8 @@ fn _rawbridge(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<IonMobilityArray>()?;
     m.add_class::<QuadrupoleRangeArray>()?;
     m.add_class::<RunInfo>()?;
+    m.add_class::<CvTerm>()?;
+    m.add_class::<InstrumentConfiguration>()?;
     m.add_class::<Software>()?;
     m.add_class::<Chromatogram>()?;
     m.add_class::<Chromatograms>()?;

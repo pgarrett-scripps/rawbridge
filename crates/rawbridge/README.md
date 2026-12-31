@@ -91,8 +91,22 @@ file states one), the acquisition `software` and the `acquisition` type (`Dda`, 
 them. What it does not say is `None` or `Unknown`. That includes the type of ordinary data-independent Thermo runs: look at
 the isolation windows of their spectra.
 
+It also describes the instrument in PSI-MS terms (`CvTerm`: `accession`, `name`), the ones msconvert writes:
+
+| field | content |
+|---|---|
+| `instrument_model_term` | the model (`Q Exactive Orbitrap` is MS:1001911 "Q Exactive") or its series; `None` where msconvert has only a manufacturer's general term (Waters, Agilent) |
+| `instrument_configurations` | ion source, analyzers and detectors, one entry per way to measure a spectrum: an Orbitrap Fusion has an Orbitrap and an ion trap one. Empty for Waters and UIMF |
+| `ion_mobility_type` | drift time, inverse reduced ion mobility or FAIMS compensation voltage; `None` without ion mobility, and for mzML, MGF, mzMLb and mz5 |
+| `sample_id` | the sample id (Thermo), the sample name (Agilent), the run's sample (mzML) |
+
+Where msconvert writes a value the file does not state, it is missing here: the ion source of SCIEX, Shimadzu and Mobilion
+files is always electrospray in its output. Wrong values are corrected: a Bruker impact is not of the maXis series, and a
+Shimadzu single or triple quadrupole is not a Q-TOF.
+
 `rawbridge::read_run_info(path)` gives the same without spectra. It reads only the header of a Thermo file, whatever its
-size, so the `acquisition` of a Thermo file is always `Unknown` there; files of other formats are opened. On the command
+size, so what its scans tell is missing there: `acquisition` is always `Unknown`, the ion sources and the `ion_mobility_type`
+are `None`, and an instrument with an unknown model has no configurations. Files of other formats are opened. On the command
 line: `rawbridge info --json FILE...`.
 
 `Run::chromatograms()` gives the chromatograms, the ones msconvert writes, with `len()`, `get(i)` and

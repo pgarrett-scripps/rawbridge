@@ -40,6 +40,13 @@ impl SpectrumListShimadzu {
         self.rawfile.info()
     }
 
+    /// See [`super::analyzers_and_detectors`].
+    pub(crate) fn analyzers_and_detectors(&self) -> impl Iterator<Item = CVID> + use<> {
+        super::analyzers_and_detectors(&self.rawfile)
+            .iter()
+            .copied()
+    }
+
     /// pwiz constructor plus `createIndex`.
     pub(crate) fn new(rawfile: Arc<RawFile>, _config: &ReaderConfig) -> Self {
         let mut list = SpectrumListShimadzu {

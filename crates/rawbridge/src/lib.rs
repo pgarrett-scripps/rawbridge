@@ -41,8 +41,12 @@ mod msc;
 pub mod adapters;
 #[cfg(feature = "bruker")]
 mod ddapasef;
+#[cfg(any(feature = "msc", feature = "thermo"))]
+mod instrument;
 #[cfg(feature = "thermo")]
 mod thermo;
+#[cfg(feature = "thermo")]
+mod thermo_terms;
 
 pub use chromatogram::{Chromatogram, ChromatogramKind, ChromatogramUnit, Chromatograms};
 pub use denoise::{DenoiseRule, TopNPerWindow};
@@ -50,7 +54,7 @@ pub use detect::{Format, detect};
 pub use error::{Error, ErrorKind, Result};
 #[cfg(feature = "bruker")]
 pub use rawbridge_bruker::tdf::PrecursorMerging;
-pub use rawbridge_core::{AcquisitionType, RunInfo, Software};
+pub use rawbridge_core::{AcquisitionType, CvTerm, InstrumentConfiguration, RunInfo, Software};
 pub use report::ReadReport;
 pub use settings::{
     AgilentSettings, BrukerSettings, DdaPasefMs2, PeakPickingAlgorithm, PeakPickingSettings,
@@ -240,8 +244,10 @@ fn picker_note(format: Format, settings: &Settings) -> Option<String> {
 /// spectra. The format is detected from the content ([`detect`]).
 ///
 /// The values are those of [`Run::info`]. A Thermo file is not opened for this: only its header is
-/// read, in milliseconds whatever its size, so its `acquisition` is always
-/// [`AcquisitionType::Unknown`]; open the run to learn it. Files of every other format are opened.
+/// read, in milliseconds whatever its size. What its scans tell is missing: `acquisition` is always
+/// [`AcquisitionType::Unknown`], `ion_mobility_type` and the ion sources are `None`, and an
+/// instrument whose model is not known has no configurations. Open the run to learn them. Files of
+/// every other format are opened.
 pub fn read_run_info(path: impl AsRef<Path>) -> Result<RunInfo> {
     #[cfg(feature = "thermo")]
     if detect(path.as_ref())? == Format::Thermo {

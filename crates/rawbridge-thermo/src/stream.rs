@@ -34,6 +34,7 @@ use crate::binary_reader::BinaryReader;
 use crate::controller_data::read_instrument_names;
 use crate::error::{Error, Result};
 use crate::header::FileHeader;
+use crate::pwiz::{instrument_model_type, InstrumentModelType};
 use crate::raw_file_info::RawFileInfo;
 use crate::reader::{read_controllers, FileHead};
 use crate::spectrum::{SpectrumHeader, SpectrumRecord};
@@ -188,10 +189,12 @@ pub fn run_info(
     let mut info = header_info(
         raw.version,
         &raw.header,
+        &raw.seq_row.id,
         &raw.raw_file_info,
         source,
         warnings,
-    );
+    )
+    .info;
     let events = || (0..raw.num_scans as usize).filter_map(|i| raw.scan_event_at(i));
     if events().any(|e| e.preamble.is_dependent()) {
         info.acquisition = AcquisitionType::Dda;
@@ -210,12 +213,15 @@ pub fn run_info(
 fn header_info<R: Read + Seek>(
     version: u32,
     header: &FileHeader,
+    sample_id: &str,
     raw_file_info: &RawFileInfo,
     source: &mut R,
     warnings: &mut Vec<String>,
-) -> RunInfo {
+) -> RunHead {
     let text = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
     let mut info = RunInfo::default();
+    info.sample_id = text(sample_id);
+    let mut model = InstrumentModelType::Unknown;
     let mut r = BinaryReader::new(source);
     let instrument = read_controllers(&mut r, version, raw_file_info).and_then(|controllers| {
         controllers
@@ -226,6 +232,7 @@ fn header_info<R: Read + Seek>(
     });
     match instrument {
         Ok(Some(i)) => {
+            model = instrument_model_type(&i.name, &i.model);
             info.instrument_model = text(&i.model).or_else(|| text(&i.name));
             info.serial_number = text(&i.serial_number);
             info.software = text(&i.software_version)
@@ -239,7 +246,23 @@ fn header_info<R: Read + Seek>(
     // A FILETIME of zero reads as 0.
     let created = header.audit_start.time;
     info.start_time = (created > 0.0).then(|| wall_clock_to_iso8601(created.floor() as i64));
-    info
+    RunHead {
+        info,
+        model,
+        has_pda: raw_file_info.has_pda(),
+    }
+}
+
+/// What the head of a file tells about its run; see [`read_run_head`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RunHead {
+    /// See [`read_run_info`].
+    pub info: RunInfo,
+    /// The instrument model as pwiz parses it.
+    pub model: InstrumentModelType,
+    /// Whether the file has a photodiode array detector.
+    pub has_pda: bool,
 }
 
 /// Instrument, software and start time of the file at `path`, without opening the run: only the
@@ -254,6 +277,15 @@ fn header_info<R: Read + Seek>(
 ///
 /// The file cannot be read, or is not a RAW file of a known format.
 pub fn read_run_info(path: impl AsRef<Path>, warnings: &mut Vec<String>) -> Result<RunInfo> {
+    Ok(read_run_head(path, warnings)?.info)
+}
+
+/// [`read_run_info`] with the parsed instrument model and the detectors.
+///
+/// # Errors
+///
+/// As [`read_run_info`].
+pub fn read_run_head(path: impl AsRef<Path>, warnings: &mut Vec<String>) -> Result<RunHead> {
     let path = path.as_ref();
     let result = (|| {
         let mut source = BufReader::new(File::open(path)?);
@@ -261,6 +293,7 @@ pub fn read_run_info(path: impl AsRef<Path>, warnings: &mut Vec<String>) -> Resu
         Ok(header_info(
             head.header.version,
             &head.header,
+            &head.seq_row.id,
             &head.raw_file_info,
             &mut source,
             warnings,

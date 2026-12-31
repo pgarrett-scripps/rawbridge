@@ -417,7 +417,7 @@ def test_stubs_name_what_is_there() -> None:
     package = Path(rawbridge.__file__).parent
     stub = ast.parse((package / "_rawbridge.pyi").read_text("utf-8"))
     classes = [node for node in stub.body if isinstance(node, ast.ClassDef)]
-    assert len(classes) == 19
+    assert len(classes) == 21
     for node in classes:
         described = {m.name for m in node.body if isinstance(m, ast.FunctionDef)}
         members = vars(getattr(rawbridge, node.name))
@@ -452,6 +452,22 @@ def test_info(timstof: Path) -> None:
     assert [(s.name, s.version) for s in info.software] == [("timsTOF", "2.0.53.0")]
     assert info.acquisition == "dda"
     assert "timsTOF Pro 2" in repr(info)
+    assert info.sample_id is None
+    model, mobility = info.instrument_model_term, info.ion_mobility_type
+    assert model is not None
+    assert mobility is not None
+    assert (model.accession, model.name) == ("MS:1003123", "Bruker Daltonics timsTOF series")
+    assert mobility.name == "inverse reduced ion mobility"
+    (parts,) = info.instrument_configurations
+    assert parts.ion_source is not None
+    assert parts.ion_source.name == "nanoelectrospray"
+    assert [t.name for t in parts.analyzers] == ["quadrupole", "time-of-flight"]
+    assert [t.name for t in parts.detectors] == ["microchannel plate detector", "photomultiplier"]
+    restored = pickle.loads(pickle.dumps(info))
+    assert restored.instrument_model_term == model
+    assert hash(restored.ion_mobility_type) == hash(mobility)
+    assert "MS:1003123" in repr(model)
+    assert "time-of-flight" in repr(parts)
 
 
 def test_chromatograms(timstof: Path) -> None:

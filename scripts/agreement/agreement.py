@@ -745,6 +745,130 @@ def has_etd(s) -> bool:
     return any("electron transfer dissociation" in p.get("activation", []) for p in s.get("precursors", []))
 
 
+# ---------------------------------------------------------------- the run
+
+
+# The ion mobility values msconvert writes with a spectrum, its scan, its ions or as an array.
+MOBILITY = {
+    "MS:1002476": "MS:1002476", "MS:1002477": "MS:1002476", "MS:1003007": "MS:1002476",
+    "MS:1003153": "MS:1002476", "MS:1002815": "MS:1002815", "MS:1003006": "MS:1002815",
+    "MS:1003008": "MS:1002815", "MS:1001581": "MS:1001581",
+}
+
+
+def run_terms(path: Path, cv: Cv) -> dict:
+    """What an mzML says of its instrument and sample, shaped like the library's RunInfo, as accessions."""
+    groups: dict[str, list] = {}
+    samples, configurations, models, mobility, default = [], [], {}, set(), None
+    for event, el in ET.iterparse(str(path), events=("end", "start")):
+        if event == "start":
+            if el.tag == NS + "run":
+                default = el.get("defaultInstrumentConfigurationRef")
+            continue
+        if el.tag == NS + "referenceableParamGroup":
+            groups[el.get("id")] = params(el, groups)
+        elif el.tag == NS + "sample":
+            # the id attribute is an xml:id: "_x0020_" stands for a space
+            samples.append(re.sub("_x([0-9a-fA-F]{4})_", lambda m: chr(int(m.group(1), 16)), el.get("id")))
+        elif el.tag == NS + "instrumentConfiguration":
+            models[el.get("id")] = next((a for a, *_ in params(el, groups) if cv.is_a(a, "MS:1000031")), None)
+            parts = {"ion_source": None, "analyzers": [], "detectors": []}
+            for tag, root in (("source", "MS:1000008"), ("analyzer", "MS:1000443"), ("detector", "MS:1000026")):
+                for c in sorted(el.iter(NS + tag), key=lambda c: int(c.get("order", "0"))):
+                    term = next((a for a, *_ in params(c, groups) if cv.is_a(a, root)), None)
+                    if tag == "source":
+                        parts["ion_source"] = term
+                    elif term:
+                        parts[tag + "s"].append(term)
+            if any(parts.values()):
+                configurations.append(parts)
+        elif el.tag == NS + "cvParam" and el.get("accession") in MOBILITY:
+            mobility.add(MOBILITY[el.get("accession")])
+        elif el.tag == NS + "spectrum":
+            el.clear()
+        elif el.tag == NS + "chromatogramList":
+            break
+    return {
+        "instrument_model_term": models.get(default) or next(iter(models.values()), None),
+        "sample_id": samples[0] if samples else None,
+        "instrument_configurations": configurations,
+        "ion_mobility_type": min(mobility) if mobility else None,
+    }
+
+
+def library_terms(info: dict) -> dict:
+    """The same fields of the library's RunInfo, as accessions."""
+    acc = lambda t: t and t["accession"]
+    return {
+        "instrument_model_term": acc(info["instrument_model_term"]),
+        "sample_id": info["sample_id"],
+        "instrument_configurations": [
+            {"ion_source": acc(c["ion_source"]), "analyzers": [acc(t) for t in c["analyzers"]],
+             "detectors": [acc(t) for t in c["detectors"]]}
+            for c in info["instrument_configurations"]
+        ],
+        "ion_mobility_type": acc(info["ion_mobility_type"]),
+    }
+
+
+def compare_run(lib: dict, conv: dict) -> list:
+    """(field, kind, library value, convert value) of the run; parts of a configuration one by one."""
+    out = []
+    for f in ("instrument_model_term", "sample_id", "ion_mobility_type"):
+        a, b = lib[f], conv[f]
+        if a != b:
+            out.append((f"run.{f}", "missing_in_library" if a is None else "missing_in_convert" if b is None else "differs", a, b))
+    a, b = lib["instrument_configurations"], conv["instrument_configurations"]
+    if len(a) != len(b):
+        out.append(("run.instrument_configurations", "count", a, b))
+        return out
+    for x, y in zip(a, b):
+        for f in ("ion_source", "analyzers", "detectors"):
+            if x[f] != y[f]:
+                kind = "differs" if x[f] and y[f] else "missing_in_convert" if x[f] else "missing_in_library"
+                out.append((f"run.{f}", kind, x[f], y[f]))
+    return out
+
+
+# The manufacturers' general instrument terms: they name no model.
+GENERAL_MODELS = {
+    "MS:1000031", "MS:1000121", "MS:1000122", "MS:1000123", "MS:1000124", "MS:1000125", "MS:1000126",
+    "MS:1000483", "MS:1000488", "MS:1000489", "MS:1000490", "MS:1000491", "MS:1000492", "MS:1000493",
+    "MS:1000494", "MS:1000495", "MS:1000602", "MS:1000603", "MS:1001800", "MS:1003452", "MS:1003453",
+    "MS:1003454", "MS:1003455",
+}
+# As KNOWN, for the rows of the run; the condition gets (library value, convert value, RunInfo, format).
+KNOWN_RUN = [
+    ("run.instrument_model_term", "missing_in_library", lambda a, b, i, f: b in GENERAL_MODELS,
+     "a manufacturer's general term names no model; None in the library (RunInfo docs)"),
+    ("run.instrument_model_term", "differs", lambda a, b, i, f: f == "Bruker BAF" and b == "MS:1001547",
+     "msconvert writes the maXis series for impact and compact instruments; the library their own term"),
+    ("run.instrument_model_term", "missing_in_library", lambda a, b, i, f: f == "Bruker BAF" and b == "MS:1001547" and "maxis" not in (i["instrument_model"] or "").lower(),
+     "msconvert writes the maXis series for an instrument the vocabulary has no term for; None in the library"),
+    ("run.ion_source", "missing_in_library", lambda a, b, i, f: b == "MS:1000073" and f.startswith(("SCIEX", "Shimadzu", "Mobilion")),
+     "msconvert writes electrospray for every file of this vendor; None in the library (InstrumentConfiguration docs)"),
+    ("run.ion_source", "missing_in_library", lambda a, b, i, f: b == "MS:1000073" and f.startswith("Thermo"),
+     "Thermo: the scans name no ionization the vocabulary has; msconvert writes electrospray"),
+    ("run.analyzers", "differs", lambda a, b, i, f: f.startswith("Shimadzu") and b == ["MS:1000081", "MS:1000081", "MS:1000084"],
+     "msconvert writes the Q-TOF for every Shimadzu file without transitions; the library goes by the data (RunInfo docs)"),
+    ("run.detectors", "missing_in_library", lambda a, b, i, f: f.startswith("Shimadzu") and b == ["MS:1000114"],
+     "msconvert writes the Q-TOF's detector for a Shimadzu single quadrupole; None in the library"),
+    ("run.detectors", "differs", lambda a, b, i, f: f.startswith("Shimadzu") and b == ["MS:1000114"],
+     "msconvert writes the Q-TOF's detector for Shimadzu triple quadrupole scans; the library the triple quadrupole's"),
+    ("run.instrument_configurations", "count", lambda a, b, i, f: f.startswith("Thermo") and len(a) == len(b) + 1 and {"MS:1000621"} == {d for c in b for d in c["detectors"]},
+     "Thermo: of an instrument with an unknown model msconvert writes only the photodiode array detector"),
+    ("run.ion_mobility_type", "missing_in_convert", lambda a, b, i, f: a == "MS:1001581",
+     "FAIMS is on in a scan past the ones convert was asked for"),
+]
+
+
+def known_run(field, kind, a, b, info, fmt):
+    for f, k, cond, reason in KNOWN_RUN:
+        if f == field and k == kind and cond(a, b, info, fmt):
+            return reason
+    return None
+
+
 # Files only one side reads, known and documented: (part of the path, reason).
 KNOWN_FILES = [
     ("MSV000099804/ADH_MS2_IRMPD_19prct.raw", "convert: instrument model not parsed (IRMPD); fixed in 0.1.1 (lead)"),
@@ -840,6 +964,10 @@ def run_file(path: Path, args, cv: Cv, rows, files_log):
                 entry["library_error"] = (dump.stderr.read().strip().splitlines() or ["no output"])[-1:]
             return
         entry["convert_outputs"] = len(written)
+        if head.get("info"):
+            for field, kind, a, b in compare_run(library_terms(head["info"]), run_terms(written[0], cv)):
+                reason = known_run(field, kind, a, b, head["info"], entry["format"])
+                rows_add(rows, entry, field, kind, a, b, {}, {}, reason)
         ids = native_ids(written[0], args.limit)
         position = {nid: i for i, nid in reversed(list(enumerate(ids)))}
         converted = iter_mzml(written[0], cv, args.limit, problems)
@@ -1203,7 +1331,7 @@ def table(rows, files_log, args) -> str:
     out = [f"# Agreement test: library (`Run`) against {other}", ""]
     out.append(f"rawbridge {args.commit}, {len(files_log)} files, first {args.limit} spectra of each. "
                f"Library settings: `{json.dumps(SETTINGS)}` (msconvert's defaults). One row per kind of difference; "
-               "spectra = spectrum pairs with it.")
+               "spectra = spectrum pairs with it (files, for the `run.` fields).")
     out.append("")
     for title, want_known in (("New (not in the known list)", False), ("Known and documented", True)):
         out += [f"## {title}", "", "| Field | Kind | Spectra | Files | Vendors | Example (file, native id, values) |",

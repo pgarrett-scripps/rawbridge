@@ -127,6 +127,12 @@ impl RawFileInfo {
             computer_name,
         })
     }
+
+    /// Whether one of the controllers is a photodiode array detector.
+    pub fn has_pda(&self) -> bool {
+        const PDA: u32 = 3;
+        self.preamble.controller_types.contains(&PDA)
+    }
 }
 
 impl RawFileInfoPreamble {

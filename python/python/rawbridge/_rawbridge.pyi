@@ -105,6 +105,34 @@ class RunInfo:
     def instrument_model(self) -> str | None:
         """Instrument model as the file names it."""
     @property
+    def instrument_model_term(self) -> CvTerm | None:
+        """The PSI-MS term of the instrument model.
+
+        `None` when no term is known for it, or only a manufacturer's general one. It can name a
+        series.
+        """
+    @property
+    def instrument_configurations(self) -> tuple[InstrumentConfiguration, ...]:
+        """The ways the instrument can measure a spectrum.
+
+        An Orbitrap Fusion has one that ends in the Orbitrap and one that ends in the ion trap.
+        Empty when the instrument is not known well enough.
+        """
+    @property
+    def sample_id(self) -> str | None:
+        """Id of the sample.
+
+        Of a Thermo file it is the sample id of the sequence row, of an Agilent file the sample
+        name, of an mzML file the id of the run's sample.
+        """
+    @property
+    def ion_mobility_type(self) -> CvTerm | None:
+        """The kind of ion mobility value the spectra of the file have.
+
+        Drift time, inverse reduced ion mobility (timsTOF) or FAIMS compensation voltage. `None` for
+        a file without ion mobility, and for mzML and MGF, where only the spectra tell.
+        """
+    @property
     def serial_number(self) -> str | None:
         """Instrument serial number."""
     @property
@@ -120,6 +148,33 @@ class RunInfo:
         Ordinary data-independent runs of Thermo instruments are `"unknown"`: look at the isolation
         windows of the spectra.
         """
+
+@final
+class CvTerm:
+    """A term of the PSI-MS vocabulary."""
+
+    @property
+    def accession(self) -> str:
+        """Accession, for example `MS:1001911`."""
+    @property
+    def name(self) -> str:
+        """Name, for example `Q Exactive`."""
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@final
+class InstrumentConfiguration:
+    """Ion source, mass analyzers and detectors, in the order the ions pass them."""
+
+    @property
+    def ion_source(self) -> CvTerm | None:
+        """The ionization, `None` when the file does not state it."""
+    @property
+    def analyzers(self) -> tuple[CvTerm, ...]:
+        """Mass analyzers. A triple quadrupole has three."""
+    @property
+    def detectors(self) -> tuple[CvTerm, ...]:
+        """Detectors."""
 
 @final
 class Software:

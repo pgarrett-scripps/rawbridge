@@ -6,6 +6,14 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Added
+
+- **Library: the instrument in PSI-MS terms.** `RunInfo` (Rust, Python and `rawbridge info --json`) has `instrument_model_term`
+  (MS:1001911 "Q Exactive" for a "Q Exactive Orbitrap"), `instrument_configurations` (ion source, analyzers and detectors),
+  `ion_mobility_type` and `sample_id`, from the values `rawbridge convert` writes. Values msconvert writes without the file
+  stating them are `None`, and models and analyzers it gets wrong are corrected (Bruker impact and compact, Shimadzu
+  quadrupoles). `rawbridge convert` is unchanged.
+
 ### Changed
 
 - **Thermo profile m/z is msconvert's in every bit:** msconvert gives many scans the calibration of an earlier scan that is

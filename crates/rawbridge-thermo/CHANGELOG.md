@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `RunInfo` has the sample id of the sequence row. `read_run_head` gives, with the run information, the instrument model as
+  pwiz parses it and whether the file has a photodiode array detector (`RawFileInfo::has_pda`).
 - New `msconvert_calibration_events`: which scan's calibration msconvert uses for each profile, often an earlier scan's.
 - **Fixed:** the last bit of the profile m/z of LTQ FT files (4 calibration coefficients): `freq_to_mz` divides in msconvert's order.
 
