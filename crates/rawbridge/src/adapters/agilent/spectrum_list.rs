@@ -122,6 +122,11 @@ impl SpectrumListAgilent {
         self.data.run_info()
     }
 
+    /// The ionization mode of each instrument configuration msconvert writes, in order.
+    pub(crate) fn configured_modes(&self) -> Vec<super::detail::IonizationMode> {
+        super::detail::configured_modes(&self.data.ion_modes)
+    }
+
     /// Whether the spectra are ion-mobility frames or drift scans.
     pub(crate) fn has_ion_mobility(&self) -> bool {
         self.data.ims.is_some()

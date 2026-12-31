@@ -13,6 +13,7 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
   `ion_mobility_type` and `sample_id`, from the values `rawbridge convert` writes. Values msconvert writes without the file
   stating them are `None`, and models and analyzers it gets wrong are corrected (Bruker impact and compact, Shimadzu
   quadrupoles). `rawbridge convert` is unchanged.
+  The ion source of Agilent electrospray and Jet Stream runs is electrospray ionization, not msconvert's micro- and nanoelectrospray.
 
 ### Changed
 
