@@ -6,6 +6,13 @@ Changes to rawbridge and `rawbridge convert` that change output. Per-reader chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Thermo profile m/z is msconvert's in every bit:** msconvert gives many scans the calibration of an earlier scan that is
+  nearly equal, and `rawbridge convert` now does too (679 of 4,838 scans of a Q Exactive PRM run, up to 1.5e-4 ppm). The
+  library keeps the scan's own calibration; the new `ThermoSettings::profile_calibration = "msconvert"` gives msconvert's.
+  LTQ FT profiles, whose m/z were off in the last bit, are equal too, in the library as well.
+
 ### Fixed
 
 - **Agilent Jet Stream sources (`IonMode` 2048, e.g. 6495C)** are written as msconvert writes them, nanoelectrospray with a

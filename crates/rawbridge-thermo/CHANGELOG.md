@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- New `msconvert_calibration_events`: which scan's calibration msconvert uses for each profile, often an earlier scan's.
+- **Fixed:** the last bit of the profile m/z of LTQ FT files (4 calibration coefficients): `freq_to_mz` divides in msconvert's order.
+
 ## [0.1.0] - 2026-12-30
 
 - New `RawFileReader::render_template_filter`: the filter string of an SRM event no scan was recorded for.

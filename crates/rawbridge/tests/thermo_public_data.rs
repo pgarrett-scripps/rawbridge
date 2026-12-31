@@ -96,6 +96,7 @@
 //! | MSV000100579 | 07312025_Ecoli-1.3OD_IST30_30S_iso14-19k_HCDce5_IT25_100k_TG0.7_IRMPD25%40ms_5.RAW | 166391 | 1e10b14eaa7ec3cfafd17d34910c5d2f7c93ea58f2cfeb041b0bda2db1d6a8d6 |
 //! | MTBLS3415 | arunJ_20210318_o24433_neg_AIF_SOP4_Kar2_1.raw | 246491124 | 8770c79fffefb1159a6c155a307bc10d97e4df1acbb9f3a5907196ab8b4ee959 |
 //! | MTBLS4938 | 1[Pool1]n-aif_Neg.raw | 361991970 | 473cc9e7b8a45452eee8bfb049166fc229f59b221f86300a0658869562dcb34d |
+//! | Panorama-1795 | 27042023_SP_T52L1_RT0A_P1.raw | 40331006 | e4f71fe8d6cedfb20fe1d25e1a17eab6f3a9a4591d09a646e5f19d4f669b5a25 |
 //! | Panorama-2233 | 230905TS-03.raw | 1328324 | 9f11e85205b3c232a1950303d943132d0f616c1880c0d5fc409756b5d2b5392a |
 //! | Panorama-2233 | 230906-04.raw | 929774 | 82c1ed30b251d7f67f1a490dedaf8ed5e47dd6049f04325b5110947c987a980a |
 //! | Panorama-2233 | 231024-54.raw | 2264560 | bc8df575e81fec4f1601be8b2af5f30c85ad064e6382d07e185b05d06e5f7e63 |
@@ -107,7 +108,9 @@
 //! `https://ftp.ebi.ac.uk/pub/databases/metabolights/studies/public/<accession>/FILES/`, in
 //! `RAW_FILES/NEG/`, `DESI_VMET2_NEG/`, `RAW_FILES/NEGATIVE/` and the directory itself. The Panorama-2233 files (CC BY 4.0,
 //! doi:10.6069/yds0-ar71) are on Panorama Public:
-//! `https://panoramaweb.org/_webdav/Panorama%20Public/2026/Group%20Fleury%20-%203AFANDRO/%40files/RawFiles/<file>`.
+//! `https://panoramaweb.org/_webdav/Panorama%20Public/2026/Group%20Fleury%20-%203AFANDRO/%40files/RawFiles/<file>`; so is the
+//! Panorama-1795 file (CC BY 4.0, doi:10.6069/dwv6-za62), in the project's `RawFiles/RT0/`:
+//! `https://panoramaweb.org/Panorama%20Public/2024/IIT%20Bombay%20Proteomics%20-%20TNBC-%20cisplatin%20resistant%20metabolomics%20study/project-begin.view`.
 
 use rawbridge::adapters::thermo::ReaderThermo;
 use rawbridge_msdata::io::{Reader, ReaderConfig};
@@ -1163,6 +1166,68 @@ fn library_profiles() -> rawbridge::Settings {
     let mut settings = rawbridge::Settings::default();
     settings.thermo.centroid = false;
     settings
+}
+
+/// Every m/z of msconvert's `--64` output, bit for bit, for a file with 5, 7 and 4 calibration
+/// coefficients: msconvert gives many scans the calibration of an earlier scan, and so do
+/// `rawbridge convert` and `profile_calibration = "msconvert"`. By default the library keeps the
+/// scan's own.
+#[test]
+#[ignore = "needs public RAW files under ~/Data/public/rawbridge/thermo"]
+fn profile_mz_has_msconverts_calibration() {
+    let mut own = library_profiles();
+    own.decode_ms1 = true;
+    let mut msconvert = own.clone();
+    msconvert.thermo.profile_calibration = rawbridge::ThermoCalibration::Msconvert;
+    // (accession, file, spectra, hash of msconvert's m/z, scans whose own calibration is another)
+    for (accession, name, spectra, hash, differ) in [
+        (
+            "Panorama-1795",
+            "27042023_SP_T52L1_RT0A_P1.raw",
+            4838,
+            0xab6a_cbe6_e9e4_db89_u64,
+            679,
+        ),
+        (
+            "PXD029089",
+            "ACE_0298_JP01.raw",
+            16_343,
+            0x2fa2_f7f6_f050_b666,
+            745,
+        ),
+        (
+            "PXD001353",
+            "Sample8_AspN.RAW",
+            2267,
+            0xdadf_41e9_07ed_9578,
+            435,
+        ),
+    ] {
+        let path = public(accession, name);
+        let msd = ReaderThermo
+            .read(&path, &[], 0, &ReaderConfig::default())
+            .unwrap();
+        let list = msd.run.spectrum_list_ptr.clone().unwrap();
+        let own = rawbridge::open_with(&path, &own).unwrap();
+        let msconvert = rawbridge::open_with(&path, &msconvert).unwrap();
+        assert_eq!((list.size(), msconvert.len()), (spectra, spectra), "{name}");
+        let (mut found, mut reused) = (0_u64, 0);
+        for i in 0..spectra {
+            let s = list.spectrum(i, true).unwrap();
+            let mz = &s.get_mz_array().unwrap().data[..];
+            for x in mz {
+                found = found
+                    .wrapping_mul(1_099_511_628_211)
+                    .wrapping_add(x.to_bits());
+            }
+            assert_eq!(msconvert.get(i).unwrap().mz, mz, "{name} {}", s.identity.id);
+            let kept = own.get(i).unwrap().mz;
+            assert_eq!(kept.len(), mz.len(), "{name} {}", s.identity.id);
+            reused += usize::from(kept != mz);
+            assert!(kept.iter().zip(mz).all(|(a, b)| (a / b - 1.0).abs() < 2e-9));
+        }
+        assert_eq!((found, reused), (hash, differ), "{name}");
+    }
 }
 
 /// RAW files rewritten by Thermo's RecalOffline (they hold "File recalibrated by RecalOffline"):
