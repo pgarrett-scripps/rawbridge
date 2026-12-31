@@ -298,7 +298,10 @@ class Spectrum:
         """The analyzer that recorded the spectrum; `None` when the file does not say."""
     @property
     def precursors(self) -> tuple[Precursor, ...]:
-        """The precursors, empty for MS1. A Thermo MS3 or higher scan has one, the ion isolated for its last stage."""
+        """The precursors, empty for MS1.
+
+        A Thermo MS3 or higher scan has one, the ion isolated for its last stage.
+        """
     @property
     def metadata_only(self) -> bool:
         """Whether the peaks were left out on purpose."""
